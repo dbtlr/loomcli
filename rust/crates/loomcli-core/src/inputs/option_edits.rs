@@ -1,12 +1,19 @@
 //! Option edits: the changes a user of an option set or a plugin makes to its options, each keyed
 //! by the option's declared name.
 
+use crate::IntoList;
 use crate::commands::OptionSet;
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::DeclarationError;
-use crate::failures::wording::quoted;
+use crate::failures::wording::{mid_sentence, quoted};
+use crate::inspection::OptionGroupKind;
+use crate::plugins::extension::{
+    DescriptorRegistry, ExtensionLayer, ExtensionSite, ExtensionSubject, validate_layer,
+    values_literal,
+};
 use crate::plugins::plugin::plugin_receiver;
 use crate::plugins::wording::plugin_sentence;
+use crate::plugins::{ExtensionValue, OptionTarget};
 use crate::support::is_declared_name;
 
 use super::messages;
@@ -21,6 +28,8 @@ pub(crate) const SET_SENTENCE: &str = "An option set";
 
 /// The edit of one option. Each setter states one property and returns the edit, so calls chain.
 /// A property no setter states stays as it was, and a later edit of a property replaces it.
+/// [`extend`](Self::extend) adds to what was there, and [`disable`](Self::disable) removes the
+/// option.
 ///
 /// ```
 /// use loomcli_core::{Application, Command, Context, Opt, OptionSet};
@@ -55,6 +64,10 @@ pub struct OptionEdit {
     short: Option<Option<char>>,
     aliases: Option<Vec<String>>,
     visible_aliases: Option<Vec<String>>,
+    /// The values one `with_options` call adds.
+    extensions: Option<Vec<ExtensionValue<OptionTarget>>>,
+    /// Whether the edit removes the option. A property stated beside it came after the removal.
+    removed: bool,
 }
 
 impl OptionEdit {
@@ -131,8 +144,85 @@ impl OptionEdit {
         self
     }
 
+    /// Adds extension values to the option, such as a help placeholder, as one layer over the values
+    /// it has. A later layer replaces an ordinary extension's value whole, and a
+    /// [collecting](crate::Extension::collecting) extension keeps every layer's. Each
+    /// `with_options` call that states values adds one layer, and a second `extend` in one closure
+    /// replaces the first, as [`extend`](crate::Opt) of a builder does. A value its descriptor
+    /// rejects is the `invalid-extension-value` fault of the `with_options` call.
+    ///
+    /// ```
+    /// use loomcli_core::{
+    ///     Application, Command, Context, Extension, Opt, OptionSet, OptionTarget, read_extension,
+    /// };
+    ///
+    /// const HINT: Extension<OptionTarget, String> = Extension::new("@acme/hint");
+    ///
+    /// let stamp = OptionSet::new().option("stamp", Opt::string());
+    /// let hinted = stamp.with_options(|edits| {
+    ///     edits.named("stamp").extend([HINT.value("one word".to_owned())]);
+    /// });
+    ///
+    /// let list = Command::new("list")
+    ///     .options(&hinted)
+    ///     .action(|_: Context| async { Ok(()) });
+    /// let graph = Application::new("notes").command(list).inspect().unwrap();
+    /// let option = &graph.command(&["list"]).unwrap().options[0];
+    /// assert_eq!(read_extension(option, &HINT).unwrap().as_deref(), Some("one word"));
+    /// ```
+    pub fn extend(&mut self, values: impl IntoList<ExtensionValue<OptionTarget>>) -> &mut Self {
+        self.extensions = Some(values.into_list());
+        self
+    }
+
+    /// Removes the option. Nothing can supply it any more, and its name, spellings, environment
+    /// variables, configuration binding, stdin claim, and mark are free for another option. Removal
+    /// is final on the value `with_options` returns and on every value derived from it: removing the
+    /// option again changes nothing, and any other edit of it is the `option-already-removed` fault.
+    /// To keep the option for the host alone, use [`cli(false)`](Self::cli).
+    ///
+    /// An option removed from a set is no longer in the set. An option an application removes from a
+    /// plugin reads as an omitted one in the plugin's own code. A group the option is in reduces to
+    /// the members left, and removing an option that is required, or that a group still needs, is the
+    /// `option-still-needed` fault.
+    ///
+    /// The call returns nothing, so no setter chains after it. In one closure it replaces every
+    /// property stated before it, and a property stated after it is the `option-already-removed`
+    /// fault of the `with_options` call.
+    ///
+    /// ```
+    /// use loomcli_core::{Application, Command, Context, Opt, OptionSet};
+    ///
+    /// let paging = OptionSet::new()
+    ///     .option("limit", Opt::string())
+    ///     .option("offset", Opt::string())
+    ///     .requires("offset", &["limit"]);
+    /// let limit = paging.with_options(|edits| edits.named("offset").disable());
+    ///
+    /// let list = Command::new("list")
+    ///     .options(&limit)
+    ///     .action(|_: Context| async { Ok(()) });
+    /// let graph = Application::new("notes").command(list).inspect().unwrap();
+    /// let list = graph.command(&["list"]).unwrap();
+    /// assert_eq!(list.options.len(), 1);
+    /// assert!(list.option_groups.is_empty());
+    /// ```
+    pub fn disable(&mut self) {
+        if !self.removed {
+            *self = Self {
+                removed: true,
+                ..Self::default()
+            };
+        }
+    }
+
     fn is_empty(&self) -> bool {
-        self.name.is_none() && !self.respells()
+        !self.removed && !self.states()
+    }
+
+    /// Whether the edit states a property of the option.
+    fn states(&self) -> bool {
+        self.name.is_some() || self.extensions.is_some() || self.respells()
     }
 
     /// Whether the edit changes any of the spellings a declaration accepts.
@@ -143,8 +233,12 @@ impl OptionEdit {
             || self.visible_aliases.is_some()
     }
 
-    /// Takes each property `later` states.
+    /// Takes each property `later` states, or its removal, which replaces them all.
     fn merge(&mut self, later: Self) {
+        if later.removed {
+            *self = later;
+            return;
+        }
         self.name = later.name.or_else(|| self.name.take());
         self.cli = later.cli.or(self.cli);
         self.short = later.short.or(self.short);
@@ -152,6 +246,7 @@ impl OptionEdit {
         self.visible_aliases = later
             .visible_aliases
             .or_else(|| self.visible_aliases.take());
+        self.extensions = later.extensions.or_else(|| self.extensions.take());
     }
 }
 
@@ -189,7 +284,11 @@ impl OptionEdits {
         self.entries
             .into_iter()
             .filter(|(_, edit)| !edit.is_empty())
-            .map(|(declared, edit)| DeclaredEdit { declared, edit })
+            .map(|(declared, edit)| DeclaredEdit {
+                declared,
+                edit,
+                layers: Vec::new(),
+            })
             .collect()
     }
 }
@@ -333,6 +432,39 @@ pub trait EditOptions: OptionSetInputs {
 pub(crate) struct DeclaredEdit {
     pub(crate) declared: String,
     edit: OptionEdit,
+    /// The validated extension values, one layer for each call that stated some.
+    layers: Vec<ExtensionLayer>,
+}
+
+/// Whose edits a fault is about: the value `with_options` was called on.
+pub(crate) struct EditOwner {
+    pub(crate) receiver: String,
+    pub(crate) subject: String,
+}
+
+impl EditOwner {
+    pub(crate) fn plugin(identity: &str) -> Self {
+        Self {
+            receiver: plugin_receiver(identity),
+            subject: plugin_sentence(identity),
+        }
+    }
+
+    pub(crate) fn set() -> Self {
+        Self {
+            receiver: SET_RECEIVER.to_owned(),
+            subject: SET_SENTENCE.to_owned(),
+        }
+    }
+
+    /// How a fault about an extension value an edit states names the option.
+    fn extension_subject(&self, declared: &str) -> ExtensionSubject {
+        let sentence = format!("{} option {}", self.subject, quoted(declared));
+        ExtensionSubject {
+            phrase: format!("on {}", mid_sentence(&sentence)),
+            sentence,
+        }
+    }
 }
 
 impl DeclaredEdit {
@@ -344,9 +476,14 @@ impl DeclaredEdit {
             short,
             aliases,
             visible_aliases,
+            extensions,
+            removed,
         } = &self.edit;
         let mut call =
             Literal::builder("|edits| edits").call("named", vec![self.declared.as_str().into()]);
+        if *removed {
+            call = call.call("disable", Vec::new());
+        }
         if let Some(name) = name {
             call = call.call("rename", vec![name.as_str().into()]);
         }
@@ -364,7 +501,15 @@ impl DeclaredEdit {
         if let Some(aliases) = visible_aliases {
             call = call.call("visible_aliases", vec![Literal::from(aliases.clone())]);
         }
+        if let Some(values) = extensions {
+            call = call.call("extend", vec![values_literal(values.len())]);
+        }
         call
+    }
+
+    /// Whether the edit removes its option.
+    pub(crate) fn removes(&self) -> bool {
+        self.edit.removed
     }
 
     /// The finding for this edit on the `with_options` call of `receiver`, marking `mark`.
@@ -387,6 +532,53 @@ impl DeclaredEdit {
                 quoted(&self.declared)
             ))
             .finding(self.finding(receiver, "0.named.0"))
+            .correction(correction),
+        )
+    }
+
+    /// The fault of this edit when an earlier one removed its option.
+    pub(crate) fn already_removed(&self, owner: &EditOwner) -> DeclarationError {
+        DeclarationError::new(
+            rules::OPTION_ALREADY_REMOVED,
+            DiagnosticParts::new(format!(
+                "{} has an edit for option {}, which an earlier edit removed.",
+                owner.subject,
+                quoted(&self.declared)
+            ))
+            .finding(self.finding(&owner.receiver, "0.named.0"))
+            .correction("Remove this edit, or derive from the value before the removal."),
+        )
+    }
+
+    /// The fault of a removal that `command`, a Command's sentence subject, cannot do without, or a
+    /// set when there is none. `group` is the group that still needs the option, and a required
+    /// option has none.
+    pub(crate) fn still_needed(
+        &self,
+        owner: &EditOwner,
+        command: Option<&str>,
+        group: Option<OptionGroupKind>,
+    ) -> DeclarationError {
+        let (clause, correction) = match (group, command) {
+            (Some(kind), Some(command)) => (
+                format!("which a {} group of {command} still needs", kind.word()),
+                GROUP_CORRECTION,
+            ),
+            (Some(kind), None) => (
+                format!("which a {} group still needs", kind.word()),
+                GROUP_CORRECTION,
+            ),
+            (None, Some(command)) => (format!("which {command} requires"), REQUIRED_CORRECTION),
+            (None, None) => ("which is required".to_owned(), REQUIRED_CORRECTION),
+        };
+        DeclarationError::new(
+            rules::OPTION_STILL_NEEDED,
+            DiagnosticParts::new(format!(
+                "{} has an edit that removes option {}, {clause}.",
+                owner.subject,
+                quoted(&self.declared)
+            ))
+            .finding(self.finding(&owner.receiver, "0.disable"))
             .correction(correction),
         )
     }
@@ -472,6 +664,13 @@ impl DeclaredEdit {
     }
 }
 
+/// The fix for a removal of a required option.
+const REQUIRED_CORRECTION: &str = "Keep the option, or turn off its CLI input and bind a source.";
+
+/// The fix for a removal an option group cannot take.
+const GROUP_CORRECTION: &str =
+    "Remove every option of the group that depends on it, or keep the option.";
+
 /// What the edits of one option left of a declaration: its public name, and, when they replaced a
 /// spelling, the short letter it had before.
 pub(crate) struct Edited {
@@ -480,6 +679,10 @@ pub(crate) struct Edited {
     /// Each name and alias the option had and the edits left out. Disabling CLI input removes all
     /// of them from the option table.
     pub(crate) taken: Vec<String>,
+    /// Whether the edit removed the option, whose `name` is then the one it had.
+    pub(crate) removed: bool,
+    /// The layers of extension values the edits added, which `decl` holds too.
+    pub(crate) layers: Vec<ExtensionLayer>,
 }
 
 /// Every name an option's long spellings come from: its own and its aliases'.
@@ -508,10 +711,25 @@ pub(crate) fn apply_edit(
             name: name.to_owned(),
             respelled: None,
             taken: Vec::new(),
+            removed: false,
+            layers: Vec::new(),
         });
     };
     let mut taken = long_names(name, decl);
     let letter = decl.facts().short;
+    if edit.removes() {
+        // The plugin's own code still reads the option as omitted, which touches no source: a
+        // content option without CLI input reads no stdin.
+        decl.facts_mut().no_cli = true;
+        return Ok(Edited {
+            name: name.to_owned(),
+            respelled: Some(letter),
+            taken,
+            removed: true,
+            layers: Vec::new(),
+        });
+    }
+    decl.facts_mut().layers.extend(edit.layers.iter().cloned());
     let respelled = edit.edit.respells().then_some(letter);
     if respelled.is_some() {
         edit.respell(decl);
@@ -526,30 +744,52 @@ pub(crate) fn apply_edit(
         name,
         respelled,
         taken,
+        removed: false,
+        layers: edit.layers.clone(),
     })
 }
 
-/// Takes the edits of one more `with_options` call into `held`, property by property.
-pub(crate) fn merge_edits(held: &mut Vec<DeclaredEdit>, later: Vec<DeclaredEdit>) {
+/// Takes the edits of one more `with_options` call into `held`, property by property. An edit of an
+/// option `held` removes is a fault, unless it removes the option again.
+pub(crate) fn merge_edits(
+    owner: &EditOwner,
+    held: &mut Vec<DeclaredEdit>,
+    later: Vec<DeclaredEdit>,
+) -> Result<(), DeclarationError> {
     for edit in later {
         match held
             .iter_mut()
             .find(|known| known.declared == edit.declared)
         {
-            Some(known) => known.edit.merge(edit.edit),
+            Some(known) if known.removes() => {
+                if !edit.removes() {
+                    return Err(edit.already_removed(owner));
+                }
+            }
+            Some(known) => {
+                known.layers.extend(edit.layers);
+                known.edit.merge(edit.edit);
+            }
             None => held.push(edit),
         }
     }
+    Ok(())
 }
 
-/// The edits of one `with_options` call on `receiver`, each name and alias a declared name.
+/// The edits of one `with_options` call by `owner`, each name and alias a declared name and each
+/// extension value valid. The values' descriptors join `registry`.
 pub(crate) fn read_edits(
-    receiver: &str,
+    owner: &EditOwner,
     edits: OptionEdits,
+    registry: &mut DescriptorRegistry,
 ) -> Result<Vec<DeclaredEdit>, DeclarationError> {
+    let receiver = owner.receiver.as_str();
     let mut read = Vec::new();
-    merge_edits(&mut read, edits.stated());
-    for edit in &read {
+    merge_edits(owner, &mut read, edits.stated())?;
+    for edit in &mut read {
+        if edit.removes() && edit.edit.states() {
+            return Err(edit.already_removed(owner));
+        }
         if let Some(name) = &edit.edit.name
             && !is_declared_name(name)
         {
@@ -574,6 +814,19 @@ pub(crate) fn read_edits(
                     ));
                 }
             }
+        }
+        if let Some(values) = &edit.edit.extensions {
+            let site = ExtensionSite {
+                call: edit.finding(receiver, "0.extend.0"),
+                at: "0.extend.0".to_owned(),
+            };
+            let layer = validate_layer(
+                values,
+                registry,
+                &site,
+                &owner.extension_subject(&edit.declared),
+            )?;
+            edit.layers.push(layer);
         }
     }
     Ok(read)

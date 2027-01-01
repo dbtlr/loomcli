@@ -575,7 +575,11 @@ test.each([
 );
 
 /** A plugin whose Command asks for a target it links, or reports it missing. */
-const asking = (answers: unknown[], names: unknown[]) => {
+const asking = (
+  answers: unknown[],
+  names: unknown[],
+  edit: { name: string } | false = { name: 'dest' },
+) => {
   const target: StandardSchemaV1<string, string> = {
     '~standard': {
       validate: (value, options) => {
@@ -606,7 +610,7 @@ const asking = (answers: unknown[], names: unknown[]) => {
           );
         }),
     ],
-  }).withOptions({ target: { name: 'dest' } });
+  }).withOptions({ target: edit });
 };
 
 test("a question in a plugin's Command keeps its link when the application renames the option", async () => {
@@ -628,4 +632,28 @@ test("a question in a plugin's Command keeps its link when the application renam
   const quiet = mockProcess({ argv: ['ask', '--target', 'mine'] });
   await expect(app.run({ process: quiet })).resolves.toBe(2);
   expect(quiet.stderr.text).toContain('Option "--dest" is required when input is not interactive.');
+});
+
+test('a question linked to an option the application removed names an undeclared one, whoever took the name', async () => {
+  const taken = plugin('@acme/taken', {
+    onCommandAttach: (command) => command.option('target', { type: 'string' }),
+  });
+  const apps = [
+    new Application('kit', { plugins: [asking([], [], false)] }),
+    new Application('kit', { plugins: [asking([], [], false), taken] }),
+    new Application('kit', { plugins: [asking([], [], false)] }).globalOption('target', {
+      type: 'string',
+    }),
+  ];
+  for (const app of apps) {
+    const mock = mockProcess({
+      argv: ['ask'],
+      terminal: { columns: 80, keys: [key.enter], rows: 24, streams: ['stderr'] },
+    });
+    await expect(app.run({ process: mock })).resolves.toBe(1);
+    expect(mock.stderr.text).toContain('@loomcli/prompts/link');
+    expect(mock.stderr.text.replaceAll(/\s+/gu, ' ')).toContain(
+      'links option "target", which Command "ask" does not declare.',
+    );
+  }
 });

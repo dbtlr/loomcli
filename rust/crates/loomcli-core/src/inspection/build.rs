@@ -190,7 +190,7 @@ fn command_node(
                 variadic: argument.decl.variadic(),
             })
             .collect(),
-        own_spellings: own_spellings(command, plugin_globals),
+        own_spellings: own_spellings(command, application),
         action: command.action.clone(),
         hidden: command.hidden,
         deprecated: command.deprecated.is_some(),
@@ -273,11 +273,18 @@ fn named_only(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<Entr
 }
 
 /// The spellings a plugin's remap words mean as its own options, even when an edit leaves them
-/// without CLI input. A declared name wins over a spelling another of the plugin's options lost.
-fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<OwnSpelling> {
+/// without CLI input or remove them. A declared name wins over a spelling another of the plugin's
+/// options lost.
+fn own_spellings(
+    command: &CommandDeclaration,
+    application: &ApplicationDeclaration,
+) -> Vec<OwnSpelling> {
     let mut declared = Vec::new();
     let mut taken = Vec::new();
-    for option in command.options().chain(globals) {
+    for option in command
+        .readable_options()
+        .chain(application.readable_globals())
+    {
         let Some(contributor) = &option.contributor else {
             continue;
         };

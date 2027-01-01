@@ -31,6 +31,14 @@ function namedOption(
   return { name, spelling: node === null ? `--${declared}` : reportedSpelling(node) };
 }
 
+/** One of the plugin's options as `namedOption` names it, or nothing where the application removed it. */
+function keptOption(
+  scene: { readonly invokedBy: 'argv' | 'name'; readonly ownOption: OwnOption },
+  declared: string,
+): NamedOption | undefined {
+  return scene.ownOption(declared) === null ? undefined : namedOption(scene, declared);
+}
+
 /** The Command at a path the plugin declares, whose names no edit changes. */
 function commandAt(graph: CommandGraph, path: readonly string[]): CommandNode | undefined {
   let node: CommandNode | undefined = graph.root;
@@ -69,5 +77,5 @@ function ownSpellings({
   };
 }
 
-export { namedOption, ownSpellings };
+export { keptOption, namedOption, ownSpellings };
 export type { NamedOption, OwnOption, OwnSpellings };

@@ -362,7 +362,12 @@ export function declareArgument<
 }
 
 /** The table a named Command's options meet at its own calls, before any Application holds it. */
-const noGlobals: GlobalTable = { names: new Map(), options: new Map(), variables: new Map() };
+const noGlobals: GlobalTable = {
+  names: new Map(),
+  options: new Map(),
+  removed: [],
+  variables: new Map(),
+};
 
 /**
  * The declared value joins `options` under its literal name, typed by its own config. The root's
@@ -461,8 +466,9 @@ export function declareOptionSet<
     inputs.push(input);
   }
   for (const group of held.groups) {
-    Object.assign(declared, declareOptionGroup(declared, group.kind, membersOf(group)));
+    Object.assign(declared, applyOptionGroup(declared, group));
   }
+  declared.dropped = new Set([...state.dropped, ...held.removed.keys()]);
   return { ...declared, bind: bindOptionSet(state.bind, { inputs, set }) };
 }
 
@@ -499,6 +505,19 @@ function bindOption<Args, Options, Name extends string, Config extends OptionCon
     const bound = previous(values);
     return { ...bound, options: { ...bound.options, ...values.option(input) } };
   };
+}
+
+/** One group of an applied set, which a removal may have left with one member. */
+function applyOptionGroup(state: Declared, held: OptionGroup): Pick<Declared, 'optionGroups'> {
+  const group = declareGroup({
+    fromSet: true,
+    groups: state.optionGroups,
+    inputs: state.inputs,
+    kind: held.kind,
+    name: state.name,
+    names: membersOf(held),
+  });
+  return { optionGroups: [...state.optionGroups, group] };
 }
 
 /** Group calls share the same immutable state transition on a Command and the root. */

@@ -40,7 +40,7 @@ fn require_own_home(
     }
     let name = prepared.unit.name;
     Err(FatalError::new(
-        if prepared.system.is_some() && prepared.unit.flags.system_cli {
+        if prepared.system.is_some() && prepared.unit.flags.types_system(Child::Install) {
             let command = system_command(name, Child::Install, &prepared.unit.flags);
             messages::root_in_another_home_or_system(name, home, command)
         } else {
@@ -93,7 +93,7 @@ async fn plan_system<'a>(
         prepared
             .unit
             .flags
-            .system_cli
+            .account_cli
             .then_some(prepared.unit.flags.account.as_str()),
     )
     .await?;

@@ -93,15 +93,31 @@ const optionEditSpelling = registerRule('@loomcli/core/option-edit-spelling', {
   headline: 'Option edit does not fit the option',
 });
 
+/** An edit of an option that an earlier edit removed. */
+const optionAlreadyRemoved = registerRule('@loomcli/core/option-already-removed', {
+  explanation:
+    'Removing an option is final on the value the call returns and on every value derived from it. A later edit names an option that is no longer there, so nothing it states could take effect.',
+  headline: 'Option already removed',
+});
+
+/** A removal that leaves a required option, or a group that depends on it, without a supplier. */
+const optionStillNeeded = registerRule('@loomcli/core/option-still-needed', {
+  explanation:
+    'Nothing can supply a removed option. When the option is required, or an option group needs it while other members stay, the Command would fail on every run or whenever an operator supplies one of the others.',
+  headline: 'Removed option is still needed',
+});
+
 export {
   envDelimiterEmpty,
   invalidDefault,
   invalidImplied,
   nameSharedAcrossKinds,
+  optionAlreadyRemoved,
   optionArity,
   optionDeclaredTwice,
   optionEditSpelling,
   optionEditUnmatched,
+  optionStillNeeded,
   schemaConverterFailed,
   spellingTaken,
   variableBoundTwice,

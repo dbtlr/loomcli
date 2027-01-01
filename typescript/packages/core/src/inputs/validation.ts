@@ -12,7 +12,13 @@ import type { Phrase } from '../localization/phrase.js';
 import type { Content } from './content.js';
 import { prepareContent } from './content.js';
 import { schemaOptions } from './context.js';
-import { declarationSubject, identityOf, scoped } from './declarations.js';
+import {
+  acceptsWords,
+  declarationSubject,
+  identityOf,
+  scoped,
+  shownNameOf,
+} from './declarations.js';
 import type {
   DeclaredValues,
   InputDeclaration,
@@ -26,7 +32,7 @@ import type { Report } from './ledger.js';
 import { absentBooleans, groupReports } from './option-groups.js';
 import { arityOf, booleanValue, copyValues, withdrawFill } from './options.js';
 import type { OptionValues } from './options.js';
-import { namedFor, validatorReader } from './own-names.js';
+import { suppliableFor, validatorReader } from './own-names.js';
 import { inputPhrase } from './phrases.js';
 import { rememberReceived } from './received.js';
 import {
@@ -470,10 +476,10 @@ export async function validateValues(invocation: Invocation): Promise<Validation
         return copies.passthrough;
       },
       phase: 'invocation',
-      publicName: entry.input.name,
+      publicName: shownNameOf(entry.input),
       get supplied() {
         copies.supplied ??= suppliedInputs(
-          namedFor(
+          suppliableFor(
             [...invocation.inputs.globals, ...invocation.routed],
             validatorReader(entry.input, invocation.owners),
             invocation.owners,
@@ -641,8 +647,7 @@ export async function validateValues(invocation: Invocation): Promise<Validation
           prepareContent(from, config, {
             collected,
             disallowStdin:
-              invocation.named !== undefined ||
-              (input.kind === 'option' && input.config.cli === false),
+              invocation.named !== undefined || (input.kind === 'option' && !acceptsWords(input)),
             host: hostFor(entry),
             signal: invocation.signal,
           });

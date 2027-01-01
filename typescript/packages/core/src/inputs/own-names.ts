@@ -1,4 +1,4 @@
-import { authoredNameOf, declaredNameOf } from './declarations.js';
+import { authoredNameOf, declaredNameOf, isRemoved } from './declarations.js';
 import type { InputDeclaration, OptionInput } from './declarations.js';
 
 /**
@@ -84,7 +84,8 @@ function ownName(input: InputDeclaration, reader: NameReader, owners: Owners): s
 /**
  * Each input beside the name one reader knows it by: its own inputs by its own names, and every
  * other by the public name. When both exist under one name, the reader's own input is meant, so the
- * other is left out.
+ * other is left out. An option an edit removed is an input of its own plugin alone, and there it
+ * still keeps another owner's option of its name out.
  */
 function namedFor<Input extends InputDeclaration>(
   inputs: readonly Input[],
@@ -92,7 +93,7 @@ function namedFor<Input extends InputDeclaration>(
   owners: Owners,
 ): [name: string, input: Input][] {
   if (reader === undefined) {
-    return inputs.map((input) => [input.name, input]);
+    return inputs.filter((input) => !isRemoved(input)).map((input) => [input.name, input]);
   }
   const taken = new Set(
     inputs.flatMap((input) => {
@@ -105,8 +106,22 @@ function namedFor<Input extends InputDeclaration>(
     if (own !== undefined) {
       return [[own, input]];
     }
-    return taken.has(`${input.kind} ${input.name}`) ? [] : [[input.name, input]];
+    return isRemoved(input) || taken.has(`${input.kind} ${input.name}`)
+      ? []
+      : [[input.name, input]];
   });
+}
+
+/**
+ * The inputs a reader may find supplied, each under the name it knows: those `namedFor` answers
+ * without the options an edit removed, which nothing can supply.
+ */
+function suppliableFor<Input extends InputDeclaration>(
+  inputs: readonly Input[],
+  reader: NameReader,
+  owners: Owners,
+): [name: string, input: Input][] {
+  return namedFor(inputs, reader, owners).filter(([, input]) => !isRemoved(input));
 }
 
 /** The option one reader calls its own by a name, or nothing where it contributed none. */
@@ -125,4 +140,4 @@ function validatorReader(input: InputDeclaration, owners: Owners): NameReader {
 }
 
 export type { NameReader, OwnInput, Owners };
-export { namedFor, ownInputs, ownOption, validatorReader };
+export { namedFor, ownInputs, ownOption, suppliableFor, validatorReader };

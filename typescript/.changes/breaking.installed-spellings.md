@@ -1,5 +1,5 @@
 - Change help, error hints, and the first-party plugins' messages and commands to name each option by the spelling the application installed. After `help().withOptions({ help: { name: 'usage', short: 'u' } })`, `-u` prints the compact page, a usage error says `Run "kit --usage" to see the usage.`, and the page's hints spell the same. The skills, MCP, agent hooks, service, and self-update plugins do the same for their own options. See [Name an option as the application installed it](../docs/plugins/README.md).
-  - A help page on a graph with no help option prints no hint.
+  - A help page prints no hint when the graph has neither a help option with a spelling nor a marked help Command.
   - Add `opensHelp` to `helpInput()`, which marks the option that prints help, so a plugin that replaces `help()` has the page's hints spell its option. See [Help variants](../docs/plugins/help.md#help-variants).
 
 ### Migration

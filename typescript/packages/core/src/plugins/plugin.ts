@@ -9,7 +9,7 @@ import type { InputRecords } from '../commands/globals.js';
 import { commandNode } from '../commands/nodes.js';
 import { setFacts } from '../commands/option-sets.js';
 import type { OptionSet } from '../commands/option-sets.js';
-import type { AttachedChild, NameRule, StatedName } from '../commands/types.js';
+import type { AttachedChild, KeptNameRule, StatedName } from '../commands/types.js';
 import { elided, quoteString, spelled } from '../diagnostics/diagnostic-text.js';
 import type { Finding } from '../diagnostics/diagnostic-text.js';
 import { partFinding, pluginOptionSite, slotSite } from '../diagnostics/facts.js';
@@ -23,9 +23,9 @@ import type { Translation, TranslationContributor } from '../failures/translator
 import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import { claimVariables } from '../inputs/bindings.js';
-import { declaredNameOf, editedOption } from '../inputs/declarations.js';
-import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
-import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
+import { declaredNameOf, editedOption, partRemoved } from '../inputs/declarations.js';
+import type { InputDeclaration, OptionInput, RemovedOption } from '../inputs/declarations.js';
+import { alreadyRemoved, editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
 import type { EditTable, OptionEdit, OptionEdits } from '../inputs/option-edits.js';
 import { compileOptions } from '../inputs/options.js';
 import type { OptionValues } from '../inputs/options.js';
@@ -44,7 +44,7 @@ import type { ViewContribution, ViewSubject } from '../output/view.js';
 import type { ContextualStyle, ThemeConstraint, ThemeMapping } from '../style/style.js';
 import { buildTheme } from '../style/theme.js';
 import type { BuiltTheme } from '../style/theme.js';
-import { buildExtensions, noExtensions, registerDescriptor } from './extension.js';
+import { buildExtensions, extendRecord, noExtensions, registerDescriptor } from './extension.js';
 import type { AdmittedDescriptor, AnyExtension, DescriptorRegistry } from './extension.js';
 import type { FailureHook } from './hints.js';
 import type { EnvironmentHook } from './prepare-environment.js';
@@ -83,8 +83,8 @@ declare const ownOptionValues: unique symbol;
 /**
  * The global options a plugin's provider reads, as its annotation states them. An opener reads them
  * as `PluginOptionValues<Options>`, by the names the plugin declares, and a Command that opts in
- * requires an Application that installs a plugin with those options, whatever it renamed them, or one
- * whose own global options have the same names and types.
+ * requires an Application that installs a plugin with those options, whatever it renamed or removed,
+ * or one whose own global options have the same names and types.
  *
  * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/providers.md#a-plugins-provider
  * @public
@@ -94,7 +94,7 @@ type OwnOptionValues<Options extends PluginOptions> =
   | StatedOptionValues<Options>
   | (PluginOptionValues<Options> & { readonly [ownOptionValues]?: undefined });
 
-/** What an installed plugin answers a provider that reads its options, whatever renamed them. */
+/** What an installed plugin answers a provider that reads its options, whatever its edits are. */
 interface StatedOptionValues<Options extends PluginOptions> {
   /** Type-only: the plugin's option values, by declared name. It holds no runtime value. */
   readonly [ownOptionValues]: PluginOptionValues<Options>;
@@ -201,41 +201,56 @@ class PluginDeclaration<
   }
 
   /**
-   * Returns this plugin with edits to the names, CLI exposure, short spellings or aliases of the
-   * options it contributes: its global options, the options it attaches to Commands, and the options
-   * its own Commands declare. Each key is the name the plugin declares the option under, which the
-   * plugin's own code keeps reading it by. An edit holds wherever the plugin contributes the option,
-   * and a replaced name keeps no spelling. Every edit of one call applies at once, the last value
-   * stated for each property wins, and the receiver stays as it was.
+   * Returns this plugin with edits to the names, CLI exposure, short spellings, aliases or extension
+   * values of the options it contributes: its global options, the options it attaches to Commands,
+   * and the options its own Commands declare. Each key is the name the plugin declares the option
+   * under, which the plugin's own code keeps reading it by. An edit holds wherever the plugin
+   * contributes the option, and a replaced name keeps no spelling. Every edit of one call applies at
+   * once, the last value stated for each property wins, and extension values add a layer. An edit of
+   * `false` removes the option for good: the plugin's own code reads it as omitted, and its name and
+   * spellings are free for another option. The receiver stays as it was.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#editing-a-plugins-options
    */
-  withOptions<const Edits extends PluginOptionEdits<Options, Attached>>(
-    edits: CheckedEdits<Options, Attached, Edits>,
+  withOptions<const Edits extends PluginOptionEdits<Options, Attached, Names>>(
+    edits: CheckedEdits<Options, Attached, Names, Edits>,
   ): Plugin<Options, Theme, Attached, RenamedGlobals<Options, Names, Edits>> {
     return new PluginDeclaration(editPlugin(this.#node, edits));
   }
 }
 
-/** Edits keyed by the declared names of the options a plugin contributes. */
-type PluginOptionEdits<Options extends PluginOptions, Attached extends string> = Readonly<
-  Partial<Record<(keyof Options & string) | Attached, OptionEdit>>
->;
+/**
+ * Edits keyed by the declared names of the options a plugin contributes. A global option an earlier
+ * edit removed takes `false` alone.
+ */
+type PluginOptionEdits<Options extends PluginOptions, Attached extends string, Names> = {
+  readonly [Declared in (keyof Options & string) | Attached]?: Declared extends keyof Names
+    ? [Names[Declared]] extends [false]
+      ? false
+      : OptionEdit | false
+    : OptionEdit | false;
+};
 
 /**
  * One call's edits as `withOptions()` accepts them. It rejects a key the plugin is known not to
  * contribute, and a global option's new name that is not one literal string, as `globalOption()`
  * does, because an action reads the name as a key.
  */
-type CheckedEdits<Options extends PluginOptions, Attached extends string, Edits> = Edits &
+type CheckedEdits<Options extends PluginOptions, Attached extends string, Names, Edits> = Edits &
   Readonly<Record<Exclude<keyof Edits, keyof Options | Attached>, never>> &
   (string extends keyof Options
     ? unknown
     : {
-        readonly [Declared in keyof Edits & keyof Options]: NameRule<Edits[Declared]>;
+        readonly [Declared in keyof Edits & keyof Options]: KeptNameRule<
+          PriorName<Names, Declared>,
+          Edits[Declared]
+        >;
       });
 
-/** The public name of each of a plugin's global options an edit renamed, by declared name. */
+/**
+ * The public name of each of a plugin's global options an edit renamed, by declared name, or `false`
+ * for one an edit removed.
+ */
 type RenamedGlobals<Options extends PluginOptions, Names, Edits> = string extends keyof Options
   ? {}
   : {
@@ -249,11 +264,11 @@ type RenamedGlobals<Options extends PluginOptions, Names, Edits> = string extend
 /** The public name the earlier calls left one global option, which is its declared name without one. */
 type PriorName<Names, Declared> = Declared extends keyof Names ? Names[Declared] : Declared;
 
-/** The public name of one of a plugin's global options. */
+/** The public name of one of a plugin's global options, or `never` for one an edit removed. */
 type PublicNameOf<Contributor, Declared extends string> = Contributor extends {
-  readonly [pluginNames]: Readonly<Record<Declared, infer Name extends string>>;
+  readonly [pluginNames]: Readonly<Record<Declared, infer Name extends string | false>>;
 }
-  ? Name
+  ? Extract<Name, string>
   : Declared;
 
 /** Phantom key that marks a type `plugin()` did not infer. */
@@ -299,7 +314,7 @@ type HookNames<Returned> = typeof noInference extends keyof Returned ? never : N
  * attaches to Commands and the options its own Commands declare, by declared name, which
  * `withOptions()` takes as keys beside the global options. A plugin that states none accepts any
  * key, and the build reports one that matches nothing. `Names` maps a global option's declared name
- * to its public name, where an edit renamed it.
+ * to its public name, where an edit renamed it, and to `false`, where an edit removed it.
  *
  * @public
  * @sealed
@@ -354,7 +369,7 @@ type InstalledValues<Contributor, Options extends PluginOptions> = [keyof Option
 
 /**
  * What an installed plugin tuple answers a provider that states a plugin's own options, whatever
- * its edits renamed. An Application checks it where a Command attaches, and no action reads it.
+ * its edits renamed or removed. An Application checks it where a Command attaches, and no action reads it.
  */
 type InstalledOwnOptions<Plugins extends readonly Plugin[]> = Plugins extends readonly [
   infer First extends Plugin,
@@ -416,7 +431,8 @@ interface SourceContext<Options extends PluginOptions = PluginOptions> {
   /**
    * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
    * a global option, or a local option it contributed to `command`, which is the Command the run
-   * reached unless the call names another. It is `null` where the plugin has no such option. A
+   * reached unless the call names another. It is `null` where the plugin has no such option or
+   * the application removed it. A
    * problem names its option through this node, because an application can rename it.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names
@@ -492,7 +508,7 @@ type SourceResolver<Contributor extends Plugin | ((...args: never[]) => Plugin)>
 interface PluginDefinition<
   Options extends PluginOptions = PluginOptions,
   Theme extends ThemeMapping = ThemeMapping,
-  Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>,
+  Names extends Readonly<Record<string, string | false>> = Readonly<Record<string, string | false>>,
   Returned extends AttachedCommand = AttachedCommand,
 > {
   /**
@@ -614,7 +630,7 @@ interface PluginDefinition<
 function plugin<
   Options extends PluginOptions = {},
   const Theme extends ThemeMapping = {},
-  Names extends Readonly<Record<string, string>> = {},
+  Names extends Readonly<Record<string, string | false>> = {},
   Returned extends AttachedCommand = NoHook,
   Identity extends string = NoIdentity,
   Listed = unknown,
@@ -637,7 +653,7 @@ function plugin<
 function editPlugin(node: BuiltPlugin, edits: OptionEdits): BuiltPlugin {
   const call = `plugin(${quoteString(node.identity)}, ${elided}).withOptions`;
   const owner = pluginSentence(node.identity);
-  return { ...node, edits: readEdits({ call, owner }, edits, node.edits) };
+  return { ...node, ...readEdits({ call, owner }, edits, node) };
 }
 
 /**
@@ -646,11 +662,14 @@ function editPlugin(node: BuiltPlugin, edits: OptionEdits): BuiltPlugin {
  */
 function editedPlugin(node: BuiltPlugin): BuiltPlugin {
   const { edits, identity } = node;
+  checkCommandEdits(node);
   const renamed = new Map(node.inputs.map((input) => [input, editedOption(input, edits)]));
   const records: [InputDeclaration, Readonly<Record<string, unknown>>][] = [];
   for (const [input, edited] of renamed) {
-    records.push([edited, node.records.get(input) ?? noExtensions]);
+    const layers = edits.get(declaredNameOf(input))?.layers ?? [];
+    records.push([edited, extendRecord(node.records.get(input) ?? noExtensions, layers)]);
   }
+  const { kept, removed } = partRemoved([...renamed.values()]);
   return {
     ...node,
     commands: node.commands.map((child) => ({
@@ -658,24 +677,75 @@ function editedPlugin(node: BuiltPlugin): BuiltPlugin {
       contributor: identity,
       node: edits.size === 0 ? child.node : child.node.edited(edits),
     })),
-    inputs: [...renamed.values()],
+    inputs: kept,
     records: new Map(records),
+    removed,
   };
+}
+
+/** The declared names of the options a plugin's Commands hold, and of those their sets dropped. */
+function commandNames(commands: readonly Pick<AttachedChild, 'node'>[]): {
+  dropped: ReadonlySet<string>;
+  held: ReadonlySet<string>;
+} {
+  const dropped = new Set<string>();
+  const held = new Set<string>();
+  const walk = (children: readonly Pick<AttachedChild, 'node'>[]) => {
+    for (const { node } of children) {
+      const { declared } = node;
+      for (const input of declared.inputs.filter((entry) => entry.kind === 'option')) {
+        held.add(declaredNameOf(input));
+      }
+      for (const name of declared.dropped) {
+        dropped.add(name);
+      }
+      walk(declared.children);
+    }
+  };
+  walk(commands);
+  return { dropped, held };
+}
+
+/**
+ * Refuses an edit of an option the plugin's author removed from a set one of its Commands applies.
+ * An option the plugin contributes elsewhere under that name takes the edit instead. A hook may
+ * still contribute one, so a plugin with a hook waits for the build, where `pluginEditFault` judges.
+ */
+function checkCommandEdits(node: BuiltPlugin): void {
+  const { commands, edits, hooked, inputs, localNames } = node;
+  if (edits.size === 0 || hooked) {
+    return;
+  }
+  const { dropped, held } = commandNames(commands);
+  const contributed = new Set([...localNames, ...inputs.map(declaredNameOf), ...held]);
+  for (const [declared, stated] of edits) {
+    if (!stated.removed && dropped.has(declared) && !contributed.has(declared)) {
+      throw alreadyRemoved(stated, { [declared]: stated.edit }, declared);
+    }
+  }
 }
 
 /**
  * The fault for an edit whose key names no option the plugin contributes, or nothing. `contributed`
- * holds the declared names of its options over the whole graph.
+ * holds the declared names of its options over the whole graph, and `dropped` the names its author
+ * removed from a set it applies or attaches, which a second removal alone may name.
  */
-function unmatchedPluginEdit(
+function pluginEditFault(
   { edits, identity }: BuiltPlugin,
-  contributed: ReadonlySet<string>,
+  { contributed, dropped }: { contributed: ReadonlySet<string>; dropped: ReadonlySet<string> },
 ): DeclarationError | undefined {
-  const unmatched = [...edits].find(([declared]) => !contributed.has(declared));
+  const unmatched = [...edits].find(
+    ([declared, { removed }]) => !contributed.has(declared) && !(removed && dropped.has(declared)),
+  );
   if (unmatched === undefined) {
     return undefined;
   }
-  const [declared, { call, edit }] = unmatched;
+  const [declared, stated] = unmatched;
+  const { call, removed } = stated;
+  const edit = removed ? false : stated.edit;
+  if (dropped.has(declared)) {
+    return alreadyRemoved(stated, { [declared]: edit }, declared);
+  }
   return unmatchedEdit(editFinding(call, { [declared]: edit }, declared), {
     correction: 'Name an option the plugin contributes, or remove the edit.',
     sentence: `${pluginSentence(identity)} has an edit for option ${quoted(declared)}, which it adds nowhere in this application.`,
@@ -1001,8 +1071,12 @@ interface BuiltPlugin {
   theme: BuiltTheme | undefined;
   /** What the application's edits state for the plugin's options, by declared name. */
   edits: EditTable;
+  /** Whether the plugin declares an `onCommandAttach` hook of its own. */
+  hooked: boolean;
   /** The declared names of the options in the plugin's `localOptions`. */
   localNames: ReadonlySet<string>;
+  /** The declared names of the options the plugin's author removed from its `localOptions`. */
+  localRemoved: ReadonlySet<string>;
   /**
    * The hook core calls once per Command at graph build: the declared one, else the default
    * placement of the plugin's `localOptions`, or nothing where it declares neither.
@@ -1030,6 +1104,8 @@ interface BuiltPlugin {
   phrasebooks: InstalledPhrasebooks;
   identity: string;
   inputs: readonly OptionInput[];
+  /** The global options the application's edits removed, which the plugin's own code still reads. */
+  removed: readonly RemovedOption[];
   middleware: BuiltMiddleware | undefined;
   source: BuiltSource | undefined;
   /** The Commands the plugin attaches to the root, in list order. */
@@ -1094,9 +1170,11 @@ function readPlugin(identity: string, declaration: DeclaredPlugin): BuiltPlugin 
     descriptors: build.descriptors,
     edits: new Map(),
     failureEncoders,
+    hooked: declaration.onCommandAttach !== undefined,
     identity,
     inputs,
     localNames: local.names,
+    localRemoved: local.removed,
     middleware: middleware && { activate: middleware.activate, load: middleware.load },
     onCommandAttach: declaration.onCommandAttach ?? local.place,
     onEnvironment: declaration.onEnvironment,
@@ -1107,6 +1185,7 @@ function readPlugin(identity: string, declaration: DeclaredPlugin): BuiltPlugin 
     onUnknownOption: declaration.onUnknownOption,
     phrasebooks,
     records: build.records,
+    removed: [],
     source,
     theme,
     translators,
@@ -1123,9 +1202,9 @@ function readLocalOptions(
   identity: string,
   { localOptions }: DeclaredPlugin,
   globals: readonly OptionInput[],
-): { names: ReadonlySet<string>; place: AttachHook | undefined } {
+): { names: ReadonlySet<string>; place: AttachHook | undefined; removed: ReadonlySet<string> } {
   if (localOptions === undefined) {
-    return { names: new Set(), place: undefined };
+    return { names: new Set(), place: undefined, removed: new Set() };
   }
   const site = pluginSlot(identity, 'localOptions', spelled(`optionSet({ ${elided} })`));
   const held = setFacts(localOptions);
@@ -1151,6 +1230,7 @@ function readLocalOptions(
       command.hasAction && command.otherPlugin === null
         ? command.attachOptions(localOptions)
         : command,
+    removed: new Set(held.removed.keys()),
   };
 }
 
@@ -1204,5 +1284,5 @@ export {
   pluginSentence,
   pluginSpellings,
   pluginViews,
-  unmatchedPluginEdit,
+  pluginEditFault,
 };

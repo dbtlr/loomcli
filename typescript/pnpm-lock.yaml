@@ -371,6 +371,19 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/loom
 
+  conformance/apps/removed-options:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
   conformance/apps/sources:
     dependencies:
       '@loomcli/core':

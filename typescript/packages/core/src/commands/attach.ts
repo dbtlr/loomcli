@@ -5,6 +5,7 @@ import type { DeclaredResult } from '../output/types.js';
 import type { DescriptorRegistry } from '../plugins/extension.js';
 import { registerDescriptor } from '../plugins/extension.js';
 import { commandPlacement, aliasFinding } from './declaration.js';
+import { checkRemovedOptions } from './globals.js';
 import type { GlobalTable } from './globals.js';
 import {
   inputFinding,
@@ -262,7 +263,9 @@ function joinSubtree(scope: JoinScope, child: AttachedChild, parent: CommandPlac
     registerDescriptor(scope.descriptors, descriptor, { identity: key });
   }
   const path = childPath(parent, name);
-  checkCompiledOptions(node.declared.inputs, scope.table, localScope(name, path, contributor));
+  const place = localScope(name, path, contributor);
+  checkCompiledOptions(node.declared.inputs, scope.table, place);
+  checkRemovedOptions(node.declared.removed, scope.table, place);
   for (const entry of node.declared.children) {
     const rooted = { ...entry, contributor, placement: rootedPlacement({ name, path }, entry) };
     joinSubtree(scope, rooted, { name, path });

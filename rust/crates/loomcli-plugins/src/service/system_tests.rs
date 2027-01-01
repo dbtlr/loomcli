@@ -2522,18 +2522,21 @@ async fn a_returned_path_outside_utf8_cannot_be_named_by_the_unit() {
 async fn an_existing_system_service_without_cli_input_has_no_suggested_command() {
     let system = SystemBox::linux();
     installed(&system, Scenario::default()).await;
-    let scenario = || Scenario {
-        system_cli: false,
-        ..absent()
-    };
     let note = "com.acme.notes is installed as a system service. Use the system service manager to control it.";
-    assert_eq!(
-        run_system(&system, &["start"], scenario()).await,
-        failure(note)
-    );
-    let status = run_system(&system, &["status", "--check"], scenario()).await;
-    assert_eq!(status.status, 1);
-    assert_eq!(status.stderr, format!("{note}\n"));
+    for removed in [false, true] {
+        let scenario = || Scenario {
+            system_cli: false,
+            system_removed: removed,
+            ..absent()
+        };
+        assert_eq!(
+            run_system(&system, &["start"], scenario()).await,
+            failure(note)
+        );
+        let status = run_system(&system, &["status", "--check"], scenario()).await;
+        assert_eq!(status.status, 1);
+        assert_eq!(status.stderr, format!("{note}\n"));
+    }
 }
 
 #[tokio::test]
@@ -2566,4 +2569,29 @@ async fn an_install_by_name_without_cli_input_offers_the_manager_status_command(
         let installed: Value = serde_json::from_str(&output).unwrap();
         assert_eq!(installed["statusCommand"], expected);
     }
+}
+
+#[tokio::test]
+async fn an_account_only_the_host_supplies_has_no_suggested_install_command() {
+    let configured = |uid| Scenario {
+        account_configured: true,
+        uid,
+        ..Scenario::default()
+    };
+    let system = SystemBox::linux();
+    assert_eq!(
+        run_system(&system, &["start", "--system"], configured(0)).await,
+        failure(
+            "com.acme.notes is not installed as a system service. Run the system service install through the host first."
+        )
+    );
+    // Root's install of a user service offers no system install an operator cannot finish typing.
+    let install = run_system(&system, &["install"], configured(0)).await;
+    assert_eq!(install.status, 1);
+    assert!(
+        !install.stderr.contains("service install --system"),
+        "{}",
+        install.stderr
+    );
+    system.assert_nothing_written();
 }

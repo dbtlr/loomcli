@@ -17,6 +17,8 @@ use loomcli_core::{
 };
 use loomcli_testing::{MockFields, ProgramAnswer, ProgramCall, Waits, mock_process};
 
+use crate::config::extension::{CONFIG_INPUT, ConfigInputFacts};
+use crate::config::{ConfigurationSettings, configuration};
 use crate::format::format;
 use crate::logging::{LogTarget, logging};
 use crate::service::places::{PlacesByManager, SystemPlaces};
@@ -309,6 +311,11 @@ pub(super) struct Scenario {
     pub(super) renamed: bool,
     /// Whether operators can supply the system and account options.
     pub(super) system_cli: bool,
+    /// Whether the application closes `account` alone to the command line and binds it to a
+    /// configuration key.
+    pub(super) account_configured: bool,
+    /// Whether the application removes both options.
+    pub(super) system_removed: bool,
 }
 
 impl Default for Scenario {
@@ -330,6 +337,8 @@ impl Default for Scenario {
             plugins: Vec::new(),
             renamed: false,
             system_cli: true,
+            account_configured: false,
+            system_removed: false,
         }
     }
 }
@@ -415,7 +424,23 @@ pub(super) fn application(system: &SystemBox, scenario: &mut Scenario) -> GroupA
     let plugin: AnyPlugin = settings
         .plugin_in(places_in(&system.root, scenario.owner))
         .into();
-    plugins.push(if !scenario.system_cli {
+    if scenario.account_configured {
+        let config = configuration::<serde_json::Value>(ConfigurationSettings::new(None));
+        plugins.push(config.plugin.into());
+    }
+    plugins.push(if scenario.system_removed {
+        plugin.with_options(|edits| {
+            edits.named("system").disable();
+            edits.named("account").disable();
+        })
+    } else if scenario.account_configured {
+        plugin.with_options(|edits| {
+            edits
+                .named("account")
+                .cli(false)
+                .extend([CONFIG_INPUT.value(ConfigInputFacts::path("account"))]);
+        })
+    } else if !scenario.system_cli {
         plugin.with_options(|edits| {
             edits.named("system").cli(false);
             edits.named("account").cli(false);

@@ -5,13 +5,19 @@ import type { InputSite } from '../diagnostics/facts.js';
 import { DeclarationError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import { claimsStdin, stdinClaimedTwice } from '../inputs/content-rules.js';
-import { declaredNameOf, editedOption } from '../inputs/declarations.js';
+import { declaredNameOf, editedOption, partRemoved } from '../inputs/declarations.js';
 import type { OptionInput } from '../inputs/declarations.js';
 import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
-import type { EditTable, OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
-import { declareSetGroup, renameGroup } from '../inputs/option-groups.js';
+import type {
+  EditTable,
+  OptionEdit,
+  OptionEdits,
+  PublicNames,
+  ReadEdits,
+} from '../inputs/option-edits.js';
+import { declareSetGroup, reduceGroups, renameGroup } from '../inputs/option-groups.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
-import { compileNext } from '../inputs/options.js';
+import { compileAll, compileNext } from '../inputs/options.js';
 import type { CompiledOptions, CompileScope } from '../inputs/options.js';
 import type {
   DefaultConstraint,
@@ -25,7 +31,7 @@ import type {
 import type { AdmittedDescriptor } from '../plugins/extension.js';
 import { admitLocalOption, copyLocalOption } from './globals.js';
 import type { GlobalTable } from './globals.js';
-import type { NameConstraint, NameRule, StatedName } from './types.js';
+import type { KeptNameRule, NameConstraint, StatedName } from './types.js';
 
 /** Phantom key. It carries a set's option configurations in a read position and holds no value. */
 declare const optionSetConfigs: unique symbol;
@@ -36,13 +42,13 @@ declare const optionSetNames: unique symbol;
 /** The record a set of any options is typed by. */
 type AnyConfigs = Readonly<Record<string, OptionConfig>>;
 
-/** A set's public names, by declared name. */
-type SetNames = Readonly<Record<string, string>>;
+/** A set's public names, by declared name, and `false` for an option an edit removed. */
+type SetNames = Readonly<Record<string, string | false>>;
 
 /** The names of a set no edit has renamed: each option's declared name. */
 type UneditedNames<Configs> = { readonly [Name in Extract<keyof Configs, string>]: Name };
 
-/** The public name one declared option has once `Edits` have applied. */
+/** The public name one declared option has once `Edits` have applied, or `false` once removed. */
 type EditedName<
   Names extends SetNames,
   Edits,
@@ -63,8 +69,8 @@ type EditedConfigs<
   ? AnyConfigs
   : {
       readonly [
-        Declared in keyof Names as EditedName<Names, Edits, Declared>
-      ]: Configs[Names[Declared]];
+        Declared in keyof Names as Extract<EditedName<Names, Edits, Declared>, string>
+      ]: Configs[Extract<Names[Declared], string>];
     };
 
 /**
@@ -74,11 +80,13 @@ type EditedConfigs<
  */
 type SetEdits<Names extends SetNames, Edits> = Edits &
   Readonly<Record<Exclude<keyof Edits, keyof Names>, never>> &
-  (string extends keyof Names ? unknown : LiteralNames<Edits>);
+  (string extends keyof Names ? unknown : LiteralNames<Names, Edits>);
 
-/** What `SetEdits` requires of each edit's name. */
-type LiteralNames<Edits> = {
-  readonly [Declared in keyof Edits]: NameRule<Edits[Declared]>;
+/** What `SetEdits` requires of each edit's name. A removed option takes no name to judge. */
+type LiteralNames<Names extends SetNames, Edits> = {
+  readonly [Declared in keyof Edits]: Declared extends keyof Names
+    ? KeptNameRule<Names[Declared], Edits[Declared]>
+    : unknown;
 };
 
 /**
@@ -97,15 +105,23 @@ interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extends SetNa
   /** Type-only: each option's name in this set, by declared name. It holds no runtime value. */
   readonly [optionSetNames]: Names;
   /**
-   * Returns a new set with changes to option names, CLI input, short spellings or aliases.
-   * Each key is the name `optionSet()` declared the option under, whatever earlier edits
-   * named it. The option's settings and the set's groups follow a new name, and the old one keeps no
-   * spelling. Every edit of one call applies at once, so two options can swap names or letters, and
-   * the last value stated for each property wins.
+   * Returns a new set with changes to option names, CLI input, short spellings, aliases or
+   * extension values, and without the options an edit of `false` removes. Each key is the name
+   * `optionSet()` declared the option under, whatever earlier edits named it. The option's settings
+   * and the set's groups follow a new name, and the old one keeps no spelling. Every edit of one call
+   * applies at once, so two options can swap names or letters, and the last value stated for each
+   * property wins, except that extension values add a layer. Removal is final: a removed option takes
+   * no edit but `false`, and the groups that held it reduce to the other members.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#editing-a-sets-options
    */
-  withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
+  withOptions<
+    const Edits extends {
+      readonly [Declared in keyof Names]?: [Names[Declared]] extends [false]
+        ? false
+        : OptionEdit | false;
+    },
+  >(
     edits: SetEdits<Names, Edits>,
   ): OptionSet<EditedConfigs<Configs, Names, Edits>, EditedNames<Names, Edits>>;
   /**
@@ -203,6 +219,10 @@ interface SetFacts {
   /** The public name of each entry, by declared name, in the entries' order. */
   readonly names: PublicNames;
   readonly groups: readonly OptionGroup[];
+  /** The removal of each option an edit took out of the set, by declared name. */
+  readonly removed: EditTable;
+  /** Every descriptor the entries' extension values name, which a later edit's values meet. */
+  readonly descriptors: ReadonlyMap<string, AdmittedDescriptor>;
 }
 
 /**
@@ -255,7 +275,12 @@ function entryUnread(input: OptionInput): InputSite {
 const setScope: CompileScope<OptionInput> = { siteOf: entrySite, subject: setPhrase };
 
 /** The table a set's entries meet, which holds no option: a set has no globals of its own. */
-const noGlobals: GlobalTable = { names: new Map(), options: new Map(), variables: new Map() };
+const noGlobals: GlobalTable = {
+  names: new Map(),
+  options: new Map(),
+  removed: [],
+  variables: new Map(),
+};
 
 /** The compile of a set that holds no option yet. */
 const noOptions: CompiledOptions<OptionInput> = {
@@ -320,46 +345,58 @@ function admitEntry(admitted: Admitted, input: OptionInput): Admitted {
 }
 
 /**
- * What a set holds once one call's edits have applied, all at once. Only names, CLI exposure,
- * short spellings and alias lists change, so the rules about names and spellings judge the options again, and an
- * extension value or a group, which its own call judged, is judged no more.
+ * One edited option as the set's entry. A set's rename leaves no authored name, because its action
+ * reads the name the set gives.
  */
-function editSet({ entries, groups, names }: SetFacts, edits: OptionEdits): SetFacts {
-  const stated = readSetEdits(names, edits);
-  const next = new Map(
-    [...names].map(([declared, name]) => [declared, stated.get(declared)?.edit.name ?? name]),
-  );
-  const moved = new Map([...names].map(([declared, name]) => [name, next.get(declared) ?? name]));
-  const rename = (name: string) => moved.get(name) ?? name;
-  const inputs = entries.map((entry) => {
-    const declared = declaredNameOf(entry);
-    const edited = editedOption({ ...entry, declared }, stated);
-    // A set's rename leaves no authored name, because its action reads the name the set gives.
-    return { ...entry, config: edited.config, declared, name: edited.name };
-  });
-  let compiled = noOptions;
-  for (const input of inputs) {
-    compiled = compileNext(compiled, input, setScope);
-  }
+function setEntry(input: OptionInput): OptionInput {
   return {
+    config: input.config,
+    declared: declaredNameOf(input),
+    kind: input.kind,
+    layers: input.layers ?? [],
+    name: input.name,
+  };
+}
+
+/**
+ * What a set holds once one call's edits have applied, all at once. A validator, a default, and the
+ * values an option already carries stay, so the rules about names and spellings judge the options
+ * again, and a group is judged again only for the options a removal took from it.
+ */
+function editSet(held: SetFacts, edits: OptionEdits): SetFacts {
+  const { entries, groups } = held;
+  const { descriptors, edits: stated } = readSetEdits(held, edits);
+  const edited = entries.map((entry) =>
+    editedOption({ ...entry, declared: declaredNameOf(entry) }, stated),
+  );
+  const { kept, removed } = partRemoved(edited);
+  const moved = new Map(entries.map(({ name }, index) => [name, edited[index]?.name ?? name]));
+  const next = groups.map((group) => renameGroup(group, (name) => moved.get(name) ?? name));
+  const inputs = kept.map(setEntry);
+  compileAll(inputs, setScope);
+  return {
+    descriptors,
     entries: Object.freeze(inputs),
-    groups: groups.map((group) => renameGroup(group, rename)),
-    names: next,
+    groups: reduceGroups(next, removed, undefined),
+    names: new Map(inputs.map((input) => [declaredNameOf(input), input.name])),
+    removed: new Map([...stated].filter(([, edit]) => edit.removed)),
   };
 }
 
 /** One call's edits of a set, each of which names an option the set declares. */
-function readSetEdits(names: PublicNames, edits: OptionEdits): EditTable {
+function readSetEdits({ descriptors, names, removed }: SetFacts, edits: OptionEdits): ReadEdits {
   const call = `optionSet({ ${elided} }).withOptions`;
-  const stated = readEdits({ call, owner: setSentence }, edits);
-  const unmatched = [...stated.keys()].find((declared) => !names.has(declared));
+  const read = readEdits({ call, owner: setSentence }, edits, { descriptors, edits: removed });
+  const unmatched = [...read.edits.keys()].find(
+    (declared) => !names.has(declared) && !removed.has(declared),
+  );
   if (unmatched !== undefined) {
     throw unmatchedEdit(editFinding(call, edits, unmatched), {
       correction: 'Name an option the set declares, or remove the edit.',
       sentence: `${setSentence} has an edit for option ${quoted(unmatched)}, which it does not declare.`,
     });
   }
-  return stated;
+  return read;
 }
 
 /**
@@ -402,10 +439,10 @@ class OptionSetValue implements OptionSet {
 
   /** A new set that holds one more group, after the groups this set holds. */
   #group(kind: OptionGroup['kind'], names: readonly string[]): OptionSetValue {
-    const { entries, groups, names: held } = this.#facts;
+    const { entries, groups } = this.#facts;
     const finding: Finding = { arguments: names, call: `optionSet({ ${elided} }).${kind}` };
     const group = declareSetGroup({ groups, inputs: entries, kind, names }, finding);
-    return new OptionSetValue({ entries, groups: [...groups, group], names: held });
+    return new OptionSetValue({ ...this.#facts, groups: [...groups, group] });
   }
 }
 
@@ -450,9 +487,11 @@ function optionSet<const Configs extends Readonly<Record<string, OptionConfig>>>
     inputs.push(input);
   }
   const set: OptionSet = new OptionSetValue({
+    descriptors: admitted.descriptors,
     entries: Object.freeze(inputs),
     groups: [],
     names: new Map(inputs.map(({ name }) => [name, name])),
+    removed: new Map(),
   });
   // Last resort: no typed path exists. The facts hold each entry as an untyped input.
   // So the value types as the set of some record, and only a claim names `Configs`.

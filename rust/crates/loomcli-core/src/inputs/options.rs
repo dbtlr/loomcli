@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use crate::diagnostics::Literal;
+use crate::plugins::extension::ExtensionLayer;
 use crate::plugins::{ExtensionValue, OptionTarget};
 
 use super::{OmissionValidator, Validator, messages};
@@ -171,6 +172,8 @@ pub(crate) struct OptionFacts {
     pub(crate) visible_aliases: Vec<String>,
     pub(crate) env: Vec<String>,
     pub(crate) extensions: Vec<ExtensionValue<OptionTarget>>,
+    /// The layers of extension values option edits added over the declaration's own, in order.
+    pub(crate) layers: Vec<ExtensionLayer>,
     /// The setters called, in call order, for the builder chain a finding prints.
     pub(crate) chain: Vec<(&'static str, Vec<Literal>)>,
 }

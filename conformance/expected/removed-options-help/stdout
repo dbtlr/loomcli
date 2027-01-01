@@ -1,0 +1,18 @@
+removed · Show what removing an option leaves.
+
+USAGE
+  removed <command> [options]
+
+COMMANDS
+  help           Show help for a command.
+  stamps         Show what the plugin reads.
+  list           List the notes.
+  export         Export the notes.
+  box <command>  Keep notes in a box.
+
+GLOBAL OPTIONS
+      --mode <mode>  Choose the application mode.  (env: STAMPS_MODE)
+      --manifest     Print this command's manifest as JSON.
+      --trace...     Show each step.
+
+Run removed help <command> for command details.

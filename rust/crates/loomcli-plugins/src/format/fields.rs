@@ -71,7 +71,8 @@ pub(super) fn select_fields(
     let appended = read_extension(&context.command, &PROVIDED_VIEWS)?.unwrap_or_default();
     if !context.view().is_some_and(|name| appended.contains(&name)) {
         let format = named_option(context, "format");
-        let sentence = if context.invoked_by == InvokedBy::Name || format.cli {
+        let sentence = if format.cli || (context.invoked_by == InvokedBy::Name && format.installed)
+        {
             messages::fields_need_encoding(&spelling, &format.spelling, &appended)
         } else {
             messages::fields_without_selector(&spelling, &appended)

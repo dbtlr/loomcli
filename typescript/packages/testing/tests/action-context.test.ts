@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import { Application, Command } from '@loomcli/core';
+import { Application, Command, InputError, missingInputError } from '@loomcli/core';
 import type { ActionHandler, Content, Host } from '@loomcli/core';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -24,7 +24,41 @@ const readInput: ActionHandler<typeof read> = async ({ out, stdin }) => {
   await out.print(await stdin.text());
 };
 
+const deploy = new Command('deploy').option('target', { type: 'string' });
+const deployTo: ActionHandler<typeof deploy> = (context) => {
+  if (context.options.target === undefined) {
+    throw missingInputError(context, 'target');
+  }
+};
+
 describe('actionContext', () => {
+  it('a handler that reports a missing option reads only what the test stated', async () => {
+    const hosts: Host[] = [];
+    const app = new Application('kit').command(
+      deploy.action(({ host }) => {
+        hosts.push(host);
+      }),
+    );
+    await app.run({ process: mockProcess({ argv: ['deploy'] }) });
+    const [host] = hosts;
+    const [command] = app.inspect().root.children;
+    if (host === undefined || command === undefined) {
+      throw new Error('The run gave the action no host.');
+    }
+    const context = actionContext(deployTo, {
+      args: {},
+      command,
+      host,
+      interactive: false,
+      options: { target: undefined },
+      provided: {},
+    });
+    expect(() => deployTo(context)).toThrow(InputError);
+    expect(() => missingInputError(context, 'region')).toThrow(
+      'missingInputError() received option "region", which Command "deploy" does not declare.',
+    );
+  });
+
   it('the handler reads the inputs the test stated, as it stated them', async () => {
     const print = vi.fn(async (_message: string) => {});
     const args = { path: 'name' };

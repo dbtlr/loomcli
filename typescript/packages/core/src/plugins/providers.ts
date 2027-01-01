@@ -361,12 +361,12 @@ function providedBinder<Uses extends readonly AnyProvider[]>(
 }
 
 /**
- * The global options of one plugin the application renamed: each new name by the name the plugin
- * declares, which a provider that states no plugin cannot read on that plugin's own Command.
+ * The global options of one plugin the application renamed or removed: each new name, or nothing for
+ * a removed option, by the name the plugin declares, which a provider that states no plugin cannot read on that plugin's own Command.
  */
 interface ReleasedNames {
   readonly identity: string;
-  readonly names: ReadonlyMap<string, string>;
+  readonly names: ReadonlyMap<string, string | undefined>;
 }
 
 /** What one run's openers read: the run's validated globals and its graph, host, invokedBy, log, out, style, signal, and onShutdown. */
@@ -439,7 +439,11 @@ function publicOptions(
         throw new InternalError(providerPlugin, {
           cause: undefined,
           correction: `State plugin: ${quoteString(identity)} on the provider, so it reads the plugin's options by the names the plugin declares.`,
-          sentence: `Provider ${quoted(name)} reads option ${quoted(declared)}, which this application renamed ${quoted(renamed)} for plugin ${quoted(identity)}.`,
+          sentence: `Provider ${quoted(name)} reads option ${quoted(declared)}, which this application ${
+            renamed === undefined
+              ? `removed from plugin ${quoted(identity)}`
+              : `renamed ${quoted(renamed)} for plugin ${quoted(identity)}`
+          }.`,
         });
       },
     });

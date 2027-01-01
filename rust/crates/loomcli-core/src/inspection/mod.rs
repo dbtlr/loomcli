@@ -65,6 +65,18 @@ pub enum OptionGroupKind {
     Requires,
 }
 
+impl OptionGroupKind {
+    /// The word a diagnostic names the kind by, which the graph publishes too.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            OptionGroupKind::Exclusive => "exclusive",
+            OptionGroupKind::OneRequired => "oneRequired",
+            OptionGroupKind::RequiredTogether => "requiredTogether",
+            OptionGroupKind::Requires => "requires",
+        }
+    }
+}
+
 /// A declared relationship over local options, in declaration order.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -81,7 +93,8 @@ pub enum OptionGroup {
     #[non_exhaustive]
     #[serde(rename = "oneRequired")]
     OneRequired {
-        /// The members, by declared name.
+        /// The members, by declared name. A group that an option edit removed members from can hold
+        /// one, which every run must then supply.
         options: Vec<String>,
     },
     /// All members or none are supplied.

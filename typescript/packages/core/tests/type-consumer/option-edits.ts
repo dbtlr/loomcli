@@ -1,4 +1,4 @@
-import { Application, Command, optionSet, plugin, provider } from '@loomcli/core';
+import { Application, Command, extension, optionSet, plugin, provider } from '@loomcli/core';
 import type {
   ActionHandler,
   AttachedCommand,
@@ -414,11 +414,93 @@ void hostApp.invoke([], { options: { label: 'reviewed', 'log-group': 'deploy', q
 // @ts-expect-error TS2322: An edit states CLI exposure as a Boolean.
 labels.withOptions({ stamp: { cli: 'never' } });
 
+// A removal drops the key from an action's options and from a direct call's.
+const unlabeled = stampOptions.withOptions({ 'log-group': false });
+const removedApp = new Application('kit').options(unlabeled).action(({ options, out }) => {
+  // @ts-expect-error TS7053: The removed option is not on the action's options.
+  void options['log-group'];
+  return out.print(options.stamp ?? '');
+});
+void removedApp.invoke([], { options: { stamp: 'ci' } });
+// @ts-expect-error TS2353: The removed option is no key of a direct call.
+void removedApp.invoke([], { options: { 'log-group': 'build' } });
+// @ts-expect-error TS2345: A group call names no removed option.
+unlabeled.exclusive('log-group', 'stamp');
+
+// Removing an option again is harmless, after a rename too, and every other edit of it is refused.
+const twice = labels.withOptions({ stamp: false }).withOptions({ stamp: false });
+new Command('list')
+  .options(twice)
+  .option('label', { type: 'boolean' })
+  .action(({ options }) => {
+    const label: boolean = options.label;
+    const group: 'build' | 'deploy' | undefined = options['log-group'];
+    return [label, group];
+  });
+// @ts-expect-error TS2322: A removed option takes no new name.
+twice.withOptions({ stamp: { name: 'label' } });
+// @ts-expect-error TS2322: A removed option takes no edit that states nothing.
+twice.withOptions({ stamp: {} });
+plain.withOptions({ stamp: false }).withOptions({ stamp: false });
+declare const maybeRemoved: { readonly short: 'x' } | false;
+// @ts-expect-error TS2322: An edit removes its option or changes it, and its type says which.
+stampOptions.withOptions({ stamp: maybeRemoved });
+
+// A plugin's removed global option leaves the action's options, and its name is free.
+const silenced = traced.withOptions({ audit: false }).withOptions({ audit: false });
+const silent = new Application('kit', { plugins: [silenced, help().withOptions({ help: false })] })
+  .globalOption('trace', { type: 'string' })
+  .globalOption('audit', { type: 'count' })
+  .action(({ options }) => {
+    const trace: string | undefined = options.trace;
+    const audits: number = options.audit;
+    // @ts-expect-error TS2339: The removed help option is not on the action's options.
+    void options.help;
+    return [trace, audits, options.level];
+  });
+void silent.invoke([], { options: { audit: 2, trace: 'on' } });
+new Application('kit', { plugins: [silenced] }).action(({ options }) => {
+  // @ts-expect-error TS2339: Neither its declared name nor an earlier one is on the options.
+  void options.trace;
+  return options.level;
+});
+// @ts-expect-error TS2322: A removed global option takes no other edit.
+silenced.withOptions({ audit: { short: 'a' } });
+// The middleware of the plugin keeps the option's type, whatever the application removed.
+const silencedMiddleware: Middleware<typeof silenced> = async ({ next, options }) => {
+  const own: boolean | undefined = options?.audit;
+  void own;
+  await next();
+};
+// An attached option and a Command's option have no type to leave, so build judges them.
+format().withOptions({ fields: false }).withOptions({ fields: false });
+commanded.withOptions({ config: false }).withOptions({ config: false });
+// @ts-expect-error TS2353: The formatter attaches no output to remove.
+format().withOptions({ output: false });
+const removedNames = (): Plugin<AuditOptions, {}, never, { audit: false }> =>
+  auditing().withOptions({ audit: false });
+new Application('kit', { plugins: [removedNames()] }).globalOption('audit', { type: 'string' });
+
+// A provider that states its plugin is met by a removal, and one that reads public names is not.
+const removedPool = database.withOptions({ url: false });
+new Application('kit', { plugins: [removedPool] }).command(reading);
+// @ts-expect-error TS2345: The removed option no longer answers a provider that reads public names.
+new Application('kit', { plugins: [removedPool] }).command(readsPublic);
+
+// Extension values of an option fit an edit, and a Command's do not.
+const ranked = extension('@acme/rank', { schema: oneOf(['low', 'high']), target: 'option' });
+const owned = extension('@acme/owner', { schema: oneOf(['ops']), target: 'command' });
+stampOptions.withOptions({ stamp: { extensions: [ranked('high')], name: 'tag' } });
+audited.withOptions({ audit: { extensions: [ranked('low')] } });
+// @ts-expect-error TS2322: A Command's extension value is no option's.
+stampOptions.withOptions({ stamp: { extensions: [owned('ops')] } });
+
 export type { PoolOptions };
 export {
   connectLater,
   hidden,
   inspecting,
+  silencedMiddleware,
   connected,
   connectedRoot,
   generic,

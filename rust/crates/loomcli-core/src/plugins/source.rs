@@ -114,7 +114,7 @@ pub struct SourceContext<O> {
 impl<O> SourceContext<O> {
     /// The graph's node for one of the plugin's own options, by declared name: a global option, or
     /// an option it contributed to the routed Command. `None` when the plugin has no such option
-    /// there. The resolver names its option in a sentence through it, as the application does.
+    /// there or the application removed it. The resolver names its option in a sentence through it, as the application does.
     #[must_use]
     pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
         self.own_option_on(name, &self.command)

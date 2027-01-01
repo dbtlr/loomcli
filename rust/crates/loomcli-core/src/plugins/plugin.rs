@@ -13,7 +13,7 @@ use crate::commands::{AnyCommand, OptionSet};
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::wording::{mid_sentence, quoted};
 use crate::failures::{DeclarationError, Failure, FailureEncoding, Translation};
-use crate::inputs::option_edits::{merge_edits, read_edits};
+use crate::inputs::option_edits::{EditOwner, merge_edits, read_edits};
 use crate::inputs::table::{self, InputSite, ScopeOption, check_option_config, check_option_name};
 use crate::inputs::{
     DeclarationCall, EditGlobals, EditOptions, GlobalInputs, GlobalOptionDecl, Inputs, NoInputs,
@@ -212,8 +212,8 @@ pub(crate) fn plugin_receiver(identity: &str) -> String {
 pub(crate) fn plugin_option_site(identity: &str, option: &OptionInput) -> InputSite {
     let lead = format!("{} option", plugin_sentence(identity));
     InputSite {
-        subject: OptionPhrase::named(&lead, &option.declared, &option.name).inside(),
-        ..declared_site(identity, &option.name, &option.decl)
+        subject: OptionPhrase::named(&lead, &option.declared, option.shown()).inside(),
+        ..declared_site(identity, option.shown(), &option.decl)
     }
 }
 
@@ -295,6 +295,7 @@ impl crate::__private::PluginState {
         Self {
             identity,
             options: Vec::new(),
+            removed: Vec::new(),
             local: None,
             edits: Arc::default(),
             descriptors: Default::default(),
@@ -344,6 +345,7 @@ impl crate::__private::PluginState {
             parted: false,
             respelled: None,
             taken: Vec::new(),
+            removed: None,
         });
         check_own_options(&self.identity, &options)?;
         check_local_names(&self.identity, &options, self.local.as_ref())?;
@@ -372,13 +374,66 @@ impl crate::__private::PluginState {
             let path: Vec<String> = command.name.iter().cloned().collect();
             command.contribute(&contributor, &self.edits, &path, &self.options)?;
         }
+        let (removed, live) = std::mem::take(&mut self.options)
+            .into_iter()
+            .partition(|option| option.removed.is_some());
+        self.options = live;
+        self.removed = removed;
+        // A hook can still attach a live option under a key that a set gave up, so only build can
+        // judge that edit.
+        if self.on_command_attach.is_none() {
+            for command in &self.commands {
+                self.check_set_removals(command)?;
+            }
+        }
         Ok(())
+    }
+
+    /// The global options the plugin's own code reads: the live ones, and the removed ones.
+    pub(crate) fn readable_options(&self) -> impl Iterator<Item = &OptionInput> {
+        self.options.iter().chain(&self.removed)
+    }
+
+    /// Rejects an edit, other than a removal, that names no option the plugin contributes, under
+    /// `root` or anywhere else, but one an edit already took from a set the plugin applies there.
+    pub(crate) fn check_set_removals(
+        &self,
+        root: &CommandDeclaration,
+    ) -> Result<(), DeclarationError> {
+        let stale = self.edits.iter().find(|edit| {
+            !edit.removes()
+                && self.lost_from_set(&edit.declared, root)
+                && !self.contributes(&edit.declared, root)
+                && !self
+                    .commands
+                    .iter()
+                    .any(|command| self.contributes(&edit.declared, command))
+        });
+        stale.map_or(Ok(()), |edit| {
+            Err(edit.already_removed(&EditOwner::plugin(&self.identity)))
+        })
+    }
+
+    /// Whether an edit took the option `declared` from the plugin's local set, or from a set the
+    /// plugin applies to a Command from `root` down.
+    pub(crate) fn lost_from_set(&self, declared: &str, root: &CommandDeclaration) -> bool {
+        self.local.as_ref().is_some_and(|set| set.removed(declared))
+            || root.any_set_removal(&self.identity, declared)
+    }
+
+    /// Whether the plugin contributes an option under `declared`, live or removed by the
+    /// application: as a global option, in its local option set, or on a Command from `root` down.
+    pub(crate) fn contributes(&self, declared: &str, root: &CommandDeclaration) -> bool {
+        self.declares_global(declared)
+            || self.declares_local(declared)
+            || root.any_option(&|option| {
+                option.declared == declared && option.owned_by(&self.identity)
+            })
     }
 
     /// Whether the plugin declares a global option under `declared`.
     pub(crate) fn declares_global(&self, declared: &str) -> bool {
-        self.options
-            .iter()
+        self.readable_options()
             .any(|option| option.declared == declared)
     }
 
@@ -429,8 +484,11 @@ impl crate::__private::PluginState {
     /// call gave the declared option. A name or an alias that is no declared name faults here, and
     /// collisions and fit wait until the plugin is installed.
     fn edit_options(&mut self, edits: OptionEdits) -> Result<(), DeclarationError> {
-        let edits = read_edits(&plugin_receiver(&self.identity), edits)?;
-        merge_edits(Arc::make_mut(&mut self.edits), edits);
+        let owner = EditOwner::plugin(&self.identity);
+        let mut registry = self.descriptors.clone();
+        let edits = read_edits(&owner, edits, &mut registry)?;
+        merge_edits(&owner, Arc::make_mut(&mut self.edits), edits)?;
+        self.descriptors = registry;
         Ok(())
     }
 
@@ -725,17 +783,21 @@ impl<O: EditablePlugin<L>, L> Plugin<O, L> {
     /// it attaches to Commands, and the ones its own Commands declare. The closure's editor follows
     /// the plugin's type, as [`EditablePlugin`] states, and always has `named(declared_name)`.
     ///
-    /// An edit changes an option’s name, CLI input, short spelling or aliases, as
+    /// An edit changes an option’s name, CLI input, short spelling, aliases, or extension values, or
+    /// [removes](crate::OptionEdit::disable) it, as
     /// [`OptionEdit`](crate::OptionEdit) states, and holds wherever the plugin contributes the
     /// option. A name or a letter it gives up is free there. The plugin's own code still reads the
-    /// option by its declared name; everyone else reads the new one. An edit always names the
+    /// option by its declared name, and a removed one as omitted; everyone else reads the new name. An edit always names the
     /// declared name, and a later call replaces the properties it states. A factory's own settings,
     /// [`Plugin::short`] included, sit beneath every edit.
     ///
-    /// An invalid name or alias faults at this call. A name or a spelling that collides faults
+    /// An invalid name, alias, or extension value faults at this call, and so does any edit but
+    /// another removal of an option an earlier edit removed. A name or a spelling that collides faults
     /// where the same ones declared so would, at [`Application::plugins`](crate::Application::plugins) or at graph
     /// build, and an edit that names no option the plugin contributes is the build fault
-    /// `option-edit-unmatched`.
+    /// `option-edit-unmatched`. Removing an option that is required, or that an option group still
+    /// needs, is the `option-still-needed` fault, where the option's Command reaches the
+    /// Application or, for an option a hook attached, at graph build.
     ///
     /// ```
     /// use loomcli_core::{Application, Context, Inputs, Plugin};

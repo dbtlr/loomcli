@@ -1,0 +1,14 @@
+removed box · Keep notes in a box.
+
+USAGE
+  removed box <command> [options]
+
+COMMANDS
+  open  Open a box.
+
+GLOBAL OPTIONS
+      --mode <mode>  Choose the application mode.  (env: STAMPS_MODE)
+      --manifest     Print this command's manifest as JSON.
+      --trace...     Show each step.
+
+Run removed help box <command> for command details.

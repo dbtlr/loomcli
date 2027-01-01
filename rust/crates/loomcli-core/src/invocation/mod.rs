@@ -217,7 +217,7 @@ impl<I, R> Context<I, R> {
 
     /// The graph's node for the option the action reads as `ctx.option(name)`, or `None`. The action
     /// of a plugin's Command finds the plugin's own options alone, so it names one in a sentence as
-    /// the application spells it.
+    /// the application spells it, and finds none the application removed.
     ///
     /// ```
     /// use loomcli_core::{Application, Command, Context, Opt, Plugin, reported_spelling};

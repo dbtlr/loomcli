@@ -5,7 +5,7 @@ import { packageName } from '../constants.js';
 import { attachHelp } from './attach.js';
 import { helpCommandFor } from './command.js';
 import { helpArgument, helpCommand, helpInput } from './extension.js';
-import { helpHint } from './hint.js';
+import { helpHintFor } from './hint.js';
 import { helpPage } from './views.js';
 
 const options = {
@@ -59,8 +59,9 @@ export interface HelpSettings {
  */
 export function help(settings?: HelpSettings): Plugin<HelpOptions, {}, never> {
   const paging = settings?.paging ?? false;
+  const attaches = settings?.command === true;
   return plugin(`${packageName}/help`, {
-    commands: settings?.command === true ? [helpCommandFor(paging)] : [],
+    commands: attaches ? [helpCommandFor(paging)] : [],
     extensions: [helpArgument, helpCommand, helpInput],
     middleware: {
       activate: ['help'],
@@ -70,7 +71,7 @@ export function help(settings?: HelpSettings): Plugin<HelpOptions, {}, never> {
       },
     },
     onCommandAttach: attachHelp,
-    onFailure: helpHint,
+    onFailure: helpHintFor(attaches),
     options,
     views: [helpPage],
   });

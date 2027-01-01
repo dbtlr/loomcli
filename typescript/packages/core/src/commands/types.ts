@@ -1,7 +1,7 @@
 import type { Finding } from '../diagnostics/diagnostic-text.js';
 import type { Host } from '../host/types.js';
 import type { Content } from '../inputs/content.js';
-import type { InputDeclaration } from '../inputs/declarations.js';
+import type { InputDeclaration, RemovedOption } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import type { EditTable } from '../inputs/option-edits.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
@@ -24,6 +24,39 @@ interface LiteralNameFault {
   'Declaration names must be one literal string': never;
 }
 
+/** What an edit that may be a removal or may not is refused with. */
+interface UnsettledRemoval {
+  /** The text of the diagnostic an edit that may remove its option shows. */
+  'An edit states false or the changes it makes, not one of the two': never;
+}
+
+/** The name one edit that is no removal leaves an option. */
+type StatedOrKept<Edit, Kept> = 'name' extends keyof Edit
+  ? Extract<Edit['name'], string> | (MayStateNone<Edit> extends true ? Kept : never)
+  : Kept;
+
+/** The rule for the name of an edit that is no removal. */
+type EditedNameRule<Edit> = 'name' extends keyof Edit
+  ? [Extract<Edit['name'], string>] extends [never]
+    ? unknown
+    : {
+        readonly name?: MayStateNone<Edit> extends true
+          ? LiteralNameFault
+          : NameConstraint<Extract<Edit['name'], string>>;
+      }
+  : unknown;
+
+/**
+ * What an edit's stated name must be: one literal string, as an option's own name is. An edit whose
+ * type states no name, or states `undefined` alone, keeps the option's name. An edit typed as one
+ * that may or may not remove the option leaves no type to read, so it is no edit.
+ */
+type NameRule<Edit> = [Edit] extends [false]
+  ? unknown
+  : [false] extends [Edit]
+    ? UnsettledRemoval
+    : EditedNameRule<Edit>;
+
 /** A local option name cannot repeat a key the globals already own; the key names the fault. */
 export type GlobalNameConstraint<Name extends string, Globals> = Name extends keyof Globals
   ? { 'This option name is already declared as a global option': Name }
@@ -40,12 +73,15 @@ export type NameConstraint<Name extends string, Whole extends string = Name> =
       : LiteralNameFault;
 
 /**
- * The public name one edit leaves an option: the name it states, or `Kept` where it states none. An
- * edit typed as one that may or may not state a name gives both, which the name rule rejects.
+ * The public name one edit leaves an option: the name it states, `Kept` where it states none, or
+ * `false` where it removes the option, which no later edit changes. An edit typed as one that may or
+ * may not state a name gives both, which the name rule rejects.
  */
-export type StatedName<Edit, Kept> = 'name' extends keyof Edit
-  ? Extract<Edit['name'], string> | (MayStateNone<Edit> extends true ? Kept : never)
-  : Kept;
+export type StatedName<Edit, Kept> = [Edit] extends [false]
+  ? false
+  : Kept extends false
+    ? false
+    : StatedOrKept<Edit, Kept>;
 
 /** Whether an edit's type allows it to leave its `name` out or `undefined`. */
 export type MayStateNone<Edit> = 'name' extends keyof Edit
@@ -56,19 +92,8 @@ export type MayStateNone<Edit> = 'name' extends keyof Edit
       : false
   : true;
 
-/**
- * What an edit's stated name must be: one literal string, as an option's own name is. An edit whose
- * type states no name, or states `undefined` alone, keeps the option's name.
- */
-export type NameRule<Edit> = 'name' extends keyof Edit
-  ? [Extract<Edit['name'], string>] extends [never]
-    ? unknown
-    : {
-        readonly name?: MayStateNone<Edit> extends true
-          ? LiteralNameFault
-          : NameConstraint<Extract<Edit['name'], string>>;
-      }
-  : unknown;
+/** The name rule for an edit of an option whose public name is `Name`, or `false` once removed. */
+export type KeptNameRule<Name, Edit> = [Name] extends [false] ? unknown : NameRule<Edit>;
 
 /** One positional slot: the declaration it fills and whether it takes the remaining tokens. */
 export interface ArgumentSlot {
@@ -138,6 +163,11 @@ export interface BuiltCommand {
   /** The visible aliases, in the order `aliases` holds them. */
   visibleAliases: readonly string[];
   arguments: readonly ArgumentSlot[];
+  /**
+   * The options an edit removed from a plugin's Command or from what a plugin attached. The run
+   * validates their omission for the plugin's own code, and nothing else reads them.
+   */
+  removed: readonly RemovedOption[];
   /** The inputs a plugin attached, which the Command's own declaration does not hold. */
   attached: ReadonlySet<InputDeclaration>;
   children: ReadonlyMap<string, BuiltCommand>;
@@ -205,6 +235,11 @@ export interface AttachedChild {
 export interface BuildContext {
   /** The declared name of every option each plugin has contributed so far, by its identity. */
   contributed: ReadonlyMap<string, Set<string>>;
+  /**
+   * The declared names of the options removed from the sets each plugin applied or attached so far,
+   * by its identity, which are no options of the plugin.
+   */
+  dropped: ReadonlyMap<string, Set<string>>;
   /** The plugin that contributed the Command being built, or nothing for an application's own. */
   contributor: string | undefined;
   /** The plugin whose `commands` list contributed each of the root's Commands, by its name. */

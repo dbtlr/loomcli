@@ -21,7 +21,7 @@ import type {
   StandardSchemaV1,
 } from '@loomcli/core';
 
-import { namedOption } from '../own-option.js';
+import { keptOption } from '../own-option.js';
 import { isRecord } from '../plain-data.js';
 import { configInput } from './extension.js';
 import type { UsableFile } from './lookup.js';
@@ -395,7 +395,7 @@ export function configSource<Schema extends StandardSchemaV1, Directory extends 
     const { answers, linked } =
       usable === undefined ? { answers: {}, linked: [] } : await answerAll(requests, usable, scene);
     if (held.length > none || linked.length > none) {
-      throw strictFailure(held, linked, namedOption({ invokedBy, ownOption }, 'config'));
+      throw strictFailure(held, linked, keptOption({ invokedBy, ownOption }, 'config'));
     }
     return answers;
   };

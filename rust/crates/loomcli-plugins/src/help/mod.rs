@@ -42,12 +42,17 @@ mod plugin {
         UnknownCommandError, UsageError, read_extension, reported_spelling,
     };
 
-    use super::extension::{HELP_ARGUMENT, HELP_COMMAND, HELP_INPUT, HelpInputFacts};
+    use super::extension::{
+        HELP_ARGUMENT, HELP_COMMAND, HELP_INPUT, HelpCommandFacts, HelpInputFacts,
+    };
     use super::pager::{Show, show_page};
     use super::views::{HelpPage, HelpVariant, help_page};
     use crate::PACKAGE_NAME;
     use crate::completion::extension::{COMPLETION_ARGUMENT, CompletionArgumentHint};
     use crate::manifest::extension::{MANIFEST_COMMAND, ManifestCommandFacts};
+
+    /// The name of the help Command.
+    const HELP_NAME: &str = "help";
 
     /// The help plugin's options.
     #[derive(Inputs)]
@@ -98,8 +103,8 @@ mod plugin {
 
         /// The plugin.
         pub fn plugin(self) -> Plugin<HelpOptions> {
-            let paging = self.paging;
-            let commands: Vec<loomcli_core::AnyCommand> = if self.command {
+            let Help { command, paging } = self;
+            let commands: Vec<loomcli_core::AnyCommand> = if command {
                 vec![help_command(paging).into()]
             } else {
                 Vec::new()
@@ -132,7 +137,7 @@ mod plugin {
                     command.extend([MANIFEST_COMMAND.value(facts)])?;
                     Ok(())
                 })
-                .on_failure(help_hint)
+                .on_failure(move |failure, context| help_hint(failure, context, command))
         }
     }
 
@@ -168,21 +173,38 @@ mod plugin {
     }
 
     /// Points every usage failure of an argv run at the extended page of the Command routing
-    /// reached. The command line is the application name and the routed canonical names, so the
-    /// hint repeats nothing the operator typed. An invocation by name gets no hint.
-    fn help_hint(failure: &dyn Failure, context: &FailureHookContext) -> Vec<loomcli_core::Phrase> {
+    /// reached: through the help option, or through the help Command, when the plugin attaches it
+    /// (`command`), where the option has no spelling. The command line is the application name and
+    /// the routed canonical names, so the hint repeats nothing the operator typed. An invocation by
+    /// name gets no hint.
+    fn help_hint(
+        failure: &dyn Failure,
+        context: &FailureHookContext,
+        command: bool,
+    ) -> Vec<loomcli_core::Phrase> {
         if !failure.is::<UsageError>() || context.invoked_by != InvokedBy::Argv {
             return Vec::new();
         }
-        let Some(option) = context.own_option("help").filter(|node| node.cli()) else {
-            return Vec::new();
+        let option = context.own_option("help").filter(|node| node.cli());
+        let spelling = option.map(|option| reported_spelling(&option));
+        let application = context.application.as_str();
+        let path = context.path.iter().map(String::as_str);
+        let hint = match &spelling {
+            Some(spelling) => {
+                let words = std::iter::once(application)
+                    .chain(path)
+                    .chain([spelling.as_str()]);
+                super::messages::usage_hint(&words.collect::<Vec<_>>())
+            }
+            None if command => {
+                // The plugin's own Command sits at the root, and its page is the application's.
+                let path = path.skip_while(|name| *name == HELP_NAME);
+                let words = [application, HELP_NAME].into_iter().chain(path);
+                super::messages::command_usage_hint(&words.collect::<Vec<_>>())
+            }
+            None => return Vec::new(),
         };
-        let spelling = reported_spelling(&option);
-        let command: Vec<&str> = std::iter::once(context.application.as_str())
-            .chain(context.path.iter().map(String::as_str))
-            .chain(std::iter::once(spelling.as_str()))
-            .collect();
-        vec![super::messages::usage_hint(&command)]
+        vec![hint]
     }
 
     /// The canonical names of the children an operator may be pointed at, in authoring order.
@@ -219,8 +241,9 @@ mod plugin {
     /// The help Command: `help [command...]` prints the extended page of the Command its words
     /// name, paged under the same setting as `--help`.
     fn help_command(paging: bool) -> Command {
-        Command::new("help")
+        Command::new(HELP_NAME)
             .description("Show help for a command.")
+            .extend([HELP_COMMAND.value(HelpCommandFacts::new().opens_help())])
             .argument(
                 "command",
                 Arg::string()

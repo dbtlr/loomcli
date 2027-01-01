@@ -47,9 +47,16 @@ pub(super) struct Flags {
     pub(super) system: Vec<(Child, String)>,
     pub(super) system_cli: bool,
     pub(super) account: String,
+    pub(super) account_cli: bool,
 }
 
 impl Flags {
+    /// Whether an operator can type the Command of a system service's `child`, which for an install
+    /// names the account too.
+    pub(super) fn types_system(&self, child: Child) -> bool {
+        self.system_cli && (child != Child::Install || self.account_cli)
+    }
+
     /// The `system` option of `child`, under the declared name when the child has none.
     pub(super) fn system_of(&self, child: Child) -> &str {
         self.system

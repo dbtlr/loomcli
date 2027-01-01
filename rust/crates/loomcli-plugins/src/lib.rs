@@ -124,7 +124,6 @@ mod messages;
 mod option_groups;
 #[cfg(any(
     feature = "agent-hooks",
-    feature = "config",
     feature = "format",
     feature = "mcp",
     feature = "self-update",

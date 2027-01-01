@@ -2,6 +2,7 @@ import { Command, UnknownCommandError } from '@loomcli/core';
 import type { CommandNode } from '@loomcli/core';
 
 import { completionArgument } from '../completion/extension.js';
+import { helpCommand } from './extension.js';
 
 /**
  * The Command the words name, taken child by child from the root, each word the canonical name or an
@@ -30,6 +31,9 @@ function offeredNames(command: CommandNode): string[] {
     .flatMap(({ name }) => (name === null ? [] : [name]));
 }
 
+/** The name of the help Command, which no application's edit changes. */
+export const helpCommandName = 'help';
+
 /**
  * The help Command for one `help()` call: `help [command...]` prints the extended page of the
  * Command its words name, the page `--help` after that path prints, paged under the same setting.
@@ -37,7 +41,10 @@ function offeredNames(command: CommandNode): string[] {
  * module loads when the Command runs.
  */
 export function helpCommandFor(paging: boolean) {
-  return new Command('help', { description: 'Show help for a command.' })
+  return new Command(helpCommandName, {
+    description: 'Show help for a command.',
+    extensions: [helpCommand({ opensHelp: true })],
+  })
     .argument('command', {
       description:
         'The command to show help for, as you would type it. The application itself when left out.',

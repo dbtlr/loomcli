@@ -265,8 +265,7 @@ pub(crate) async fn run_chain(run: ChainRun<'_>, prepared: Prepared) -> Result<E
 /// is held.
 fn absent_globals(application: &ApplicationDeclaration) -> InputValues {
     application
-        .globals
-        .iter()
+        .readable_globals()
         .fold(InputValues::new(), |table, option| {
             table.with_raw_option(&option.name, RawValue::Absent)
         })
@@ -315,13 +314,12 @@ fn activated(
                 .collect();
             let local = routed
                 .into_iter()
-                .flat_map(|command| command.options())
+                .flat_map(|command| command.readable_options())
                 .filter(|option| option.owned_by(&plugin.identity))
                 .map(|option| (false, option));
             let mut validated = Vec::new();
             let values = plugin
-                .options
-                .iter()
+                .readable_options()
                 .map(|option| (true, option))
                 .chain(local)
                 .fold(InputValues::new(), |table, (global, option)| {
@@ -400,13 +398,13 @@ impl Chain {
     /// names.
     fn call(&self, entry: &Entry) -> ChainCall {
         let reader = Reader::Plugin(Arc::clone(&entry.identity));
-        let globals = &self.graph.link.application.globals;
+        let application = &self.graph.link.application;
         ChainCall {
             options: self
                 .options
                 .clone()
-                .map(|options| reader.values(options, globals)),
-            globals: reader.values(self.globals.clone(), globals),
+                .map(|options| reader.values(options, application.readable_globals())),
+            globals: reader.values(self.globals.clone(), application.readable_globals()),
             own_options: entry.own.clone(),
             spellings: entry.spellings.clone(),
             graph: Arc::clone(&self.graph),
@@ -585,8 +583,8 @@ impl Chain {
             .root
             .at(&path)
             .into_iter()
-            .flat_map(|command| command.options())
-            .chain(&application.globals);
+            .flat_map(|command| command.readable_options())
+            .chain(application.readable_globals());
         let context = Context {
             inputs: NoInputs,
             passthrough,

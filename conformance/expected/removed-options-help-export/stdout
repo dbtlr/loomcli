@@ -1,0 +1,15 @@
+removed export · Export the notes.
+
+USAGE
+  removed export [options]
+
+OPTIONS
+      --json           Print JSON.
+      --stamp <stamp>  Label this run.
+
+GLOBAL OPTIONS
+      --mode <mode>  Choose the application mode.  (env: STAMPS_MODE)
+      --manifest     Print this command's manifest as JSON.
+      --trace...     Show each step.
+
+  Supply --json.

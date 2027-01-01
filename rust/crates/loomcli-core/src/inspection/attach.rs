@@ -9,7 +9,7 @@ use crate::__private::{AttachedState, PluginState};
 use crate::application::declaration::ApplicationDeclaration;
 use crate::commands::OptionSet;
 use crate::commands::declaration::{
-    CommandDeclaration, GlobalTable, InputDeclaration, check_local_options,
+    CommandDeclaration, GlobalTable, InputDeclaration, OptionInput, check_local_options,
 };
 use crate::diagnostics::{DiagnosticParts, DiagnosticRule, Finding, Literal, rules};
 use crate::failures::wording::{as_sentence, command_subject, quoted, reason_of};
@@ -18,7 +18,7 @@ use crate::inputs::collisions::own_name_taken;
 use crate::inputs::table::{self, InputSite, Role, ScopeOption, Spelling, spelling_mark};
 use crate::plugins::AttachedCommand;
 use crate::plugins::extension::DescriptorRegistry;
-use crate::plugins::plugin::plugin_receiver;
+use crate::plugins::plugin::{plugin_option_site, plugin_receiver};
 use crate::plugins::wording::{Holder, OptionPhrase, plugin_sentence};
 
 use super::CommandGraph;
@@ -50,20 +50,19 @@ pub(crate) fn attach_hooks(
 }
 
 /// An option edit that changes nothing: the plugin contributed no option its key names, as a global
-/// option, in its local option set, or on any Command from `root` down.
+/// option, in its local option set, or on any Command from `root` down. Removing one an edit already
+/// took from a set the plugin applies changes nothing either, and is allowed.
 fn check_edits(
     root: &CommandDeclaration,
     plugins: &[Arc<PluginState>],
 ) -> Result<(), DeclarationError> {
     for plugin in plugins {
         let identity = &plugin.identity;
+        plugin.check_set_removals(root)?;
         for edit in plugin.edits.iter() {
-            if !plugin.declares_global(&edit.declared)
-                && !plugin.declares_local(&edit.declared)
-                && !root.any_option(&|option| {
-                    option.declared == edit.declared && option.owned_by(identity)
-                })
-            {
+            let declared = &edit.declared;
+            let known = plugin.contributes(declared, root) || plugin.lost_from_set(declared, root);
+            if !known {
                 return Err(edit.unmatched(
                     &plugin_receiver(identity),
                     &plugin_sentence(identity),
@@ -94,6 +93,8 @@ fn attach_tree(
         &application.plugins,
         registry,
     )?;
+    check_removed_names(&attached, path, &application.plugins)?;
+    attached.reduce_groups()?;
     let hooked = attached
         .inputs
         .iter()
@@ -332,6 +333,61 @@ fn repeated_declaration(
             global.site.named(Some("its global option")),
         )
     })
+}
+
+/// A removed option a hook attached that shares its declared name with another option of its plugin's
+/// that the Command reads. The edit that removed it could mean either one.
+fn check_removed_names(
+    command: &CommandDeclaration,
+    path: &[String],
+    plugins: &[Arc<PluginState>],
+) -> Result<(), DeclarationError> {
+    for (index, option) in command.removed.iter().enumerate() {
+        let Some(contributor) = option.contributor.as_ref().filter(|owner| owner.attached) else {
+            continue;
+        };
+        let identity = &*contributor.identity;
+        let shares =
+            |other: &OptionInput| other.declared == option.declared && other.owned_by(identity);
+        let site = option.site(command.name.as_deref(), path);
+        let note = declarer_note(identity);
+        let twin = command.removed[..index].iter().find(|other| shares(other));
+        let (clause, held) = if let Some(twin) = twin {
+            let attached = twin
+                .contributor
+                .as_ref()
+                .is_some_and(|owner| owner.attached);
+            let held = twin.site(command.name.as_deref(), path).named(Some(&note));
+            (
+                if attached {
+                    "another option it attached"
+                } else {
+                    "an option it declares there"
+                },
+                held,
+            )
+        } else {
+            let global = plugins
+                .iter()
+                .filter(|plugin| *plugin.identity == *identity)
+                .flat_map(|plugin| plugin.readable_options())
+                .find(|global| shares(global));
+            let Some(global) = global else {
+                continue;
+            };
+            let held = plugin_option_site(identity, global).named(Some("its global option"));
+            ("a global option of its own", held)
+        };
+        let subject = command_subject(command.name.as_deref());
+        return Err(own_name_taken(
+            identity,
+            &format!("attaches option {} to {subject}", quoted(&option.declared)),
+            clause,
+            &site,
+            held,
+        ));
+    }
+    Ok(())
 }
 
 /// The rule one name collision breaks: two options or two arguments break the rule the

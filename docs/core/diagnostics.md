@@ -127,6 +127,10 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 **next() misused.** next() continues the middleware chain once, while the middleware that received it runs. A second call, or a call after the middleware returned, has no chain left to continue.
 
+### @loomcli/core/option-already-removed
+
+**Option already removed.** Removing an option is final on the value the call returns and on every value derived from it. A later edit names an option that is no longer there, so nothing it states could take effect.
+
 ### @loomcli/core/option-arity
 
 **Invalid option arity.** An option with an arity takes exactly that many words per occurrence and gives the action a tuple of them. A count below 2 is the single word an option without arity already takes, and a count that is not whole names no number of words.
@@ -134,10 +138,6 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 ### @loomcli/core/option-declared-twice
 
 **Option declared twice.** An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.
-
-### @loomcli/core/option-already-removed
-
-**Option already removed.** Removing an option is final on the value the call returns and on every value derived from it. A later edit names an option that is no longer there, so nothing it states could take effect.
 
 ### @loomcli/core/option-edit-spelling
 

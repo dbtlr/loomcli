@@ -1,3 +1,4 @@
+import { validatedGlobals } from '../commands/globals.js';
 import { encoderRegistry } from '../failures/encoders.js';
 import type { EncoderRegistry } from '../failures/encoders.js';
 import { exitCodeOf, foreignFailure, toFailure } from '../failures/errors.js';
@@ -408,7 +409,7 @@ async function execute(context: RunContext, door: RunDoor): Promise<RunEnd> {
           host.timeZone === resolveTimeZone(bound.declaredTimeZone()));
       const declaredValues = reused
         ? bound.declaredValues
-        : await prepareDeclaredValues({ globals: graph.globals.inputs, locals }, host, {
+        : await prepareDeclaredValues({ globals: validatedGlobals(graph.globals), locals }, host, {
             owners: graph.owners,
             places,
           });

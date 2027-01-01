@@ -31,6 +31,7 @@ mod native_env;
 mod native_folders;
 mod option_edits;
 mod option_exposure;
+mod option_removal;
 mod option_spellings;
 mod output;
 mod own_names;

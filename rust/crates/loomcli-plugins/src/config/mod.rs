@@ -502,7 +502,12 @@ mod plugin {
                         directory: directory.as_deref(),
                     };
                     let loaded = shared.load_once(&scene).await?;
-                    source::answer_all(&context, loaded, &shared.strict, &scene.options.config)
+                    source::answer_all(
+                        &context,
+                        loaded,
+                        &shared.strict,
+                        scene.options.config.as_ref(),
+                    )
                 }
             },
         )
@@ -539,7 +544,7 @@ mod plugin {
                     return Err(strict::failure(
                         loaded.file_issues,
                         Vec::new(),
-                        &scene.options.config,
+                        scene.options.config.as_ref(),
                     )
                     .into());
                 }

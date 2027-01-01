@@ -30,6 +30,7 @@ export interface HelpCommandFacts {
     readonly details?: string | undefined;
     readonly epilog?: string | undefined;
     readonly examples?: readonly CommandExample[] | undefined;
+    readonly opensHelp?: true | undefined;
     readonly optionSections?: readonly HelpSectionPath[] | undefined;
     readonly section?: HelpSectionPath | undefined;
 }

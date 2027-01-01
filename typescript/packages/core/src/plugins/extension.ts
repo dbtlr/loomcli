@@ -595,6 +595,9 @@ interface ExtensionSlot {
   subject: ExtensionSubject;
 }
 
+/** One `extensions` list whose every value passed its schema, ready to join a store. */
+type ExtensionLayer = readonly ValidatedValue[];
+
 /** One carried value, validated against its descriptor's schema and ready to store. */
 interface ValidatedValue {
   descriptor: AnyExtension;
@@ -606,7 +609,7 @@ interface ValidatedValue {
  * one extension in a layer replaces the first whole and keeps the first one's position, as a value
  * in a later layer does.
  */
-function validateLayer(slot: ExtensionSlot): readonly ValidatedValue[] {
+function validateLayer(slot: ExtensionSlot): ExtensionLayer {
   const { site, subject } = slot;
   const layer = new Map<string, ValidatedValue>();
   // The layer's descriptors register together once every value is valid.
@@ -642,6 +645,9 @@ interface ExtensionStore {
  */
 const published = new WeakMap<ExtensionStore, Readonly<Record<string, unknown>>>();
 
+/** The store each published record came from, which a later layer extends. */
+const stores = new WeakMap<object, ExtensionStore>();
+
 /** The store of a declaration that carries no value yet. */
 const emptyStore: ExtensionStore = { entries: new Map() };
 
@@ -649,7 +655,7 @@ const emptyStore: ExtensionStore = { entries: new Map() };
  * The store with one more validated layer. An ordinary value replaces the earlier one in place, so
  * a key keeps its first position, and a collecting value joins the values before it.
  */
-function extendStore(store: ExtensionStore, layer: readonly ValidatedValue[]): ExtensionStore {
+function extendStore(store: ExtensionStore, layer: ExtensionLayer): ExtensionStore {
   const entries = new Map(store.entries);
   for (const { descriptor, output } of layer) {
     const earlier = entries.get(descriptor.identity)?.outputs ?? [];
@@ -681,7 +687,21 @@ function publishStore(store: ExtensionStore): Readonly<Record<string, unknown>> 
   const frozen = Object.freeze(Object.fromEntries(stored));
   owners.set(frozen, defined);
   published.set(store, frozen);
+  stores.set(frozen, store);
   return frozen;
+}
+
+/**
+ * The record with more validated layers over the values it holds, or the record itself for none. An
+ * option edit adds its layers here, whose values its own call validated.
+ */
+function extendRecord(
+  record: Readonly<Record<string, unknown>>,
+  layers: readonly ExtensionLayer[],
+): Readonly<Record<string, unknown>> {
+  return layers.length === 0
+    ? record
+    : publishStore(layers.reduce(extendStore, stores.get(record) ?? emptyStore));
 }
 
 /** The one frozen record every declaration that carries no extension value publishes. */
@@ -719,6 +739,7 @@ export type {
   DeepReadonly,
   DescriptorRegistry,
   Extension,
+  ExtensionLayer,
   ExtensionRecords,
   ExtensionSite,
   ExtensionStore,
@@ -729,6 +750,7 @@ export type {
 export {
   buildExtensions,
   carriesBinding,
+  extendRecord,
   extendStore,
   extension,
   noExtensions,

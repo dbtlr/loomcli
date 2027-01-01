@@ -11,6 +11,12 @@ mod sentences {
         format!("Run \"{}\" to see the usage.", shown(&command.join(" ")))
     }
 
+    /// `command` runs the help Command for the page, the route a help option with no spelling leaves.
+    #[cfg(feature = "help")]
+    pub(super) fn command_usage_hint(command: &[&str]) -> String {
+        format!("Run \"{}\" to see the usage.", shown(&command.join(" ")))
+    }
+
     /// The `--` row that explains the escape for a child name.
     pub(crate) const CHILD_NAME_ESCAPE: &str =
         "Read every later word as an argument, even a command name.";

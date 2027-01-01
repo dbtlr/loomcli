@@ -169,6 +169,24 @@ mod pack_table;
     feature = "plain"
 ))]
 mod piped_views;
+#[cfg(all(
+    feature = "format",
+    feature = "help",
+    feature = "manifest",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills",
+    feature = "suggestions",
+    feature = "config",
+    feature = "agent-hooks",
+    feature = "mcp",
+    feature = "verbose",
+    feature = "color",
+    feature = "interaction",
+    feature = "version",
+    feature = "localization"
+))]
+mod removed_options;
 #[cfg(all(feature = "self-update-attestation", feature = "verbose"))]
 mod self_update_attestation;
 #[cfg(all(feature = "self-update", feature = "verbose"))]

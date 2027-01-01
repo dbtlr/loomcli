@@ -516,79 +516,103 @@ fn hint(command: &str, child: bool, context: &ViewContext) -> Vec<String> {
     prose(&context.localize(&phrase), None, "", context)
 }
 
-/// How the page's hints spell the option that prints help.
-struct HelpSpellings {
-    /// The short spelling, or the long one when the option has no short spelling.
-    compact: String,
-    /// The long spelling.
-    extended: String,
+/// How the page's hints reach help for another Command.
+enum HelpRoute {
+    /// The help option, after the Command.
+    Option {
+        /// The short spelling, or the long one when the option has no short spelling.
+        compact: String,
+        /// The long spelling.
+        extended: String,
+    },
+    /// The help Command of this name, before the Command.
+    Command(String),
 }
 
-/// The spellings of the graph's help option: the global option marked `opensHelp`, or else a Boolean
-/// option named `help`. None when neither is present or the selected option has no CLI input.
-fn help_spellings(graph: &CommandGraph) -> Result<Option<HelpSpellings>, Error> {
-    let mut marked = None;
-    for option in &graph.globals {
-        if read_extension(option.as_ref(), &HELP_INPUT)?
-            .is_some_and(|facts| facts.opens_help == Some(true))
-        {
-            marked = Some(option);
-            break;
-        }
-    }
-    let option = marked.or_else(|| {
-        graph.globals.iter().find(
-            |option| matches!(option.as_ref(), OptionNode::Boolean(node) if node.name == "help"),
-        )
-    });
-    Ok(option.filter(|option| option.cli()).map(|option| {
+impl HelpRoute {
+    fn option(option: &OptionNode) -> Self {
         let extended = reported_spelling(option);
-        HelpSpellings {
+        Self::Option {
             compact: option
                 .short()
                 .map_or_else(|| extended.clone(), str::to_owned),
             extended,
         }
-    }))
+    }
+}
+
+/// The route the graph offers: the global option marked `opensHelp`, then the visible child of the
+/// root marked so, and then an unmarked Boolean option named `help`. An option without CLI input is
+/// no route, and a page with none prints no hint.
+fn help_route(graph: &CommandGraph) -> Result<Option<HelpRoute>, Error> {
+    let mut unmarked = Vec::new();
+    let mut marked = None;
+    for option in &graph.globals {
+        let facts = read_extension(option.as_ref(), &HELP_INPUT)?;
+        if facts.is_some_and(|facts| facts.opens_help == Some(true)) {
+            marked = marked.or(Some(option));
+        } else {
+            unmarked.push(option);
+        }
+    }
+    if let Some(option) = marked.filter(|option| option.cli()) {
+        return Ok(Some(HelpRoute::option(option)));
+    }
+    for child in graph.root.children.iter().filter(|child| !child.hidden) {
+        if command_help(child)?.opens_help == Some(true) {
+            return Ok(child.name.clone().map(HelpRoute::Command));
+        }
+    }
+    let named = unmarked.into_iter().find(|option| {
+        option.cli() && matches!(option.as_ref(), OptionNode::Boolean(node) if node.name == "help")
+    });
+    Ok(named.map(|option| HelpRoute::option(option)))
 }
 
 /// The closing hints: the child hint when the page printed child rows, spelled as the variant's own
 /// help option, and on the compact page the pointer to the extended page when it omitted a block.
 fn hints(
-    spellings: &HelpSpellings,
-    path: &str,
+    route: &HelpRoute,
+    (graph, command): (&CommandGraph, &CommandNode),
     any_visible_child: bool,
     omitted: bool,
     variant: HelpVariant,
     context: &ViewContext,
 ) -> Vec<String> {
     let style = &context.style;
-    let name = style.highlight().apply(&style.escape(path));
+    let highlight = |text: &str| style.highlight().apply(&style.escape(text));
+    let child = style.dim().italic().apply("<command>");
+    let path = match route {
+        HelpRoute::Option { .. } => path_of(graph, command),
+        HelpRoute::Command(name) => [graph.name.as_str(), name]
+            .into_iter()
+            .chain(command.path.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+    };
     let mut lines = Vec::new();
     if any_visible_child {
-        let spelling = style.escape(match variant {
-            HelpVariant::Compact => &spellings.compact,
-            HelpVariant::Extended => &spellings.extended,
-        });
-        lines.extend(hint(
-            &format!(
-                "{name} {} {}",
-                style.dim().italic().apply("<command>"),
-                style.highlight().apply(&spelling)
-            ),
-            true,
-            context,
-        ));
+        let named = match route {
+            HelpRoute::Option { compact, extended } => {
+                let spelling = if variant == HelpVariant::Compact {
+                    compact
+                } else {
+                    extended
+                };
+                format!("{} {child} {}", highlight(&path), highlight(spelling))
+            }
+            HelpRoute::Command(_) => format!("{} {child}", highlight(&path)),
+        };
+        lines.extend(hint(&named, true, context));
     }
     if variant == HelpVariant::Compact && omitted {
-        lines.extend(hint(
-            &format!(
-                "{name} {}",
-                style.highlight().apply(&style.escape(&spellings.extended))
-            ),
-            false,
-            context,
-        ));
+        let named = match route {
+            HelpRoute::Option { extended, .. } => {
+                format!("{} {}", highlight(&path), highlight(extended))
+            }
+            HelpRoute::Command(_) => highlight(&path),
+        };
+        lines.extend(hint(&named, false, context));
     }
     lines
 }
@@ -781,10 +805,10 @@ pub(super) fn render_page(page: &HelpPage, context: &ViewContext) -> Result<Stri
     if extended {
         blocks.push(listed);
     }
-    if let Some(spellings) = help_spellings(graph)? {
+    if let Some(route) = help_route(graph)? {
         blocks.push(hints(
-            &spellings,
-            &path,
+            &route,
+            (graph, command),
             any_visible_child,
             omitted,
             *variant,

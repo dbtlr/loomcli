@@ -1,4 +1,5 @@
 import type { BuiltGraph } from '../commands/build.js';
+import { validatedGlobals } from '../commands/globals.js';
 import type { ArgumentSlot, BuiltCommand, RoutedChild } from '../commands/types.js';
 import {
   LoomError,
@@ -11,7 +12,7 @@ import {
   UnknownOptionError,
   unknownOptionBeforeArguments,
 } from '../failures/errors.js';
-import { unavailableSpellings } from '../inputs/declarations.js';
+import { acceptsWords, unavailableSpellings } from '../inputs/declarations.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import { emptyValues, isDeclaredName, isSupplied, longSpellingsOf } from '../inputs/options.js';
 import type { OptionForm, OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
@@ -1079,7 +1080,7 @@ function publicLong(state: ReadState, identity: string, word: string): string | 
       const own = spelling.startsWith(prefix) ? read(spelling.slice(prefix.length)) : undefined;
       if (
         own?.kind === 'option' &&
-        own.config.cli === false &&
+        !acceptsWords(own) &&
         !own.config.shortOnly &&
         longSpellingsOf(spelling.slice(prefix.length), own.config).includes(spelling)
       ) {
@@ -1152,10 +1153,19 @@ function releasedSpelling(state: ReadState, identity: string, letter: string): s
     return `-${letter}`;
   }
   const { config, name } = own;
-  if (config.cli === false) {
+  if (!acceptsWords(own)) {
     return undefined;
   }
   return config.short === undefined ? longSpellingsOf(name, config)[0] : `-${config.short}`;
+}
+
+/** Every input a plugin's word may mean here, an option the application removed included. */
+function ownable({ command, hooks }: Pick<ReadState, 'command' | 'hooks'>): InputDeclaration[] {
+  return [
+    ...(hooks === undefined ? [] : validatedGlobals(hooks.globals)),
+    ...command.inputs,
+    ...command.removed,
+  ];
 }
 
 /** The option one plugin contributed to the routed Command, or globally, by its declared name. */
@@ -1166,7 +1176,7 @@ function contributed(
 ): InputDeclaration | undefined {
   return (
     hooks &&
-    ownOption([...hooks.globals.inputs, ...command.inputs], name, {
+    ownOption(ownable({ command, hooks }), name, {
       owners: hooks.owners,
       reader: { identity, names: 'declared' },
     })
@@ -1179,7 +1189,7 @@ function robbed(
   identity: string,
   took: (taken: NonNullable<OptionInput['taken']>) => boolean,
 ): OptionInput | undefined {
-  return [...(hooks?.globals.inputs ?? []), ...command.inputs]
+  return ownable({ command, hooks })
     .filter((input) => input.kind === 'option')
     .find((input) => {
       const unavailable = unavailableSpellings(input);

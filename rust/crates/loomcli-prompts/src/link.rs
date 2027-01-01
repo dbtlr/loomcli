@@ -143,11 +143,16 @@ pub(crate) fn resolve_link<I, R: 'static>(
                 context.interactive,
             )
         }
-        Some(ValueLink::Option { name, .. }) => {
+        Some(link @ ValueLink::Option { name, .. }) => {
             // The action's name for the option, so a plugin's question keeps its link after a
-            // rename, and else the public name of another owner's option on the Command.
+            // rename, and else the public name of another owner's option on the Command. One the
+            // application removed links nothing, never another owner's option of its name: core
+            // reports it as an undeclared input.
             let node = context.own_option(name).or_else(|| {
-                let mut options = command.options.iter();
+                let removed = missing_input_error(context, link)
+                    .downcast_failure::<DeclarationError>()
+                    .is_some();
+                let mut options = command.options.iter().filter(|_| !removed);
                 options.find(|option| option.name() == name).cloned()
             });
             let local = node.as_ref().filter(|node| {

@@ -142,7 +142,7 @@ pub(crate) fn answer_all<O>(
     context: &SourceContext<O>,
     loaded: Loaded,
     strict: &Strict,
-    config: &OwnName,
+    config: Option<&OwnName>,
 ) -> Result<BTreeMap<String, SourceAnswer>, Error> {
     let mut answers = BTreeMap::new();
     let mut problems = Vec::new();

@@ -243,12 +243,16 @@ impl LookupFault {
     /// The usage failure: on the plugin's `config` option itself, or the exclusive group's form for
     /// the two options together.
     pub(crate) fn error(&self, options: &FileOptions) -> InputError {
+        let file = |message: &Phrase| {
+            strict::failure(vec![message.clone()], Vec::new(), options.config.as_ref())
+        };
         match self {
-            LookupFault::Broken(message) => {
-                strict::failure(vec![message.clone()], Vec::new(), &options.config)
-            }
+            LookupFault::Broken(message) => file(message),
             LookupFault::Named(message) => {
-                let OwnName { input, spelling } = options.config.clone();
+                // The option named the file, so it is there.
+                let Some(OwnName { input, spelling }) = options.config.clone() else {
+                    return file(message);
+                };
                 InputError::new(
                     messages::named_file_failure(&spelling, message),
                     vec![InputProblem::Invalid {
@@ -259,13 +263,18 @@ impl LookupFault {
                 )
             }
             LookupFault::Both => {
-                let FileOptions { config, no_config } = options.clone();
-                let spellings = vec![config.spelling, no_config.spelling];
+                // A run supplied both, so both are there.
+                let supplied = [&options.config, &options.no_config];
+                let (inputs, spellings): (Vec<_>, Vec<_>) = supplied
+                    .into_iter()
+                    .flatten()
+                    .map(|option| (option.input.clone(), option.spelling.clone()))
+                    .unzip();
                 InputError::new(
                     messages::exclusive_file_options(&spellings),
                     vec![InputProblem::Group {
                         reason: OptionGroupKind::Exclusive,
-                        inputs: vec![config.input, no_config.input],
+                        inputs,
                         spellings: spellings.clone(),
                         supplied: spellings,
                     }],

@@ -1,6 +1,6 @@
 import type { Opener, StandardSchemaV1 } from '@loomcli/core';
 
-import { namedOption } from '../own-option.js';
+import { keptOption } from '../own-option.js';
 import type { ConfigProvider } from './plugin.js';
 import { loadOnce } from './shared.js';
 import type { Shared } from './shared.js';
@@ -29,7 +29,7 @@ export function configOpener<Schema extends StandardSchemaV1, Directory extends 
       style,
     });
     if (held.length > none) {
-      throw strictFailure(held, [], namedOption({ invokedBy, ownOption }, 'config'));
+      throw strictFailure(held, [], keptOption({ invokedBy, ownOption }, 'config'));
     }
     return output;
   };

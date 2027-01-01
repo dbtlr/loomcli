@@ -61,7 +61,8 @@ export interface AttachedCommand<Added extends string = string> {
   /** The declared argument names, in declaration order. */
   readonly arguments: readonly string[];
   /**
-   * The local options' public names, in declaration order, the hook's own options included. An
+   * The local options' public names, in declaration order, the hook's own options included, without
+   * an option the application removed. An
    * application can rename the hook's option, so a hook attaches it without looking for its
    * declared name here.
    */
@@ -93,7 +94,7 @@ export interface AttachedCommand<Added extends string = string> {
    */
   attachOptions<
     Configs extends Readonly<Record<string, OptionConfig>>,
-    Names extends Readonly<Record<string, string>>,
+    Names extends Readonly<Record<string, string | false>>,
   >(
     set: OptionSet<Configs, Names>,
   ): AttachedCommand<Added | Extract<keyof Names, string>>;

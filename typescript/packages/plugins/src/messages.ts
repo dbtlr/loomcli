@@ -52,8 +52,14 @@ function exclusiveGroup(members: readonly string[], stdin: boolean): string {
   return `Use at most one of ${joined(members)}${caveat(stdin)}.`;
 }
 
-/** The sentence help and the man page print for a group of which one option is required. */
+/**
+ * The sentence help and the man page print for a group of which one option is required. A group a
+ * removal left with one option requires that option.
+ */
 function oneRequiredGroup(members: readonly string[], stdin: boolean): string {
+  if (members.length === single) {
+    return `Supply ${joined(members)}${caveat(stdin)}.`;
+  }
   return `Supply at least one of ${joined(members)}${caveat(stdin)}.`;
 }
 

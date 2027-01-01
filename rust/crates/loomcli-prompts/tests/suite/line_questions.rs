@@ -1076,3 +1076,39 @@ async fn a_question_in_a_plugins_command_links_an_option_another_plugin_attached
         "ask: Option \"--store\" is required when input is not interactive. Supply a value.\n"
     );
 }
+
+#[tokio::test]
+async fn a_question_linked_to_a_removed_option_is_the_fault_of_an_undeclared_one() {
+    use loomcli_core::{Command, Opt, Plugin};
+    use loomcli_prompts::select;
+    let setup = Command::new("setup")
+        .option("backend", Opt::string())
+        .action(|ctx: Context| async move {
+            let answer = select(&ctx, backends().option("backend")).await?;
+            ctx.out.print(&answer).await
+        });
+    let wizard = Plugin::new("@acme/wizard")
+        .commands([setup])
+        .with_options(|edits| edits.named("backend").disable());
+    // Another owner takes the released name, and the question never reaches it.
+    let stores = Plugin::new("@acme/stores").on_command_attach(|command| {
+        if command.name() == Some("setup") {
+            command.option("backend", Opt::string())?;
+        }
+        Ok(())
+    });
+    let app = Application::new("ask")
+        .rendering(rendering())
+        .plugins([wizard, stores])
+        .action(|_: Context| async { Ok(()) });
+    let process = mock_process(MockFields::new().argv(["setup", "--backend", "sqlite"]));
+    assert_eq!(run(app, &process).await, 1);
+    assert_eq!(process.stdout_text(), "");
+    let text = process.stderr_text();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains("@loomcli/prompts/link"), "{text}");
+    assert!(
+        text.contains("links option \"backend\", which Command \"setup\" does not declare."),
+        "{text}"
+    );
+}

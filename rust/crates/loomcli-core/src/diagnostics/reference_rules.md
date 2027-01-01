@@ -121,6 +121,10 @@ The rule wording test in diagnostics/tests.rs compares core's rule constants wit
 
 **next() misused.** next() continues the middleware chain once, while the middleware that received it runs. A second call, or a call after the middleware returned, has no chain left to continue.
 
+### @loomcli/core/option-already-removed
+
+**Option already removed.** Removing an option is final on the value the call returns and on every value derived from it. A later edit names an option that is no longer there, so nothing it states could take effect.
+
 ### @loomcli/core/option-arity
 
 **Invalid option arity.** An option with an arity takes exactly that many words per occurrence and gives the action a tuple of them. A count below 2 is the single word an option without arity already takes, and a count that is not whole names no number of words.
@@ -140,6 +144,10 @@ The rule wording test in diagnostics/tests.rs compares core's rule constants wit
 ### @loomcli/core/option-group
 
 **Invalid option group.** An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.
+
+### @loomcli/core/option-still-needed
+
+**Removed option is still needed.** Nothing can supply a removed option. When the option is required, or an option group needs it while other members stay, the Command would fail on every run or whenever an operator supplies one of the others.
 
 ### @loomcli/core/option-without-source
 

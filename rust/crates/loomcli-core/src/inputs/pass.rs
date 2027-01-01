@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::__private::RawValue;
+use crate::application::declaration::ApplicationDeclaration;
 use crate::commands::declaration::{CommandDeclaration, InputDeclaration, OptionInput};
 use crate::failures::{Error, InputError};
 use crate::host::Host;
@@ -153,6 +154,10 @@ impl Scoped<'_> {
     fn identity(&self) -> InputIdentity {
         self.input.identity(self.global)
     }
+
+    fn reported_identity(&self) -> InputIdentity {
+        self.input.reported_identity(self.global)
+    }
 }
 
 /// Every declaration in validation order: the global options first, then the routed Command's own.
@@ -175,9 +180,12 @@ pub(crate) fn scoped<'a>(
 
 /// Everything one pass validates: its declarations, its raw values, and where they were read.
 pub(crate) struct Invocation<'a> {
-    pub(crate) globals: &'a [OptionInput],
+    pub(crate) application: &'a ApplicationDeclaration,
     /// The routed Command's own declarations, or none while a local fault is held.
     pub(crate) locals: &'a [InputDeclaration],
+    /// The options removed from the routed Command, whose omission its plugins read, or none while a
+    /// local fault is held.
+    pub(crate) removed: &'a [OptionInput],
     /// The routed Command, whether or not the pass validates its declarations. The names its
     /// plugin's code gives them are never another owner's to a validator.
     pub(crate) routed: Option<&'a CommandDeclaration>,
@@ -353,14 +361,8 @@ fn missing_message(
     match input {
         Declared::Argument(_) => messages::required_argument(spelling, collected, conditional),
         Declared::Option(option) => {
-            let fix = if option.decl.facts().no_cli {
-                super::OptionFix::host(option, binding)
-            } else {
-                super::OptionFix::Value {
-                    collected,
-                    arity: input.arity(),
-                }
-            };
+            // Only a string or content option is required on its own, and neither names a spelling.
+            let fix = super::OptionFix::of(option, binding, false);
             messages::required_option(&supplied_name(input, spelling, origin), conditional, &fix)
         }
     }
@@ -400,10 +402,12 @@ struct Pass<'i, 'a> {
 impl Pass<'_, '_> {
     fn spelling(&self, input: Declared<'_>) -> String {
         match input {
-            Declared::Option(option) if self.invocation.named.is_none() => {
+            Declared::Option(option)
+                if self.invocation.named.is_none() && option.removed.is_none() =>
+            {
                 (self.invocation.spelling)(&option.name)
             }
-            _ => input.name().to_owned(),
+            _ => input.shown().to_owned(),
         }
     }
 
@@ -447,14 +451,15 @@ impl Pass<'_, '_> {
         let options = invocation
             .routed
             .into_iter()
-            .flat_map(CommandDeclaration::options);
+            .flat_map(CommandDeclaration::readable_options)
+            .chain(invocation.application.readable_globals());
         let supplied = Reader::validator_of(entry.input.contributor())
-            .supplied(self.supplied.clone(), options.chain(invocation.globals));
+            .supplied(self.supplied.clone(), options);
         ValidationContext {
             phase: ValidationPhase::Invocation,
             host: self.host_for(entry.input),
             input: entry.input.own_identity(entry.global),
-            public_name: entry.input.name().to_owned(),
+            public_name: entry.input.shown().to_owned(),
             command: Some(self.invocation.command.to_vec()),
             passthrough: Some(self.invocation.passthrough.to_vec()),
             supplied: Some(supplied),
@@ -490,7 +495,7 @@ impl Pass<'_, '_> {
             Report {
                 lines: line.into().into_lines(),
                 problem: InputProblem::Missing {
-                    input: entry.identity(),
+                    input: entry.reported_identity(),
                     spelling,
                 },
                 received: None,
@@ -512,7 +517,7 @@ impl Pass<'_, '_> {
             Report {
                 lines: messages(subject, &issues),
                 problem: InputProblem::Invalid {
-                    input: entry.identity(),
+                    input: entry.reported_identity(),
                     spelling,
                     issues,
                 },
@@ -857,10 +862,23 @@ pub(crate) fn validate_values(
     invocation: &Invocation<'_>,
     ledger: &mut Ledger,
 ) -> Result<Validation, Error> {
-    let declarations = scoped(invocation.globals, invocation.locals);
+    let mut declarations = scoped(&invocation.application.globals, invocation.locals);
+    let supplied = supplied_inputs(&declarations, invocation.args, invocation.options);
+    // The code of a removed option's plugin reads it as omitted, so its omission settles like any
+    // other input's.
+    let removed_globals = invocation.application.removed_globals();
+    declarations.extend(
+        removed_globals
+            .map(|option| (true, option))
+            .chain(invocation.removed.iter().map(|option| (false, option)))
+            .map(|(global, option)| Scoped {
+                global,
+                input: Declared::Option(option),
+            }),
+    );
     let mut pass = Pass {
         invocation,
-        supplied: supplied_inputs(&declarations, invocation.args, invocation.options),
+        supplied,
         values: Vec::new(),
         reports: Vec::new(),
         dropped: Vec::new(),
@@ -942,12 +960,20 @@ pub(crate) fn validate_values(
     } else {
         &[]
     };
-    let host_fix = |name: &str| {
+    let fix = |name: &str| {
         invocation
-            .routed?
-            .options()
-            .find(|option| option.name == name && option.decl.facts().no_cli)
-            .map(|option| super::OptionFix::host(option, invocation.sources.binding))
+            .routed
+            .and_then(|command| command.options().find(|option| option.name == name))
+            .map_or(
+                super::OptionFix::Value {
+                    collected: false,
+                    arity: None,
+                },
+                |option| {
+                    let named = invocation.named.is_some();
+                    super::OptionFix::of(option, invocation.sources.binding, named)
+                },
+            )
     };
     for (lines, problem) in group_reports(&GroupContext {
         absent: &absent,
@@ -957,7 +983,7 @@ pub(crate) fn validate_values(
         spelling: &spelling,
         labels: &invocation.sources.labels,
         unanswered: &invocation.sources.unanswered,
-        host_fix: &host_fix,
+        fix: &fix,
         excluded: invocation.excluded,
     }) {
         found.push(Report {
@@ -1006,7 +1032,7 @@ fn ordered_reports(
         .stdin
         .map_or(invocation.locals.len(), |(_, position)| position);
     let preceding: Vec<InputIdentity> = scoped(
-        invocation.globals,
+        &invocation.application.globals,
         &invocation.locals[..position.min(invocation.locals.len())],
     )
     .iter()

@@ -7,6 +7,7 @@ import { declaringSite, inputPlace } from './declarations.js';
 export function collectInputs(command: BuiltCommand): InputDeclaration[] {
   return [
     ...command.inputs,
+    ...command.removed,
     ...[...command.children.values()].flatMap((child) => collectInputs(child)),
   ];
 }
@@ -19,7 +20,7 @@ export function collectInputs(command: BuiltCommand): InputDeclaration[] {
 export function inputPlaces(graph: BuiltGraph): InputPlaces {
   const places = new Map<InputDeclaration, InputSite>(graph.globals.sites);
   const walk = (command: BuiltCommand, path: readonly string[]) => {
-    for (const input of command.inputs) {
+    for (const input of [...command.inputs, ...command.removed]) {
       places.set(input, declaringSite(input, inputPlace(input, path)));
     }
     for (const [name, child] of command.children) {

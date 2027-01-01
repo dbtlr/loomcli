@@ -100,9 +100,9 @@ A plugin that defines extensions keeps their descriptors in its `extension` modu
 
 Feature `help`; `help()`, with `.command(true)` and `.paging(true)`.
 
-- **Operator:** `-h` prints the compact page of the routed Command and `--help` the extended one, under [the spellings the application gives the option](../../../docs/plugins/help.md#help-variants), then exits 0, even when the other inputs are missing or invalid. With `.command(true)`, `app help <command>` prints the extended page. With `.paging(true)`, a page that outgrows the terminal goes to the operator's pager. Every usage failure of a run from the command line ends with `Run "<app> <path> --help" to see the usage.`, with the installed long spelling.
+- **Operator:** `-h` prints the compact page of the routed Command and `--help` the extended one, under [the spellings the application gives the option](../../../docs/plugins/help.md#help-variants), then exits 0, even when the other inputs are missing or invalid. With `.command(true)`, `app help <command>` prints the extended page, and the hints name that Command once the application [removes the option](../../../docs/plugins/help.md#help-variants). With `.paging(true)`, a page that outgrows the terminal goes to the operator's pager. While the help option has a spelling, every usage failure of a run from the command line ends with `Run "<app> <path> --help" to see the usage.`, with the installed long spelling. Without one, the hint names the help Command when it is attached, and otherwise there is none.
 - **Agent:** the hook restates each Command's details and examples under the manifest's collecting extension, so `--manifest` carries them.
-- **Author:** `HELP_COMMAND` carries a Command's details (a Markdown subset), examples, section, and the order of its option and Command sections; `HELP_INPUT` and `HELP_ARGUMENT` carry an input's section and placeholder. A replacement help plugin marks its own option with `HelpInputFacts::opens_help()`, so the page's hints spell it, and builds the view's data with `HelpPage::new`. Examples, details, and descriptions print as written, so write them with the names and letters you installed: after `help` is renamed `usage`, an example reads `report --usage`. `help::views::help_page` is the declared view to override when restyling the page.
+- **Author:** `HELP_COMMAND` carries a Command's details (a Markdown subset), examples, section, and the order of its option and Command sections; `HELP_INPUT` and `HELP_ARGUMENT` carry an input's section and placeholder. A replacement help plugin marks its own option with `HelpInputFacts::opens_help()`, or its own Command with `HelpCommandFacts::opens_help()`, so the page's hints name it, and builds the view's data with `HelpPage::new`. Examples, details, and descriptions print as written, so write them with the names and letters you installed: after `help` is renamed `usage`, an example reads `report --usage`. `help::views::help_page` is the declared view to override when restyling the page.
 
 ### Version
 
@@ -115,7 +115,7 @@ Feature `version`; `version()`, with `.postfix(text)`.
 
 ### Formatter
 
-Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to change their names, CLI exposure, short spellings, and aliases.
+Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to change their names, CLI exposure, short spellings, aliases, and extension values, or to remove either one.
 
 - **Operator:** `--format <view>` on every Command that declares a result selects one of its views, such as `table` or `records`.
   Use `--fields` to select top-level keys in a formatter-provided JSON view, or use the hidden `--format` on a group root to select JSON or JSON Lines for failures. See [formatter options](../design/core-api.md#formatter-options).

@@ -379,6 +379,8 @@ declare const argumentsHeading = "ARGUMENTS";
 
 declare function childHint(command: string, style: ContextualStyle): string;
 
+declare function commandUsageHint(command: readonly string[]): string;
+
 declare const commandsHeading = "COMMANDS";
 
 declare const configFactLabel = "config:";

@@ -354,7 +354,7 @@ pub struct ProviderContext {
 impl ProviderContext {
     /// The graph's node for one global option, or `None`: an option of the plugin the provider
     /// [states](Provider::plugin), by declared name, or any global option by public name when it
-    /// states none. An opener's failure names the option through it, as the application spells it.
+    /// states none. An option the application removed has none. An opener's failure names the option through it, as the application spells it.
     #[must_use]
     pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
         self.reader.global_node(&self.graph, name)
