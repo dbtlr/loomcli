@@ -281,11 +281,13 @@ fn group_lines(
     let mut caller = Vec::new();
     let mut host = Vec::new();
     let mut sources = Vec::new();
+    let mut unavailable = false;
     if kind != OptionGroupKind::Exclusive {
         for name in group.members().filter(|name| lacking(kind, name, context)) {
             // Keep the declared members, but offer only choices available in this call.
             let excluded = context.excluded.iter().any(|key| key == name);
             if excluded && kind == OptionGroupKind::OneRequired {
+                unavailable = true;
                 continue;
             }
             let fix = (context.fix)(name);
@@ -299,12 +301,11 @@ fn group_lines(
             }
         }
     }
-    let sentence =
-        if host.is_empty() || (kind == OptionGroupKind::OneRequired && !caller.is_empty()) {
-            messages::group_sentence(kind, members)
-        } else {
-            messages::host_group_sentence(kind, members, &caller, &host)
-        };
+    let sentence = if host.is_empty() && !unavailable {
+        messages::group_sentence(kind, members)
+    } else {
+        messages::host_group_sentence(kind, members, &caller, &host)
+    };
     let mut lines = vec![sentence.into()];
     lines.extend(sources);
     lines

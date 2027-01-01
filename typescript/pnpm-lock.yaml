@@ -301,6 +301,19 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/loom
 
+  conformance/apps/mcp-exposure:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
   conformance/apps/option-edits:
     dependencies:
       '@loomcli/core':

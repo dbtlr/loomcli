@@ -11,7 +11,7 @@ use loomcli_core::{
 use loomcli_mcp::{Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 
-use super::extension::{MCP_ARGUMENT, MCP_COMMAND, MCP_INPUT};
+use super::extension::{MCP_ARGUMENT, MCP_COMMAND, MCP_INPUT, McpExposure};
 
 /// A JSON Schema as plain data, the form a graph fact and a tool's input schema both take.
 type Schema = Map<String, Value>;
@@ -58,11 +58,11 @@ pub(super) fn single_line(text: &str) -> String {
     out
 }
 
-// Exposure: which options a tool exposes, which the author keeps off every call, and which a call
-// must supply.
+// Exposure: which options a tool's caller may supply, which the author keeps off every call, and
+// which a call must supply.
 
 /// Whether a node is the option's: a control option, which no accessor of `OptionNode` names.
-fn is_control(option: &OptionNode) -> bool {
+pub(super) fn is_control(option: &OptionNode) -> bool {
     match option {
         OptionNode::String(node) => node.control,
         OptionNode::Content(node) => node.control,
@@ -72,14 +72,52 @@ fn is_control(option: &OptionNode) -> bool {
     }
 }
 
-/// Whether the author excluded the option from every tool with `McpInputFacts::excluded()`.
-pub(super) fn excluded(option: &OptionNode) -> Result<bool, Error> {
-    Ok(read_extension(option, &MCP_INPUT)?.is_some_and(|facts| facts.exclude == Some(true)))
+/// What an option's `MCP_INPUT` values say together, and whether a tool lists the option for it.
+/// The listing, the call, and the build faults all read this one reading.
+pub(super) struct InputPolicy {
+    /// The last description stated, for an agent.
+    description: Option<String>,
+    /// The last exposure stated since an exclusion, if one came first.
+    pub(super) exposure: McpExposure,
+    /// Whether any value excludes the option from every tool.
+    pub(super) excluded: bool,
+    /// Whether a tool's caller may supply the option.
+    pub(super) listed: bool,
 }
 
-/// The caller inherits CLI exposure. Only explicit exclusion also suppresses a server fill.
-fn exposed(option: &OptionNode) -> Result<bool, Error> {
-    Ok(option.cli() && !option.hidden() && !is_control(option) && !excluded(option)?)
+/// Reads an option's values in order: its declaration's, then each edit's. An exclusion holds
+/// whatever follows it, and sets aside what came before it.
+pub(super) fn policy_of(option: &OptionNode) -> Result<InputPolicy, Error> {
+    let mut policy = InputPolicy {
+        description: None,
+        exposure: McpExposure::Inherit,
+        excluded: false,
+        listed: false,
+    };
+    for facts in read_extension(option, &MCP_INPUT)? {
+        if facts.exclude == Some(true) {
+            policy.excluded = true;
+            policy.description = None;
+            policy.exposure = McpExposure::Inherit;
+        }
+        policy.description = facts.description.or(policy.description);
+        policy.exposure = facts.exposure.unwrap_or(policy.exposure);
+    }
+    let supplies = match policy.exposure {
+        McpExposure::Allow => true,
+        McpExposure::Deny => false,
+        McpExposure::Inherit => option.cli(),
+    };
+    policy.listed = supplies && !policy.excluded && !option.hidden() && !is_control(option);
+    Ok(policy)
+}
+
+/// Every option a call of the Command's tool could reach: its local options, then the globals.
+fn reachable<'a>(
+    graph: &'a CommandGraph,
+    command: &'a CommandNode,
+) -> impl Iterator<Item = &'a Arc<OptionNode>> {
+    command.options.iter().chain(graph.globals.iter())
 }
 
 /// Every option the Command's tool leaves out of a call: its excluded local options and every
@@ -89,12 +127,28 @@ pub(super) fn excluded_names(
     command: &CommandNode,
 ) -> Result<Vec<String>, Error> {
     let mut names = Vec::new();
-    for option in command.options.iter().chain(graph.globals.iter()) {
-        if excluded(option)? {
+    for option in reachable(graph, command) {
+        if policy_of(option)?.excluded {
             names.push(option.name().to_owned());
         }
     }
     Ok(names)
+}
+
+/// Who can supply each option whose CLI input says otherwise than the tool does, so a sentence
+/// about a missing value tells the caller what the caller can do.
+pub(super) fn caller_input(
+    graph: &CommandGraph,
+    command: &CommandNode,
+) -> Result<Vec<(String, bool)>, Error> {
+    let mut stated = Vec::new();
+    for option in reachable(graph, command) {
+        let policy = policy_of(option)?;
+        if !policy.excluded && policy.listed != option.cli() {
+            stated.push((option.name().to_owned(), policy.listed));
+        }
+    }
+    Ok(stated)
 }
 
 /// Whether a call must supply the option: a string or content option that is required, a content
@@ -150,7 +204,8 @@ pub(super) fn tool_entries(graph: &CommandGraph) -> Result<Vec<ToolEntry>, Error
 }
 
 /// The inputs a Command's tool lists: its arguments in declaration order, then its local options
-/// in authoring order, then every global option in graph order, keeping only exposed options.
+/// in authoring order, then every global option in graph order, keeping only the options its
+/// caller may supply.
 pub(super) fn properties_of(
     graph: &CommandGraph,
     command: &CommandNode,
@@ -162,7 +217,7 @@ pub(super) fn properties_of(
         .collect();
     for (options, global) in [(&command.options, false), (&graph.globals, true)] {
         for node in options {
-            if exposed(node)? {
+            if policy_of(node)?.listed {
                 properties.push(Property::Option {
                     node: Arc::clone(node),
                     global,
@@ -232,7 +287,7 @@ fn takes_several(property: &Property) -> bool {
     }
 }
 
-/// The input's description for an agent: its extension value's as written, or else its core
+/// The input's description for an agent: its extension's as written, or else its core
 /// description on one line, a line break the author wrote read as a space.
 fn property_description(property: &Property) -> Result<Option<String>, Error> {
     match property {
@@ -240,7 +295,7 @@ fn property_description(property: &Property) -> Result<Option<String>, Error> {
             .map(|facts| facts.description)
             .or_else(|| node.description.as_deref().map(single_line))),
         Property::Option { node, .. } => {
-            let own = read_extension(node, &MCP_INPUT)?.and_then(|facts| facts.description);
+            let own = policy_of(node)?.description;
             Ok(described(
                 own.or_else(|| option_description(node)),
                 node.deprecated(),
@@ -355,7 +410,7 @@ fn content_bounds(property: &Property) -> Option<(bool, Option<usize>, Option<us
 /// missing.
 fn list_bounds(property: &Property, schema: &mut Schema) {
     if let Some((required, min, max)) = content_bounds(property) {
-        let floor = usize::from(required);
+        let floor = usize::from(required && is_required(property));
         schema.insert("minItems".into(), json!(floor.max(min.unwrap_or(floor))));
         if let Some(max) = max {
             schema.insert("maxItems".into(), json!(max));
@@ -409,13 +464,14 @@ fn property_schema(property: &Property) -> Result<Schema, Error> {
     Ok(schema)
 }
 
-/// Whether the tool requires the input: a required argument or a required local option.
+/// Whether the tool requires the input: a required argument or a required local option. One
+/// without CLI input has a source of the host, which may fill it, so a call may leave it out.
 pub(super) fn is_required(property: &Property) -> bool {
     match property {
         Property::Argument(node) => {
             node.required || node.required_when == Some(RequiredWhen::NonInteractive)
         }
-        Property::Option { node, global } => !global && required_in_call(node),
+        Property::Option { node, global } => !global && node.cli() && required_in_call(node),
     }
 }
 
@@ -510,22 +566,38 @@ fn named_presence(option: &OptionNode) -> Schema {
 
 /// MCP's extensions and the completion value hint carry no source bindings.
 const UNBOUND_EXTENSIONS: [&str; 3] = [
-    "@loomcli/plugins/mcp/input",
-    "@loomcli/plugins/mcp/argument",
+    MCP_INPUT.identity(),
+    MCP_ARGUMENT.identity(),
     crate::completion::extension::COMPLETION_INPUT.identity(),
 ];
+
+/// Whether no environment variable fills the option.
+fn binds_no_variable(option: &OptionNode) -> bool {
+    match option {
+        OptionNode::String(node) => node.env.is_empty(),
+        OptionNode::Content(node) => node.env.is_empty(),
+        OptionNode::Boolean(node) => node.env.is_empty(),
+        OptionNode::Count(node) => node.env.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether nothing on the server can fill the option: it binds no variable, and no configuration
+/// key reaches it, because the application installs no configuration source or the option carries
+/// no extension that might bind a key.
+pub(super) fn has_no_source(graph: &CommandGraph, option: &OptionNode) -> bool {
+    let unbound = |identity: &String| {
+        UNBOUND_EXTENSIONS.contains(&identity.as_str())
+            || identity == crate::help::extension::HELP_INPUT.identity()
+    };
+    binds_no_variable(option)
+        && (graph.configuration.is_none() || option.extensions().keys().all(unbound))
+}
 
 /// Another plugin's extension may hold a configuration binding, so an uncertain requirement stays
 /// a rule the run checks alone. This plugin's own extensions bind nothing.
 fn externally_unbound(option: &OptionNode) -> bool {
-    let env = match option {
-        OptionNode::String(node) => &node.env,
-        OptionNode::Content(node) => &node.env,
-        OptionNode::Boolean(node) => &node.env,
-        OptionNode::Count(node) => &node.env,
-        _ => return false,
-    };
-    env.is_empty()
+    binds_no_variable(option)
         && option
             .extensions()
             .keys()
@@ -645,19 +717,18 @@ fn group_schemas(command: &CommandNode) -> Result<Vec<Schema>, Error> {
     let mut schemas = Vec::new();
     for group in &command.option_groups {
         let members = group_members(command, group);
-        let mut listed = Vec::new();
+        let mut left = Vec::new();
+        let mut all_listed = true;
         for member in &members {
-            if !excluded(member)? {
-                listed.push(*member);
+            let policy = policy_of(member)?;
+            if !policy.excluded {
+                left.push(*member);
+                all_listed &= policy.listed;
             }
         }
-        let partial = listed.len() != members.len();
-        let mut all_exposed = true;
-        for option in &listed {
-            all_exposed &= exposed(option)?;
-        }
-        if listed.is_empty()
-            || !all_exposed
+        let partial = left.len() != members.len();
+        if left.is_empty()
+            || !all_listed
             || (partial
                 && matches!(
                     group.kind(),
@@ -666,7 +737,7 @@ fn group_schemas(command: &CommandNode) -> Result<Vec<Schema>, Error> {
         {
             continue;
         }
-        schemas.extend(constraints(group.kind(), &listed));
+        schemas.extend(constraints(group.kind(), &left));
     }
     Ok(schemas)
 }

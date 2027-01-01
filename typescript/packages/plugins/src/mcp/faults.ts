@@ -8,6 +8,7 @@ import type {
 } from '@loomcli/core';
 
 import {
+  mcpExposureConflict,
   mcpPropertyNameTaken,
   mcpRequiredInputExcluded,
   mcpToolNameTaken,
@@ -15,7 +16,8 @@ import {
   mcpToolViewNotDeclared,
   mcpToolWithoutAction,
 } from '../rules.js';
-import { excluded, requiredInCall } from './exposure.js';
+import { closureOf, inputFacts, optionsOf, requiredInCall } from './exposure.js';
+import type { Closure } from './exposure.js';
 import { propertiesOf, toolEntries } from './tools.js';
 import type { Property } from './tools.js';
 
@@ -38,8 +40,8 @@ function pair(earlier: CommandNode, later: CommandNode): string {
 }
 
 /** An option as a sentence names it, a global option included. */
-function optionSubject(property: Property & { readonly kind: 'option' }): string {
-  return `${property.global ? 'global option' : 'option'} "${property.node.name}"`;
+function optionSubject(node: OptionNode, global: boolean): string {
+  return `${global ? 'global option' : 'option'} "${node.name}"`;
 }
 
 /** The first argument and listed option that share a name, if any. */
@@ -65,20 +67,90 @@ function propertyFault(graph: CommandGraph, command: CommandNode): DeclarationEr
   }
   return new DeclarationError(mcpPropertyNameTaken, {
     correction: 'Rename one of them, or remove mcpCommand.',
-    sentence: `${opening(command)} declares argument "${shared.argument.node.name}" and ${optionSubject(shared.option)}, which one MCP tool lists under one name.`,
+    sentence: `${opening(command)} declares argument "${shared.argument.node.name}" and ${optionSubject(shared.option.node, shared.option.global)}, which one MCP tool lists under one name.`,
   });
 }
 
-/** The fault, if any, of a required local option that the author excluded from the tool. */
-function requiredFault(command: CommandNode): DeclarationError | undefined {
-  const option = command.options.find((each) => excluded(each) && requiredInCall(each));
+/**
+ * The fault, if any, of an option whose exposure promises a tool's caller an input no tool can list:
+ * one the author allows after excluding it, or allows while it is hidden or a control option.
+ */
+function exposureFault(graph: CommandGraph, command: CommandNode): DeclarationError | undefined {
+  const option = optionsOf(graph, command).find(
+    (each) =>
+      inputFacts(each).exposure === 'allow' &&
+      (inputFacts(each).excluded || each.hidden || each.control),
+  );
   if (option === undefined) {
     return undefined;
   }
-  return new DeclarationError(mcpRequiredInputExcluded, {
-    correction: 'Make the option optional, or remove exclude from its mcpInput value.',
-    sentence: `${opening(command)} requires option "${option.name}" and excludes it from its MCP tool, which leaves every call without a value.`,
-  });
+  const subject = optionSubject(option, graph.globals.includes(option));
+  if (inputFacts(option).excluded) {
+    return new DeclarationError(mcpExposureConflict, {
+      correction: 'Remove exclude from its mcpInput value, or remove the exposure stated after it.',
+      sentence: `${opening(command)} excludes ${subject} from its MCP tool and then allows it to callers of the tool.`,
+    });
+  }
+  const allows = `${opening(command)} allows ${subject} to callers of its MCP tool`;
+  return option.hidden
+    ? new DeclarationError(mcpExposureConflict, {
+        correction:
+          'Remove hidden from the option, or remove the exposure from its mcpInput value.',
+        sentence: `${allows} and hides it.`,
+      })
+    : new DeclarationError(mcpExposureConflict, {
+        correction:
+          'Remove control from the option, or remove the exposure from its mcpInput value.',
+        sentence: `${allows} and makes it a control option.`,
+      });
+}
+
+/** What keeps options from every call, as the clause that follows what the Command requires. */
+function closes(closure: Closure, options: string): string {
+  switch (closure) {
+    case 'excluded': {
+      return `excludes ${options} from its MCP tool`;
+    }
+    case 'denied': {
+      return `denies ${options} to callers of its MCP tool`;
+    }
+    case 'untyped': {
+      return `gives ${options} no CLI input`;
+    }
+    default: {
+      const exhaustive: never = closure;
+      return exhaustive;
+    }
+  }
+}
+
+/** The fault of an option every call needs and no call can hold. */
+function unsuppliedFault(
+  command: CommandNode,
+  option: OptionNode,
+  closure: Closure,
+): DeclarationError {
+  const requires = `${opening(command)} requires option "${option.name}"`;
+  return closure === 'excluded'
+    ? new DeclarationError(mcpRequiredInputExcluded, {
+        correction: 'Make the option optional, or remove exclude from its mcpInput value.',
+        sentence: `${requires} and excludes it from its MCP tool, which leaves every call without a value.`,
+      })
+    : new DeclarationError(mcpRequiredInputExcluded, {
+        correction: "Make the option optional, bind a source, or let the tool's caller supply it.",
+        sentence: `${requires} and ${closes(closure, 'it')}, and no source supplies it, which leaves every call without a value.`,
+      });
+}
+
+/** The fault, if any, of a required local option that no call of the tool can hold. */
+function requiredFault(graph: CommandGraph, command: CommandNode): DeclarationError | undefined {
+  for (const option of command.options.filter(requiredInCall)) {
+    const closure = closureOf(graph, option);
+    if (closure !== undefined) {
+      return unsuppliedFault(command, option, closure);
+    }
+  }
+  return undefined;
 }
 
 /** One name takes the singular noun. */
@@ -105,67 +177,152 @@ function nodesOf(command: CommandNode, names: readonly string[]): OptionNode[] {
   });
 }
 
+/** An option of a group, with what keeps it from every call, if anything does. */
+interface Member {
+  readonly option: OptionNode;
+  readonly closure: Closure | undefined;
+}
+
+/** A group's option that no call of the tool can hold. */
+interface ClosedMember extends Member {
+  readonly closure: Closure;
+}
+
+/** Whether no call of the tool can hold the option. */
+function isClosed(member: Member): member is ClosedMember {
+  return member.closure !== undefined;
+}
+
+/** The declared options the names name, in their order, each with what keeps it from every call. */
+function membersOf(
+  graph: CommandGraph,
+  command: CommandNode,
+  names: readonly string[],
+): readonly Member[] {
+  return nodesOf(command, names).map((option) => ({ closure: closureOf(graph, option), option }));
+}
+
 /**
- * The fault, if any, of a requirement whose option the tool does not exclude while it excludes an
- * option the requirement needs, so every call that supplies the option fails. A hidden option the
- * tool does not list is still filled from the server's sources, so it counts as not excluded. The
- * sentence names every needed option and the first excluded one.
+ * The fault, if any, of a requirement whose option a call can hold while it can never hold an option
+ * the requirement needs, so every call that supplies the option fails. A hidden option the tool does
+ * not list is still filled from the server's sources, so a call can hold it. The sentence names
+ * every needed option and the first one no call can hold.
  */
 function requirementFault(
+  graph: CommandGraph,
   command: CommandNode,
   group: Extract<OptionGroup, { readonly kind: 'requires' }>,
 ): DeclarationError | undefined {
-  const [option] = nodesOf(command, [group.option]);
-  const firstLeft = nodesOf(command, group.requires).find(excluded);
-  if (option === undefined || excluded(option) || firstLeft === undefined) {
+  const [trigger] = membersOf(graph, command, [group.option]);
+  const firstLeft = membersOf(graph, command, group.requires).find(isClosed);
+  if (trigger === undefined || isClosed(trigger) || firstLeft === undefined) {
     return undefined;
   }
+  const { closure } = firstLeft;
+  const { name } = trigger.option;
+  const left = `"${firstLeft.option.name}"`;
   const noun = group.requires.length === singleName ? 'option' : 'options';
-  return new DeclarationError(mcpRequiredInputExcluded, {
-    correction: `Exclude "${option.name}" from the tool as well, or remove exclude from the mcpInput value of "${firstLeft.name}".`,
-    sentence: `${opening(command)} makes option "${option.name}" require ${noun} ${namesOf(group.requires)} and excludes "${firstLeft.name}" from its MCP tool, so a call that supplies "${option.name}" always fails.`,
-  });
+  const requires = `${opening(command)} makes option "${name}" require ${noun} ${namesOf(group.requires)} and ${closes(closure, left)}`;
+  return closure === 'excluded'
+    ? new DeclarationError(mcpRequiredInputExcluded, {
+        correction: `Exclude "${name}" from the tool as well, or remove exclude from the mcpInput value of ${left}.`,
+        sentence: `${requires}, so a call that supplies "${name}" always fails.`,
+      })
+    : new DeclarationError(mcpRequiredInputExcluded, {
+        correction: `Bind a source for ${left}, or let the tool's caller supply it.`,
+        sentence: `${requires}, and no source supplies it, so a call that supplies "${name}" always fails.`,
+      });
+}
+
+/** Each way the options are kept from every call, in their order, with the options it keeps. */
+function closuresOf(members: readonly ClosedMember[]): readonly string[] {
+  const names = new Map<Closure, string[]>();
+  for (const { closure, option } of members) {
+    names.set(closure, [...(names.get(closure) ?? []), option.name]);
+  }
+  return [...names].map(([closure, closed]) => closes(closure, namesOf(closed)));
 }
 
 /**
- * The fault, if any, of a group over all its members that no tool call can satisfy: a
- * `oneRequired` group whose every member is excluded, or a `requiredTogether` group that excludes
- * some members and not all.
+ * The fault of a `oneRequired` group whose every member is kept from every call. A group an edit
+ * reduced to one option requires that option.
  */
+function oneRequiredFault(
+  command: CommandNode,
+  members: readonly ClosedMember[],
+): DeclarationError | undefined {
+  const [only] = members;
+  if (only === undefined) {
+    return undefined;
+  }
+  if (members.length === singleName) {
+    return unsuppliedFault(command, only.option, only.closure);
+  }
+  const names = namesOf(members.map(({ option }) => option.name));
+  const requires = `${opening(command)} requires one of options ${names}`;
+  return members.every(({ closure }) => closure === 'excluded')
+    ? new DeclarationError(mcpRequiredInputExcluded, {
+        correction: 'Remove exclude from the mcpInput value of one of them.',
+        sentence: `${requires} and excludes every one from its MCP tool, which leaves every call without a value.`,
+      })
+    : new DeclarationError(mcpRequiredInputExcluded, {
+        correction: "Bind a source for one of them, or let the tool's caller supply it.",
+        sentence: `${[requires, ...closuresOf(members)].join(', ')}, and no source supplies them, which leaves every call without a value.`,
+      });
+}
+
+/** The fault, if any, of a `requiredTogether` group that keeps some members from every call, and not all. */
+function togetherFault(
+  command: CommandNode,
+  members: readonly Member[],
+): DeclarationError | undefined {
+  const left = members.filter(isClosed);
+  const [firstLeft] = left;
+  if (firstLeft === undefined || left.length === members.length) {
+    return undefined;
+  }
+  const { closure } = firstLeft;
+  const name = `"${firstLeft.option.name}"`;
+  const names = namesOf(members.map(({ option }) => option.name));
+  const requires = `${opening(command)} requires options ${names} together and ${closes(closure, name)}`;
+  return closure === 'excluded'
+    ? new DeclarationError(mcpRequiredInputExcluded, {
+        correction: 'Exclude every option of the group from the tool, or none.',
+        sentence: `${requires}, so a call that supplies the rest always fails.`,
+      })
+    : new DeclarationError(mcpRequiredInputExcluded, {
+        correction: `Bind a source for ${name}, or let the tool's caller supply it.`,
+        sentence: `${requires}, and no source supplies it, so a call that supplies the rest always fails.`,
+      });
+}
+
+/** The fault, if any, of a group over all its members that no tool call can satisfy. */
 function memberGroupFault(
+  graph: CommandGraph,
   command: CommandNode,
   group: Exclude<OptionGroup, { readonly kind: 'requires' }>,
 ): DeclarationError | undefined {
-  const members = nodesOf(command, group.options);
-  const left = members.filter(excluded);
-  const [firstLeft] = left;
-  const names = namesOf(members.map(({ name }) => name));
-  if (group.kind === 'oneRequired' && left.length === members.length) {
-    return new DeclarationError(mcpRequiredInputExcluded, {
-      correction: 'Remove exclude from the mcpInput value of one of them.',
-      sentence: `${opening(command)} requires one of options ${names} and excludes every one from its MCP tool, which leaves every call without a value.`,
-    });
+  const members = membersOf(graph, command, group.options);
+  switch (group.kind) {
+    case 'oneRequired': {
+      return members.every(isClosed) ? oneRequiredFault(command, members) : undefined;
+    }
+    case 'requiredTogether': {
+      return togetherFault(command, members);
+    }
+    default: {
+      return undefined;
+    }
   }
-  if (
-    group.kind === 'requiredTogether' &&
-    firstLeft !== undefined &&
-    left.length < members.length
-  ) {
-    return new DeclarationError(mcpRequiredInputExcluded, {
-      correction: 'Exclude every option of the group from the tool, or none.',
-      sentence: `${opening(command)} requires options ${names} together and excludes "${firstLeft.name}" from its MCP tool, so a call that supplies the rest always fails.`,
-    });
-  }
-  return undefined;
 }
 
 /** The fault, if any, of the first option group no tool call can satisfy, in declaration order. */
-function groupFault(command: CommandNode): DeclarationError | undefined {
+function groupFault(graph: CommandGraph, command: CommandNode): DeclarationError | undefined {
   for (const group of command.optionGroups) {
     const fault =
       group.kind === 'requires'
-        ? requirementFault(command, group)
-        : memberGroupFault(command, group);
+        ? requirementFault(graph, command, group)
+        : memberGroupFault(graph, command, group);
     if (fault !== undefined) {
       return fault;
     }
@@ -233,9 +390,9 @@ function nameFault(earlier: CommandNode | undefined, command: CommandNode, name:
 
 /**
  * Judges the opted-in Commands of every build, a run that never serves a tool included: each has
- * an action and needs no terminal, no two give one tool name, no tool lists an argument and an option under one name, and no tool excludes
- * a required local option or what a group needs from every call, and a view the tool names is one
- * its result declares.
+ * an action and needs no terminal, no two give one tool name, no exposure promises an input the tool
+ * cannot list, no tool lists an argument and an option under one name, no tool keeps a required local
+ * option or what a group needs from every call, and a view the tool names is one its result declares.
  */
 const judgeTools: GraphBuiltHook = (graph) => {
   const named = new Map<string, CommandNode>();
@@ -244,9 +401,10 @@ const judgeTools: GraphBuiltHook = (graph) => {
       actionFault(command) ??
       terminalFault(command) ??
       nameFault(named.get(name), command, name) ??
+      exposureFault(graph, command) ??
       propertyFault(graph, command) ??
-      requiredFault(command) ??
-      groupFault(command) ??
+      requiredFault(graph, command) ??
+      groupFault(graph, command) ??
       viewFault(command, view);
     if (fault !== undefined) {
       throw fault;

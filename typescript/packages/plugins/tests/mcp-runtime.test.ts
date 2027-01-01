@@ -5,6 +5,7 @@ import { childEnvironment } from '../../../scripts/test-process.js';
 import { initialize, launch, meta, request } from '../../mcp/tests/session.js';
 import type { Message } from '../../mcp/tests/session.js';
 import { inspectScenario, run } from './fixtures/mcp-app.js';
+import { exposureCalls, exposureEnvironment, exposureSchema } from './mcp-exposure-cases.js';
 import { fixture, serve, toolNamed, toolsOf } from './mcp-helpers.js';
 import { invalidTimeZone, timeZoneCalls, timeZoneKey } from './mcp-time-zone-cases.js';
 
@@ -297,6 +298,24 @@ describe('excluded options', () => {
     const invocation1 = inspectScenario('both-keys');
     expect(invocation1.stdout).toContain('thrown:1:@loomcli/core/invalid-extension-value:');
   });
+});
+
+test('stdio lists and accepts what the tool’s caller may supply, and keeps the server’s connection', async () => {
+  const session = launch(fixture, ['exposure', 'mcp'], {
+    env: childEnvironment(exposureEnvironment),
+  });
+  session.send(request(0, 'tools/list'));
+  await expect(session.next()).resolves.toMatchObject({
+    result: { tools: [{ inputSchema: exposureSchema, name: 'read' }] },
+  });
+  for (const [id, call] of exposureCalls.entries()) {
+    session.send(request(id, 'tools/call', { arguments: call.arguments, name: 'read' }));
+    await expect(session.next()).resolves.toMatchObject({
+      id,
+      result: { content: [{ text: call.text, type: 'text' }], isError: call.failed },
+    });
+  }
+  await expect(session.close()).resolves.toMatchObject({ status: 0, stderr: '' });
 });
 
 test.each(['2026-07-28', '2025-11-25', '2025-06-18'])(

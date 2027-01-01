@@ -1,8 +1,14 @@
 import { defineEntry } from '../support/plain.js';
 import { envNames } from './bindings.js';
 import { holdsTuples } from './context.js';
-import { shownNameOf } from './declarations.js';
-import type { InputDeclaration, Invocation, OptionInput, SuppliedValues } from './declarations.js';
+import { hostSupplies, shownNameOf } from './declarations.js';
+import type {
+  CallerInput,
+  InputDeclaration,
+  Invocation,
+  OptionInput,
+  SuppliedValues,
+} from './declarations.js';
 import { arityOf, reportedOf, spellingsOf } from './options.js';
 import type { OptionValues } from './options.js';
 import { inputPhrase } from './phrases.js';
@@ -47,10 +53,15 @@ export function suppliedName(
 export function missingMessage(
   input: InputDeclaration,
   spelling: string,
-  facts: { collected: boolean; origin?: string | undefined; configured: ReadonlySet<string> },
+  facts: {
+    callerInput: CallerInput;
+    collected: boolean;
+    configured: ReadonlySet<string>;
+    origin?: string | undefined;
+  },
 ) {
   const { collected, origin } = facts;
-  if (input.kind === 'option' && input.config.cli === false) {
+  if (input.kind === 'option' && hostSupplies(input, facts.callerInput)) {
     return inputPhrase(
       'requiredHostOption',
       { kind: 'option', origin, spelling },

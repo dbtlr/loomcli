@@ -21,7 +21,7 @@ use crate::inputs::pass::{
     supplied_inputs, validate_values,
 };
 use crate::inputs::sources::{SourceCall, StageFacts, StageScope, fill_inputs};
-use crate::inputs::{Content, InputIdentity, InputKind, InputValues, OptionDecl};
+use crate::inputs::{CallerInput, Content, InputIdentity, InputKind, InputValues, OptionDecl};
 use crate::inspection::{CommandGraph, OptionNode, reported_spelling};
 
 use crate::plugins::own::Reader;
@@ -133,6 +133,7 @@ impl RoutingOptions {
                 declared: run.declared,
                 host: run.host,
                 named: None,
+                caller_input: run.caller_input,
                 passthrough: &[],
                 only: Some(std::slice::from_ref(&input)),
                 sources: &Provenance::default(),
@@ -183,6 +184,8 @@ pub(crate) struct Run<'a> {
     pub(crate) state: &'a Arc<RunState>,
     pub(crate) declared: &'a DeclaredValues,
     pub(crate) invoked_by: InvokedBy,
+    /// Who can supply an option this run reports as missing.
+    pub(crate) caller_input: &'a CallerInput,
     pub(crate) cancelled: &'a (dyn Fn() -> bool + Sync),
 }
 
@@ -342,6 +345,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
                     declared: run.declared,
                     host: run.host,
                     named,
+                    caller_input: run.caller_input,
                     passthrough,
                     only: Some(own),
                     sources,
@@ -398,6 +402,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
             declared: run.declared,
             host: run.host,
             named,
+            caller_input: run.caller_input,
             passthrough,
             only: None,
             sources: &sources,
@@ -446,6 +451,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
         globals: scope_values(&validation.values, true, None),
         supplied,
         invoked_by: run.invoked_by,
+        caller_input: run.caller_input.clone(),
     };
     let request = Request {
         values: values.locals.clone(),
@@ -570,6 +576,7 @@ impl OwnRun<'_, '_, '_> {
                 declared: self.run.declared,
                 host: self.run.host,
                 named: self.named,
+                caller_input: self.run.caller_input,
                 passthrough: &[],
                 only: Some(&only),
                 sources: &sources,

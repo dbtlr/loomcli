@@ -120,6 +120,7 @@ fn missing_input_name(kind: &str, name: &str, command: Option<&str>) -> Error {
 pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> Error {
     let command = &context.command;
     let named = context.values.invoked_by == InvokedBy::Name;
+    let caller_input = &context.values.caller_input;
     let conditional = !context.interactive;
     match link {
         ValueLink::Option { name, .. } => {
@@ -134,13 +135,20 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
             let source = context.graph.link.application.source.as_ref();
             let fix = match option {
                 // A question asks for one value of a count or a content option.
-                OptionNode::Count(_) | OptionNode::Content(_) if option.cli() => {
+                OptionNode::Count(_) | OptionNode::Content(_)
+                    if caller_input.supplies(declaration) =>
+                {
                     super::OptionFix::Value {
                         collected: false,
                         arity: None,
                     }
                 }
-                _ => super::OptionFix::of(declaration, source.map(|source| source.binding), named),
+                _ => super::OptionFix::of(
+                    declaration,
+                    source.map(|source| source.binding),
+                    named,
+                    caller_input,
+                ),
             };
             InputError::new(
                 messages::required_option(

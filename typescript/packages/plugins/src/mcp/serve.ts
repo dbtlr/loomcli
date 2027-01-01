@@ -18,7 +18,7 @@ import type {
 import { singleLine } from '../lines.js';
 import { isRecord } from '../plain-data.js';
 import type { HttpAddress } from './address.js';
-import { excludedNames } from './exposure.js';
+import { callerInput, excludedNames } from './exposure.js';
 import { mcpPhrase } from './phrases.js';
 import type { McpSettings } from './plugin.js';
 import { progressRelay } from './progress.js';
@@ -192,8 +192,8 @@ interface CallRun {
 }
 
 /**
- * How a tool call's run is invoked: without the names the tool leaves out, with each failure kept
- * as its form, under the call's signal and time zone and the view its tool names, if any, and
+ * How a tool call's run is invoked: without the names the tool leaves out, told which options the
+ * tool's caller can supply, with each failure kept as its form, under the call's signal and time zone and the view its tool names, if any, and
  * relaying progress when the call carries a progress token.
  */
 function invokeOptions(
@@ -202,7 +202,10 @@ function invokeOptions(
 ): InvokeOptions<FailedCall> {
   const exclude = excludedNames(context.graph, entry.command);
   const [firstExcluded] = exclude;
+  const callers = callerInput(context.graph, entry.command);
+  const [firstCaller] = callers;
   return {
+    ...(firstCaller === undefined ? {} : { callerInput: Object.fromEntries(callers) }),
     ...(firstExcluded === undefined ? {} : { exclude }),
     failure: (_failure, { exitCode, form }): FailedCall => ({ exitCode, failure: { ...form } }),
     signal: call.signal,

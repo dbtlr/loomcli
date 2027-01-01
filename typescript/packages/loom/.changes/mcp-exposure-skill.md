@@ -1,0 +1,1 @@
+- Teach both authoring skills to choose which options an MCP tool's caller may supply, with `mcpInput({ exposure: 'allow' })` and `mcpInput({ exposure: 'deny' })` in `loom-typescript` and `McpInputFacts::exposed(McpExposure::Allow)` and `McpInputFacts::exposed(McpExposure::Deny)` in `loom-rust`.

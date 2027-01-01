@@ -25,7 +25,8 @@ use super::progress::progress_relay;
 use super::serve_http::{HttpContext, Serving, bind, serve_on};
 use super::settings::McpSettings;
 use super::tools::{
-    Property, ToolEntry, excluded_names, listed_tool, properties_of, single_line, tool_entries,
+    Property, ToolEntry, caller_input, excluded_names, listed_tool, properties_of, single_line,
+    tool_entries,
 };
 
 /// The media type whose view's output a call sends as structured content.
@@ -69,13 +70,15 @@ fn declares_json(command: &CommandNode, view: &str) -> bool {
 }
 
 /// What one tool serves a call from: the Command's path, the names its inputs are listed under,
-/// the options it leaves out of a call, the view its facts name for `invoke`, and whether the
+/// the options it leaves out of a call, who can supply each option its caller reads otherwise than
+/// an operator does, the view its facts name for `invoke`, and whether the
 /// call's view makes its output structured content.
 struct Served {
     entry: ToolEntry,
     listed: HashSet<String>,
     arguments: HashSet<String>,
     exclude: Vec<String>,
+    caller_input: Vec<(String, bool)>,
     view: Option<String>,
     structured: bool,
 }
@@ -97,6 +100,7 @@ impl Served {
             .is_some_and(|called| declares_json(&entry.command, &called));
         Ok(Self {
             exclude: excluded_names(graph, &entry.command)?,
+            caller_input: caller_input(graph, &entry.command)?,
             view,
             structured,
             entry,
@@ -225,6 +229,9 @@ impl Tools {
             .signal(call.cancel.clone());
         if !served.exclude.is_empty() {
             options = options.exclude(served.exclude.iter().cloned());
+        }
+        for (name, supplies) in &served.caller_input {
+            options = options.caller_input(name, *supplies);
         }
         if let Some(view) = &served.view {
             options = options.view(view.clone());

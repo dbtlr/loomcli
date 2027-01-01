@@ -118,7 +118,8 @@ export interface InvocationValues {
 
 /**
  * How one invocation by name runs: the starting view selection, the handler that maps a failure
- * into the outcome, a signal that cancels the call, and the observer of its progress events.
+ * into the outcome, a signal that cancels the call, the observer of its progress events, the options
+ * it leaves out, and who can supply a missing one.
  *
  * @public
  */
@@ -151,6 +152,14 @@ export interface InvokeOptions<Mapped = LoomError> {
    * A name the routed Command's table does not hold is an unknown option too.
    */
   readonly exclude?: readonly string[];
+  /**
+   * Who can supply each option it names when a value is missing, by public name: `true` the call's
+   * caller and `false` the host, in place of what the option's CLI input says. It changes the
+   * sentences about a missing option or a broken option group alone: every option still accepts a
+   * value by name. A name that is no option of the run changes nothing, and it lasts for this one
+   * call, not for a call its action makes.
+   */
+  readonly callerInput?: Readonly<Record<string, boolean>>;
 }
 
 /**

@@ -13,7 +13,7 @@ import {
   unknownOptionBeforeArguments,
 } from '../failures/errors.js';
 import { acceptsWords, unavailableSpellings } from '../inputs/declarations.js';
-import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
+import type { CallerInput, InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import { emptyValues, isDeclaredName, isSupplied, longSpellingsOf } from '../inputs/options.js';
 import type { OptionForm, OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
 import { ownOption } from '../inputs/own-names.js';
@@ -1416,6 +1416,8 @@ type BoundArguments = ReadonlyMap<InputDeclaration, string | string[]>;
 interface ParsedInvocation {
   /** What each argument slot received; an omitted argument binds nothing. */
   args: BoundArguments;
+  /** What an invocation by name states of who can supply each option. Argv words leave it empty. */
+  callerInput: CallerInput;
   command: BuiltCommand;
   /**
    * The word the operator typed to route into `command`, when it could also have been the parent's
@@ -1677,6 +1679,7 @@ function routingOptions(
   readRoutingTail(state, words, start);
   return {
     args: new Map(),
+    callerInput: new Map(),
     command: state.command,
     escapable: undefined,
     excluded: new Set(),
@@ -1753,6 +1756,7 @@ function parseRouted(
   const fault = read.fault ?? missing;
   return {
     args: bindArguments(command, positionals),
+    callerInput: new Map(),
     command,
     escapable: read.escapable,
     excluded: new Set(),

@@ -1394,7 +1394,7 @@ async fn a_tool_call_lists_host_sources_in_each_group_failure() {
         (
             "choose",
             None,
-            r#"One of options "local" and "user" is required. Supply at least one of them."#,
+            r#"One of options "local" and "user" is required. Supply "local"."#,
         ),
         (
             "pair",
@@ -1458,7 +1458,7 @@ async fn a_one_required_tool_only_offers_sources_available_in_this_call() {
         let answer = session.next().await;
         session.close().await;
         let message = if local_cli {
-            r#"One of options "local" and "connection" is required. Supply at least one of them."#
+            r#"One of options "local" and "connection" is required. Supply "local"."#
         } else {
             r#"One of options "local" and "connection" is required. Have the host supply at least one of them.
 The host can supply "local" through the "KIT_LOCAL" environment variable."#

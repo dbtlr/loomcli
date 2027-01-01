@@ -7,7 +7,7 @@ import {
   unknownOptionName,
 } from '../failures/errors.js';
 import type { LoomError } from '../failures/errors.js';
-import type { InputDeclaration } from '../inputs/declarations.js';
+import type { CallerInput, InputDeclaration } from '../inputs/declarations.js';
 import { emptyValues, positiveForm, reportedOf, spellingsOf } from '../inputs/options.js';
 import type { OptionForm, OptionValues } from '../inputs/options.js';
 import type { Phrase } from '../localization/phrase.js';
@@ -30,6 +30,8 @@ interface NamedCall {
   path: readonly string[];
   args: readonly (readonly [string, unknown])[];
   options: readonly (readonly [string, unknown])[];
+  /** Who can supply each option the call states, which its missing-value sentences read. */
+  callerInput: CallerInput;
   /** The public names of the options the call leaves out of its run. */
   exclude: readonly string[];
   passthrough: readonly string[];
@@ -405,6 +407,7 @@ function lowerRouted(
   const args: BoundArguments = read.args;
   return {
     args,
+    callerInput: call.callerInput,
     command,
     escapable: undefined,
     excluded: read.excluded,

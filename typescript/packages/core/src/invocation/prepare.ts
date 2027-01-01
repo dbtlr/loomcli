@@ -25,7 +25,7 @@ import type {
 import { isRemoved } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import { ValidationLedger } from '../inputs/ledger.js';
-import { rememberInputNames } from '../inputs/missing-input.js';
+import { rememberRun } from '../inputs/missing-input.js';
 import type { OptionValues } from '../inputs/options.js';
 import {
   copyValues,
@@ -333,6 +333,7 @@ function validateInvocation(
   const { command } = routed;
   const locals = [...command.inputs, ...command.removed];
   return validateValues({
+    callerInput: routed.callerInput,
     command: routed.path,
     configured: routed.command.configured,
     declaredValues: invocation.declaredValues,
@@ -585,7 +586,11 @@ function readyDispatch(
       // The channel is built at the boundary, because the view a middleware selected is read there.
       const channel = invocation.channel({ path, result: command.result, transform, view });
       try {
-        rememberInputNames(invocation.host, invocation.invokedBy, command.configured);
+        rememberRun(invocation.host, {
+          callerInput: routed.callerInput,
+          configured: command.configured,
+          invokedBy: invocation.invokedBy,
+        });
         invoked();
         await local.dispatch({
           cancel: invocation.cancel,

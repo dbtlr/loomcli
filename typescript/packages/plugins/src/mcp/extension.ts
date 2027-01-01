@@ -1,6 +1,17 @@
 import { extension } from '@loomcli/core';
 import type { Extension, StandardSchemaV1 } from '@loomcli/core';
-import { boolean, check, literal, never, object, optional, pipe, string, union } from 'valibot';
+import {
+  boolean,
+  check,
+  literal,
+  never,
+  object,
+  optional,
+  picklist,
+  pipe,
+  string,
+  union,
+} from 'valibot';
 
 import { packageName } from '../constants.js';
 import { exactFacts } from '../exact-facts.js';
@@ -8,8 +19,8 @@ import { proseRule } from '../lines.js';
 
 /**
  * The MCP plugin's facts, as declarations alone. A Command opts in as a tool by carrying an
- * `mcpCommand` value, and an input's `mcpInput` or `mcpArgument` value words its property for an
- * agent. They ship apart from the plugin's entry, so a Command library opts in without importing the
+ * `mcpCommand` value, an input's `mcpInput` or `mcpArgument` value words its property for an agent,
+ * and an option's `mcpInput` value also says who may supply it. They ship apart from the plugin's entry, so a Command library opts in without importing the
  * server, and they name no protocol type. Each descriptor's published schema is a Standard Schema
  * over the interface it names, so an author's type check loads no validation library's
  * declarations.
@@ -59,14 +70,36 @@ interface McpCommandFacts {
 }
 
 /**
- * An option's facts for an agent: a description in place of its core description, or its
- * exclusion from every tool, never both.
+ * Whether a tool's caller may supply an option. `inherit` follows the option's CLI input, `allow`
+ * lets the caller supply an option with no CLI input, and `deny` leaves an option to the server's
+ * own sources. None of them changes the command line.
+ *
+ * @public
+ */
+type McpExposure = 'allow' | 'deny' | 'inherit';
+
+/**
+ * An option's facts for an agent: a description in place of its core description and who may supply
+ * it, one of the two at least, or its exclusion from every tool, which stands alone.
  *
  * @public
  */
 type McpInputFacts =
-  | { readonly description: string; readonly exclude?: undefined }
-  | { readonly description?: undefined; readonly exclude: true };
+  | {
+      readonly description: string;
+      readonly exposure?: McpExposure | undefined;
+      readonly exclude?: undefined;
+    }
+  | {
+      readonly description?: undefined;
+      readonly exposure: McpExposure;
+      readonly exclude?: undefined;
+    }
+  | {
+      readonly description?: undefined;
+      readonly exposure?: undefined;
+      readonly exclude: true;
+    };
 
 /**
  * An argument's facts for an agent: a description in place of its core description.
@@ -87,11 +120,28 @@ const annotations = object({
 
 const prose = pipe(string(), check(proseRule.test, proseRule.message));
 
-/** The value that describes an option, which never also excludes it. */
-const described = object({ description: string(), exclude: optional(never()) });
+const exposure = picklist(['allow', 'deny', 'inherit']);
 
-/** The value that excludes an option, which never also describes it. */
-const excluding = object({ description: optional(never()), exclude: literal(true) });
+/** The value that describes an option, and may say who may supply it. */
+const described = object({
+  description: string(),
+  exclude: optional(never()),
+  exposure: optional(exposure),
+});
+
+/** The value that says who may supply an option and leaves its description alone. */
+const exposing = object({
+  description: optional(never()),
+  exclude: optional(never()),
+  exposure,
+});
+
+/** The value that excludes an option, which has no property to describe or expose. */
+const excluding = object({
+  description: optional(never()),
+  exclude: literal(true),
+  exposure: optional(never()),
+});
 
 const commandFactsSchema = object({
   annotations: optional(annotations),
@@ -100,7 +150,7 @@ const commandFactsSchema = object({
 });
 const commandFacts = exactFacts<McpCommandFacts>()(commandFactsSchema);
 
-const inputFactsSchema = union([described, excluding]);
+const inputFactsSchema = union([described, exposing, excluding]);
 const inputFacts = exactFacts<McpInputFacts>()(inputFactsSchema);
 
 const argumentFactsSchema = object({
@@ -135,8 +185,12 @@ export const mcpCommand: Extension<
 });
 
 /**
- * An option's description for an agent, in place of its core description, or its exclusion from
- * every tool. A value holds one of the two, because an excluded option has no property to describe.
+ * An option's description for an agent, in place of its core description, and who may supply it, or
+ * its exclusion from every tool. A value that excludes an option holds nothing else, because an
+ * excluded option has no property. The extension collects its values, so an option edit adds to what
+ * the option's declaration says: the last description and the last exposure win, each on its own.
+ * One declaration or one edit holds one value. A second value in the same `extensions` list replaces
+ * the first whole, even a denial or an exclusion, so state both facts in one value.
  *
  * @example
  * ```ts
@@ -148,6 +202,11 @@ export const mcpCommand: Extension<
  *     extensions: [mcpInput({ description: 'The JSON document to read.' })],
  *     type: 'string',
  *   })
+ *   .option('profile', {
+ *     env: 'GET_PROFILE',
+ *     extensions: [mcpInput({ exposure: 'deny' })],
+ *     type: 'string',
+ *   })
  *   .option('verbose', { extensions: [mcpInput({ exclude: true })], type: 'count' });
  * ```
  *
@@ -157,8 +216,10 @@ export const mcpCommand: Extension<
  */
 export const mcpInput: Extension<
   'option',
-  StandardSchemaV1<McpInputFacts, McpInputFacts>
+  StandardSchemaV1<McpInputFacts, McpInputFacts>,
+  true
 > = extension(`${packageName}/mcp/input`, {
+  collect: true,
   schema: inputFacts,
   target: 'option',
 });
@@ -189,7 +250,7 @@ export const mcpArgument: Extension<
   target: 'argument',
 });
 
-export type { McpAnnotations, McpArgumentFacts, McpCommandFacts, McpInputFacts };
+export type { McpAnnotations, McpArgumentFacts, McpCommandFacts, McpExposure, McpInputFacts };
 
 // The plugin pack's member of MessagePackages, which this entry's declarations load.
 export type {} from '../registry.js';

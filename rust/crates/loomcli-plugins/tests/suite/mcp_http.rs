@@ -19,7 +19,9 @@ use loomcli_core::{
     Application, Arg, Build, Command, Context, Error, NoInputs, NoResult, Opt, ProcessSignal,
     State, Validator,
 };
-use loomcli_plugins::mcp::extension::{MCP_COMMAND, McpCommandFacts};
+use loomcli_plugins::mcp::extension::{
+    MCP_COMMAND, MCP_INPUT, McpCommandFacts, McpExposure, McpInputFacts,
+};
 use loomcli_plugins::mcp::{Mcp, McpHttpRequest, mcp};
 use loomcli_plugins::verbose::verbose;
 use loomcli_prompts::{ProgressSettings, ProgressUpdate, progress};
@@ -527,6 +529,45 @@ async fn serves_an_initialize_era_client_within_its_session() {
         "{}",
         called.text
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn lists_and_takes_over_http_the_options_a_caller_may_supply_alone() {
+    let option =
+        |exposure| Opt::string().extend([MCP_INPUT.value(McpInputFacts::exposed(exposure))]);
+    let show = Command::new("show")
+        .extend([opted()])
+        .option("connection", option(McpExposure::Deny).default("host"))
+        .option("workspace", option(McpExposure::Allow).cli(false))
+        .action(|ctx: Context| async move {
+            let connection: Option<String> = ctx.option("connection")?;
+            let workspace: Option<String> = ctx.option("workspace")?;
+            let read = [connection, workspace].map(Option::unwrap_or_default);
+            ctx.out.print(&read.join(" ")).await
+        });
+    let app = Application::new("served").plugins([mcp()]).command(show);
+    let mut server = Launched::start(&app, &["mcp", "--http", "0"], Build::Distributed);
+    let port = server.port().await;
+    let listed = send(port, &per_request(1, "tools/list", json!({}))).await;
+    assert!(
+        listed
+            .text
+            .contains(r#""properties":{"workspace":{"type":"string"}}"#),
+        "{}",
+        listed.text
+    );
+    for (arguments, text) in [
+        (json!({ "workspace": "ours" }), r#""text":"host ours\n""#),
+        (
+            json!({ "connection": "mine" }),
+            r#"takes no argument \"connection\""#,
+        ),
+    ] {
+        let params = json!({ "arguments": arguments, "name": "show" });
+        let answer = send(port, &per_request(2, "tools/call", params)).await;
+        assert!(answer.text.contains(text), "{}", answer.text);
+    }
     server.stop().await;
 }
 

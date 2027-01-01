@@ -119,9 +119,10 @@ function constraints(
 /**
  * The constraints a tool's schema states for the Command's option groups. An excluded member is
  * never supplied in a call, so a group constrains the members the tool lists. A group that also
- * holds a member the tool does not expose, which a call may still fill from the server's sources, stays a
- * rule the run checks alone, and so does a `requiredTogether` group that excludes some members,
- * which the build-fault hook rejects. A requirement follows `requirementSchemas`.
+ * holds a member the tool does not expose, such as one its caller may not supply, stays a rule the
+ * run checks alone, because a call may still fill that member from the server's sources. So does a
+ * `requiredTogether` group that excludes some members, which the build-fault hook rejects. A
+ * requirement follows `requirementSchemas`.
  */
 export function groupSchemas(command: CommandNode): readonly Schema[] {
   const declared = new Map(command.options.map((option) => [option.name, option]));

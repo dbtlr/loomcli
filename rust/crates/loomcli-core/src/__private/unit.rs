@@ -11,7 +11,7 @@ use crate::__private::RunState;
 use crate::commands::declaration::{DeclaredResult, ResultCallKind, ViewEntry};
 use crate::failures::ExitCode;
 use crate::host::{Host, ProcessHandle};
-use crate::inputs::{Content, InputValues, Inputs, SuppliedInputs};
+use crate::inputs::{CallerInput, Content, InputValues, Inputs, SuppliedInputs};
 use crate::inspection::{CommandGraph, CommandNode};
 use crate::invocation::{Context, InvokedBy, RunInputs};
 use crate::marks::Background;
@@ -389,6 +389,7 @@ pub fn action_context<I: Inputs, R: UnitResult>(
             globals: parts.globals,
             supplied: SuppliedInputs::default(),
             invoked_by: InvokedBy::Argv,
+            caller_input: CallerInput::default(),
         }),
     }
 }

@@ -152,10 +152,17 @@ const mcpPropertyNameTaken = diagnosticRule(`${packageName}/mcp/property-name-ta
   headline: 'MCP property name taken',
 });
 
-/** A required local option of an opted-in Command that `mcpInput({ exclude: true })` keeps off its tool. */
+/** An option whose `mcpInput` exposure is `allow` and that no tool can list. */
+const mcpExposureConflict = diagnosticRule(`${packageName}/mcp/exposure-conflict`, {
+  explanation:
+    "An exposure of allow lets a tool's caller supply an option that has no CLI input. An option that is hidden, is a control option, or is excluded from every tool stays off the tool whatever its exposure says, so the exposure would promise an input no client can send.",
+  headline: 'MCP exposure cannot hold',
+});
+
+/** A required local option of an opted-in Command that no call of its tool can receive. */
 const mcpRequiredInputExcluded = diagnosticRule(`${packageName}/mcp/required-input-excluded`, {
   explanation:
-    "An excluded option is off its Command's MCP tool, and a tool call reads no source for it, so a required option that is excluded, a one-required group whose every member is excluded, a required-together group that excludes some of its members, and a requirement that excludes an option it needs and not its option leave calls of the tool missing a value the Command needs.",
+    "An excluded option is off its Command's MCP tool, and a tool call reads no source for it, so a required option that is excluded, a one-required group whose every member is excluded, a required-together group that excludes some of its members, and a requirement that excludes an option it needs and not its option leave calls of the tool missing a value the Command needs. An option the tool's caller may not supply, and that no variable or configuration key can supply either, leaves the same gap.",
   headline: 'Required MCP input excluded',
 });
 
@@ -268,6 +275,7 @@ export {
   failureCodeConflict,
   manpagePageNameTaken,
   mcpBrokenAuthorizeHook,
+  mcpExposureConflict,
   mcpPropertyNameTaken,
   mcpRequiredInputExcluded,
   mcpToolNameTaken,

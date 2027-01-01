@@ -5,6 +5,8 @@ import type { Host } from '../host/types.js';
 import { reportedSpelling } from '../inspection/inspect.js';
 import type { OptionNode } from '../inspection/inspect.js';
 import type { ActionContext } from '../invocation/types.js';
+import { callerSupplies } from './declarations.js';
+import type { CallerInput } from './declarations.js';
 import type { OptionFix } from './messages.js';
 import { inputPhrase } from './phrases.js';
 
@@ -14,20 +16,21 @@ const missingInput = registerRule('@loomcli/core/missing-input-name', {
   headline: 'Unknown missing input',
 });
 
-const named = new WeakSet<Host>();
-const configured = new WeakMap<Host, ReadonlySet<string>>();
+/** What one run's missing-value sentences read beyond the option: how it was called and who supplies what. */
+interface RunFacts {
+  readonly callerInput: CallerInput;
+  /** The options the installed configuration source can supply. */
+  readonly configured: ReadonlySet<string>;
+  readonly invokedBy: 'argv' | 'name';
+}
 
-function rememberInputNames(
-  host: Host,
-  invokedBy: 'argv' | 'name',
-  bindings: ReadonlySet<string>,
-): void {
-  if (bindings.size > 0) {
-    configured.set(host, bindings);
-  }
-  if (invokedBy === 'name') {
-    named.add(host);
-  }
+const runs = new WeakMap<Host, RunFacts>();
+
+/** A context built by hand, whose host no run made, reads as a command line with no configuration. */
+const handBuilt: RunFacts = { callerInput: new Map(), configured: new Set(), invokedBy: 'argv' };
+
+function rememberRun(host: Host, facts: RunFacts): void {
+  runs.set(host, facts);
 }
 
 /** The parts of an action's context a missing-input failure reads. */
@@ -98,7 +101,8 @@ function missingInputError(
     return missingArgument(context, input.argument);
   }
   const option = localOption(context, input);
-  const spelling = named.has(context.host) ? option.name : reportedSpelling(option);
+  const { callerInput, configured, invokedBy } = runs.get(context.host) ?? handBuilt;
+  const spelling = invokedBy === 'name' ? option.name : reportedSpelling(option);
   const forms =
     option.type === 'boolean'
       ? [
@@ -112,18 +116,16 @@ function missingInputError(
       ? { arity: option.arity ?? undefined, collected: option.multiple, kind: 'values' }
       : { kind: 'value' };
   const fix: OptionFix =
-    !named.has(context.host) && forms.length > 0
-      ? { kind: 'spellings', spellings: forms }
-      : valueFix;
+    invokedBy === 'argv' && forms.length > 0 ? { kind: 'spellings', spellings: forms } : valueFix;
   return new InputError(
-    option.cli === false
-      ? inputPhrase(
+    callerSupplies({ cli: option.cli, name: option.name }, callerInput)
+      ? inputPhrase('requiredOption', { kind: 'option', spelling }, !context.interactive, fix)
+      : inputPhrase(
           'requiredHostOption',
           { kind: 'option', spelling },
           option.env[0],
-          configured.get(context.host)?.has(option.name) === true,
-        )
-      : inputPhrase('requiredOption', { kind: 'option', spelling }, !context.interactive, fix),
+          configured.has(option.name),
+        ),
     [
       {
         input: { global: false, kind: 'option', name: option.name },
@@ -152,4 +154,4 @@ function missingArgument(
   );
 }
 
-export { missingInputError, rememberInputNames };
+export { missingInputError, rememberRun };

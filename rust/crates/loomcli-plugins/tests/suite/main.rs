@@ -150,6 +150,8 @@ mod manpage_generate;
 mod manpage_install;
 #[cfg(feature = "mcp")]
 mod mcp_calls;
+#[cfg(all(feature = "mcp", feature = "help", feature = "format"))]
+mod mcp_exposure;
 #[cfg(all(feature = "mcp", feature = "verbose"))]
 mod mcp_http;
 #[cfg(feature = "mcp")]

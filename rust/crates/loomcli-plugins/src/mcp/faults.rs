@@ -9,10 +9,10 @@ use loomcli_core::{
     OptionGroupKind, OptionNode, diagnostic_rule, escape_control_characters, read_extension,
 };
 
-use super::extension::MCP_COMMAND;
-
+use super::extension::{MCP_COMMAND, McpExposure};
 use super::tools::{
-    Property, excluded, group_members, properties_of, required_in_call, tool_entries,
+    Property, group_members, has_no_source, is_control, policy_of, properties_of, required_in_call,
+    tool_entries,
 };
 
 /// Two opted-in Commands that give one MCP tool name, the root included.
@@ -50,11 +50,18 @@ const PROPERTY_NAME_TAKEN: DiagnosticRule = diagnostic_rule(
     "An MCP tool takes its arguments and options as one object keyed by declared name, so an argument and an option that share a name leave the client no way to supply each one.",
 );
 
-/// A required local option, or what a group needs, that the author excluded from the tool.
+/// A required local option, or what a group needs, that no call of the tool can receive.
 const REQUIRED_INPUT_EXCLUDED: DiagnosticRule = diagnostic_rule(
     "@loomcli/plugins/mcp/required-input-excluded",
     "Required MCP input excluded",
-    "An excluded option is off its Command's MCP tool, and a tool call reads no source for it, so a required option that is excluded, a one-required group whose every member is excluded, a required-together group that excludes some of its members, and a requirement that excludes an option it needs and not its option leave calls of the tool missing a value the Command needs.",
+    "An excluded option is off its Command's MCP tool, and a tool call reads no source for it, so a required option that is excluded, a one-required group whose every member is excluded, a required-together group that excludes some of its members, and a requirement that excludes an option it needs and not its option leave calls of the tool missing a value the Command needs. An option the tool's caller may not supply, and that no variable or configuration key can supply either, leaves the same gap.",
+);
+
+/// An exposure of `allow` on an option no tool can list.
+const EXPOSURE_CONFLICT: DiagnosticRule = diagnostic_rule(
+    "@loomcli/plugins/mcp/exposure-conflict",
+    "MCP exposure cannot hold",
+    "An exposure of allow lets a tool's caller supply an option that has no CLI input. An option that is hidden, is a control option, or is excluded from every tool stays off the tool whatever its exposure says, so the exposure would promise an input no client can send.",
 );
 
 /// One fault under a rule, with its sentence and correction.
@@ -174,19 +181,134 @@ fn property_fault(
     )))
 }
 
-/// The fault, if any, of a required local option that the author excluded from the tool.
-fn required_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> {
+/// Why no call of a tool receives a value for an option.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closed {
+    /// The author excluded it, so a call reads no source for it either.
+    Excluded,
+    /// The tool's caller is denied it, and nothing on the server fills it.
+    Denied,
+    /// It has no CLI input for the caller to inherit, and nothing on the server fills it.
+    WithoutCli,
+}
+
+impl Closed {
+    /// What the Command does to `options`, as the clause that follows what it requires.
+    fn closes(self, options: &str) -> String {
+        match self {
+            Closed::Excluded => format!("excludes {options} from its MCP tool"),
+            Closed::Denied => format!("denies {options} to callers of its MCP tool"),
+            Closed::WithoutCli => format!("gives {options} no CLI input"),
+        }
+    }
+
+    /// The same for one option, with what the exclusion of its sources leaves unsaid: a call reads
+    /// no source for an excluded option, and any other might have had one.
+    fn clause(self, option: &str) -> String {
+        let closes = self.closes(option);
+        match self {
+            Closed::Excluded => closes,
+            Closed::Denied | Closed::WithoutCli => {
+                format!("{closes}, and no source supplies it")
+            }
+        }
+    }
+}
+
+/// Why no call of a tool receives a value for the option, if none does. A hidden or a control
+/// option stays a rule the run checks.
+fn closed(graph: &CommandGraph, option: &OptionNode) -> Result<Option<Closed>, Error> {
+    let policy = policy_of(option)?;
+    if policy.excluded {
+        return Ok(Some(Closed::Excluded));
+    }
+    if policy.listed || option.hidden() || is_control(option) || !has_no_source(graph, option) {
+        return Ok(None);
+    }
+    Ok(Some(if policy.exposure == McpExposure::Deny {
+        Closed::Denied
+    } else {
+        Closed::WithoutCli
+    }))
+}
+
+/// The fault of an option every call needs and no call can receive.
+fn unsupplied_fault(command: &CommandNode, option: &OptionNode, why: Closed) -> DeclarationError {
+    fault(
+        REQUIRED_INPUT_EXCLUDED,
+        format!(
+            "{} requires option \"{}\" and {}, which leaves every call without a value.",
+            opening(command),
+            option.name(),
+            why.clause("it"),
+        ),
+        match why {
+            Closed::Excluded => {
+                "Make the option optional, or remove exclude from its mcpInput value."
+            }
+            Closed::Denied | Closed::WithoutCli => {
+                "Make the option optional, bind a source, or let the tool's caller supply it."
+            }
+        },
+    )
+}
+
+/// The fault, if any, of a required local option that no call of the tool can receive.
+fn required_fault(
+    graph: &CommandGraph,
+    command: &CommandNode,
+) -> Result<Option<DeclarationError>, Error> {
     for option in &command.options {
-        if excluded(option)? && required_in_call(option) {
-            return Ok(Some(fault(
-                REQUIRED_INPUT_EXCLUDED,
-                format!(
-                    "{} requires option \"{}\" and excludes it from its MCP tool, which leaves every call without a value.",
-                    opening(command),
-                    option.name()
-                ),
-                "Make the option optional, or remove exclude from its mcpInput value.",
-            )));
+        if required_in_call(option)
+            && let Some(why) = closed(graph, option)?
+        {
+            return Ok(Some(unsupplied_fault(command, option, why)));
+        }
+    }
+    Ok(None)
+}
+
+/// The fault, if any, of an exposure of `allow` on an option that stays off the tool whatever its
+/// exposure says.
+fn exposure_fault(
+    graph: &CommandGraph,
+    command: &CommandNode,
+) -> Result<Option<DeclarationError>, Error> {
+    let scopes = [
+        (&command.options, "option"),
+        (&graph.globals, "global option"),
+    ];
+    for (options, subject) in scopes {
+        for option in options {
+            let policy = policy_of(option)?;
+            if policy.exposure != McpExposure::Allow || policy.listed {
+                continue;
+            }
+            let subject = format!("{subject} \"{}\"", option.name());
+            let allows = format!(
+                "{} allows {subject} to callers of its MCP tool",
+                opening(command)
+            );
+            let (sentence, correction) = if policy.excluded {
+                (
+                    format!(
+                        "{} excludes {subject} from its MCP tool and then allows it to callers of the tool.",
+                        opening(command)
+                    ),
+                    "Remove exclude from its mcpInput value, or remove the exposure stated after it.",
+                )
+            } else if option.hidden() {
+                (
+                    format!("{allows} and hides it."),
+                    "Remove hidden from the option, or remove the exposure from its mcpInput value.",
+                )
+            } else {
+                (
+                    format!("{allows} and makes it a control option."),
+                    "Remove control from the option, or remove the exposure from its mcpInput value.",
+                )
+            };
+            return Ok(Some(fault(EXPOSURE_CONFLICT, sentence, correction)));
         }
     }
     Ok(None)
@@ -203,87 +325,154 @@ fn names_of(names: &[&str]) -> String {
     }
 }
 
-/// Excluding the trigger makes a requirement inert. If the trigger remains, even a hidden
-/// trigger can be supplied from server sources, so an excluded dependency is a build fault.
-fn requirement_fault(
-    command: &CommandNode,
-    members: &[&OptionNode],
-) -> Result<Option<DeclarationError>, Error> {
-    let Some((option, needed)) = members.split_first() else {
-        return Ok(None);
-    };
-    if excluded(option)? {
-        return Ok(None);
-    }
-    for member in needed {
-        if excluded(member)? {
-            let names: Vec<&str> = needed.iter().map(|member| member.name()).collect();
-            let noun = if names.len() == 1 {
-                "option"
-            } else {
-                "options"
-            };
-            return Ok(Some(fault(
-                REQUIRED_INPUT_EXCLUDED,
-                format!(
-                    r#"{} makes option "{}" require {noun} {} and excludes "{}" from its MCP tool, so a call that supplies "{}" always fails."#,
-                    opening(command),
-                    option.name(),
-                    names_of(&names),
-                    member.name(),
-                    option.name(),
-                ),
-                &format!(
-                    r#"Exclude "{}" from the tool as well, or remove exclude from the mcpInput value of "{}"."#,
-                    option.name(),
-                    member.name(),
-                ),
-            )));
-        }
-    }
-    Ok(None)
+/// The correction that gives a call a value for `option` again.
+fn reopen(option: &OptionNode) -> String {
+    format!(
+        "Bind a source for \"{}\", or let the tool's caller supply it.",
+        option.name()
+    )
 }
 
-/// The first group whose excluded members make a valid tool call impossible when its rule applies.
-fn group_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> {
+/// A trigger no call receives makes a requirement inert. If the trigger remains, even a hidden
+/// trigger can be supplied from server sources, so a closed dependency is a build fault.
+fn requirement_fault(
+    command: &CommandNode,
+    members: &[(&OptionNode, Option<Closed>)],
+) -> Option<DeclarationError> {
+    let ((option, None), needed) = members.split_first()? else {
+        return None;
+    };
+    let (member, why) = needed
+        .iter()
+        .find_map(|(member, why)| Some((member, (*why)?)))?;
+    let names: Vec<&str> = needed.iter().map(|(member, _)| member.name()).collect();
+    let noun = if names.len() == 1 {
+        "option"
+    } else {
+        "options"
+    };
+    let quoted = format!("\"{}\"", member.name());
+    let correction = match why {
+        Closed::Excluded => format!(
+            r#"Exclude "{}" from the tool as well, or remove exclude from the mcpInput value of "{}"."#,
+            option.name(),
+            member.name(),
+        ),
+        Closed::Denied | Closed::WithoutCli => reopen(member),
+    };
+    Some(fault(
+        REQUIRED_INPUT_EXCLUDED,
+        format!(
+            r#"{} makes option "{}" require {noun} {} and {}, so a call that supplies "{}" always fails."#,
+            opening(command),
+            option.name(),
+            names_of(&names),
+            why.clause(&quoted),
+            option.name(),
+        ),
+        &correction,
+    ))
+}
+
+/// Each way the members are closed, in their order, with the options it closes.
+fn closures_of(members: &[(&str, Closed)]) -> Vec<String> {
+    let mut ways: Vec<(Closed, Vec<&str>)> = Vec::new();
+    for (name, why) in members {
+        match ways.iter_mut().find(|(way, _)| way == why) {
+            Some((_, names)) => names.push(name),
+            None => ways.push((*why, vec![name])),
+        }
+    }
+    ways.into_iter()
+        .map(|(why, names)| why.closes(&names_of(&names)))
+        .collect()
+}
+
+/// The fault, if any, of a one-required group whose every member is closed. A group a removal
+/// reduced to one option requires that option.
+fn one_required_fault(
+    command: &CommandNode,
+    members: &[(&OptionNode, Option<Closed>)],
+) -> Option<DeclarationError> {
+    if let [(only, why)] = members {
+        return why.map(|why| unsupplied_fault(command, only, why));
+    }
+    let closed: Vec<(&str, Closed)> = members
+        .iter()
+        .map(|(member, why)| Some((member.name(), (*why)?)))
+        .collect::<Option<_>>()?;
+    let names: Vec<&str> = closed.iter().map(|(name, _)| *name).collect();
+    let requires = format!(
+        "{} requires one of options {}",
+        opening(command),
+        names_of(&names)
+    );
+    let (sentence, correction) = if closed.iter().all(|(_, why)| *why == Closed::Excluded) {
+        (
+            format!(
+                "{requires} and excludes every one from its MCP tool, which leaves every call without a value."
+            ),
+            "Remove exclude from the mcpInput value of one of them.",
+        )
+    } else {
+        (
+            format!(
+                "{requires}, {}, and no source supplies them, which leaves every call without a value.",
+                closures_of(&closed).join(", ")
+            ),
+            "Bind a source for one of them, or let the tool's caller supply it.",
+        )
+    };
+    Some(fault(REQUIRED_INPUT_EXCLUDED, sentence, correction))
+}
+
+/// The fault, if any, of a required-together group with some members closed and not all.
+fn together_fault(
+    command: &CommandNode,
+    members: &[(&OptionNode, Option<Closed>)],
+) -> Option<DeclarationError> {
+    if members.iter().all(|(_, why)| why.is_some()) {
+        return None;
+    }
+    let (member, why) = members
+        .iter()
+        .find_map(|(member, why)| Some((member, (*why)?)))?;
+    let names: Vec<&str> = members.iter().map(|(member, _)| member.name()).collect();
+    let quoted = format!("\"{}\"", member.name());
+    let correction = match why {
+        Closed::Excluded => "Exclude every option of the group from the tool, or none.".to_owned(),
+        Closed::Denied | Closed::WithoutCli => reopen(member),
+    };
+    Some(fault(
+        REQUIRED_INPUT_EXCLUDED,
+        format!(
+            "{} requires options {} together and {}, so a call that supplies the rest always fails.",
+            opening(command),
+            names_of(&names),
+            why.clause(&quoted),
+        ),
+        &correction,
+    ))
+}
+
+/// The first group whose closed members make a valid tool call impossible when its rule applies.
+fn group_fault(
+    graph: &CommandGraph,
+    command: &CommandNode,
+) -> Result<Option<DeclarationError>, Error> {
     for group in &command.option_groups {
-        let members = group_members(command, group);
-        let kind = group.kind();
-        if kind == OptionGroupKind::Requires {
-            if let Some(error) = requirement_fault(command, &members)? {
-                return Ok(Some(error));
-            }
-            continue;
+        let mut members = Vec::new();
+        for member in group_members(command, group) {
+            members.push((member, closed(graph, member)?));
         }
-        let mut left = Vec::new();
-        for member in &members {
-            if excluded(member)? {
-                left.push(member);
-            }
-        }
-        let names: Vec<&str> = members.iter().map(|member| member.name()).collect();
-        let names = names_of(&names);
-        if kind == OptionGroupKind::OneRequired && left.len() == members.len() {
-            return Ok(Some(fault(
-                REQUIRED_INPUT_EXCLUDED,
-                format!(
-                    "{} requires one of options {names} and excludes every one from its MCP tool, which leaves every call without a value.",
-                    opening(command)
-                ),
-                "Remove exclude from the mcpInput value of one of them.",
-            )));
-        }
-        let some_left = left.first().filter(|_| left.len() < members.len());
-        if let (OptionGroupKind::RequiredTogether, Some(first)) = (kind, some_left) {
-            return Ok(Some(fault(
-                REQUIRED_INPUT_EXCLUDED,
-                format!(
-                    "{} requires options {names} together and excludes \"{}\" from its MCP tool, so a call that supplies the rest always fails.",
-                    opening(command),
-                    first.name()
-                ),
-                "Exclude every option of the group from the tool, or none.",
-            )));
+        let found = match group.kind() {
+            OptionGroupKind::Requires => requirement_fault(command, &members),
+            OptionGroupKind::OneRequired => one_required_fault(command, &members),
+            OptionGroupKind::RequiredTogether => together_fault(command, &members),
+            _ => None,
+        };
+        if found.is_some() {
+            return Ok(found);
         }
     }
     Ok(None)
@@ -323,8 +512,8 @@ fn name_fault(
 
 /// Judges the opted-in Commands of every build, a run that never serves a tool included: each has
 /// an action, no two give one tool name, no tool lists an argument and an option under one name,
-/// no tool excludes a required local option or what a group needs from every call, and a view a
-/// tool names is one its result declares.
+/// every call can receive a required local option and what a group needs, no option a tool cannot
+/// list is allowed to its callers, and a view a tool names is one its result declares.
 ///
 /// # Errors
 ///
@@ -367,11 +556,14 @@ fn entry_fault(
     if let Some(found) = name_fault(earlier, command, name) {
         return Ok(Some(found));
     }
+    if let Some(found) = exposure_fault(graph, command)? {
+        return Ok(Some(found));
+    }
     if let Some(found) = property_fault(graph, command)? {
         return Ok(Some(found));
     }
-    if let Some(found) = required_fault(command)? {
+    if let Some(found) = required_fault(graph, command)? {
         return Ok(Some(found));
     }
-    group_fault(command)
+    group_fault(graph, command)
 }

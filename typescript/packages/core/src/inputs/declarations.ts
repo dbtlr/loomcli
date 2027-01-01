@@ -157,6 +157,8 @@ export function namedInput(
 
 /** Everything one invocation validates: its declarations, its tokens, and where they were read. */
 export interface Invocation {
+  /** What an invocation by name states of who can supply each option, by public name. */
+  callerInput: CallerInput;
   excluded: ReadonlySet<string>;
   configured: ReadonlySet<string>;
   optionGroups: readonly OptionGroup[];
@@ -268,6 +270,28 @@ export function unavailableSpellings(input: OptionInput): TakenSpellings | undef
 /** Whether any command-line word can supply the option: not one without CLI input or a removed one. */
 export function acceptsWords(input: OptionInput): boolean {
   return input.config.cli !== false && !isRemoved(input);
+}
+
+/** Who can supply each option an invocation by name states, by public name: `true` its caller, `false` the host. */
+export type CallerInput = ReadonlyMap<string, boolean>;
+
+/**
+ * Whether the caller of this run can supply the option, which its missing-value sentence reads: what
+ * the call states, or else whether the option has CLI input.
+ */
+export function callerSupplies(
+  option: { readonly name: string; readonly cli: boolean | undefined },
+  callerInput: CallerInput,
+): boolean {
+  return callerInput.get(option.name) ?? option.cli !== false;
+}
+
+/** Whether only the host can supply the input in this run. A caller supplies every argument. */
+export function hostSupplies(input: InputDeclaration, callerInput: CallerInput): boolean {
+  return (
+    input.kind === 'option' &&
+    !callerSupplies({ cli: input.config.cli, name: input.name }, callerInput)
+  );
 }
 
 /** The spellings an option had and an edit left it without. */

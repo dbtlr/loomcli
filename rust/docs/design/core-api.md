@@ -2209,7 +2209,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `logging` | `logging` | `logging-extension`, `dep:jiff` |
 | `manifest` | `manifest` | `manifest-extension` |
 | `manpage` | `manpage` | `markdown`, `installation`, `help-views` |
-| `mcp` | `mcp` | `completion-extension`, `mcp-extension`, `installation`, `dep:dns-lookup`, `dep:loomcli-mcp`, `dep:nix` (Unix), `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
+| `mcp` | `mcp` | `completion-extension`, `help-extension`, `mcp-extension`, `installation`, `dep:dns-lookup`, `dep:loomcli-mcp`, `dep:nix` (Unix), `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
 | `self-update` | `self_update` | `installation`, `dep:loomcli-validators`, `dep:reqwest`, `dep:url`, `dep:jiff`, `dep:rustix` (Unix) |
 | `self-update-attestation` | `SelfUpdate::attestation` | `self-update`, `dep:sigstore-verify`, `dep:sigstore-trust-root`, `dep:sigstore-tuf`, `dep:sigstore-types`, `dep:sigstore-bundle` |
 | `service` | `service` | `installation`, `format-views`, `logging-extension`, `dep:tokio` |

@@ -12,9 +12,11 @@
 //! - **Names.** A tool's name is the Command's path joined by `_`, each `-` written as `_`, and
 //!   the application name at the root.
 //! - **Schemas.** A tool's input schema lists the routed Command's arguments, then its local
-//!   options, then every global option, minus hidden, control, and excluded options, each the
-//!   input's published schema or one derived from its kind.
-//! - **Calls.** A call runs `invoke` with the options the tool excludes, the view the Command's
+//!   options, then every global option, minus hidden, control, and excluded options and those its
+//!   caller [may not supply](extension::McpExposure), each the input's published schema or one
+//!   derived from its kind.
+//! - **Calls.** A call runs `invoke` with the options the tool excludes, who can supply each option
+//!   the tool lists otherwise than the command line does, the view the Command's
 //!   `MCP_COMMAND` value names, if any, the call's own cancellation, and a progress observer when
 //!   the client sent a progress token. Its output and messages answer as text, the output also as
 //!   structured content when the call's view (the named one, else the piped view) declares

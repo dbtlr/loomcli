@@ -17,16 +17,16 @@ const withoutSource = registerRule('@loomcli/core/option-without-source', {
   headline: 'Option has no source',
 });
 
-const none: ReadonlySet<string> = new Set();
-
-/** A default never satisfies a presence rule. Only an installed source can supply its binding. */
+/**
+ * Refuses a required option or group no command line could satisfy, and answers every option the
+ * installed configuration source can supply. A default never satisfies a presence rule. Only an
+ * installed source can supply its binding.
+ */
 function checkOptionSources(command: Declared, context: BuildContext): ReadonlySet<string> {
-  const restricted = optionsOf(command.inputs).filter(({ config }) => config.cli === false);
-  if (restricted.length === 0) {
-    return none;
+  const { configured, unavailable } = sourcesOf(optionsOf(command.inputs), context);
+  if (unavailable.size > 0) {
+    checkRequirements(command, context.path, unavailable);
   }
-  const { configured, unavailable } = sourcesOf(restricted, context);
-  checkRequirements(command, context.path, unavailable);
   return configured;
 }
 
@@ -53,14 +53,15 @@ function checkRequirements(
   }
 }
 
-function sourcesOf(restricted: readonly OptionInput[], context: BuildContext) {
+/** The options a configuration key can supply, and those without CLI input that nothing supplies. */
+function sourcesOf(options: readonly OptionInput[], context: BuildContext) {
   const binding = installedSource(context.plugins)?.source.binding;
   const configured = new Set<string>();
   const unavailable = new Map<string, OptionInput>();
-  for (const input of restricted) {
+  for (const input of options) {
     if (binding !== undefined && carriesBinding(context.extensions.get(input), binding)) {
       configured.add(input.name);
-    } else if (envNames(input.config).length === 0) {
+    } else if (input.config.cli === false && envNames(input.config).length === 0) {
       unavailable.set(input.name, input);
     }
   }

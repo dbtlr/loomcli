@@ -4,11 +4,12 @@
 //! - Preserve a set's configured spellings across a rename and recheck collisions on restoration.
 //! - Check the installed source, environment and named values, missing input, and activation.
 //! - A redirected stream never supplies the option, even beside a configured file.
+//! - `InvokeOptions::caller_input` changes sentences alone, for one call and for none nested in it.
 //! - Apply graph checks after edits and attachments. Keep satisfiable groups in the run.
 use crate::support::{Ran, fields, run, run_with, usage};
 use loomcli_core::{
-    Application, Context, InvocationOutcome, InvocationValues, InvokeOptions, Opt, Polarity,
-    reported_spelling,
+    Application, Command, Context, InvocationOutcome, InvocationValues, InvokeOptions, NoInputs,
+    NoResult, Opt, Polarity, ValueLink, missing_input_error, reported_spelling,
 };
 use loomcli_testing::mock_process;
 
@@ -420,7 +421,7 @@ async fn a_group_keeps_its_host_member_and_named_values_keep_the_highest_priorit
     assert_eq!(
         run(&app, &[]).await,
         usage(
-            r#"kit: One of options "connection" and "--region" is required. Supply at least one of them.
+            r#"kit: One of options "connection" and "--region" is required. Supply "--region".
 kit: The host can supply "connection" through the "KIT_PROFILE" environment variable."#
         )
     );
@@ -575,5 +576,227 @@ async fn a_requirement_distinguishes_cli_and_host_values() {
             r#"kit: Option "--remote" requires options "region" and "--port". Supply "--port" and have the host supply "region", or remove "--remote".
 kit: The host can supply "region" through the "REGION" environment variable."#
         )
+    );
+}
+
+/// A command per kind of missing value: a required option, each group, and an action that reports
+/// one itself. `host` has no CLI input and `user` and `port` do.
+fn hosted() -> Application<NoInputs, NoResult, impl loomcli_core::State> {
+    let options = |name: &str| {
+        Command::new(name)
+            .option("host", Opt::string().cli(false).env(["KIT_HOST"]))
+            .option("user", Opt::string().env(["KIT_USER"]))
+            .option("port", Opt::string())
+    };
+    Application::new("kit")
+        .plugins([config()])
+        .command(
+            Command::new("need")
+                .option(
+                    "host",
+                    Opt::string().cli(false).required().env(["KIT_HOST"]),
+                )
+                .option("user", Opt::string().required().env(["KIT_USER"]))
+                .option(
+                    "connection",
+                    Opt::string()
+                        .required()
+                        .extend([CONFIG.value("profile".into())]),
+                )
+                .option("port", Opt::string().required())
+                .option("file", Opt::content().required().env(["KIT_FILE"]))
+                .action(|ctx: Context| async move {
+                    let host: Option<String> = ctx.option("host")?;
+                    ctx.out.print(&host.unwrap()).await
+                }),
+        )
+        .command(
+            options("one")
+                .one_required(&["host", "user"])
+                .action(|ctx: Context| async move {
+                    let user: Option<String> = ctx.option("user")?;
+                    ctx.out.print(&user.unwrap_or_default()).await
+                }),
+        )
+        .command(
+            options("any")
+                .one_required(&["host", "user", "port"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            options("pair")
+                .required_together(&["host", "user", "port"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            options("rule")
+                .requires("port", &["host", "user"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            options("ask")
+                .option("loud", Opt::boolean().env(["KIT_LOUD"]))
+                .argument("name", loomcli_core::Arg::string().required())
+                .action(|ctx: Context| async move {
+                    let name: Option<String> = ctx.argument("name")?;
+                    let link = ValueLink::option(name.unwrap(), "Which one?");
+                    Err(missing_input_error(&ctx, &link))
+                }),
+        )
+        .command(Command::new("outer").action(|ctx: Context| async move {
+            let inner = ctx
+                .invoke(&["one"], InvocationValues::new(), InvokeOptions::new())
+                .await;
+            let InvocationOutcome::Failed { messages, .. } = inner else {
+                panic!("neither member is supplied")
+            };
+            ctx.out.print(messages.trim_end()).await
+        }))
+}
+
+/// What one call answers: the output of a completed one and the messages of a failed one.
+async fn answer(path: &str, values: InvocationValues, caller: &[(&str, bool)]) -> String {
+    let options = caller
+        .iter()
+        .fold(InvokeOptions::new(), |options, (name, supplies)| {
+            options.caller_input(*name, *supplies)
+        });
+    let process = mock_process(fields(&[], &[]));
+    match hosted()
+        .invoke(&[path], values, options, Some(process))
+        .await
+    {
+        InvocationOutcome::Completed { output, .. } => output,
+        InvocationOutcome::Failed { messages, .. } => messages,
+        outcome => panic!("{outcome:?}"),
+    }
+}
+
+#[tokio::test]
+async fn caller_input_decides_whether_a_missing_option_asks_the_caller_or_the_host() {
+    let ordinary = answer("need", InvocationValues::new(), &[]).await;
+    assert_eq!(
+        ordinary,
+        r#"kit: Option "host" is required. Set "KIT_HOST" in the environment.
+kit: Option "user" is required. Supply a value.
+kit: Option "connection" is required. Supply a value.
+kit: Option "port" is required. Supply a value.
+kit: Option "file": Expected at least 1 readable source.
+"#
+    );
+    let stated = [
+        ("host", true),
+        ("user", false),
+        ("connection", false),
+        ("port", false),
+        ("file", false),
+    ];
+    assert_eq!(
+        answer("need", InvocationValues::new(), &stated).await,
+        r#"kit: Option "host" is required. Supply a value.
+kit: Option "user" is required. Set "KIT_USER" in the environment.
+kit: Option "connection" is required. Set it in the configuration.
+kit: Option "port" is required. Supply it through the application.
+kit: Option "file" is required. Set "KIT_FILE" in the environment.
+"#
+    );
+    // A name that is no option of the run changes nothing, and a later answer replaces an earlier.
+    let unrelated = [("nobody", false), ("user", false), ("user", true)];
+    assert_eq!(
+        answer("need", InvocationValues::new(), &unrelated).await,
+        ordinary
+    );
+}
+
+#[tokio::test]
+async fn caller_input_decides_who_a_broken_group_points_to() {
+    let port = || InvocationValues::new().option("port", "22");
+    let user = r#"kit: The host can supply "user" through the "KIT_USER" environment variable."#;
+    let closed = [("host", true), ("user", false)];
+    for (path, values, caller, expected) in [
+        (
+            "one",
+            InvocationValues::new(),
+            &closed[..],
+            format!(
+                "kit: One of options \"host\" and \"user\" is required. Supply \"host\".\n{user}\n"
+            ),
+        ),
+        (
+            "any",
+            InvocationValues::new(),
+            &closed[..],
+            format!(
+                "kit: One of options \"host\", \"user\", and \"port\" is required. Supply at least one of \"host\" and \"port\".\n{user}\n"
+            ),
+        ),
+        (
+            "one",
+            InvocationValues::new(),
+            &closed[1..],
+            format!(
+                "kit: One of options \"host\" and \"user\" is required. Have the host supply at least one of them.\nkit: The host can supply \"host\" through the \"KIT_HOST\" environment variable.\n{user}\n"
+            ),
+        ),
+        (
+            "pair",
+            port(),
+            &closed[..],
+            format!(
+                "kit: Options \"host\", \"user\", and \"port\" must be supplied together. Supply \"host\" and have the host supply \"user\", or omit the whole group.\n{user}\n"
+            ),
+        ),
+        (
+            "rule",
+            port(),
+            &closed[..],
+            format!(
+                "kit: Option \"port\" requires options \"host\" and \"user\". Supply \"host\" and have the host supply \"user\", or remove \"port\".\n{user}\n"
+            ),
+        ),
+    ] {
+        assert_eq!(answer(path, values, caller).await, expected, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn caller_input_reaches_the_error_an_action_returns_for_a_missing_input() {
+    for (name, caller, expected) in [
+        ("user", &[][..], "Supply a value."),
+        (
+            "user",
+            &[("user", false)][..],
+            r#"Set "KIT_USER" in the environment."#,
+        ),
+        ("host", &[("host", true)][..], "Supply a value."),
+        ("loud", &[][..], "Supply a value."),
+        (
+            "loud",
+            &[("loud", false)][..],
+            r#"Set "KIT_LOUD" in the environment."#,
+        ),
+    ] {
+        let values = InvocationValues::new().arg("name", name);
+        let conditional = if expected == "Supply a value." {
+            " when input is not interactive"
+        } else {
+            ""
+        };
+        assert_eq!(
+            answer("ask", values, caller).await,
+            format!("kit: Option \"{name}\" is required{conditional}. {expected}\n")
+        );
+    }
+}
+
+#[tokio::test]
+async fn caller_input_closes_no_option_and_never_reaches_a_nested_call() {
+    let values = InvocationValues::new().option("user", "ada");
+    assert_eq!(answer("one", values, &[("user", false)]).await, "ada\n");
+    let nested = answer("outer", InvocationValues::new(), &[("user", false)]).await;
+    assert_eq!(
+        nested,
+        answer("one", InvocationValues::new(), &[]).await,
+        "the nested call reads its own statement alone"
     );
 }

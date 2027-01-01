@@ -35,6 +35,7 @@ use crate::host::{
     Host, HostTerminal, InputStream, OutputStream, ProcessFields, ProcessHandle, QueryRun,
     ask_terminal, process_handle, resolve_time_zone,
 };
+use crate::inputs::CallerInput;
 use crate::inputs::declared::{DeclaredValues, prepare_declared_values};
 use crate::inputs::pass::ReceivedInputs;
 use crate::inspection::CommandGraph;
@@ -153,6 +154,7 @@ struct NamedValues {
     path: Vec<String>,
     values: InvocationValues,
     exclude: Vec<String>,
+    caller_input: CallerInput,
     time_zone: Option<String>,
 }
 
@@ -224,6 +226,7 @@ impl CallScope {
                 state,
                 declared: &self.declared,
                 invoked_by: InvokedBy::Argv,
+                caller_input: &CallerInput::default(),
                 cancelled: &|| self.signal.is_cancelled(),
             },
         )
@@ -421,6 +424,7 @@ impl<M: Send + 'static> Call<M> {
                 path,
                 values,
                 exclude: options.exclude.clone(),
+                caller_input: options.caller_input.clone(),
                 time_zone: options.time_zone,
             }),
             start_view: options.view.clone(),
@@ -996,6 +1000,8 @@ async fn run_body(
     // Steps 11 to 13: the input sources fill the parsed values, interaction settles, and
     // validation runs, every fault held for the dispatch boundary.
     let cancelled = || signal.is_cancelled();
+    let typed = CallerInput::default();
+    let caller_input = named.as_ref().map_or(&typed, |named| &named.caller_input);
     let mut prepared = match parsed {
         Ok(parsed) => {
             prepare_dispatch(
@@ -1006,6 +1012,7 @@ async fn run_body(
                     state: &state,
                     declared: &declared,
                     invoked_by,
+                    caller_input,
                     cancelled: &cancelled,
                 },
                 parsed,

@@ -214,6 +214,15 @@ mod sentences {
         }
     }
 
+    /// Names the caller's own choices alone, because the caller cannot supply the rest.
+    fn host_choice(caller: &[String]) -> String {
+        match caller {
+            [] => "Have the host supply at least one of them.".to_owned(),
+            [only] => format!("Supply {}.", quoted(only)),
+            several => format!("Supply at least one of {}.", quoted_names(several)),
+        }
+    }
+
     pub(super) fn host_group_sentence(
         kind: OptionGroupKind,
         members: &GroupMembers,
@@ -222,8 +231,9 @@ mod sentences {
     ) -> String {
         match kind {
             OptionGroupKind::OneRequired => format!(
-                "One of options {} is required. Have the host supply at least one of them.",
-                listed(members)
+                "One of options {} is required. {}",
+                listed(members),
+                host_choice(caller)
             ),
             OptionGroupKind::RequiredTogether if caller.is_empty() => format!(
                 "Options {} must be supplied together. Have the host supply {}, or omit the whole group.",
