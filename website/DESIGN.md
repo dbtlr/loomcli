@@ -55,7 +55,9 @@ Put the tested release, language and **Markdown** link just below the title. Sta
 
 Compare two labelled terminal transcripts. Keep the command and its output together and preserve each line, including the spaces that align table columns. Allow scrolling inside a code block when a line is too long. Stack the pair unless the article can fit two panels of at least 20.25rem each and a 0.875rem gap. Keep instructions to run a command and source files in the usual code blocks.
 
-When an edition is unavailable, name the requested language and release. Offer the tested recipe and the directory in that language. Leave the current recipe unmarked.
+In the Markdown preview, wrap prose around whole option names. Let fenced code scroll horizontally so table columns stay aligned.
+
+When an edition is unavailable, name the requested language and release. Offer the tested page and the directory in that language. Replace the grouped tasks in the navigation with the available release and a link to its directory. Leave every recipe unmarked.
 
 ## Observed
 
