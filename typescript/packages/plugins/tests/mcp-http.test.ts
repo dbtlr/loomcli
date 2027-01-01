@@ -47,6 +47,7 @@ import {
 } from '../../mcp/tests/http.js';
 import { addressOf } from '../src/mcp/address.js';
 import { endpointLine, warningPhrase } from '../src/mcp/serve-http.js';
+import { exposureCalls, exposureEnvironment, exposureSchema } from './mcp-exposure-cases.js';
 import { invalidTimeZone, timeZoneCalls, timeZoneKey } from './mcp-time-zone-cases.js';
 
 const fixture = fileURLToPath(new URL('fixtures/mcp.mjs', import.meta.url));
@@ -404,6 +405,27 @@ describe('tools over HTTP', () => {
       'Fetching records 1/2 (ended)',
       1,
     ]);
+    await stop(server);
+  });
+
+  it("lists and accepts what the tool's caller may supply, and keeps the server's connection", async () => {
+    const server = launch(['mcp', '--http', '0'], exposureEnvironment, 'exposure');
+    const port = await server.port();
+    const listing = json(await send(port, perRequest(0, 'tools/list')));
+    expect(listing).toMatchObject({
+      result: { tools: [{ inputSchema: exposureSchema, name: 'read' }] },
+    });
+    for (const [id, call] of exposureCalls.entries()) {
+      const stream = eventStream(
+        await open(port, perRequest(id, 'tools/call', { arguments: call.arguments, name: 'read' })),
+      );
+      const answer = await stream.next();
+      await stream.ended;
+      expect(answer).toMatchObject({
+        id,
+        result: { content: [{ text: call.text, type: 'text' }], isError: call.failed },
+      });
+    }
     await stop(server);
   });
 

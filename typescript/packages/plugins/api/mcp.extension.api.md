@@ -34,14 +34,23 @@ export interface McpCommandFacts {
 }
 
 // @public
-export const mcpInput: Extension<'option', StandardSchemaV1<McpInputFacts, McpInputFacts>>;
+export type McpExposure = 'allow' | 'deny' | 'inherit';
+
+// @public
+export const mcpInput: Extension<'option', StandardSchemaV1<McpInputFacts, McpInputFacts>, true>;
 
 // @public
 export type McpInputFacts = {
     readonly description: string;
+    readonly exposure?: McpExposure | undefined;
     readonly exclude?: undefined;
 } | {
     readonly description?: undefined;
+    readonly exposure: McpExposure;
+    readonly exclude?: undefined;
+} | {
+    readonly description?: undefined;
+    readonly exposure?: undefined;
     readonly exclude: true;
 };
 

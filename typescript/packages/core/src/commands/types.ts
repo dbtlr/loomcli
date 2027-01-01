@@ -153,7 +153,7 @@ export interface RoutedChild {
  * it, and `routes` adds the aliases, so routing alone resolves them.
  */
 export interface BuiltCommand {
-  /** Options without CLI input bound to the installed configuration source. */
+  /** The options bound to the installed configuration source. */
   configured: ReadonlySet<string>;
   passthrough: { description: string | undefined } | undefined;
   optionGroups: readonly OptionGroup[];

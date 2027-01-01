@@ -78,7 +78,7 @@ logging = ["logging-extension", "dep:jiff"]
 localization = []
 manifest = ["manifest-extension"]
 manpage = ["markdown", "installation", "help-views", "dep:rustix"]
-mcp = ["completion-extension", "mcp-extension", "installation", "dep:dns-lookup", "dep:loomcli-mcp", "dep:nix", "dep:tokio", "dep:loomcli-validators", "tokio/net", "tokio/macros"]
+mcp = ["completion-extension", "help-extension", "mcp-extension", "installation", "dep:dns-lookup", "dep:loomcli-mcp", "dep:nix", "dep:tokio", "dep:loomcli-validators", "tokio/net", "tokio/macros"]
 plain = []
 self-update = ["installation", "dep:loomcli-validators", "dep:reqwest", "dep:url", "dep:jiff", "dep:rustix"]
 # Self-update verifies a GitHub artifact attestation of the release asset when the author sets one.

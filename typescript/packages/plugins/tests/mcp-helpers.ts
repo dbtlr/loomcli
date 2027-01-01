@@ -1,3 +1,8 @@
+import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
+
+import type { Application } from '@loomcli/core';
+import type { mockProcess } from '@loomcli/testing';
 import { expect } from 'vite-plus/test';
 
 import { childEnvironment } from '../../../scripts/test-process.js';
@@ -51,4 +56,25 @@ export async function resultOf(scenario: string, name: string, args?: unknown): 
   const { _meta: _identity, resultType, ...result } = Object(answer.result);
   expect(resultType).toBe('complete');
   return result;
+}
+
+/** One in-process application serving MCP over stdio, asked one request at a time. */
+export function toolSession(app: Pick<Application, 'run'>, mock: ReturnType<typeof mockProcess>) {
+  // Keep stdin open for the replies. EOF cancels outstanding calls.
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const lines = createInterface({ input: stdout });
+  const replies = lines[Symbol.asyncIterator]();
+  const running = app.run({ process: { ...mock, stdin, stdout } });
+  const ask = async (message: ReturnType<typeof request>): Promise<unknown> => {
+    stdin.write(`${JSON.stringify(message)}\n`);
+    const reply = await replies.next();
+    return JSON.parse(reply.value);
+  };
+  const close = async () => {
+    stdin.end();
+    lines.close();
+    await expect(running).resolves.toBe(0);
+  };
+  return { ask, close };
 }

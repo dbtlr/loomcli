@@ -14,6 +14,7 @@ import { prepareContent } from './content.js';
 import { schemaOptions } from './context.js';
 import {
   acceptsWords,
+  hostSupplies,
   declarationSubject,
   identityOf,
   scoped,
@@ -431,7 +432,7 @@ export function rejectsGlobal(validation: Validation): boolean {
  * plugin's, and then the routed Command's own declarations, each in authoring order.
  */
 export async function validateValues(invocation: Invocation): Promise<Validation> {
-  const { declaredValues, ledger, sources, supplied } = invocation;
+  const { callerInput, declaredValues, ledger, sources, supplied } = invocation;
   const { defaults } = declaredValues;
   const declarations = scoped(invocation.inputs);
   const inPass = new Set(declarations.map(({ input }) => input));
@@ -585,7 +586,11 @@ export async function validateValues(invocation: Invocation): Promise<Validation
       // An omitted required argument arrives here too, so omission has one class.
       // One aggregated diagnostic covers an omitted argument and an omitted option alike.
       omit(entry, spelling, [
-        missingMessage(input, spelling, { collected, configured: invocation.configured }),
+        missingMessage(input, spelling, {
+          callerInput,
+          collected,
+          configured: invocation.configured,
+        }),
       ]);
     } else if (collected && !defaults.has(input)) {
       // No occurrence has no value to validate, so the action receives an empty array.
@@ -662,10 +667,15 @@ export async function validateValues(invocation: Invocation): Promise<Validation
         if (result.issues === undefined) {
           values.set(input, result.value);
         } else if (result.missing) {
-          const lines =
-            input.kind === 'option' && input.config.cli === false
-              ? [missingMessage(input, spelling, { collected, configured: invocation.configured })]
-              : messages(suppliedName(input, spelling), result.issues);
+          const lines = hostSupplies(input, callerInput)
+            ? [
+                missingMessage(input, spelling, {
+                  callerInput,
+                  collected,
+                  configured: invocation.configured,
+                }),
+              ]
+            : messages(suppliedName(input, spelling), result.issues);
           omit(entry, spelling, lines);
         } else {
           const origin = dropped.has(input) ? undefined : originOf(input);
@@ -677,6 +687,7 @@ export async function validateValues(invocation: Invocation): Promise<Validation
         // A filled list satisfies the at-least-one rule by its length, so an empty one is missing.
         omit(entry, spelling, [
           missingMessage(input, spelling, {
+            callerInput,
             collected,
             configured: invocation.configured,
             origin: originOf(input),
@@ -749,6 +760,7 @@ export async function validateValues(invocation: Invocation): Promise<Validation
   found.push(
     ...groupReports({
       absent: absentBooleans(invocation.inputs.locals),
+      callerInput,
       configured: invocation.configured,
       excluded: invocation.excluded,
       groups: invocation.optionGroups,

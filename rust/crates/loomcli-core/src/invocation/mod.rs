@@ -15,7 +15,7 @@ mod tests;
 
 use crate::failures::{Error, Failure, FailureExitCode, FailureForm};
 use crate::host::Host;
-use crate::inputs::{Content, FromInputValue, Inputs, NoInputs, SuppliedInputs};
+use crate::inputs::{CallerInput, Content, FromInputValue, Inputs, NoInputs, SuppliedInputs};
 use crate::inspection::{CommandGraph, CommandNode, OptionNode};
 use crate::output::{Log, NoResult, Out, ProgressEvent};
 use crate::plugins::own::Reader;
@@ -101,6 +101,8 @@ pub(crate) struct RunInputs {
     pub(crate) supplied: SuppliedInputs,
     /// How the run received its inputs, which names an option in a missing-input failure.
     pub(crate) invoked_by: InvokedBy,
+    /// Who can supply an option a missing-input failure names.
+    pub(crate) caller_input: CallerInput,
 }
 
 impl Context {
@@ -328,12 +330,14 @@ pub struct InvokeOptions<M = Error> {
     pub(crate) signal: Option<CancellationToken>,
     pub(crate) on_progress: Option<ProgressObserver>,
     pub(crate) exclude: Vec<String>,
+    pub(crate) caller_input: CallerInput,
     pub(crate) time_zone: Option<String>,
 }
 
 impl InvokeOptions<Error> {
     /// Default options: the result's default view, the failure itself, no signal of its own, no
-    /// progress observer, no option excluded, and an inherited time zone.
+    /// progress observer, no option excluded, each option's own CLI input deciding whether the
+    /// caller can supply it, and an inherited time zone.
     pub fn new() -> Self {
         Self {
             view: None,
@@ -341,6 +345,7 @@ impl InvokeOptions<Error> {
             signal: None,
             on_progress: None,
             exclude: Vec::new(),
+            caller_input: CallerInput::default(),
             time_zone: None,
         }
     }
@@ -381,6 +386,7 @@ impl<M> InvokeOptions<M> {
             signal: self.signal,
             on_progress: self.on_progress,
             exclude: self.exclude,
+            caller_input: self.caller_input,
             time_zone: self.time_zone,
         }
     }
@@ -408,6 +414,19 @@ impl<M> InvokeOptions<M> {
     /// name the routed Command's table does not hold is the unknown option.
     pub fn exclude(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.exclude.extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    /// States whether this call's caller can supply the option of this public name, for a host
+    /// that offers its own callers other choices than a command line does. It decides the
+    /// sentence about a missing value alone: `false` points to a source the host can use, as in
+    /// `Option "connection" is required. Set "APP_CONNECTION" in the environment.`, and `true`
+    /// asks the caller for a value although the option has no CLI input. Every option still
+    /// accepts a value by name, and a name that is no option of the run changes nothing. It lasts
+    /// for this call and never reaches a nested one. A later answer for one name replaces an
+    /// earlier one.
+    pub fn caller_input(mut self, name: impl Into<String>, supplies: bool) -> Self {
+        self.caller_input.state(name.into(), supplies);
         self
     }
 

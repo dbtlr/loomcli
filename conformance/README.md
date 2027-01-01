@@ -82,7 +82,7 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 679 cases.
+The shared set has 708 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
@@ -94,6 +94,7 @@ The shared set has 679 cases.
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `option-edits`           |    46 | A plugin's global options and the options its Command and child Command declare, renamed beside the application's own `--audit` and `--config`: both names together, the released names, letters replaced, removed and reused in short groups, replaced alias lists, repeats across spellings, activation from the environment and not from a default, held faults, an unknown option and command, and the manifest; and help renamed `--usage` with `-u`: both page variants, the hints a page and a failure print, the released `-h`, a near miss, completion, and `--fields` beside a renamed `--format` |
 | `removed-options`        |    34 | Options removed from help, the formatter, a private plugin and an option set of the application's own: the help Command and the hints that name it, an unknown `--help`, `--format` without the formatter's `--fields` beside an application's own, what the plugin reads of a removed Boolean, string and negative Boolean from argv and the environment, the trigger it kept and the one it lost, a requirement that left with its option, a one-required group of one option, and the manifest |
+| `mcp-exposure`           |    29 | Who may supply an option of a tool: the listing, calls that name a listed, denied, excluded, renamed or aliased option, a missing value only the host can supply, groups with a denied and an allowed member, a Command that is no tool, and the same Commands on the command line |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `outcomes-actions`       |    34 | Results over fixtures and stdin, `--compact` and `--indent`, exit 1 and exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `outcomes-formats`       |    27 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, a field the rows do not hold, failures under a format, a piped view and a failed piped run |
@@ -115,6 +116,8 @@ The agents application serves a fixed roster of three agents, so its cases prove
 `option-edits` is the application `kit`. It installs help, the manifest, completion, suggestions, the formatter, and the private plugin `@acme/audit`, which has no setting for a name. The plugin declares the global options `audit` and `level`, a middleware that `audit` activates, and the Command `report` with its child `send`, each with a `config` option, and its child `list`, which has rows. The application names them `trace`, `detail` and `layout`, names help `usage`, declares global options `audit` and `config` of its own, and adds the Command `pack`, which prints all four. Its `connect` Command takes a required profile from the environment and offers no CLI spelling for it. With `--remote`, the command also needs the region from `KIT_REGION`.
 
 `removed-options` is the application `removed`. It installs help with its Command and without its option, the formatter without `fields`, the manifest, and the private plugin `@fixture/stamps`, from which it removes `audit`, `mode`, `cache`, `limit` and the local option `group`. The plugin keeps the global `trace`, which activates its middleware, the local option `stamp`, and the Command `stamps`, which prints what the plugin reads of every global option it declared. The application declares a global `mode` of its own on the same variable, `list` with a `fields` option that searches titles, `export` with a set whose `yaml` it removed, and the group `box` with the Command `open`.
+
+`mcp-exposure` is the application `exposure`. It installs help, the formatter, the MCP plugin, and the private plugin `@fixture/region`, whose global option `region` it renames `zone` and denies to tool callers. One option set holds `connection`, which is required and has a variable and a visible alias, `workspace`, which has no CLI input and is allowed, and `token`, which is excluded. The tools `inherit`, `deny` and `back` each edit the set, `groups` has a denied member in a one-required group and an allowed one in an exclusive group, and `local` takes the set as it is and never opts in.
 
 `group-options` declares the group `vault`, which hides the options it carries to its children, and the Command `note`, which has an action, children and a visible `--tag`. Its child `prune` hides `--trace`. It installs the suggestions plugin alone.
 

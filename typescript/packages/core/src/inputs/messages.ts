@@ -168,8 +168,18 @@ function groupSentence(
 interface GroupSources {
   /** Missing options the caller can supply, in group order. */
   readonly caller: readonly string[];
-  /** Missing options without CLI input, in group order. */
+  /** Missing options only the host can supply, in group order. */
   readonly host: readonly string[];
+}
+
+/** Name the caller's own choices alone, because the caller cannot supply the rest. */
+function hostChoice(caller: readonly string[]): string {
+  if (caller.length === 0) {
+    return 'Have the host supply at least one of them.';
+  }
+  return caller.length === 1
+    ? `Supply ${quotedNames(caller)}.`
+    : `Supply at least one of ${quotedNames(caller)}.`;
 }
 
 function hostGroup(
@@ -178,7 +188,7 @@ function hostGroup(
   { caller, host }: GroupSources,
 ): string {
   if (kind === 'oneRequired') {
-    return `One of options ${groupMembers(members)} is required. Have the host supply at least one of them.`;
+    return `One of options ${groupMembers(members)} is required. ${hostChoice(caller)}`;
   }
   return caller.length === 0
     ? `Options ${groupMembers(members)} must be supplied together. Have the host supply ${quotedNames(host)}, or omit the whole group.`

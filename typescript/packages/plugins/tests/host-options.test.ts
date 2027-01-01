@@ -1,8 +1,5 @@
 // Acceptance plan for options supplied by the host (docs/core/options.md).
 // Exercise the public projections and the actual CLI and MCP calls on an in-process Application.
-import { createInterface } from 'node:readline';
-import { PassThrough } from 'node:stream';
-
 import { Application, Command } from '@loomcli/core';
 import { completion } from '@loomcli/plugins/completion';
 import { help } from '@loomcli/plugins/help';
@@ -17,6 +14,7 @@ import { expect, test } from 'vite-plus/test';
 
 import { request } from '../../mcp/tests/session.js';
 import { runOnMock } from './fixtures/in-process.js';
+import { toolSession } from './mcp-helpers.js';
 
 test('an MCP tool rejects an override before dispatch and keeps the server’s connection', async () => {
   const seen: string[] = [];
@@ -92,26 +90,6 @@ test('an MCP tool rejects an override before dispatch and keeps the server’s c
   }
 });
 
-function toolSession(app: Pick<Application, 'run'>, mock: ReturnType<typeof mockProcess>) {
-  // Keep stdin open for the replies. EOF cancels outstanding calls.
-  const stdin = new PassThrough();
-  const stdout = new PassThrough();
-  const lines = createInterface({ input: stdout });
-  const replies = lines[Symbol.asyncIterator]();
-  const running = app.run({ process: { ...mock, stdin, stdout } });
-  const ask = async (message: ReturnType<typeof request>): Promise<unknown> => {
-    stdin.write(`${JSON.stringify(message)}\n`);
-    const reply = await replies.next();
-    return JSON.parse(reply.value);
-  };
-  const close = async () => {
-    stdin.end();
-    lines.close();
-    await expect(running).resolves.toBe(0);
-  };
-  return { ask, close };
-}
-
 test.each([
   [true, false],
   [false, true],
@@ -134,7 +112,7 @@ test.each([
     try {
       const reply = await ask(request(1, 'tools/call', { name: 'kit' }));
       const message = local
-        ? 'One of options "local" and "connection" is required. Supply at least one of them.'
+        ? 'One of options "local" and "connection" is required. Supply "local".'
         : 'One of options "local" and "connection" is required. Have the host supply at least one of them.\nThe host can supply "local" through the "KIT_LOCAL" environment variable.';
       expect(reply).toMatchObject({
         result: { isError: true, structuredContent: { failure: { message } } },

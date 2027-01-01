@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"text","text":"Tool \"deny\" takes no argument \"token\". Use a property its input schema lists."}],"isError":true,"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"exposure","version":"1.0.0","description":"Show who may supply an option."}}}}

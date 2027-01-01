@@ -35,9 +35,9 @@ interface InvokeCall<Mapped> {
 }
 
 /**
- * Reads one `invoke()` call where it entered. The path, the passthrough tail, and the exclusion are copied and
- * each record's defined entries read once, so a later change to the caller's path, passthrough, or exclude array
- * changes nothing the run lowers. The types state each slot's kind.
+ * Reads one `invoke()` call where it entered. The path, the passthrough tail, the
+ * exclusion, and what the caller can supply are copied and each record's defined entries read once,
+ * so a later change to any of them changes nothing the run reads. The types state each slot's kind.
  */
 function readCall<Mapped>(call: {
   path: readonly string[];
@@ -49,6 +49,7 @@ function readCall<Mapped>(call: {
     failure: options?.failure,
     named: {
       args: definedEntries(values.args),
+      callerInput: new Map(Object.entries(options?.callerInput ?? {})),
       exclude: [...(options?.exclude ?? [])],
       options: definedEntries(values.options),
       passthrough: [...(values.passthrough ?? [])],

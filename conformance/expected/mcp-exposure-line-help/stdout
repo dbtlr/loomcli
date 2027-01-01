@@ -1,0 +1,12 @@
+exposure deny · Keep the connection for the host.
+
+USAGE
+  exposure deny --connection <connection> [options]
+
+OPTIONS
+      --connection <connection>  The account to read with.  (alias: --account; required; env: EXPOSURE_CONNECTION)
+      --token <token>            The access token.  (env: EXPOSURE_TOKEN)
+
+GLOBAL OPTIONS
+  -h, --help         Show this help.
+      --zone <zone>  Choose a region.  (env: EXPOSURE_REGION)

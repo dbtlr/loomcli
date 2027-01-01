@@ -29,8 +29,8 @@ use super::declared::{
 use super::groups::{GroupContext, group_reports};
 use super::messages;
 use super::{
-    Content, InputIdentity, InputKind, InputProblem, Issue, OptionDecl, Polarity, Stdin,
-    SuppliedInputs, SuppliedValue, ValidationContext, ValidationPhase, issue_path,
+    CallerInput, Content, InputIdentity, InputKind, InputProblem, Issue, OptionDecl, Polarity,
+    Stdin, SuppliedInputs, SuppliedValue, ValidationContext, ValidationPhase, issue_path,
 };
 
 /// What the input-source stage leaves for validation, by option name: the label of each value it
@@ -201,6 +201,8 @@ pub(crate) struct Invocation<'a> {
     /// Present for an invocation by name, which names every option by its declared name, with
     /// each input whose value no token spells and the issue that says what it takes.
     pub(crate) named: Option<&'a [(InputIdentity, MessageText)]>,
+    /// Who can supply an option a sentence reports as missing.
+    pub(crate) caller_input: &'a CallerInput,
     pub(crate) passthrough: &'a [OsString],
     /// The declarations this pass validates, when it validates only some of them.
     pub(crate) only: Option<&'a [InputIdentity]>,
@@ -351,7 +353,7 @@ fn supplied_name(input: Declared<'_>, spelling: &str, origin: Option<&str>) -> s
 
 /// The default sentence for an omitted required input.
 fn missing_message(
-    binding: Option<&str>,
+    invocation: &Invocation<'_>,
     input: Declared<'_>,
     spelling: &str,
     collected: bool,
@@ -362,7 +364,12 @@ fn missing_message(
         Declared::Argument(_) => messages::required_argument(spelling, collected, conditional),
         Declared::Option(option) => {
             // Only a string or content option is required on its own, and neither names a spelling.
-            let fix = super::OptionFix::of(option, binding, false);
+            let fix = super::OptionFix::of(
+                option,
+                invocation.sources.binding,
+                false,
+                invocation.caller_input,
+            );
             messages::required_option(&supplied_name(input, spelling, origin), conditional, &fix)
         }
     }
@@ -643,13 +650,7 @@ impl Pass<'_, '_> {
             .default_of(&self.key(entry))
             .cloned();
         if self.requires(input) {
-            let line = missing_message(
-                self.invocation.sources.binding,
-                input,
-                spelling,
-                collected,
-                None,
-            );
+            let line = missing_message(self.invocation, input, spelling, collected, None);
             self.omit(entry, spelling.to_owned(), line);
         } else if collected && default.is_none() {
             // No occurrence has no value to validate, so the action receives an empty list.
@@ -725,15 +726,11 @@ impl Pass<'_, '_> {
                 issues,
                 missing: true,
             } => {
-                let line = if input.option().is_some_and(|option| option.facts().no_cli) {
-                    missing_message(
-                        self.invocation.sources.binding,
-                        input,
-                        &spelling,
-                        collected,
-                        None,
-                    )
-                    .into()
+                let caller_input = self.invocation.caller_input;
+                let host_alone =
+                    matches!(input, Declared::Option(option) if !caller_input.supplies(option));
+                let line = if host_alone {
+                    missing_message(self.invocation, input, &spelling, collected, None).into()
                 } else {
                     MessageText::lines(messages(&supplied_name(input, &spelling, None), &issues))
                 };
@@ -838,7 +835,7 @@ impl Pass<'_, '_> {
                 // A filled list satisfies the at-least-one rule by its length.
                 let origin = self.origin(input);
                 let line = missing_message(
-                    self.invocation.sources.binding,
+                    self.invocation,
                     input,
                     &spelling,
                     collected,
@@ -971,7 +968,12 @@ pub(crate) fn validate_values(
                 },
                 |option| {
                     let named = invocation.named.is_some();
-                    super::OptionFix::of(option, invocation.sources.binding, named)
+                    super::OptionFix::of(
+                        option,
+                        invocation.sources.binding,
+                        named,
+                        invocation.caller_input,
+                    )
                 },
             )
     };

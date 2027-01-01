@@ -1,5 +1,7 @@
 //! Input subjects and wording shared by operator messages and Developer Diagnostics.
 
+use std::collections::BTreeMap;
+
 use crate::failures::wording::quoted;
 use crate::support::escape_control_characters;
 
@@ -30,11 +32,29 @@ impl InputSubject {
     }
 }
 
+/// Who can supply an option in this run, which the sentences about a missing value read. The
+/// option's CLI input decides, unless an invocation by name states otherwise for its own caller.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CallerInput(BTreeMap<String, bool>);
+
+impl CallerInput {
+    /// States whether the caller can supply the option of this public name.
+    pub(crate) fn state(&mut self, name: String, supplies: bool) {
+        self.0.insert(name, supplies);
+    }
+
+    /// Whether the run's caller, rather than the host, can supply `option`.
+    pub(crate) fn supplies(&self, option: &OptionInput) -> bool {
+        let stated = self.0.get(&option.name).copied();
+        stated.unwrap_or(!option.decl.facts().no_cli)
+    }
+}
+
 /// What a missing option's sentence asks the operator to supply.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum OptionFix {
-    /// Sources the host can use when the option accepts no command-line input.
+    /// Sources the host can use when the run's caller cannot supply the option.
     #[non_exhaustive]
     Host {
         /// The first environment variable in declaration order, if any.
@@ -55,13 +75,18 @@ pub enum OptionFix {
 }
 
 impl OptionFix {
-    /// What supplies `option` when it is missing: a host's source without CLI input, one of its
-    /// spellings when it takes no value, or else a value. A call by name types no spelling.
-    pub(super) fn of(option: &OptionInput, binding: Option<&str>, named: bool) -> Self {
-        let facts = option.decl.facts();
-        if facts.no_cli {
+    /// What supplies `option` when it is missing: a host's source when the caller cannot supply it,
+    /// one of its spellings when it takes no value, or else a value. A call by name types no
+    /// spelling.
+    pub(super) fn of(
+        option: &OptionInput,
+        binding: Option<&str>,
+        named: bool,
+        caller_input: &CallerInput,
+    ) -> Self {
+        if !caller_input.supplies(option) {
             return Self::Host {
-                variable: facts.env.first().cloned(),
+                variable: option.decl.facts().env.first().cloned(),
                 configuration: option.bound_to(binding),
             };
         }

@@ -20,6 +20,7 @@ mod typed;
 mod validation;
 mod wording;
 
+pub(crate) use wording::CallerInput;
 pub use wording::{GroupMembers, InputSubject, OptionFix};
 
 pub use arguments::{Arg, ArgumentDecl, ContentArg, StringArg};

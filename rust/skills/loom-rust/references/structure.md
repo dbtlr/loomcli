@@ -118,6 +118,14 @@ An application that needs its own middleware or hook writes a plugin of its own:
 
 A Command supplies facts to a plugin through the plugin's extension descriptor and `.extend([...])`, such as `HELP_COMMAND.value(...)` for help's details and examples or `MCP_COMMAND.value(...)` to serve the Command as an MCP tool. The descriptors sit in each plugin's `extension` module behind a feature of its own, such as `help-extension`, so a crate that only supplies values turns on that feature alone.
 
+An agent and an operator can choose different options on one MCP tool. Give the option an `MCP_INPUT` value, where it is declared or with `extend([...])` in an option edit:
+
+- `McpInputFacts::exposed(McpExposure::Deny)` keeps the option on the command line and leaves it, in a tool call, to the server's environment, its configuration, and its default. Use it for a connection or an account the server's owner picks.
+- `McpInputFacts::exposed(McpExposure::Allow)` with `.cli(false)` offers the option to agents and not to an operator who types. A required option still needs an environment variable or a configuration key, so make it optional or bind one.
+- `McpInputFacts::excluded()` keeps the server's sources out of the call too, so the action reads the default alone. No later edit takes an exclusion back.
+
+An exposure decides who may name a value and authorizes nothing, so the service behind the action still checks the account. [Different options for agents](../../../docs/guide/agents.md#different-options-for-agents) shows a whole Command.
+
 ## Options shared across Commands
 
 - **A value every action reads** is a global option: `.globals::<G>()` on the Application before its first `command()`, read with `context.globals::<G>()` in any action. A global option has no presence rule, so its fields are `bool`, counts, `Option<T>`, `Vec<T>`, or a scalar that declares a `default`, and it cannot be a content option.

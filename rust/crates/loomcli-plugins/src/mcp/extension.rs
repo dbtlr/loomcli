@@ -1,7 +1,8 @@
 //! The MCP plugin's extension descriptors: declarations alone.
 //!
-//! A Command opts in as a tool by carrying an [`MCP_COMMAND`] value, and an input's [`MCP_INPUT`]
-//! or [`MCP_ARGUMENT`] value words its property for an agent. They compile apart from the plugin
+//! A Command opts in as a tool by carrying an [`MCP_COMMAND`] value. An option's [`MCP_INPUT`]
+//! values word its property for an agent and say whether a tool's caller may supply it, and an
+//! argument's [`MCP_ARGUMENT`] value words its property. They compile apart from the plugin
 //! (the `mcp-extension` feature), so a Command library opts in without compiling the server, and
 //! they name no protocol type. Each descriptor carries the rules its fields' types cannot state, so
 //! the call that carries a value that breaks one rejects it under
@@ -9,10 +10,10 @@
 //!
 //! - **Prose.** An [`McpCommandFacts`] description holds a character other than whitespace on every
 //!   line, and keeps its line breaks.
-//! - **One of two.** An [`McpInputFacts`] value holds a description or `exclude: true`, never both
-//!   and never neither, because an excluded option has no property to describe.
+//! - **Exclusion stands alone.** An [`McpInputFacts`] value holds a description, an exposure, or
+//!   both, or else `exclude: true` alone, because an excluded option has no property.
 
-use loomcli_core::{ArgumentTarget, CommandTarget, Extension, Issue, OptionTarget};
+use loomcli_core::{ArgumentTarget, Collecting, CommandTarget, Extension, Issue, OptionTarget};
 use serde::{Deserialize, Serialize};
 
 /// The hints a tool carries about its effects. The author owns them and Loom never verifies or
@@ -147,16 +148,57 @@ impl McpCommandFacts {
     }
 }
 
-/// An option's facts for an agent: a description in place of its core description, or its
-/// exclusion from every tool, never both. Build one with [`McpInputFacts::described`] or
-/// [`McpInputFacts::excluded`].
+/// Whether a tool's caller may supply an option. It changes tools alone: the command line, the
+/// server's environment and configuration, and a direct `invoke` read the option as declared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpExposure {
+    /// The caller may supply the option, one without CLI input included. A hidden option, a
+    /// control option, and an excluded option stay off every tool, and `Allow` on one is the
+    /// build fault `@loomcli/plugins/mcp/exposure-conflict`.
+    Allow,
+    /// The caller may not supply the option. A call leaves it to the server's environment, its
+    /// configuration, and the declared default.
+    Deny,
+    /// The caller may supply the option when it has CLI input, as with no exposure stated. In an
+    /// option edit it clears an earlier choice.
+    #[default]
+    Inherit,
+}
+
+/// An option's facts for an agent: a description in place of its core description and who may
+/// supply it, one of the two at least, or its exclusion from every tool. Build one with
+/// [`McpInputFacts::described`], [`McpInputFacts::exposed`], or [`McpInputFacts::excluded`].
+///
+/// ```
+/// use loomcli_core::{Opt, OptionSet, WithOptions};
+/// use loomcli_plugins::mcp::extension::{MCP_INPUT, McpExposure, McpInputFacts};
+///
+/// let selectors = OptionSet::new()
+///     .option("connection", Opt::string().env(["DESK_CONNECTION"]))
+///     .option(
+///         "workspace",
+///         Opt::string()
+///             .cli(false)
+///             .extend([MCP_INPUT.value(McpInputFacts::exposed(McpExposure::Allow))]),
+///     );
+/// // An operator types --connection, and a tool's caller names a workspace.
+/// let _ = selectors.with_options(|edits| {
+///     edits
+///         .named("connection")
+///         .extend([MCP_INPUT.value(McpInputFacts::exposed(McpExposure::Deny))]);
+/// });
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct McpInputFacts {
     /// The option's description for an agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// `true` leaves the option off every tool and out of every call.
+    /// Whether a tool's caller may supply the option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<McpExposure>,
+    /// `true` leaves the option off every tool and out of every call. It stands alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<bool>,
 }
@@ -167,7 +209,26 @@ impl McpInputFacts {
     pub fn described(description: impl Into<String>) -> Self {
         Self {
             description: Some(description.into()),
-            exclude: None,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a tool's caller may supply the option, with its core description kept.
+    #[must_use]
+    pub fn exposed(exposure: McpExposure) -> Self {
+        Self {
+            exposure: Some(exposure),
+            ..Self::default()
+        }
+    }
+
+    /// The same facts with who may supply the option, such as
+    /// `McpInputFacts::described("Ask the operator.").exposure(McpExposure::Allow)`.
+    #[must_use]
+    pub fn exposure(self, exposure: McpExposure) -> Self {
+        Self {
+            exposure: Some(exposure),
+            ..self
         }
     }
 
@@ -176,8 +237,8 @@ impl McpInputFacts {
     #[must_use]
     pub fn excluded() -> Self {
         Self {
-            description: None,
             exclude: Some(true),
+            ..Self::default()
         }
     }
 }
@@ -204,8 +265,8 @@ impl McpArgumentFacts {
 const PROSE_MESSAGE: &str =
     "Supply prose whose every line holds a character other than whitespace.";
 
-/// An option value that holds both keys, or neither.
-const ONE_OF_TWO_MESSAGE: &str = "Supply a description or exclude: true, never both, because an excluded option has no property to describe.";
+/// An option value that holds `exclude` beside another key, no key, or `exclude: false`.
+const INPUT_MESSAGE: &str = "Supply a description, an exposure, or both, or exclude: true alone, because an excluded option has no property.";
 
 /// JavaScript's `\s`: Unicode White_Space without U+0085, plus U+FEFF.
 fn is_js_space(character: char) -> bool {
@@ -253,11 +314,13 @@ fn check_command(facts: &McpCommandFacts) -> Result<(), Vec<Issue>> {
     Ok(())
 }
 
-/// The rules of an option's facts: a description alone, or `exclude: true` alone.
+/// The rules of an option's facts: a description, an exposure, or both, or `exclude: true` alone.
 fn check_input(facts: &McpInputFacts) -> Result<(), Vec<Issue>> {
-    match (&facts.description, facts.exclude) {
-        (Some(_), None) | (None, Some(true)) => Ok(()),
-        _ => Err(vec![Issue::new(ONE_OF_TWO_MESSAGE)]),
+    let states = facts.description.is_some() || facts.exposure.is_some();
+    match facts.exclude {
+        None if states => Ok(()),
+        Some(true) if !states => Ok(()),
+        _ => Err(vec![Issue::new(INPUT_MESSAGE)]),
     }
 }
 
@@ -265,10 +328,18 @@ fn check_input(facts: &McpInputFacts) -> Result<(), Vec<Issue>> {
 /// and its effect hints. The root opts in through the Application's `extend`.
 pub const MCP_COMMAND: Extension<CommandTarget, McpCommandFacts> =
     Extension::new("@loomcli/plugins/mcp/command").check(check_command);
-/// `@loomcli/plugins/mcp/input`: an option's description for an agent, or its exclusion from every
-/// tool.
-pub const MCP_INPUT: Extension<OptionTarget, McpInputFacts> =
-    Extension::new("@loomcli/plugins/mcp/input").check(check_input);
+/// `@loomcli/plugins/mcp/input`: an option's description for an agent and who may supply it, or its
+/// exclusion from every tool.
+///
+/// It collects, so an option edit adds to what the declaration says. The plugin reads the values in
+/// order: the last description and the last exposure win, each on its own. One exclusion among them
+/// excludes the option and sets aside every description and exposure stated before it.
+///
+/// One declaration or one `with_options` call holds one `MCP_INPUT` value: a later value in the
+/// list, or a second `extend`, replaces it whole, so write
+/// `McpInputFacts::described(text).exposure(McpExposure::Deny)`.
+pub const MCP_INPUT: Extension<OptionTarget, McpInputFacts, Collecting> =
+    Extension::collecting("@loomcli/plugins/mcp/input").check(check_input);
 /// `@loomcli/plugins/mcp/argument`: an argument's description for an agent.
 pub const MCP_ARGUMENT: Extension<ArgumentTarget, McpArgumentFacts> =
     Extension::new("@loomcli/plugins/mcp/argument");

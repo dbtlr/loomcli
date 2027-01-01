@@ -4,8 +4,8 @@ import { integer, number } from '@loomcli/validators';
 
 import { singleLine, singleLineOf } from '../lines.js';
 import { isPlainJson } from '../plain-data.js';
-import { exposed, requiredInCall } from './exposure.js';
-import { mcpArgument, mcpCommand, mcpInput } from './extension.js';
+import { exposed, inputFacts, requiredInCall } from './exposure.js';
+import { mcpArgument, mcpCommand } from './extension.js';
 import { groupSchemas } from './groups.js';
 
 /**
@@ -178,10 +178,7 @@ function propertyDescription(property: Property): string | undefined {
     );
   }
   const { node } = property;
-  return described(
-    readExtension(node, mcpInput)?.description ?? optionDescription(node),
-    node.deprecated,
-  );
+  return described(inputFacts(node).description ?? optionDescription(node), node.deprecated);
 }
 
 const numericReaders = {
@@ -230,8 +227,10 @@ function listBounds(property: Property): {
 } {
   const { node } = property;
   if (node.type === 'content') {
+    // A call may leave out a required option the host can supply, so only a declared minimum binds it.
+    const least = Number(node.required && !('cli' in node && !node.cli));
     return {
-      minItems: Math.max(Number(node.required), node.min ?? Number(node.required)),
+      minItems: Math.max(least, node.min ?? least),
       ...(node.max === undefined ? {} : { maxItems: node.max }),
     };
   }
@@ -255,12 +254,15 @@ function propertySchema(property: Property): Schema {
   };
 }
 
-/** Whether the tool requires the input: a required argument or a required local option. */
+/**
+ * Whether the tool requires the input: a required argument or a required local option. Core gives a
+ * required option without CLI input a source of the host's, so a call may leave that one out.
+ */
 function isRequired(property: Property): boolean {
   if (property.kind === 'argument') {
     return property.node.required || property.node.requiredWhen === 'non-interactive';
   }
-  return !property.global && requiredInCall(property.node);
+  return !property.global && property.node.cli !== false && requiredInCall(property.node);
 }
 
 /** The object a tool's arguments form, keyed by each listed input's declared name. */

@@ -112,6 +112,12 @@ void observed;
 void relay;
 void unobserved;
 
+// A call states who can supply an option, by its public name.
+export const closing = app.invoke([], {}, { callerInput: { mode: false } });
+
+// @ts-expect-error TS2322: Each option's answer is a Boolean.
+export const closingBy = app.invoke([], {}, { callerInput: { mode: 'host' } });
+
 // A call excludes options by their declared names.
 export const excluding = app.invoke([], {}, { exclude: ['mode'] });
 

@@ -308,7 +308,7 @@ test('checks a group against the environment and a named value without suggestin
   const missing = mockProcess();
   await expect(app.run({ process: missing })).resolves.toBe(2);
   expect(missing.stderr.text).toBe(
-    'kit: One of options "tenant" and "--local" is required. Supply at least one of them.\n' +
+    'kit: One of options "tenant" and "--local" is required. Supply "--local".\n' +
       'kit: The host can supply "tenant" through the "TENANT" environment variable.\n',
   );
   const present = mockProcess({ env: { TENANT: 'abc' } });

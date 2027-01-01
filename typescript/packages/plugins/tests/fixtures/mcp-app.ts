@@ -4,6 +4,7 @@ import {
   DeclarationError,
   EX_DATAERR,
   FatalError,
+  optionSet,
   override,
 } from '@loomcli/core';
 import type { ActionContext, OptionConfig } from '@loomcli/core';
@@ -586,6 +587,32 @@ function timeZone() {
   );
 }
 
+/**
+ * One tool whose caller names a workspace no operator types, and reads with the connection the
+ * server's environment selects, which an operator types.
+ */
+function exposure() {
+  const selectors = optionSet({
+    connection: {
+      description: 'The account to read with.',
+      env: 'FIXTURE_CONNECTION',
+      required: true,
+      type: 'string',
+      visibleAliases: ['account'],
+    },
+    workspace: { cli: false, description: 'The workspace to read.', type: 'string' },
+  });
+  const read = new Command('read', { description: 'Read.', extensions: [mcpCommand({})] })
+    .options(
+      selectors.withOptions({
+        connection: { extensions: [mcpInput({ exposure: 'deny' })] },
+        workspace: { extensions: [mcpInput({ exposure: 'allow' })] },
+      }),
+    )
+    .action(({ options, out }) => out.print(`${options.connection}/${options.workspace ?? 'all'}`));
+  return new Application('desk', { description: 'Read a desk.', plugins: [mcp()] }).command(read);
+}
+
 /** One application for each build fault the plugin's hook raises. */
 /** The options every fault's application shares: the build, a description, and the plugin. */
 const faulty = { description: 'A faulty fixture.', plugins: [mcp()] };
@@ -786,6 +813,7 @@ const scenarios = {
   calls,
   columns,
   excluded,
+  exposure,
   fitted,
   listing,
   multiline,

@@ -1040,6 +1040,7 @@ export type InvokedBy = 'argv' | 'name';
 
 // @public
 export interface InvokeOptions<Mapped = LoomError> {
+    readonly callerInput?: Readonly<Record<string, boolean>>;
     readonly exclude?: readonly string[];
     readonly failure?: (failure: Readonly<LoomError>, context: {
         readonly application: string;

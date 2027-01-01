@@ -5,8 +5,8 @@ import type { InputProblem } from '../failures/errors.js';
 import { commandSentence, quoted } from '../failures/wording.js';
 import type { FailureLine } from '../localization/lines.js';
 import { envNames } from './bindings.js';
-import { declaredNameOf, shownNameOf } from './declarations.js';
-import type { InputDeclaration, OptionInput, RemovedOption } from './declarations.js';
+import { declaredNameOf, hostSupplies, shownNameOf } from './declarations.js';
+import type { CallerInput, InputDeclaration, OptionInput, RemovedOption } from './declarations.js';
 import type { GroupMember, OptionFix } from './messages.js';
 import { stillNeeded } from './option-edits.js';
 import { absentBoolean, arityOf, isSupplied, reportedOf, spellingsOf } from './options.js';
@@ -410,6 +410,7 @@ function losersOf(group: MemberGroup, context: TierContext): string[] {
 }
 
 interface GroupContext {
+  readonly callerInput: CallerInput;
   readonly excluded: ReadonlySet<string>;
   readonly locals: readonly InputDeclaration[];
   readonly configured: ReadonlySet<string>;
@@ -521,11 +522,9 @@ function groupLines(
     return [inputPhrase('groupSentence', group.kind, options)];
   }
   // Exclusion removes a way to satisfy a choice, but never changes the declared group.
-  const { sources, lines } = missingMembers(
-    group.kind === 'oneRequired' ? names.filter((name) => !context.excluded.has(name)) : names,
-    context,
-    member,
-  );
+  const available =
+    group.kind === 'oneRequired' ? names.filter((name) => !context.excluded.has(name)) : names;
+  const { sources, lines } = missingMembers(available, context, member);
   if (group.kind === 'requires') {
     const needed = options.map(({ spelling }) => spelling);
     return [
@@ -535,12 +534,10 @@ function groupLines(
       ...lines,
     ];
   }
-  const needsHost =
-    sources.host.length > 0 && (group.kind === 'requiredTogether' || sources.caller.length === 0);
   return [
-    needsHost
-      ? inputPhrase('hostGroup', group.kind, options, sources)
-      : inputPhrase('groupSentence', group.kind, options),
+    sources.host.length === 0 && available.length === names.length
+      ? inputPhrase('groupSentence', group.kind, options)
+      : inputPhrase('hostGroup', group.kind, options, sources),
     ...lines,
   ];
 }
@@ -556,7 +553,7 @@ function soleSentence(name: string, context: GroupContext, spelling: string): Fa
     return inputPhrase('requiredOption', subject, false, { kind: 'value' });
   }
   const { config } = input;
-  if (config.cli === false) {
+  if (hostSupplies(input, context.callerInput)) {
     const [variable] = context.excluded.has(name) ? [] : envNames(config);
     const configured = !context.excluded.has(name) && context.configured.has(name);
     return inputPhrase('requiredHostOption', subject, variable, configured);
@@ -590,7 +587,7 @@ function missingMembers(
   );
   for (const name of missing) {
     const input = context.locals.find((entry) => entry.kind === 'option' && entry.name === name);
-    if (input?.kind === 'option' && input.config.cli === false) {
+    if (input?.kind === 'option' && hostSupplies(input, context.callerInput)) {
       sources.host.push(name);
       lines.push(...sourceLines(name, envNames(input.config)[0], context));
     } else {

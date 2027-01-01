@@ -186,7 +186,8 @@ Live regions, such as progress lines, draw only at a terminal that redraws in pl
 `app mcp` serves the application's tools over stdin and stdout, one JSON-RPC message per line. A Command is a tool when it carries an `MCP_COMMAND` value, which also sets its annotations (`read_only`, `destructive`, `idempotent`, `open_world`) and may replace its description:
 
 - **Names.** A tool's name is the Command's path joined by `_`, each `-` written as `_`, and the application's name for the root: jsonkit serves `jsonkit`, `get`, `keys`, `select`, and `stats_depth_max`.
-- **Schemas.** A tool's input schema lists the Command's arguments, then its local options, then the global options, leaving out hidden, control, and excluded options. Each property is the input's published JSON Schema with its description and default. `MCP_INPUT.value(McpInputFacts::excluded())` leaves an option out, and `McpInputFacts::described(text)` gives it a description for agents alone.
+- **Schemas.** A tool's input schema lists the Command's arguments, then its local options, then the global options, leaving out hidden, control, and excluded options and any option its caller may not supply, which by default is one without CLI input. Each property is the input's published JSON Schema with its description and default. `McpInputFacts::described(text)` in an `MCP_INPUT` value gives an option a description for agents alone.
+- **Who supplies an option.** `McpInputFacts::exposed(McpExposure::Deny)` takes an option off the tool and leaves it to the server's environment, its configuration, and its default. `McpExposure::Allow` offers an agent an option that has no CLI input. `McpInputFacts::excluded()` takes the option out of every call, so the action reads its default alone. The command line, help, and `invoke` read the option as declared in each case. [Different options for agents](#different-options-for-agents) shows one.
 - **Calls.** A call runs the Command through `invoke`, with no terminal and so no questions, and cancels it when the client sends `notifications/cancelled`. Progress lines become progress notifications when the client sent a progress token. The call renders the Command's piped view, or the view its `McpCommandFacts::view` names, which must be one its result declares. The answer holds the output as text, and also as structured content when that view declares `application/json` and the output parses as JSON, though under the handshake revisions only a JSON object is, and a failure answers with `isError: true` and the failure form with its exit code as structured content.
 - **Revisions.** The server answers the per-request revision `2026-07-28`, where each request carries its protocol version under `params._meta` and `server/discover` describes the server, and the handshake revisions `2025-11-25` and `2025-06-18`, negotiated by `initialize`.
 
@@ -201,6 +202,54 @@ Two calls of jsonkit's `get` tool under the per-request revision, the request an
 ```
 
 The [README](../../README.md#what-an-agent-gets) shows a session under the `2025-11-25` handshake. The server stops reading when stdin ends, so a client waits for each answer it needs before it closes stdin.
+
+### Different options for agents
+
+An agent and an operator can choose different things on one Command. Here an operator types `--connection`, and an agent names a workspace and reads with the connection the server's `DESK_CONNECTION` selects:
+
+```rust
+use loomcli_core::{Application, Command, Context, Opt, OptionSet, WithOptions};
+use loomcli_plugins::mcp::extension::{
+    MCP_COMMAND, MCP_INPUT, McpCommandFacts, McpExposure, McpInputFacts,
+};
+use loomcli_plugins::mcp::mcp;
+
+let selectors = OptionSet::new()
+    .option(
+        "connection",
+        Opt::string()
+            .description("The account to read with.")
+            .env(["DESK_CONNECTION"]),
+    )
+    .option(
+        "workspace",
+        Opt::string()
+            .cli(false)
+            .description("The workspace to read.")
+            .extend([MCP_INPUT.value(McpInputFacts::exposed(McpExposure::Allow))]),
+    );
+
+let list = Command::new("list")
+    .description("List the tickets.")
+    .extend([MCP_COMMAND.value(McpCommandFacts::new())])
+    .options(&selectors.with_options(|edits| {
+        edits
+            .named("connection")
+            .extend([MCP_INPUT.value(McpInputFacts::exposed(McpExposure::Deny))]);
+    }))
+    .action(|ctx: Context| async move {
+        let connection: Option<String> = ctx.option("connection")?;
+        let workspace: Option<String> = ctx.option("workspace")?;
+        let connection = connection.as_deref().unwrap_or("none");
+        let workspace = workspace.as_deref().unwrap_or("all");
+        ctx.out.print(&format!("{connection} {workspace}")).await
+    });
+
+let desk = Application::new("desk").plugins([mcp()]).command(list);
+assert!(desk.inspect().is_ok());
+```
+
+An edit adds to what the option already says: the last description and the last exposure win, `McpExposure::Inherit` clears an earlier choice, and one exclusion holds whatever follows it. One declaration or one `with_options` call holds one `MCP_INPUT` value: a later value in the list, or a second `extend`, replaces it whole, so write `McpInputFacts::described(text).exposure(McpExposure::Deny)`. `Allow` on a hidden, a control, or an excluded option is a build fault, and so is a required option that neither the agent nor the server can supply. An exposure decides who may name a value. It authorizes nothing, so the service an action calls still checks what the account may do. [Who may supply an option](../../../docs/plugins/mcp.md#who-may-supply-an-option) has every rule.
 
 ### Registration
 

@@ -610,6 +610,7 @@ impl Chain {
                 globals,
                 supplied: public.supplied,
                 invoked_by: public.invoked_by,
+                caller_input: public.caller_input,
             }),
             reader: self.action.clone(),
         };
