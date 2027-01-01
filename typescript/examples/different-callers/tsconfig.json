@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.lesson.json",
+  // The fake service reads one variable and writes its call counts with Node's globals.
+  "compilerOptions": { "types": ["node"] },
+  "include": ["src/**/*.ts"]
+}

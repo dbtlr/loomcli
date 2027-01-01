@@ -443,6 +443,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/validators
 
+  examples/different-callers:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+
   examples/file-or-stdin:
     dependencies:
       '@loomcli/core':
