@@ -32,6 +32,7 @@ Each lesson's application then runs from its own folder with the command its REA
 - [How do I print rows as they become available?](stream-rows/README.md) Stream rows as they become available.
 - [How do I let an agent call my command?](manifest-and-mcp/README.md) Expose a command through the manifest and MCP.
 - [How do I move one command to Loom when its option names are taken?](migrate-a-command/README.md) Migrate one command and keep its callers working.
+- [How do I let the host choose a connection that a command line cannot?](host-selected-connection/README.md) Let the host choose the connection.
 - [How do I test a command?](test-a-command/README.md) Test a command in process.
 - [How do I test an action on its own?](test-an-action/README.md) Test an action in isolation.
 

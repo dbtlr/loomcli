@@ -1,0 +1,18 @@
+[package]
+name = "host-selected-connection"
+description = "The Let the host choose the connection lesson: a connection that no command line can name."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+default-run = "host-selected-connection"
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../crates/loomcli-plugins", features = ["format", "help", "manifest", "table"] }
+serde = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

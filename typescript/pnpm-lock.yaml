@@ -442,6 +442,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  examples/host-selected-connection:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+
   examples/manifest-and-mcp:
     dependencies:
       '@loomcli/core':

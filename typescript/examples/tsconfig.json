@@ -22,6 +22,7 @@
     { "path": "configuration-file" },
     { "path": "custom-validator" },
     { "path": "stream-rows" },
-    { "path": "migrate-a-command" }
+    { "path": "migrate-a-command" },
+    { "path": "host-selected-connection" }
   ]
 }
