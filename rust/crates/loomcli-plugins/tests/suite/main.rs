@@ -110,6 +110,8 @@ mod help_command;
 mod help_markdown;
 #[cfg(feature = "help")]
 mod help_page;
+#[cfg(feature = "format")]
+mod host_selected_options;
 #[cfg(all(
     feature = "completion",
     feature = "manpage",
