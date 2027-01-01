@@ -47,8 +47,9 @@ The types reject `interaction` on `option()` and on every option type but `boole
 
 ## Missing options without CLI input
 
-When an [option without CLI input](options.md#options-supplied-by-the-host) is missing, use its public name and point to a source the host can use. This applies to validation and `missingInputError`, including a linked question at a terminal and a call by name. The run's interaction setting does not change the sentence.
+When an [option without CLI input](options.md#options-supplied-by-the-host) is missing, use its public name and point to a source the host can use. This applies to validation and `missingInputError`, including a linked question at a terminal and a call by name. The run's interaction setting does not change the sentence. A call by name can [state otherwise](invocation.md#invocation-by-name) for its own caller through `callerInput`.
 
 - With an environment binding, name the first variable in declaration order. For example, `Option "connection" is required. Set "APP_CONNECTION" in the environment.`
 - With a configuration binding alone, write `Option "connection" is required. Set it in the configuration.` Core knows which options the source can fill. Only the source knows how to interpret its binding.
 - With both, write `Option "connection" is required. Set "APP_CONNECTION" in the environment or set the option in the configuration.`
+- With neither, write `Option "connection" is required. Supply it through the application.` Core refuses such an option without CLI input [when it builds the graph](options.md#options-supplied-by-the-host), so this is the sentence of a call whose `callerInput` closes an option nothing else supplies.
