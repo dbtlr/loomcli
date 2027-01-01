@@ -67,11 +67,13 @@ mod sentences {
 
     #[cfg(feature = "help-views")]
     pub(crate) fn one_required_group(members: &[String], stdin: bool) -> String {
-        format!(
-            "Supply at least one of {}{}.",
-            listed(members),
-            caveat(stdin)
-        )
+        // A group that one of its members left can hold one option.
+        let choice = if members.len() == 1 {
+            ""
+        } else {
+            "at least one of "
+        };
+        format!("Supply {choice}{}{}.", listed(members), caveat(stdin))
     }
 
     #[cfg(feature = "help-views")]

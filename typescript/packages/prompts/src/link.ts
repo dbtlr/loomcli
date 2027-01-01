@@ -115,14 +115,21 @@ function linkedOption<Options, Key extends LinkKey<Options>, Args>(
   { message, kind }: Question,
 ): Linked<Options[Key]> {
   // A context built by hand may have no ownOption, and then the option is found by its public name.
-  const name = context.ownOption?.(key)?.name ?? key;
-  if (context.graph.globals.some((input) => input.name === name)) {
+  const own = context.ownOption?.(key)?.name;
+  const name = own ?? key;
+  // An option the application removed has no node and no key in `supplied`.
+  // So another owner's option of its name is never the one linked.
+  const removed =
+    context.ownOption !== undefined &&
+    own === undefined &&
+    !Object.hasOwn(context.supplied.options, key);
+  if (!removed && context.graph.globals.some((input) => input.name === name)) {
     invalid(
       `The question "${message}" links global option "${key}".`,
       'Link a local option of the routed Command.',
     );
   }
-  const option = context.command.options.find((input) => input.name === name);
+  const option = removed ? undefined : context.command.options.find((input) => input.name === name);
   if (option === undefined) {
     const command =
       context.command.name === null ? 'the root Command' : `Command "${context.command.name}"`;

@@ -613,7 +613,8 @@ async function fillTiers(stage: SourceStage): Promise<SourceOutcome> {
     return { fault: undefined, labels, rejected };
   }
   try {
-    const validated = await stage.validate(owner.inputs, { labels, rejected });
+    const own = [...owner.inputs, ...owner.removed];
+    const validated = await stage.validate(own, { labels, rejected });
     // A rejected own option skips the source, and the options it would have filled report no omission.
     if (validated.failure) {
       const unanswered = new Set(requested.map(({ input }) => input));
@@ -624,7 +625,7 @@ async function fillTiers(stage: SourceStage): Promise<SourceOutcome> {
       return { fault: undefined, labels, rejected };
     }
     const options = frozenValues(
-      owner.inputs.map((input) => [declaredNameOf(input), input] as const),
+      own.map((input) => [declaredNameOf(input), input] as const),
       validated.values,
     );
     const fills = new Map<string, { directory: string | undefined; strict: boolean }>();

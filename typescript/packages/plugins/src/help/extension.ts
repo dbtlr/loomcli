@@ -36,8 +36,8 @@ type HelpSectionPath = readonly [string] | readonly [string, string];
 
 /**
  * Help's facts on a Command: its Markdown details, its Markdown epilog, its examples, the section it
- * sits in on its parent's page, and the order of the sections on its own page. Every page on or under
- * the Command ends with its epilog.
+ * sits in on its parent's page, the order of the sections on its own page, and whether it is the
+ * Command that prints help. Every page on or under the Command ends with its epilog.
  *
  * @public
  */
@@ -50,6 +50,11 @@ interface HelpCommandFacts {
   readonly epilog?: string | undefined;
   /** Invocations the page prints under EXAMPLES. */
   readonly examples?: readonly CommandExample[] | undefined;
+  /**
+   * Marks the root's child Command that prints help, which the help page's hints name when no help
+   * option has a spelling. Only a help plugin sets it.
+   */
+  readonly opensHelp?: true | undefined;
   /** The sections of this Command's options on its own page, in order. */
   readonly optionSections?: readonly HelpSectionPath[] | undefined;
   /** The section this Command sits in on its parent's page. */
@@ -104,6 +109,7 @@ const commandFactsSchema = object({
   details: optional(markdown),
   epilog: optional(markdown),
   examples: optional(array(example)),
+  opensHelp: optional(literal(true)),
   optionSections: optional(sectionPaths),
   section: optional(sectionPath),
 });

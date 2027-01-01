@@ -1,0 +1,20 @@
+[package]
+name = "removed-options"
+description = "Conformance fixture for options an application and a set remove."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
+    "format",
+    "help",
+    "manifest",
+] }
+serde = { workspace = true }

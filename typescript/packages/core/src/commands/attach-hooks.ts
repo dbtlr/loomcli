@@ -9,11 +9,12 @@ import {
   configUnread,
   declaredNameOf,
   editedOption,
+  isRemoved,
   markApplied,
 } from '../inputs/declarations.js';
 import type { EditTable } from '../inputs/option-edits.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
-import { declareGroup, membersOf } from '../inputs/option-groups.js';
+import { declareGroup, membersOf, reduceGroups } from '../inputs/option-groups.js';
 import { checkOptionName, spellingMark, compileOptions } from '../inputs/options.js';
 import type { SpellingOrigin, OptionSpelling, CompileScope } from '../inputs/options.js';
 import { ownInputs, ownOption } from '../inputs/own-names.js';
@@ -69,8 +70,10 @@ interface AttachState {
   contributor: string | undefined;
   /** The application's edits of the plugin's options, by declared name. */
   edits: EditTable;
+  /** The declared names of the options removed from the sets the running hook attached. */
+  dropped: ReadonlySet<string>;
   identity: string;
-  /** The global options of the running hook's plugin. */
+  /** The global options of the running hook's plugin, the removed ones included. */
   globals: readonly OptionInput[];
   path: readonly string[];
   /** The Command a diagnostic about one of its extension values names. */
@@ -78,7 +81,10 @@ interface AttachState {
 }
 
 /** What the hooks of one Command have produced so far, which the next hook reads. */
-type AttachProgress = Pick<AttachState, 'calls' | 'declared' | 'extensions' | 'registry'>;
+type AttachProgress = Pick<AttachState, 'calls' | 'declared' | 'extensions' | 'registry'> & {
+  /** The declared names of the options removed from the sets each plugin attached, by identity. */
+  dropped: ReadonlyMap<string, ReadonlySet<string>>;
+};
 
 /** The values one build made, so a value a hook returns is one of them and never a forged shape. */
 const attachments = new WeakMap<object, AttachState>();
@@ -167,7 +173,7 @@ class AttachedCommandValue implements AttachedCommand {
 
   /** The value stays as it was when a call faults, so a set attaches whole or not at all. */
   attachOptions(set: OptionSet): AttachedCommandValue {
-    const { declared, path } = this.#state;
+    const { declared, dropped, path } = this.#state;
     const held = setFacts(set);
     if (held === undefined) {
       throw new DeclarationError(foreignValue, {
@@ -178,8 +184,10 @@ class AttachedCommandValue implements AttachedCommand {
     }
     // The set lists its names in the order of its options, so each option takes the name beside it.
     const names = [...held.names];
-    // oxlint-disable-next-line typescript/no-this-alias
-    let attached: AttachedCommandValue = this;
+    let attached: AttachedCommandValue = new AttachedCommandValue({
+      ...this.#state,
+      dropped: new Set([...dropped, ...held.removed.keys()]),
+    });
     const moved = new Map<string, string>();
     for (const [index, entry] of held.entries.entries()) {
       const [own = entry.name] = names[index] ?? [];
@@ -193,6 +201,7 @@ class AttachedCommandValue implements AttachedCommand {
       attached = attached.#declareGroup(
         group.kind,
         membersOf(group).map((name) => moved.get(name) ?? name),
+        true,
       );
     }
     return attached;
@@ -201,7 +210,8 @@ class AttachedCommandValue implements AttachedCommand {
   /** Two options of one set keep names of their own, which only an application's edits can break. */
   #checkApart(input: InputDeclaration, earlier: readonly string[]): void {
     const { declared, identity, path } = this.#state;
-    if (earlier.includes(input.name)) {
+    // An edit that removes two options of one key is judged once every hook has run.
+    if (!isRemoved(input) && earlier.includes(input.name)) {
       throw new DeclarationError(optionDeclaredTwice, {
         correction: ownRemedy,
         findings: [inputFinding(path, input, declarerNote(identity))],
@@ -229,8 +239,9 @@ class AttachedCommandValue implements AttachedCommand {
   /** A hook names its own options as it declared them, and any other local option publicly. */
   #group(kind: OptionGroup['kind'], names: readonly string[]): AttachedCommandValue {
     const { calls, contributor, declared, globals, identity } = this.#state;
+    const inputs = [...declared.inputs, ...declared.removed];
     const own = ownInputs(
-      declared.inputs,
+      inputs,
       calls.filter((call) => call.kind === 'input'),
       contributor === identity ? { globals, identity } : undefined,
     );
@@ -238,15 +249,21 @@ class AttachedCommandValue implements AttachedCommand {
     const reading = { owners, reader: { identity, names: 'declared' } } as const;
     return this.#declareGroup(
       kind,
-      names.map((name) => ownOption(declared.inputs, name, reading)?.name ?? name),
+      names.map((name) => ownOption(inputs, name, reading)?.name ?? name),
     );
   }
 
-  #declareGroup(kind: OptionGroup['kind'], names: readonly string[]): AttachedCommandValue {
+  /** A group holds the options the application removed until every hook has run, and then reduces. */
+  #declareGroup(
+    kind: OptionGroup['kind'],
+    names: readonly string[],
+    fromSet = false,
+  ): AttachedCommandValue {
     const { declared } = this.#state;
     const group = declareGroup({
+      fromSet,
       groups: declared.optionGroups,
-      inputs: declared.inputs,
+      inputs: [...declared.inputs, ...declared.removed],
       kind,
       name: declared.name,
       names,
@@ -296,8 +313,15 @@ class AttachedCommandValue implements AttachedCommand {
   #named(raw: OptionInput, own: string): OptionInput {
     const { declared, edits, path } = this.#state;
     checkOptionName(raw.name, () => configUnread(inputSite(declared.name, path, raw)));
+    const { layers } = raw;
     return editedOption(
-      { config: { ...raw.config }, declared: own, kind: 'option', name: raw.name },
+      {
+        config: { ...raw.config },
+        declared: own,
+        kind: 'option',
+        name: raw.name,
+        ...(layers === undefined ? {} : { layers }),
+      },
       edits,
     );
   }
@@ -312,7 +336,9 @@ class AttachedCommandValue implements AttachedCommand {
     return new AttachedCommandValue({
       ...state,
       calls: [...state.calls, { authored, declared: own, identity, input, kind: 'input' }],
-      declared: { ...declared, inputs: [...declared.inputs, input] },
+      declared: isRemoved(input)
+        ? { ...declared, removed: [...declared.removed, input] }
+        : { ...declared, inputs: [...declared.inputs, input] },
     });
   }
 
@@ -388,7 +414,13 @@ export function runAttachHooks(
 ): AttachProgress {
   const { declared, extensions, layer, registry } = start;
   const subject = commandSubject(declared.name);
-  let progress: AttachProgress = { calls: [], declared, extensions, registry };
+  let progress: AttachProgress = {
+    calls: [],
+    declared,
+    dropped: new Map(),
+    extensions,
+    registry,
+  };
   for (const installed of plugins) {
     const hook = installed.onCommandAttach;
     if (hook) {
@@ -396,8 +428,9 @@ export function runAttachHooks(
       const value = new AttachedCommandValue({
         ...progress,
         ...facts,
+        dropped: new Set(),
         edits,
-        globals: installed.inputs,
+        globals: [...installed.inputs, ...installed.removed],
         identity,
         subject: layer,
       });
@@ -405,6 +438,7 @@ export function runAttachHooks(
       progress = {
         calls: state.calls,
         declared: state.declared,
+        dropped: new Map([...progress.dropped, [identity, state.dropped]]),
         extensions: state.extensions,
         registry: state.registry,
       };
@@ -431,11 +465,16 @@ function declareHookInput<Args, Options, Globals>(
         ? { ...bound, args: { ...bound.args, ...values.argument(input) } }
         : bound;
     },
-    inputs: [...state.inputs, input],
+    ...(isRemoved(input)
+      ? { removed: [...state.removed, input] }
+      : { inputs: [...state.inputs, input] }),
   };
 }
 
-/** The declaration the hooks left behind, which every remaining build rule reads. */
+/**
+ * The declaration the hooks left behind, which every remaining build rule reads. Its groups reduce
+ * here, over every option a hook declared and the application removed.
+ */
 export function applyAttachCalls<Args, Options, Globals>(
   state: CommandState<Args, Options, Globals>,
   calls: readonly AttachCall[],
@@ -450,7 +489,10 @@ export function applyAttachCalls<Args, Options, Globals>(
       next = { ...next, results: [...next.results, call.call] };
     }
   }
-  return next;
+  return {
+    ...next,
+    optionGroups: reduceGroups(next.optionGroups, next.removed, commandSubject(next.name)),
+  };
 }
 
 /** One attached input as a sentence names it, with the name an edit gave it when one did. */

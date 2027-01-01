@@ -4,12 +4,16 @@
 //! declaration that applied it can have *given* it another, through a set's own edits, and that is
 //! what the Command's action was written against. An application's edit gives it its *public* name,
 //! which the run keeps every value under. A [`Reader`] says which of them one piece of code uses.
+//!
+//! An option an application removed has no public name. Its plugin still reads it by the other two,
+//! as omitted, so each reader takes the removed options beside the live ones and hides another
+//! option that took the name over.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::application::declaration::ApplicationDeclaration;
-use crate::commands::declaration::OptionInput;
+use crate::commands::declaration::{CommandDeclaration, OptionInput};
 use crate::inputs::{InputValues, SuppliedInputs};
 use crate::inspection::{CommandGraph, CommandNode, OptionNode};
 
@@ -125,11 +129,14 @@ impl Reader {
         (locals, globals): (InputValues, InputValues),
     ) -> (InputValues, InputValues) {
         let command = application.root.at(path);
-        let options = || command.into_iter().flat_map(|command| command.options());
+        let options = || {
+            command
+                .into_iter()
+                .flat_map(CommandDeclaration::readable_options)
+        };
         let mut locals = self.values(locals, options());
         for global in application
-            .globals
-            .iter()
+            .readable_globals()
             .filter(|option| self.owns(option))
         {
             let name = self.name_of(global);
@@ -137,7 +144,7 @@ impl Reader {
                 locals.options.remove(name);
             }
         }
-        (locals, self.values(globals, &application.globals))
+        (locals, self.values(globals, application.readable_globals()))
     }
 
     /// The local option of the Command at `path` that this reader means by `name`, another owner's
@@ -150,9 +157,15 @@ impl Reader {
     ) -> Option<&'a OptionInput> {
         let command = application.root.at(path)?;
         self.own_local(application, path, name).or_else(|| {
+            // The reader's own name never means another owner's option, whether its own option is a
+            // global one or a removed one.
+            let own = command
+                .readable_options()
+                .chain(application.readable_globals())
+                .any(|option| self.owns(option) && self.name_of(option) == name);
             command
                 .options()
-                .find(|option| !self.owns(option) && option.name == name)
+                .find(|option| !own && !self.owns(option) && option.name == name)
         })
     }
 

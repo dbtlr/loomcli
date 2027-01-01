@@ -5,9 +5,11 @@ import type { InputProblem } from '../failures/errors.js';
 import { commandSentence, quoted } from '../failures/wording.js';
 import type { FailureLine } from '../localization/lines.js';
 import { envNames } from './bindings.js';
-import type { InputDeclaration } from './declarations.js';
-import type { GroupMember } from './messages.js';
-import { absentBoolean, isSupplied, reportedOf, spellingsOf } from './options.js';
+import { declaredNameOf, shownNameOf } from './declarations.js';
+import type { InputDeclaration, OptionInput, RemovedOption } from './declarations.js';
+import type { GroupMember, OptionFix } from './messages.js';
+import { stillNeeded } from './option-edits.js';
+import { absentBoolean, arityOf, isSupplied, reportedOf, spellingsOf } from './options.js';
 import type { OptionValues, SpellingTable } from './options.js';
 import { inputPhrase } from './phrases.js';
 
@@ -85,12 +87,20 @@ interface GroupCall {
 
 interface Declaration extends GroupCall {
   readonly name: string | null;
+  /** Whether an applied set holds the group, which a removal may have left with one member. */
+  readonly fromSet?: boolean;
+}
+
+/** One member as a sentence names it: a removed option by its declared name. */
+function memberName(inputs: readonly InputDeclaration[], member: string): string {
+  const input = inputs.find((entry) => entry.kind === 'option' && entry.name === member);
+  return quoted(input === undefined ? member : shownNameOf(input));
 }
 
 function checkMembers(declaration: Declaration, fail: Fault): void {
-  const { inputs, kind, names, name } = declaration;
+  const { fromSet, inputs, kind, names, name } = declaration;
   const subject = commandSentence(name);
-  if (names.length < 2) {
+  if (names.length < 2 && !fromSet) {
     fail(
       `${subject} declares ${kind} with fewer than two options.`,
       'Name at least two local options.',
@@ -106,6 +116,32 @@ function checkMembers(declaration: Declaration, fail: Fault): void {
       );
     }
   }
+}
+
+/**
+ * The option a `oneRequired` group of one member requires, which a removal left alone in it, or
+ * nothing for any other group.
+ */
+function soleRequired(group: OptionGroup): string | undefined {
+  return group.kind === 'oneRequired' && group.options.length === 1 ? group.options[0] : undefined;
+}
+
+/**
+ * The first option of an exclusive `rule` that must be supplied on its own: a required one, or one
+ * left alone in a `oneRequired` group.
+ */
+function requiredMember(
+  { groups, inputs }: GroupCall,
+  group: OptionGroup,
+  rule: MemberGroup,
+): InputDeclaration | undefined {
+  const sole = new Set([...groups, group].map(soleRequired));
+  return inputs.find(
+    (input) =>
+      input.kind === 'option' &&
+      rule.options.includes(input.name) &&
+      (requiresPresence(input) || sole.has(input.name)),
+  );
 }
 
 /** Named calls cannot substitute stdin for a required content path. */
@@ -125,17 +161,14 @@ function checkConflicts(
   group: OptionGroup,
   fail: Fault,
 ): void {
-  const { subject } = declaration;
-  const exclusive = group.kind === 'exclusive' ? [group] : exclusiveGroups(declaration.groups);
-  const together = asksTogether(group) ? [group] : declaration.groups.filter(asksTogether);
+  const { groups, subject } = declaration;
+  const exclusive = group.kind === 'exclusive' ? [group] : exclusiveGroups(groups);
+  const together = asksTogether(group) ? [group] : groups.filter(asksTogether);
   for (const rule of exclusive) {
-    const required = declaration.inputs.find(
-      (input) =>
-        input.kind === 'option' && rule.options.includes(input.name) && requiresPresence(input),
-    );
+    const required = requiredMember(declaration, group, rule);
     if (required) {
       fail(
-        `${subject} exclusive group contains required option ${quoted(required.name)}.`,
+        `${subject} exclusive group contains required option ${quoted(shownNameOf(required))}.`,
         'Remove the presence requirement or remove the exclusive group.',
       );
     }
@@ -147,6 +180,89 @@ function checkConflicts(
         `${subject} exclusive and ${conflicting.kind} groups share at least two options.`,
         'Remove one of the conflicting group rules.',
       );
+    }
+  }
+}
+
+/** One group beside what a removal does to it: the first member it takes, and the members it leaves. */
+interface Reduction {
+  readonly first: RemovedOption | undefined;
+  readonly group: OptionGroup;
+  readonly left: readonly string[];
+}
+
+/** Throws the fault for a removal of an option that a requirement, or a group of `kind`, still needs. */
+type FailNeeded = (input: RemovedOption, kind?: OptionGroup['kind']) => never;
+
+/** What is left of one group, or the fault for a removal that leaves it a rule nobody can satisfy. */
+function reducedGroup({ first, group, left }: Reduction, fail: FailNeeded): OptionGroup[] {
+  if (first === undefined) {
+    return [group];
+  }
+  switch (group.kind) {
+    case 'exclusive': {
+      return left.length < 2 ? [] : [groupOf(group.kind, left)];
+    }
+    case 'oneRequired': {
+      return left.length === 0 ? fail(first, group.kind) : [groupOf(group.kind, left)];
+    }
+    case 'requiredTogether': {
+      return left.length === 0 ? [] : fail(first, group.kind);
+    }
+    case 'requires': {
+      // The requirement went with its option, or else it lost an option it needs.
+      return left.includes(group.option) ? fail(first, group.kind) : [];
+    }
+    default: {
+      const exhaustive: never = group;
+      return exhaustive;
+    }
+  }
+}
+
+/**
+ * The groups left once the options of `removed` are out of them, in declaration order, or the fault
+ * for a removal that leaves a rule nobody can satisfy. Every removal is judged together. `place` is
+ * the Command that holds the groups, or nothing for a set.
+ */
+function reduceGroups(
+  groups: readonly OptionGroup[],
+  removed: readonly RemovedOption[],
+  place: string | undefined,
+): readonly OptionGroup[] {
+  const fail: FailNeeded = (input, kind) => {
+    throw stillNeeded(input.removed, declaredNameOf(input), { kind, place });
+  };
+  const required = removed.find(requiresPresence);
+  if (required !== undefined) {
+    fail(required);
+  }
+  const gone = new Map(removed.map((input) => [input.name, input]));
+  const reductions = groups.map((group): Reduction => {
+    const members = membersOf(group);
+    const [first] = members.flatMap((name) => gone.get(name) ?? []);
+    return { first, group, left: members.filter((name) => !gone.has(name)) };
+  });
+  const kept = reductions.flatMap((reduction) => reducedGroup(reduction, fail));
+  checkSoleMembers(reductions, exclusiveGroups(kept), fail);
+  return kept;
+}
+
+/** A member a removal left alone in its group must be supplied, which no exclusive group may forbid. */
+function checkSoleMembers(
+  reductions: readonly Reduction[],
+  exclusive: readonly MemberGroup[],
+  fail: FailNeeded,
+): void {
+  for (const { first, group, left } of reductions) {
+    const [sole] = left;
+    if (
+      first !== undefined &&
+      group.kind === 'oneRequired' &&
+      left.length === 1 &&
+      exclusive.some(({ options }) => sole !== undefined && options.includes(sole))
+    ) {
+      fail(first, group.kind);
     }
   }
 }
@@ -205,19 +321,27 @@ function declareSetGroup(declaration: GroupCall, finding: Finding): OptionGroup 
  * judges more of each member, as a Command does, keeps its order.
  */
 function repeatJudgment(
-  { kind, names, subject }: Pick<GroupCall, 'kind' | 'names'> & { readonly subject: string },
+  {
+    inputs,
+    kind,
+    names,
+    subject,
+  }: Pick<GroupCall, 'inputs' | 'kind' | 'names'> & { readonly subject: string },
   fail: Fault,
 ): (member: string, index: number) => void {
   const seen = new Set<string>();
   return (member, index) => {
     if (kind === 'requires' && index > 0 && member === names[0]) {
       fail(
-        `${subject} requires names option ${quoted(member)} as its own requirement.`,
+        `${subject} requires names option ${memberName(inputs, member)} as its own requirement.`,
         'Name only other local options after the first.',
       );
     }
     if (seen.has(member)) {
-      fail(`${subject} ${kind} repeats option ${quoted(member)}.`, 'Name each option once.');
+      fail(
+        `${subject} ${kind} repeats option ${memberName(inputs, member)}.`,
+        'Name each option once.',
+      );
     }
     seen.add(member);
   };
@@ -373,6 +497,18 @@ function brokenGroup(group: OptionGroup, context: GroupContext): boolean {
   }
 }
 
+/** The lines one broken group reports. A group of one option reports that option alone. */
+function linesOf(
+  group: OptionGroup,
+  context: GroupContext,
+  member: (name: string) => GroupMember,
+): FailureLine[] {
+  const sole = soleRequired(group);
+  return sole === undefined
+    ? groupLines(group, context, member)
+    : [soleSentence(sole, context, member(sole).spelling)];
+}
+
 /** Only suggest supplying a missing member directly when the caller can do so. */
 function groupLines(
   group: OptionGroup,
@@ -407,6 +543,38 @@ function groupLines(
       : inputPhrase('groupSentence', group.kind, options),
     ...lines,
   ];
+}
+
+/**
+ * What a `oneRequired` group of one option reports: the sentence a missing required option of its
+ * kind takes, which names the option alone.
+ */
+function soleSentence(name: string, context: GroupContext, spelling: string): FailureLine {
+  const input = context.locals.find((entry) => entry.kind === 'option' && entry.name === name);
+  const subject = { kind: 'option', spelling } as const;
+  if (input?.kind !== 'option') {
+    return inputPhrase('requiredOption', subject, false, { kind: 'value' });
+  }
+  const { config } = input;
+  if (config.cli === false) {
+    const [variable] = context.excluded.has(name) ? [] : envNames(config);
+    const configured = !context.excluded.has(name) && context.configured.has(name);
+    return inputPhrase('requiredHostOption', subject, variable, configured);
+  }
+  return inputPhrase('requiredOption', subject, false, soleFix(input, context));
+}
+
+/** How the caller supplies the one option of a group: its spellings for a flag typed as a word, else a value. */
+function soleFix({ config, name }: OptionInput, context: GroupContext): OptionFix {
+  if (config.type !== 'boolean' && config.type !== 'count') {
+    return { arity: arityOf(config), collected: config.multiple === true, kind: 'values' };
+  }
+  const { long, negative, short } = spellingsOf(context.table, name);
+  const spellings = [long, negative].filter((form) => form !== null);
+  const forms = spellings.length === 0 && short !== null ? [short] : spellings;
+  return context.named || forms.length === 0
+    ? { kind: 'value' }
+    : { kind: 'spellings', spellings: forms };
 }
 
 /** Preserve declaration order in both the correction and the lines naming sources. */
@@ -455,7 +623,7 @@ function reportGroup(
     spelling: spelling(name),
   });
   return {
-    lines: groupLines(group, context, member),
+    lines: linesOf(group, context, member),
     problem: {
       inputs: members.map((name) => ({ global: false, kind: 'option', name })),
       reason: group.kind,
@@ -485,6 +653,7 @@ export {
   groupReports,
   losingMembers,
   membersOf,
+  reduceGroups,
   renameGroup,
   requiresPresence,
 };

@@ -114,6 +114,7 @@ impl Spellings {
 
 /// The validated values of the plugin's own options, by declared name, the local options it
 /// contributed to the routed Command included, present whether or not core holds a fault for another input.
+/// An option the application removed reads as one the invocation omitted.
 #[derive(Clone, Default)]
 pub struct OwnOptions {
     pub(crate) values: InputValues,
@@ -312,9 +313,9 @@ impl<O> MiddlewareContext<O> {
 
     /// The graph's node for one of the plugin's own options, by declared name: a global option, or a
     /// local option it contributed to [`command`](Self::command), whether or not the invocation
-    /// supplied it. `None` when the plugin has no such option there.
+    /// supplied it. `None` when the plugin has no such option there or the application removed it.
     ///
-    /// An application can rename any option of the plugin's, so a plugin names its option in a
+    /// An application can rename or remove any option of the plugin's, so a plugin names its option in a
     /// sentence through this node: by [`reported_spelling`](crate::reported_spelling) when
     /// [`invoked_by`](Self::invoked_by) is `Argv`, and by [`OptionNode::name`] when it is `Name`.
     #[must_use]

@@ -5,13 +5,92 @@ use crate::inspection::{OptionGroup, OptionGroupKind};
 use crate::invocation::parse::OptionValues;
 
 use super::messages;
-use super::{InputIdentity, InputKind, InputProblem, OptionFix};
+use super::{InputIdentity, InputKind, InputProblem, InputSubject, OptionFix};
 
 /// The trigger and the needed options, in the order a group call judges them.
 pub(crate) fn requirement_members<'a>(option: &'a str, needed: &[&'a str]) -> Vec<&'a str> {
     std::iter::once(option)
         .chain(needed.iter().copied())
         .collect()
+}
+
+/// A group that cannot hold without one of its removed members.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GroupNeeds {
+    pub(crate) member: String,
+    pub(crate) kind: OptionGroupKind,
+}
+
+/// The one member a removal left a `oneRequired` group, which every run must supply.
+pub(crate) fn sole_required(group: &OptionGroup) -> Option<&str> {
+    match group {
+        OptionGroup::OneRequired { options } => match options.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The groups left once each member `removed` answers for is gone, or the first group no
+/// invocation could satisfy any more, with the removed member it needs.
+pub(crate) fn without_removed(
+    groups: &[OptionGroup],
+    removed: &dyn Fn(&str) -> bool,
+) -> Result<Vec<OptionGroup>, GroupNeeds> {
+    let needs = |member: &str, kind| GroupNeeds {
+        member: member.to_owned(),
+        kind,
+    };
+    let mut kept = Vec::new();
+    // Each `oneRequired` group a removal left one member, with the member that left first.
+    let mut narrowed: Vec<(String, &str)> = Vec::new();
+    for group in groups {
+        let Some(gone) = group.members().find(|name| removed(name)) else {
+            kept.push(group.clone());
+            continue;
+        };
+        let left: Vec<String> = group
+            .members()
+            .filter(|name| !removed(name))
+            .map(str::to_owned)
+            .collect();
+        match group {
+            OptionGroup::Exclusive { .. } => {
+                if left.len() > 1 {
+                    kept.push(OptionGroup::Exclusive { options: left });
+                }
+            }
+            OptionGroup::OneRequired { .. } => {
+                match left.as_slice() {
+                    [] => return Err(needs(gone, group.kind())),
+                    [only] => narrowed.push((only.clone(), gone)),
+                    _ => {}
+                }
+                kept.push(OptionGroup::OneRequired { options: left });
+            }
+            OptionGroup::RequiredTogether { .. } => {
+                if !left.is_empty() {
+                    return Err(needs(gone, group.kind()));
+                }
+            }
+            OptionGroup::Requires { option, .. } => {
+                if !removed(option) {
+                    return Err(needs(gone, group.kind()));
+                }
+            }
+        }
+    }
+    // Every exclusive group kept has another member, which the required one would shut out.
+    for (only, gone) in narrowed {
+        let shared = kept.iter().any(|group| {
+            group.kind() == OptionGroupKind::Exclusive && group.members().any(|name| name == only)
+        });
+        if shared {
+            return Err(needs(gone, OptionGroupKind::OneRequired));
+        }
+    }
+    Ok(kept)
 }
 
 /// The input tier that supplied an option's value, argv highest.
@@ -94,8 +173,8 @@ pub(crate) struct GroupContext<'a> {
     pub(crate) labels: &'a [(String, String)],
     /// The members a skipped configuration source would have been asked about.
     pub(crate) unanswered: &'a [String],
-    /// The available host sources for a member without CLI input.
-    pub(crate) host_fix: &'a dyn Fn(&str) -> Option<OptionFix>,
+    /// What supplies a missing member.
+    pub(crate) fix: &'a dyn Fn(&str) -> OptionFix,
 }
 
 /// Whether one member counts toward its group's report.
@@ -184,6 +263,20 @@ fn group_lines(
     members: &super::GroupMembers,
     context: &GroupContext<'_>,
 ) -> Vec<crate::MessageText> {
+    if let Some(only) = sole_required(group) {
+        let subject = InputSubject::new(InputKind::Option, &(context.spelling)(only), None);
+        let fix = match (context.fix)(only) {
+            // No source of the host fills an option this call excludes.
+            OptionFix::Host { .. } if context.excluded.iter().any(|name| name == only) => {
+                OptionFix::Host {
+                    variable: None,
+                    configuration: false,
+                }
+            }
+            fix => fix,
+        };
+        return vec![messages::required_option(&subject, false, &fix).into()];
+    }
     let kind = group.kind();
     let mut caller = Vec::new();
     let mut host = Vec::new();
@@ -195,7 +288,8 @@ fn group_lines(
             if excluded && kind == OptionGroupKind::OneRequired {
                 continue;
             }
-            if let Some(fix) = (context.host_fix)(name) {
+            let fix = (context.fix)(name);
+            if matches!(fix, OptionFix::Host { .. }) {
                 host.push(name.to_owned());
                 if !excluded {
                     sources.extend(host_source_line(name, fix));

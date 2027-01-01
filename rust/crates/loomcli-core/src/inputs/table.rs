@@ -292,6 +292,16 @@ pub(crate) fn long_spellings(name: &str, decl: &OptionDecl) -> Vec<String> {
         .collect()
 }
 
+/// The spellings a sentence offers for an option that takes no value: each long one, or the short
+/// one alone when the option has no other.
+pub(crate) fn offered_spellings(name: &str, decl: &OptionDecl) -> Vec<String> {
+    let mut spellings = long_spellings(name, decl);
+    if spellings.is_empty() {
+        spellings.extend(decl.facts().short.map(|letter| format!("-{letter}")));
+    }
+    spellings
+}
+
 /// One alias retained for parsing and inspection, with its diagnostic origin.
 pub(crate) struct DistinctAlias<'a> {
     pub(crate) name: &'a str,

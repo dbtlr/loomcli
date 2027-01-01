@@ -29,7 +29,7 @@ fn command_words(name: &str, scope: &Scope, child: Child, flags: &Flags) -> Stri
 /// The step a diagnostic recommends. Direct callers may have no CLI route to a system service.
 /// A displayed command needs `sudo` for a system service except for `status`.
 pub(super) fn command_of(name: &str, scope: &Scope, child: Child, flags: &Flags) -> String {
-    if !scope.is_user() && !flags.system_cli {
+    if !scope.is_user() && !flags.types_system(child) {
         return messages::system_through_host(child.word())
             .text()
             .to_owned();
@@ -56,7 +56,7 @@ fn system_install(unit: &Unit<'_>) -> Option<String> {
 pub(super) fn build(unit: &Unit<'_>, development: bool) -> Phrase {
     match &unit.scope {
         Scope::User => messages::build(unit.name, development),
-        Scope::System { .. } if !unit.flags.system_cli => {
+        Scope::System { .. } if !unit.flags.types_system(Child::Install) => {
             messages::build_through_host(unit.name, development)
         }
         scope => messages::system_build(

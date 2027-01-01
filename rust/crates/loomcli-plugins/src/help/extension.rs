@@ -45,6 +45,10 @@ pub struct HelpCommandFacts {
     /// Example invocations the extended page prints under EXAMPLES.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub examples: Option<Vec<CommandExample>>,
+    /// `Some(true)` marks the Command that prints help, which the page's hints name when no option
+    /// does. Only a help plugin sets it. It holds `true` alone: `Some(false)` is rejected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opens_help: Option<bool>,
     /// The order of the option sections on this Command's page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub option_sections: Option<Vec<HelpSectionPath>>,
@@ -88,6 +92,28 @@ impl HelpCommandFacts {
     pub fn examples(self, examples: impl IntoIterator<Item = CommandExample>) -> Self {
         Self {
             examples: Some(examples.into_iter().collect()),
+            ..self
+        }
+    }
+
+    /// Marks the Command that prints help, which the page's hints name when no help option has a
+    /// spelling. A help plugin sets it on a Command it attaches to the root.
+    ///
+    /// ```
+    /// use loomcli_core::{Command, Context, Plugin};
+    /// use loomcli_plugins::help::extension::{HELP_COMMAND, HelpCommandFacts};
+    ///
+    /// let guide = Plugin::new("@acme/guide").commands([Command::new("guide")
+    ///     .extend([HELP_COMMAND.value(HelpCommandFacts::new().opens_help())])
+    ///     .action(|_: Context| async { Ok(()) })]);
+    /// # let _ = guide;
+    /// ```
+    ///
+    /// See <https://github.com/dbtlr/loomcli/blob/main/docs/plugins/help.md#help-variants>.
+    #[must_use]
+    pub fn opens_help(self) -> Self {
+        Self {
+            opens_help: Some(true),
             ..self
         }
     }
@@ -335,6 +361,9 @@ fn check_command(facts: &HelpCommandFacts) -> Result<(), Vec<Issue>> {
         {
             issues.push(Issue::new(LINE_MESSAGE));
         }
+    }
+    if facts.opens_help == Some(false) {
+        issues.push(Issue::new(TRUE_MESSAGE));
     }
     paths_issues(facts.option_sections.as_ref(), &mut issues);
     if let Some(message) = facts.section.as_deref().and_then(path_issue) {

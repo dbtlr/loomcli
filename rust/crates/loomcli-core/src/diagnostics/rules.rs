@@ -89,6 +89,13 @@ pub(crate) const DECLARED_NAME: DiagnosticRule = diagnostic_rule(
     "An action reads each argument and option under its name, and help and diagnostics print it. A leading \"-\" reads as an option, and whitespace or \"=\" splits the name where the parser reads it.",
 );
 
+/// `@loomcli/core/option-already-removed`: Option already removed.
+pub(crate) const OPTION_ALREADY_REMOVED: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/option-already-removed",
+    "Option already removed",
+    "Removing an option is final on the value the call returns and on every value derived from it. A later edit names an option that is no longer there, so nothing it states could take effect.",
+);
+
 /// `@loomcli/core/option-arity`: Invalid option arity.
 pub(crate) const OPTION_ARITY: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/option-arity",
@@ -249,6 +256,13 @@ pub(crate) const OPTION_GROUP: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/option-group",
     "Invalid option group",
     "An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.",
+);
+
+/// `@loomcli/core/option-still-needed`: Removed option is still needed.
+pub(crate) const OPTION_STILL_NEEDED: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/option-still-needed",
+    "Removed option is still needed",
+    "Nothing can supply a removed option. When the option is required, or an option group needs it while other members stay, the Command would fail on every run or whenever an operator supplies one of the others.",
 );
 
 /// `@loomcli/core/option-without-source`: Option has no source.
@@ -539,11 +553,13 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     MISSING_INPUT_NAME,
     NAME_SHARED_ACROSS_KINDS,
     NEXT_MISUSE,
+    OPTION_ALREADY_REMOVED,
     OPTION_ARITY,
     OPTION_DECLARED_TWICE,
     OPTION_EDIT_SPELLING,
     OPTION_EDIT_UNMATCHED,
     OPTION_GROUP,
+    OPTION_STILL_NEEDED,
     OPTION_WITHOUT_SOURCE,
     OPTIONAL_ARGUMENT_LAST,
     PHRASEBOOK_LANGUAGE,

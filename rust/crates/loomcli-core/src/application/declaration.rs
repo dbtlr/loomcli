@@ -245,6 +245,7 @@ impl ApplicationDeclaration {
             parted: false,
             respelled: None,
             taken: Vec::new(),
+            removed: None,
         });
         let table = global_table(&own, &self.plugins)?;
         self.root.check_against_globals(&[], &table)?;
@@ -321,6 +322,17 @@ impl ApplicationDeclaration {
             .iter()
             .map(Arc::as_ref)
             .find(|plugin| plugin.identity == identity)
+    }
+
+    /// Every global option the code of its contributor reads: the live ones, and each one an edit
+    /// removed from a plugin, which reads as omitted.
+    pub(crate) fn readable_globals(&self) -> impl Iterator<Item = &OptionInput> {
+        self.globals.iter().chain(self.removed_globals())
+    }
+
+    /// The global options the application's edits removed from its plugins.
+    pub(crate) fn removed_globals(&self) -> impl Iterator<Item = &OptionInput> {
+        self.plugins.iter().flat_map(|plugin| &plugin.removed)
     }
 
     /// Every global option in reading order: the application's own, then each plugin's.
@@ -486,8 +498,7 @@ impl ApplicationDeclaration {
                     plugin: plugin.identity.clone(),
                     binding: claimed.binding,
                     own: plugin
-                        .options
-                        .iter()
+                        .readable_options()
                         .map(|option| option.name.clone())
                         .collect(),
                     resolve: Arc::clone(&claimed.resolve),

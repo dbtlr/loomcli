@@ -18,25 +18,30 @@ use loomcli_core::{OptionNode, reported_spelling};
 pub(crate) struct OwnSpelling {
     /// The public name, which an invocation by name types.
     pub(crate) name: String,
-    /// Whether the option may appear in a suggested command line.
+    /// Whether the option may appear in a suggested command line. It may not when the application
+    /// removed it.
     pub(crate) cli: bool,
+    /// Whether the option is still there: false once the application removed it.
+    pub(crate) installed: bool,
     /// The reported spelling, which is the public name when the option has no CLI input.
     pub(crate) spelling: String,
 }
 
 impl OwnSpelling {
-    /// Reads the node `own_option` answered for the option the plugin declares as `declared`. A
-    /// plugin asks only for an option it declared, and no edit removes one.
+    /// Reads the node `own_option` answered for the option the plugin declares as `declared`, or
+    /// none when the application removed the option.
     pub(crate) fn of(node: Option<Arc<OptionNode>>, declared: &str) -> Self {
         node.map_or_else(
             || Self {
                 name: declared.to_owned(),
                 cli: false,
+                installed: false,
                 spelling: format!("--{declared}"),
             },
             |node| Self {
                 name: node.name().to_owned(),
                 cli: node.cli(),
+                installed: true,
                 spelling: reported_spelling(&node),
             },
         )

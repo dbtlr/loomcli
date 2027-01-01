@@ -1,5 +1,5 @@
 import { commandSubject } from '../failures/wording.js';
-import { declaredNameOf } from '../inputs/declarations.js';
+import { declaredNameOf, isRemoved } from '../inputs/declarations.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
 import type { SpellingTable } from '../inputs/options.js';
 import { tableEntries } from '../inputs/options.js';
@@ -7,16 +7,22 @@ import { namedFor, ownInputs } from '../inputs/own-names.js';
 import type { NameReader, OwnInput, Owners } from '../inputs/own-names.js';
 import type { Action, StdinContext } from '../invocation/types.js';
 import type { OpenResult } from '../output/types.js';
-import { buildExtensions, publishStore } from '../plugins/extension.js';
+import { publishStore } from '../plugins/extension.js';
 import type { ExtensionRecords } from '../plugins/extension.js';
-import { unmatchedPluginEdit } from '../plugins/plugin.js';
+import { pluginEditFault } from '../plugins/plugin.js';
 import type { BuiltPlugin, OpenedGlobals } from '../plugins/plugin.js';
 import type { BuiltValues } from '../plugins/providers.js';
 import { runAttachHooks, applyAttachCalls, checkAttachedInputs } from './attach-hooks.js';
 import type { CommandPlace } from './attach.js';
 import { checkFinished, rootedPlacement } from './attach.js';
 import type { BuiltGlobals, GlobalsState } from './globals.js';
-import { buildGlobals, optionValues } from './globals.js';
+import {
+  buildGlobals,
+  checkRemovedOptions,
+  layeredRecord,
+  optionValues,
+  validatedGlobals,
+} from './globals.js';
 import {
   checkArgumentName,
   slotOf,
@@ -81,7 +87,7 @@ function bindDispatch<Args, Options, Globals>(
   names: { globals: BuiltGlobals; contributor: string | undefined; owners: Owners },
 ) {
   const { contributor, globals, owners } = names;
-  const options = [...globals.inputs, ...optionsOf(state.inputs)];
+  const options = [...validatedGlobals(globals), ...optionsOf(state.inputs), ...state.removed];
   return ({
     cancel,
     onResume,
@@ -159,10 +165,9 @@ function checkInputFacts(
     const sentence = site.subject;
     context.extensions.set(
       input,
-      buildExtensions({
-        declared: input.config.extensions,
+      layeredRecord(input, {
         descriptors: context.descriptors,
-        site: { ...site, at: '1.extensions' },
+        siteOf: () => site,
         subject: { phrase: `on ${subject} ${input.kind} "${input.name}"`, sentence },
       }),
     );
@@ -174,6 +179,14 @@ function contribute(context: BuildContext, identity: string, names: readonly str
   const contributed = context.contributed.get(identity);
   for (const name of names) {
     contributed?.add(name);
+  }
+}
+
+/** Records the options one plugin's author removed from a set the plugin applies or attaches. */
+function drop(context: BuildContext, identity: string, names: ReadonlySet<string>): void {
+  const dropped = context.dropped.get(identity);
+  for (const name of names) {
+    dropped?.add(name);
   }
 }
 
@@ -212,13 +225,23 @@ export function buildCommand<Args, Options, Globals>(
     context.descriptors.set(identity, descriptor);
   }
   const hooked = applyAttachCalls(state, calls);
-  const hookInputs = calls.filter((call) => call.kind === 'input');
+  const inputCalls = calls.filter((call) => call.kind === 'input');
+  const hookInputs = inputCalls.filter(({ input }) => !isRemoved(input));
   const { contributor } = context;
+  for (const [identity, names] of progress.dropped) {
+    drop(context, identity, names);
+  }
+  if (contributor !== undefined) {
+    drop(context, contributor, state.dropped);
+  }
   const installed = globals.plugins.find(({ identity }) => identity === contributor);
   for (const own of ownInputs(
-    state.inputs,
-    hookInputs,
-    installed && { globals: installed.inputs, identity: installed.identity },
+    [...state.inputs, ...state.removed],
+    inputCalls,
+    installed && {
+      globals: [...installed.inputs, ...installed.removed],
+      identity: installed.identity,
+    },
   )) {
     const { declared, identity, input } = own;
     context.owners.set(input, own);
@@ -243,6 +266,7 @@ export function buildCommand<Args, Options, Globals>(
     globals,
     path: context.path,
   });
+  checkRemovedOptions(hooked.removed, globals, localScope(name, context.path, contributor));
   // Every value was validated once, the author's at each call and each hook's at its `extend()`.
   const extensions = publishStore(progress.extensions);
   const slots = hookInputs.length > 0 ? collectArguments(hooked, place) : declaredSlots;
@@ -299,6 +323,7 @@ export function buildCommand<Args, Options, Globals>(
     optionGroups: hooked.optionGroups,
     passthrough: state.passthrough,
     placement: context.placement,
+    removed: hooked.removed,
     result,
     routes,
     stdin: state.stdin,
@@ -345,14 +370,17 @@ export function buildGraph<Args, Options, Globals>(
     plugins.flatMap(({ commands, identity }) => commands.map(({ name }) => [name, identity])),
   );
   const contributed = new Map(
-    plugins.map(({ identity, inputs, localNames }) => [
+    plugins.map(({ identity, inputs, localNames, removed }) => [
       identity,
-      new Set([...localNames, ...inputs.map(declaredNameOf)]),
+      new Set([...localNames, ...[...inputs, ...removed].map(declaredNameOf)]),
     ]),
   );
+  const dropped = new Map(
+    plugins.map(({ identity, localRemoved }) => [identity, new Set(localRemoved)]),
+  );
   const owners = new Map<InputDeclaration, OwnInput>();
-  for (const { identity, inputs } of plugins) {
-    for (const input of inputs) {
+  for (const { identity, inputs, removed } of plugins) {
+    for (const input of [...inputs, ...removed]) {
       const declared = declaredNameOf(input);
       owners.set(input, { authored: declared, declared, identity, input });
     }
@@ -361,6 +389,7 @@ export function buildGraph<Args, Options, Globals>(
     contributed,
     contributor: undefined,
     descriptors: new Map(root.descriptors),
+    dropped,
     extensions,
     globals: buildGlobals(globals, plugins),
     listedBy,
@@ -371,12 +400,12 @@ export function buildGraph<Args, Options, Globals>(
   };
   const built = buildCommand(root, context);
   for (const installed of plugins) {
-    const unmatched = unmatchedPluginEdit(
-      installed,
-      contributed.get(installed.identity) ?? new Set(),
-    );
-    if (unmatched !== undefined) {
-      throw unmatched;
+    const fault = pluginEditFault(installed, {
+      contributed: contributed.get(installed.identity) ?? new Set(),
+      dropped: dropped.get(installed.identity) ?? new Set(),
+    });
+    if (fault !== undefined) {
+      throw fault;
     }
   }
   return { contributed, extensions, globals: context.globals, listedBy, owners, root: built };

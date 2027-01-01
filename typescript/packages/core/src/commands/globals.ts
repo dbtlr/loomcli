@@ -10,7 +10,7 @@ import {
   declaredNameOf,
   namedInput,
 } from '../inputs/declarations.js';
-import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
+import type { InputDeclaration, OptionInput, RemovedOption } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import { checkOptionName, compileOptions, spellingMark, tableEntries } from '../inputs/options.js';
 import type {
@@ -28,7 +28,12 @@ import { checkOneMark, isMarked } from '../marks/marks.js';
 import type { Mark } from '../marks/marks.js';
 import { plain } from '../marks/plain.js';
 import { quiet, verbose } from '../marks/verbosity.js';
-import { buildExtensions, noExtensions } from '../plugins/extension.js';
+import {
+  buildExtensions,
+  extendRecord,
+  noExtensions,
+  registerDescriptor,
+} from '../plugins/extension.js';
 import type {
   AdmittedDescriptor,
   DescriptorRegistry,
@@ -228,6 +233,11 @@ function spellingCollision(
 interface GlobalTable {
   names: ReadonlyMap<string, TableEntry>;
   options: ReadonlyMap<string, OptionSpelling>;
+  /**
+   * The global options an edit removed from a plugin. They claim nothing, and only the plugin's own
+   * names still meet them.
+   */
+  removed: readonly TableEntry[];
   /** The variable each option in the table binds, with the option that binds it. */
   variables: ReadonlyMap<string, BoundOption>;
 }
@@ -355,16 +365,17 @@ function compileGlobalTable(
   plugins: readonly BuiltPlugin[],
 ): GlobalTable {
   const names = new Map<string, TableEntry>();
+  const removed: TableEntry[] = [];
   const application: OptionOwner = { kind: 'application' };
   for (const input of inputs) {
     names.set(input.name, { input, owner: application, site: globalSite(input) });
   }
   const options = compileOptions(inputs, { siteOf: globalSite, subject: globalSubject });
   plugins.forEach((installed, order) => {
-    join({ identity: installed.identity, kind: 'plugin', order }, installed.inputs, {
-      names,
-      options,
-    });
+    const owner = { identity: installed.identity, kind: 'plugin', order } as const;
+    join(owner, installed.inputs, { names, options });
+    const siteOf = pluginSites(installed.identity, installed.removed);
+    removed.push(...installed.removed.map((input) => ({ input, owner, site: siteOf(input) })));
   });
   const all = [...inputs, ...plugins.flatMap((entry) => entry.inputs)];
   for (const mark of [interaction, color, plain, verbose, quiet, background]) {
@@ -388,7 +399,12 @@ function compileGlobalTable(
       }));
     }),
   ]);
-  return { names, options, variables };
+  return { names, options, removed, variables };
+}
+
+/** Every global option of a graph whose omission or value a run validates, the removed ones last. */
+function validatedGlobals({ inputs, removed }: BuiltGlobals): readonly OptionInput[] {
+  return [...inputs, ...removed.map(({ input }) => input)];
 }
 
 /**
@@ -431,6 +447,9 @@ function buildGlobals(node: GlobalsState, plugins: readonly BuiltPlugin[]): Buil
     }
   }
   const table = globalTable(node.inputs, plugins);
+  for (const { input, site } of table.removed) {
+    sites.set(input, site);
+  }
   return {
     ...table,
     inputs,
@@ -500,13 +519,56 @@ function checkLocalOptions(
   return options;
 }
 
+/**
+ * Whether one edit removed two options a plugin's Command could read, which share its key. An edit
+ * under a key like that could mean either option, so it is the fault a rename of the key is.
+ */
+function checkRemovedOptions(
+  removed: readonly RemovedOption[],
+  table: GlobalTable,
+  { siteOf, subject }: CompileScope<OptionInput>,
+): void {
+  const held = new Map(table.removed.map(({ input, site }) => [input.name, site]));
+  for (const input of removed) {
+    const first = held.get(input.name);
+    const site = siteOf(input);
+    if (first) {
+      throw removedTwice(input, subject, [first, site]);
+    }
+    held.set(input.name, site);
+  }
+}
+
+/** One edit that would remove two options of a plugin's Command, which share its key. */
+function removedTwice(
+  input: RemovedOption,
+  subject: string,
+  sites: readonly InputSite[],
+): DeclarationError {
+  return new DeclarationError(optionDeclaredTwice, {
+    correction:
+      'Remove the edit, or declare one of the two options under another name in the plugin.',
+    findings: sites.map((site, index) =>
+      siteFinding(
+        site,
+        site.named,
+        index === 0 ? 'the first declaration' : 'the second declaration',
+      ),
+    ),
+    sentence: `${input.removed.owner} declares option ${quoted(declaredNameOf(input))} twice on ${subject}, so one edit removes both options.`,
+  });
+}
+
 /** No option of the globals table. */
 const noEntries: ReadonlyMap<string, TableEntry> = new Map();
 
-/** One plugin's global options in the table, by the name its Commands' actions read each by. */
+/**
+ * One plugin's global options in the table, the removed ones included, by the name its Commands'
+ * actions read each by.
+ */
 function ownEntries(table: GlobalTable, identity: string): ReadonlyMap<string, TableEntry> {
   return new Map(
-    [...table.names.values()]
+    [...table.names.values(), ...table.removed]
       .filter(({ owner }) => pluginOf(owner) === identity)
       .map((entry) => [authoredNameOf(entry.input), entry]),
   );
@@ -524,10 +586,23 @@ function inputExtensions(
   input: InputDeclaration,
   slot: { descriptors: Descriptors; siteOf: () => InputSite; subject: ExtensionSubject },
 ): { descriptors: Descriptors; record: Readonly<Record<string, unknown>> } {
-  if ((input.config.extensions ?? []).length === 0) {
+  const layers = input.kind === 'option' ? (input.layers ?? []) : [];
+  if ((input.config.extensions ?? []).length === 0 && layers.length === 0) {
     return { descriptors: slot.descriptors, record: noExtensions };
   }
   const descriptors = new Map(slot.descriptors);
+  return { descriptors, record: layeredRecord(input, { ...slot, descriptors }) };
+}
+
+/**
+ * One input's extension record: the values its own config declares, validated here, and then each
+ * layer an edit added, which its own call validated. Every descriptor joins `descriptors`.
+ */
+function layeredRecord(
+  input: InputDeclaration,
+  slot: { descriptors: DescriptorRegistry; siteOf: () => InputSite; subject: ExtensionSubject },
+): Readonly<Record<string, unknown>> {
+  const { descriptors } = slot;
   const site = slot.siteOf();
   const record = buildExtensions({
     declared: input.config.extensions,
@@ -535,7 +610,11 @@ function inputExtensions(
     site: { ...site, at: `${site.at}.extensions` },
     subject: slot.subject,
   });
-  return { descriptors, record };
+  const layers = input.kind === 'option' ? (input.layers ?? []) : [];
+  for (const { descriptor } of layers.flat()) {
+    registerDescriptor(descriptors, descriptor, { place: siteFinding(site, site.named) });
+  }
+  return extendRecord(record, layers);
 }
 
 /**
@@ -666,6 +745,7 @@ export {
   boundOptions,
   buildGlobals,
   checkLocalOptions,
+  checkRemovedOptions,
   copyLocalOption,
   declareGlobalOption,
   emptyGlobals,
@@ -673,7 +753,9 @@ export {
   globalSite,
   globalTable,
   inputExtensions,
+  layeredRecord,
   markedSpellings,
   optionValues,
   pluginSites,
+  validatedGlobals,
 };

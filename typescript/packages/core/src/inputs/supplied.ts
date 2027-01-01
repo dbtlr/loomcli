@@ -1,6 +1,7 @@
 import { defineEntry } from '../support/plain.js';
 import { envNames } from './bindings.js';
 import { holdsTuples } from './context.js';
+import { shownNameOf } from './declarations.js';
 import type { InputDeclaration, Invocation, OptionInput, SuppliedValues } from './declarations.js';
 import { arityOf, reportedOf, spellingsOf } from './options.js';
 import type { OptionValues } from './options.js';
@@ -20,8 +21,8 @@ export function spellingOf(
   invocation: Pick<Invocation, 'named' | 'table'>,
 ): string {
   return input.kind === 'argument' || invocation.named !== undefined
-    ? input.name
-    : reportedOf(spellingsOf(invocation.table, input.name), input.name);
+    ? shownNameOf(input)
+    : reportedOf(spellingsOf(invocation.table, input.name), shownNameOf(input));
 }
 
 /**

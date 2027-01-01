@@ -1,0 +1,14 @@
+removed list · List the notes.
+
+USAGE
+  removed list [options]
+
+OPTIONS
+      --fields <fields>  Search these fields.
+      --format <format>  Select the output format, list by default. One of: list, json, jsonl.
+      --stamp <stamp>    Label this run.
+
+GLOBAL OPTIONS
+      --mode <mode>  Choose the application mode.  (env: STAMPS_MODE)
+      --manifest     Print this command's manifest as JSON.
+      --trace...     Show each step.

@@ -32,13 +32,32 @@ function rememberInputNames(
 
 /** The parts of an action's context a missing-input failure reads. */
 type MissingContext = Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> &
-  Partial<Pick<ActionContext<unknown>, 'ownOption'>>;
+  Partial<Pick<ActionContext<unknown>, 'ownOption' | 'supplied'>>;
 
-/** The routed Command's local option an action reads by one name. */
+/**
+ * Whether another owner's option holds a name the action's own option gave up. It reads `supplied`,
+ * which a test may leave unstated, so it is asked only where the option found is not the action's.
+ */
+function isReleased({ supplied }: MissingContext, input: string): boolean {
+  return supplied !== undefined && !Object.hasOwn(supplied.options, input);
+}
+
+/**
+ * The routed Command's local option an action reads by one name. An option the application removed
+ * has no node and no key in `supplied`, so another owner's option of its name is never the answer.
+ */
 function localOption(context: MissingContext, input: string): OptionNode {
+  const { ownOption } = context;
   // A context built by hand may have no ownOption, and then the option is found by its public name.
-  const name = context.ownOption?.(input)?.name ?? input;
-  const option = context.command.options.find((entry) => entry.name === name);
+  const own = ownOption?.(input)?.name;
+  const found = context.command.options.find((entry) => entry.name === (own ?? input));
+  const option =
+    found !== undefined &&
+    own === undefined &&
+    ownOption !== undefined &&
+    isReleased(context, input)
+      ? undefined
+      : found;
   if (option === undefined) {
     throw new DeclarationError(missingInput, {
       correction: 'Supply the name of a local option of the routed Command.',
@@ -72,7 +91,7 @@ function localOption(context: MissingContext, input: string): OptionNode {
  */
 function missingInputError(
   context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> &
-    Partial<Pick<ActionContext<unknown>, 'ownOption'>>,
+    Partial<Pick<ActionContext<unknown>, 'ownOption' | 'supplied'>>,
   input: string | { argument: string },
 ): InputError {
   if (typeof input !== 'string') {

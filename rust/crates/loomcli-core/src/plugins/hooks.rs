@@ -87,9 +87,10 @@ impl OptionClaim {
 /// with the hook's plugin and the Command named. The authoring order the types enforce on an
 /// author's own calls does not bind a hook.
 ///
-/// An application can rename an option the hook attaches, through
+/// An application can rename or remove an option the hook attaches, through
 /// [`Plugin::with_options`](crate::Plugin::with_options). The hook keeps its own names: `option`
-/// takes the declared name, and a group call finds the hook's own option by it.
+/// takes the declared name, and a group call finds the hook's own option by it. A hook declares and
+/// groups a removed option as it does any other, and core leaves it out.
 pub struct AttachedCommand {
     pub(crate) inner: Box<crate::__private::AttachedState>,
 }
@@ -266,6 +267,7 @@ impl AttachedCommand {
         let mut attached = Self {
             inner: self.inner.clone(),
         };
+        // Two options an edit left with one name are the collision the build reports.
         let mut moved: Vec<(&str, String)> = Vec::new();
         for option in set.options() {
             let name = attached.attach_option(
@@ -276,26 +278,24 @@ impl AttachedCommand {
             )?;
             moved.push((&option.name, name));
         }
-        // Two options an edit left with one name are the collision the build reports, which a group
-        // over them would hide.
-        let distinct = moved
-            .iter()
-            .enumerate()
-            .all(|(index, (_, name))| moved[..index].iter().all(|(_, earlier)| earlier != name));
-        for group in set.groups().iter().filter(|_| distinct) {
-            let names: Vec<&str> = group
-                .members()
-                .filter_map(|member| moved.iter().find(|(name, _)| *name == member))
-                .map(|(_, name)| name.as_str())
-                .collect();
-            attached.inner.command.declare_group(group.kind(), &names)?;
-        }
+        let AttachedState {
+            command, identity, ..
+        } = &mut *attached.inner;
+        command.adopt_set(
+            set.declaration(),
+            |member| {
+                let (_, name) = moved.iter().find(|(name, _)| *name == member)?;
+                Some(name)
+            },
+            Some(&Arc::from(identity.as_str())),
+        );
         *self = attached;
         Ok(self)
     }
 
     /// Declares the plugin's option `declared`, which comes with `name`, under the name the
-    /// application's edit gives it, and answers that public name.
+    /// application's edit gives it, and answers that public name. An option the edit removes is kept
+    /// for the plugin's own code alone, under the key this answers.
     fn attach_option(
         &mut self,
         declared: &str,
@@ -316,6 +316,7 @@ impl AttachedCommand {
         };
         check_option_name(name, &site_of(name, &decl))?;
         let given = name;
+        let declared_decl = decl.clone();
         let edited = apply_edit(
             &state.edits,
             Some(&state.identity),
@@ -325,8 +326,14 @@ impl AttachedCommand {
         )?;
         let public = edited.name;
         let name = public.as_str();
-        let site = site_of(name, &decl);
-        check_option_config(&ScopeOption::new(name, &decl, site.clone()), false)?;
+        // The edit of a removed option leaves nothing to judge but the plugin's own declaration.
+        let judged = if edited.removed {
+            &declared_decl
+        } else {
+            &decl
+        };
+        let site = site_of(name, judged);
+        check_option_config(&ScopeOption::new(name, judged, site.clone()), false)?;
         let mut registry = state.registry.clone();
         let extensions = option_extensions(
             &decl,
@@ -336,24 +343,35 @@ impl AttachedCommand {
         )?;
         let contributor = self.contributor();
         self.inner.registry = registry;
-        self.inner
-            .command
-            .inputs
-            .push(InputDeclaration::Option(Box::new(OptionInput {
-                origin,
-                declared: declared.to_owned(),
-                given: given.to_owned(),
-                name: name.to_owned(),
-                decl,
-                extensions,
-                contributor,
-                parted: false,
-                respelled: edited.respelled,
-                taken: edited.taken,
-            })));
+        let mut option = OptionInput {
+            origin,
+            declared: declared.to_owned(),
+            given: given.to_owned(),
+            name: public,
+            decl,
+            extensions,
+            contributor,
+            parted: false,
+            respelled: edited.respelled,
+            taken: edited.taken,
+            removed: None,
+        };
         let AttachedState {
-            command, identity, ..
+            command,
+            identity,
+            edits,
+            ..
         } = &mut *self.inner;
+        if edited.removed {
+            option.remove(edits);
+            let key = option.name.clone();
+            command.removed.push(option);
+            return Ok(key);
+        }
+        let public = option.name.clone();
+        command
+            .inputs
+            .push(InputDeclaration::Option(Box::new(option)));
         command.part_last_own_name(identity);
         Ok(public)
     }
@@ -405,7 +423,8 @@ impl AttachedCommand {
             names,
             |command, name| {
                 command
-                    .own_option(identity, name)
+                    .readable_options()
+                    .find(|option| option.own_name() == name && option.owned_by(identity))
                     .map(|option| option.name.clone())
                     .or_else(|| command.public_member(name))
             },
@@ -619,7 +638,7 @@ impl FailureHookContext {
 
     /// The graph's node for one of the plugin's own options, by declared name: a global option, or
     /// an option it contributed to [`command`](Self::command). `None` when the plugin has no such
-    /// option there. A hint spells the option through it, as the application does.
+    /// option there or the application removed it. A hint spells the option through it, as the application does.
     #[must_use]
     pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
         self.own_option_on(name, &self.command)

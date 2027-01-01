@@ -135,21 +135,23 @@ interface LinkedProblem {
  * The failure a strict read raises: an `InputError` with code 2, the class of a broken `--config`
  * file. Its first problem, present when the file held a covered value or key, names `--config`
  * and carries one issue for each line, and each covered linked option follows as its own problem.
+ * An application that removed `--config` has no option to name, so that problem is left out and the
+ * sentence keeps its lines.
  */
 function strictFailure(
   fileLines: readonly Phrase[],
   linked: readonly LinkedProblem[],
-  { name, spelling }: NamedOption,
+  named: NamedOption | undefined,
 ): InputError {
   const file: InputProblem[] =
-    fileLines.length === none
+    fileLines.length === none || named === undefined
       ? []
       : [
           {
-            input: { global: true, kind: 'option', name },
+            input: { global: true, kind: 'option', name: named.name },
             issues: fileLines.map((line) => phrasedIssue(line)),
             reason: 'invalid',
-            spelling,
+            spelling: named.spelling,
           },
         ];
   const lines = [...fileLines, ...linked.flatMap((entry) => entry.lines)];

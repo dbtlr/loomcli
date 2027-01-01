@@ -57,6 +57,8 @@ interface Lookup {
   readonly named: string | undefined;
   /** Whether `--no-config` asked the run to read no file. */
   readonly ignored: boolean;
+  /** The option that names the file, as a problem names it, or nothing where the application removed it. */
+  readonly fileOption: NamedOption | undefined;
   /** How a problem names one of the plugin's options, by the name the plugin declares. */
   readonly namedBy: (declared: 'config' | 'no-config') => NamedOption;
   /** Whether any `strict` setting is on, so a discovered file that cannot be used fails the run. */
@@ -345,7 +347,7 @@ async function discoveredFile(
     throw strictFailure(
       [configPhrase('brokenFileLine', file.shown, reading)],
       [],
-      lookup.namedBy('config'),
+      lookup.fileOption,
     );
   }
   await channels.out.warn(configPhrase('skippedUnusable', file.shown, reading, channels.style));

@@ -1,5 +1,6 @@
 import { actionReader } from '../commands/build.js';
 import type { BuiltGraph } from '../commands/build.js';
+import { validatedGlobals } from '../commands/globals.js';
 import { optionsOf } from '../commands/inputs.js';
 import type { DispatchInput, BuiltCommand } from '../commands/types.js';
 import type { InvokedBy, LoomError } from '../failures/errors.js';
@@ -21,6 +22,7 @@ import type {
   Provenance,
   SuppliedValues,
 } from '../inputs/declarations.js';
+import { isRemoved } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import { ValidationLedger } from '../inputs/ledger.js';
 import { rememberInputNames } from '../inputs/missing-input.js';
@@ -33,7 +35,7 @@ import {
   booleanValue,
   withdrawFill,
 } from '../inputs/options.js';
-import { namedFor, ownOption, validatorReader } from '../inputs/own-names.js';
+import { namedFor, ownOption, suppliableFor, validatorReader } from '../inputs/own-names.js';
 import type { NameReader } from '../inputs/own-names.js';
 import type { SourceOutcome } from '../inputs/sources.js';
 import { fillInputs } from '../inputs/sources.js';
@@ -328,13 +330,15 @@ function validateInvocation(
   },
 ): Promise<Validation> {
   const { local, only, sources } = filled;
+  const { command } = routed;
+  const locals = [...command.inputs, ...command.removed];
   return validateValues({
     command: routed.path,
     configured: routed.command.configured,
     declaredValues: invocation.declaredValues,
     excluded: routed.excluded,
     host: invocation.host,
-    inputs: { globals: graph.globals.inputs, locals: local ? routed.command.inputs : [] },
+    inputs: { globals: validatedGlobals(graph.globals), locals: local ? locals : [] },
     interactive,
     ledger,
     named: invocation.invokedBy === 'name' ? { unlowered: routed.unlowered } : undefined,
@@ -342,7 +346,7 @@ function validateInvocation(
     owners: graph.owners,
     passthrough: local?.passthrough ?? [],
     places: invocation.places,
-    routed: routed.command.inputs,
+    routed: locals,
     signal: invocation.signal,
     sources,
     stdin: local ? routed.command.stdin : undefined,
@@ -468,7 +472,12 @@ function ownRecord(
 ): Prepared['own'] {
   return (identity) => {
     const { command, faulted } = routed;
-    const own = [...graph.globals.inputs, ...optionsOf(command.inputs)].flatMap((input) => {
+    const every = [
+      ...validatedGlobals(graph.globals),
+      ...optionsOf(command.inputs),
+      ...command.removed,
+    ];
+    const own = every.flatMap((input) => {
       const owner = graph.owners.get(input);
       return owner?.identity === identity ? [{ declared: owner.declared, input }] : [];
     });
@@ -489,26 +498,27 @@ function ownRecord(
  * copies are made here and not where a plugin reads them.
  */
 function globalValues({ globals, owners }: BuiltGraph, values: ValidatedInputs): GlobalValues {
-  const copies = new Map(globals.inputs.map((input) => [input, snapshot(values.read(input))]));
+  const inputs = validatedGlobals(globals);
+  const copies = new Map(inputs.map((input) => [input, snapshot(values.read(input))]));
   return (identity) => {
     const reader = declaredReader(identity);
-    const named = namedFor(globals.inputs, reader, owners);
+    const named = namedFor(inputs, reader, owners);
     return Object.freeze(
       Object.fromEntries(named.map(([name, input]) => [name, copies.get(input)])),
     );
   };
 }
 
-/** The global options of one plugin an edit renamed, or nothing where there are none. */
+/** The global options of one plugin an edit renamed or removed, or nothing where there are none. */
 function releasedNames(
   { globals, owners }: BuiltGraph,
   identity: string | undefined,
 ): ReleasedNames | undefined {
-  const names = new Map<string, string>();
-  for (const input of globals.inputs) {
+  const names = new Map<string, string | undefined>();
+  for (const input of validatedGlobals(globals)) {
     const owner = owners.get(input);
     if (owner !== undefined && owner.identity === identity && owner.declared !== input.name) {
-      names.set(owner.declared, input.name);
+      names.set(owner.declared, isRemoved(input) ? undefined : input.name);
     }
   }
   return identity === undefined || names.size === 0 ? undefined : { identity, names };
@@ -642,19 +652,23 @@ function suppliedRecord(
 ): ActionContext<unknown>['supplied'] {
   const { command } = routed;
   const { owners } = graph;
-  const inputs = [...graph.globals.inputs, ...command.inputs];
+  const locals = [...command.inputs, ...command.removed];
+  const inputs = [...validatedGlobals(graph.globals), ...locals];
   const reader = actionReader(command);
-  const supplied = suppliedInputs(namedFor(inputs, reader, owners), values, true);
+  const supplied = suppliedInputs(suppliableFor(inputs, reader, owners), values, true);
   rememberReading(supplied, ({ kind, name }) => {
     const [, input] =
-      namedFor(command.inputs, reader, owners).find(
+      suppliableFor(locals, reader, owners).find(
         ([own, entry]) => entry.kind === kind && own === name,
       ) ?? [];
     return (
       input && {
         name: owners.get(input)?.declared ?? input.name,
         publicName: input.name,
-        supplied: suppliedInputs(namedFor(inputs, validatorReader(input, owners), owners), values),
+        supplied: suppliedInputs(
+          suppliableFor(inputs, validatorReader(input, owners), owners),
+          values,
+        ),
       }
     );
   });

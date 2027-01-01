@@ -156,7 +156,7 @@ export interface AttachedCommand<Added extends string = string> {
     readonly [attachedNames]: NameCarrier<Added>;
     argument(name: string, config: ArgumentConfig): AttachedCommand<Added>;
     readonly arguments: readonly string[];
-    attachOptions<Configs extends Readonly<Record<string, OptionConfig>>, Names extends Readonly<Record<string, string>>>(set: OptionSet<Configs, Names>): AttachedCommand<Added | Extract<keyof Names, string>>;
+    attachOptions<Configs extends Readonly<Record<string, OptionConfig>>, Names extends Readonly<Record<string, string | false>>>(set: OptionSet<Configs, Names>): AttachedCommand<Added | Extract<keyof Names, string>>;
     exclusive(...names: [string, string, ...string[]]): AttachedCommand<Added>;
     extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand<Added>;
     readonly extensions: Readonly<Record<string, unknown>>;
@@ -1287,7 +1287,7 @@ export interface MissingArity {
 }
 
 // @public
-export function missingInputError(context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> & Partial<Pick<ActionContext<unknown>, 'ownOption'>>, input: string | {
+export function missingInputError(context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> & Partial<Pick<ActionContext<unknown>, 'ownOption' | 'supplied'>>, input: string | {
     argument: string;
 }): InputError;
 
@@ -1348,6 +1348,7 @@ export type OptionConfig = StringOption | BooleanOption | CountOption | ContentO
 export interface OptionEdit {
     readonly aliases?: readonly string[];
     readonly cli?: boolean;
+    readonly extensions?: readonly ExtensionValue<'option'>[];
     readonly name?: string;
     readonly short?: NonNullable<StringOption['short']> | false;
     readonly visibleAliases?: readonly string[];
@@ -1429,7 +1430,7 @@ export interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extend
     ]): OptionSet<Configs, Names>;
     requires(option: Extract<keyof Configs, string>, ...needed: [Extract<keyof Configs, string>, ...Extract<keyof Configs, string>[]]): OptionSet<Configs, Names>;
     withOptions<const Edits extends {
-        readonly [Declared in keyof Names]?: OptionEdit;
+        readonly [Declared in keyof Names]?: [Names[Declared]] extends [false] ? false : OptionEdit | false;
     }>(edits: SetEdits<Names, Edits>): OptionSet<EditedConfigs<Configs, Names, Edits>, EditedNames<Names, Edits>>;
 }
 
@@ -1542,7 +1543,7 @@ export type PhraseTuple<Values extends readonly unknown[]> = {
 export type PhraseValues<Sentence> = Sentence extends (...values: infer Values) => string ? PhraseTuple<Values> : [];
 
 // @public
-export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string>> = {}, Returned extends AttachedCommand = NoHook, Identity extends string = NoIdentity, Listed = unknown>(identity: Identity, definition: PluginDefinition<Options, Theme, Names, Returned> & {
+export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string | false>> = {}, Returned extends AttachedCommand = NoHook, Identity extends string = NoIdentity, Listed = unknown>(identity: Identity, definition: PluginDefinition<Options, Theme, Names, Returned> & {
     readonly commands?: Listed;
 }): Plugin_2<NoInfer<Options>, NoInfer<Theme>, NoInfer<AttachedNames<Identity, Extract<keyof Names, string>, Returned, Listed>>>;
 
@@ -1551,7 +1552,7 @@ type Plugin_2<Options extends PluginOptions = PluginOptions, Theme extends Theme
 export { Plugin_2 as Plugin }
 
 // @public
-export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>, Returned extends AttachedCommand = AttachedCommand> {
+export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string | false>> = Readonly<Record<string, string | false>>, Returned extends AttachedCommand = AttachedCommand> {
     commands?: readonly Command<unknown, unknown, NoInfer<PluginOptionValues<Options> & OwnOptionValues<Options>>>[];
     extensions?: readonly AnyExtension[];
     failureEncoders?: readonly FailureEncoding[];

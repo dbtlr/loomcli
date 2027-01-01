@@ -305,7 +305,7 @@ The [shared contract](../../../docs/core/lifecycle-hooks.md#attaching-an-option-
 
 ### The names your code reads
 
-An application can change the name, CLI exposure, short spelling, or aliases of any option you contribute with `with_options`: a global option, an attached one, or one of your Commands'. Your code needs no change, because it reads your own options by the names it declares, whatever the application chose:
+An application can change the name, CLI exposure, short spelling, aliases, or extension values of any option you contribute with `with_options`, or remove the option: a global option, an attached one, or one of your Commands'. Your code needs no change, because it reads your own options by the names it declares, whatever the application chose:
 
 ```rust
 use loomcli_core::{
@@ -369,6 +369,7 @@ async fn main() {
 - **Where your names hold.** A middleware's `options`, `own_options`, `spellings`, and `routing_option`; `Activation::options`; a source's `options`; a hook's `option` and group calls, and a remap word, which also takes each alias, set name, and short letter your code gave the option, whatever the application's edit left of them; a validator's `input.name` and `supplied`; the action of your own Command; and a provider that calls `.plugin(identity)`.
 - **Where public names hold.** `command.options()`, `request`, the graph, a source's `requests`, and `invoke`. An application's action reads public names too.
 - **Name your option through its node.** `own_option(name)` returns the graph's node for your option, supplied or not, on each of those contexts, and `own_option_on(name, &command)` looks on another Command. Print `reported_spelling(&node)` on argv and `node.name()` for an invocation by name, and take a spelling you start a command with from the node. A sentence that names an option takes the spelling as a parameter, and leaves out a step whose option `own_option` does not find. A validator's issue names its input by `context.public_name`.
+- **A removed option.** `edits.named("config").disable()` takes your option out of the application, and frees its name, spellings, and bindings for another one. Your code still reads it, as an operator who leaves it out would: its default, `None`, an empty list, `0`, or a Boolean's absent value. It never sees the option that takes the name, `own_option` finds nothing, and the option activates no middleware. An application cannot remove an option your Command requires, or one a group still needs. [A removed option](../../../docs/core/plugin-contract.md#a-removed-option) states each rule.
 - **Keep spellings out of fixed text.** A description, `details`, and an example print as written, because core cannot tell which words name an option. Say an option's spelling where code runs, through its node.
 - **The editor.** The derive gives an application one field per option of your options struct, or `edits.globals` and `edits.locals` when your plugin has both kinds. A struct that implements `GlobalInputs` by hand keeps compiling and takes edits by `named(...)` through `WithOptions`. To give its plugin the inherent call, implement `EditGlobals` with `type Editor = OptionEdits`.
 

@@ -56,6 +56,14 @@ impl<'a> Declared<'a> {
         }
     }
 
+    /// The name a sentence or an issue gives the input, which differs for a removed option alone.
+    pub(crate) fn shown(self) -> &'a str {
+        match self {
+            Declared::Argument(argument) => &argument.name,
+            Declared::Option(option) => option.shown(),
+        }
+    }
+
     pub(crate) fn kind(self) -> InputKind {
         match self {
             Declared::Argument(_) => InputKind::Argument,
@@ -63,13 +71,14 @@ impl<'a> Declared<'a> {
         }
     }
 
-    /// The identity a problem reads, by public name.
+    /// The identity a run keeps the input's value under.
     pub(crate) fn identity(self, global: bool) -> InputIdentity {
-        InputIdentity {
-            global,
-            kind: self.kind(),
-            name: self.name().to_owned(),
-        }
+        InputIdentity::new(global, self.kind(), self.name())
+    }
+
+    /// The identity a problem reads, by public name.
+    pub(crate) fn reported_identity(self, global: bool) -> InputIdentity {
+        InputIdentity::new(global, self.kind(), self.shown())
     }
 
     /// The plugin that contributed the input, or `None` for the application's own.
@@ -223,7 +232,7 @@ impl<'a> Declared<'a> {
                     Some(_) => &option.declared,
                     None => &option.name,
                 };
-                OptionPhrase::named("Option", declared, &option.name).inside()
+                OptionPhrase::named("Option", declared, option.shown()).inside()
             }
         }
     }
@@ -453,7 +462,7 @@ fn placed(application: &ApplicationDeclaration) -> Vec<Placed<'_>> {
         site: global_site(&option.name, &option.decl),
     });
     let plugins = application.plugins.iter().flat_map(|plugin| {
-        plugin.options.iter().map(|option| Placed {
+        plugin.readable_options().map(|option| Placed {
             input: Declared::Option(option),
             global: true,
             command: None,
@@ -479,6 +488,12 @@ fn walk<'a>(command: &'a CommandDeclaration, path: &[String], placed: &mut Vec<P
             site,
         });
     }
+    placed.extend(command.removed.iter().map(|option| Placed {
+        input: Declared::Option(option),
+        global: false,
+        command: Some(path.to_vec()),
+        site: option.site(command.name.as_deref(), path),
+    }));
     for child in &command.children {
         let mut child_path = path.to_vec();
         child_path.push(child.name.clone().unwrap_or_default());
@@ -501,7 +516,7 @@ pub(crate) fn prepare_declared_values(
             phase: ValidationPhase::Default,
             host: Arc::clone(host),
             input: input.own_identity(entry.global),
-            public_name: input.name().to_owned(),
+            public_name: input.shown().to_owned(),
             command: None,
             passthrough: None,
             supplied: None,

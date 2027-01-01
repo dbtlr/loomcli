@@ -131,33 +131,16 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
             } else {
                 reported_spelling(option)
             };
-            let forms: Vec<&str> = match option {
-                OptionNode::Boolean(boolean) => {
-                    let mut forms: Vec<&str> =
-                        [boolean.long.as_deref(), boolean.negative.as_deref()]
-                            .into_iter()
-                            .flatten()
-                            .collect();
-                    if forms.is_empty()
-                        && let Some(short) = boolean.short.as_deref()
-                    {
-                        forms.push(short);
+            let source = context.graph.link.application.source.as_ref();
+            let fix = match option {
+                // A question asks for one value of a count or a content option.
+                OptionNode::Count(_) | OptionNode::Content(_) if option.cli() => {
+                    super::OptionFix::Value {
+                        collected: false,
+                        arity: None,
                     }
-                    forms
                 }
-                _ => Vec::new(),
-            };
-            let collected = matches!(option, OptionNode::String(string) if string.multiple);
-            let fix = if !option.cli() {
-                let source = context.graph.link.application.source.as_ref();
-                super::OptionFix::host(declaration, source.map(|source| source.binding))
-            } else if !named && !forms.is_empty() {
-                super::OptionFix::Spellings(forms.into_iter().map(str::to_owned).collect())
-            } else {
-                super::OptionFix::Value {
-                    collected,
-                    arity: option.arity(),
-                }
+                _ => super::OptionFix::of(declaration, source.map(|source| source.binding), named),
             };
             InputError::new(
                 messages::required_option(
@@ -284,8 +267,8 @@ fn linked_context<I, R>(
 ) -> ValidationContext {
     let locals = routed_declaration(context)
         .into_iter()
-        .flat_map(CommandDeclaration::options);
-    let options = locals.chain(&context.graph.link.application.globals);
+        .flat_map(CommandDeclaration::readable_options);
+    let options = locals.chain(context.graph.link.application.readable_globals());
     ValidationContext {
         input: input.own_identity(false),
         supplied: Some(

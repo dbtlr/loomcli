@@ -128,7 +128,7 @@ interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
    * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
    * a global option of its own, or a local option it contributed to `command`, which is the Command
    * the run reached unless the call names another. It is `null` where the plugin has no such option,
-   * and present whether or not the run supplied it. An application can rename the option, so a
+   * or the application removed it, and present whether or not the run supplied it. An application can rename the option, so a
    * plugin names its option in a sentence through this node.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names

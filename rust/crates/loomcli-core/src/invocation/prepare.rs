@@ -83,12 +83,11 @@ impl RoutingOptions {
         let application = run.application;
         let local = application.root.at(&self.path)?;
         // A name of the plugin's own means that option alone, so a global option that reuses the
-        // public name an application released never answers for it. Visibility is judged on every
-        // read, including an already cached local option.
+        // public name an application released never answers for it. A removed option has no cell.
+        // Visibility is judged on every read, including an already cached local option.
         let contributor = application.plugin(plugin)?;
         let own = contributor
-            .options
-            .iter()
+            .readable_options()
             .find(|option| option.declared == name);
         let (global, name) = if let Some(option) = own {
             (true, option.name.as_str())
@@ -122,8 +121,9 @@ impl RoutingOptions {
         // A rejection or validator error cannot replace the held failure or defeat a takeover.
         let _ = validate_values(
             &Invocation {
-                globals: &run.application.globals,
+                application: run.application,
                 locals: &local.inputs,
+                removed: &local.removed,
                 routed: Some(local),
                 groups: &[],
                 excluded: &[],
@@ -270,6 +270,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
         values: parsed.values.locals.clone(),
     });
     let local_inputs: &[InputDeclaration] = local.map_or(&[], |declaration| &declaration.inputs);
+    let removed: &[OptionInput] = local.map_or(&[], |declaration| &declaration.removed);
     let groups = local.map_or(&[][..], |declaration| &declaration.groups);
     let passthrough: &[std::ffi::OsString] = if local.is_some() {
         &parsed.passthrough
@@ -296,7 +297,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
         .map_or(Reader::Application, |source| Reader::plugin(&source.plugin));
     let command = &routed.node;
     let call = |options: InputValues, requests: Vec<OptionNode>| SourceCall {
-        options: reader.values(options, &run.application.globals),
+        options: reader.values(options, run.application.readable_globals()),
         reader: reader.clone(),
         command: Arc::clone(command),
         requests,
@@ -328,8 +329,9 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
             );
             validate_values(
                 &Invocation {
-                    globals: &run.application.globals,
+                    application: run.application,
                     locals: local_inputs,
+                    removed,
                     routed: declaration,
                     groups,
                     excluded,
@@ -379,8 +381,9 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
     );
     let validation: Validation = match validate_values(
         &Invocation {
-            globals: &run.application.globals,
+            application: run.application,
             locals: local_inputs,
+            removed,
             routed: declaration,
             groups,
             excluded,
@@ -555,8 +558,9 @@ impl OwnRun<'_, '_, '_> {
         // The held fault is the one raised, so this pass's own verdicts report nothing.
         let _ = validate_values(
             &Invocation {
-                globals: &self.run.application.globals,
+                application: self.run.application,
                 locals: local.map_or(&[], |declaration| &declaration.inputs),
+                removed: local.map_or(&[], |declaration| &declaration.removed),
                 routed: local,
                 groups: &[],
                 excluded: &[],

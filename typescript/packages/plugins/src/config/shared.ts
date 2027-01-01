@@ -8,7 +8,7 @@ import type {
   StandardSchemaV1,
 } from '@loomcli/core';
 
-import { namedOption } from '../own-option.js';
+import { keptOption, namedOption } from '../own-option.js';
 import type { OwnOption } from '../own-option.js';
 import { dropUntilPasses } from './drop.js';
 import type { Removal, Step } from './drop.js';
@@ -171,6 +171,7 @@ async function load<Schema extends StandardSchemaV1>(
       app: graph.name,
       candidates: shared.candidates ?? [`.${graph.name}.json`],
       directory: stringOption(options, shared.directory),
+      fileOption: keptOption(scene, 'config'),
       fromVariable: shared.env === undefined ? undefined : host.env[shared.env],
       host,
       ignored: options['no-config'] === true,

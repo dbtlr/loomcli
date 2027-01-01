@@ -4,7 +4,7 @@ import { partOf, siteFinding } from '../diagnostics/facts.js';
 import type { InputSite } from '../diagnostics/facts.js';
 import { DeclarationError } from '../failures/errors.js';
 import type { Host } from '../host/types.js';
-import { declarationSubject, identityOf, scoped } from './declarations.js';
+import { declarationSubject, identityOf, scoped, shownNameOf } from './declarations.js';
 import type {
   DeclaredValues,
   InputDeclaration,
@@ -55,7 +55,7 @@ function declaredOutput(
     sentence: [
       `${declarationSubject(input)} has an invalid ${noun}.`,
       // A Developer Diagnostic addresses the author, so its issue lines read in English.
-      ...messages({ kind: input.kind, spelling: input.name }, reported(result.issues)).map(
+      ...messages({ kind: input.kind, spelling: shownNameOf(input) }, reported(result.issues)).map(
         (line) => line.text,
       ),
     ].join('\n'),
@@ -91,7 +91,7 @@ export async function prepareDeclaredValues(
         host,
         input: { ...identityOf(entry), name: owners.get(input)?.declared ?? input.name },
         phase: 'default',
-        publicName: input.name,
+        publicName: shownNameOf(input),
       }),
       site: places.get(input),
     };

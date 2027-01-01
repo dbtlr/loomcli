@@ -3,7 +3,10 @@
 use crate::failures::wording::quoted;
 use crate::support::escape_control_characters;
 
-use super::InputKind;
+use crate::commands::declaration::OptionInput;
+
+use super::table::offered_spellings;
+use super::{InputKind, OptionDecl};
 
 /// The input a sentence names, by its reported spelling and the source that filled its value.
 #[derive(Clone, Debug)]
@@ -52,13 +55,22 @@ pub enum OptionFix {
 }
 
 impl OptionFix {
-    pub(super) fn host(
-        option: &crate::commands::declaration::OptionInput,
-        binding: Option<&str>,
-    ) -> Self {
-        Self::Host {
-            variable: option.decl.facts().env.first().cloned(),
-            configuration: option.bound_to(binding),
+    /// What supplies `option` when it is missing: a host's source without CLI input, one of its
+    /// spellings when it takes no value, or else a value. A call by name types no spelling.
+    pub(super) fn of(option: &OptionInput, binding: Option<&str>, named: bool) -> Self {
+        let facts = option.decl.facts();
+        if facts.no_cli {
+            return Self::Host {
+                variable: facts.env.first().cloned(),
+                configuration: option.bound_to(binding),
+            };
+        }
+        if !named && matches!(option.decl, OptionDecl::Boolean(_) | OptionDecl::Count(_)) {
+            return Self::Spellings(offered_spellings(&option.name, &option.decl));
+        }
+        Self::Value {
+            collected: option.decl.multiple(),
+            arity: option.decl.arity(),
         }
     }
 }

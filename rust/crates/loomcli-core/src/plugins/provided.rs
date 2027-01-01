@@ -50,8 +50,8 @@ pub(crate) struct OpenerScope {
 impl OpenerScope {
     /// The context the opener of `needed` receives, with the values of the providers its `uses`
     /// lists, and the options under the names of the plugin it states. When it states none and
-    /// `contributor`, the plugin whose Command reached it, has a renamed global option, a read of
-    /// the released name is a fault.
+    /// `contributor`, the plugin whose Command reached it, has a renamed or removed global option, a
+    /// read of the released name is a fault.
     fn context(
         &self,
         needed: &AnyProvider,
@@ -63,11 +63,11 @@ impl OpenerScope {
             .plugin
             .clone()
             .map_or(Reader::Application, Reader::Plugin);
-        let globals = &self.graph.link.application.globals;
-        let mut options = reader.values(self.options.clone(), globals);
+        let application = &self.graph.link.application;
+        let mut options = reader.values(self.options.clone(), application.readable_globals());
         if let (Reader::Application, Some(plugin)) = (&reader, contributor) {
-            for option in globals
-                .iter()
+            for option in application
+                .readable_globals()
                 .filter(|option| option.owned_by(plugin) && option.name != option.declared)
             {
                 let fault = Arc::new(released_name(&needed.inner.name, option, plugin));
@@ -102,14 +102,21 @@ impl OpenerScope {
 /// The fault of a read of the name an application released from `option`, by a provider that does
 /// not state the option's plugin.
 fn released_name(provider: &str, option: &OptionInput, plugin: &str) -> Error {
+    let change = if option.removed.is_some() {
+        format!("removed from plugin {}", quoted(plugin))
+    } else {
+        format!(
+            "renamed {} for plugin {}",
+            quoted(&option.name),
+            quoted(plugin)
+        )
+    };
     DeclarationError::new(
         rules::PROVIDER_PLUGIN,
         DiagnosticParts::new(format!(
-            "Provider {} reads option {}, which this application renamed {} for plugin {}.",
+            "Provider {} reads option {}, which this application {change}.",
             quoted(provider),
             quoted(&option.declared),
-            quoted(&option.name),
-            quoted(plugin)
         ))
         .correction(format!(
             "Call .plugin({}) on the provider, so it reads the plugin's options by the names the plugin declares.",

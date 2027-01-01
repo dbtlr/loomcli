@@ -12,7 +12,8 @@ use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::wording::{command_sentence, command_subject, quoted};
 use crate::failures::{DeclarationError, FailureFacts};
 use crate::inputs::collisions::{Party, name_taken, own_name_taken, spelling_taken};
-use crate::inputs::option_edits::{DeclaredEdit, apply_edit};
+use crate::inputs::groups::{sole_required, without_removed};
+use crate::inputs::option_edits::{DeclaredEdit, EditOwner, apply_edit};
 use crate::inputs::table::{
     self, BoundVariable, InputSite, OptionOrigin, ScopeOption, Table, check_option_config,
     check_option_name,
@@ -78,9 +79,49 @@ pub(crate) struct OptionInput {
     /// Each name and alias an application's edit took from the option, which the plugin's remap
     /// words still use.
     pub(crate) taken: Vec<String>,
+    /// The edit that removed the option, which no list of live options then holds. Only its
+    /// plugin's own code still reads it, as omitted, and its `name` is a key no name or spelling
+    /// can equal.
+    pub(crate) removed: Option<Arc<DeclaredEdit>>,
+}
+
+/// A declared name whose option a set's edit removed before the set was applied. A later edit of
+/// that key names nothing the set still has.
+#[derive(Clone, Debug)]
+pub(crate) struct SetRemoval {
+    pub(crate) declared: String,
+    /// The plugin that applied the set, or `None` for the application's own.
+    pub(crate) contributor: Option<Arc<str>>,
+}
+
+/// The key a run keeps a removed option's omitted value under. No declared name holds `=`, so the
+/// option that takes over the released name never meets it. It holds the declared name as well,
+/// because two sets of one plugin can give their options the same name.
+fn removed_key(declared: &str, given: &str, contributor: Option<&Contributor>) -> String {
+    let identity = contributor.map_or("", |contributor| &*contributor.identity);
+    format!("{declared}={given}={identity}")
 }
 
 impl OptionInput {
+    /// Takes the option out of the declaration, for the code of the plugin that declared it alone.
+    pub(crate) fn remove(&mut self, edits: &[DeclaredEdit]) {
+        self.removed = edits
+            .iter()
+            .find(|edit| edit.declared == self.declared)
+            .map(|edit| Arc::new(edit.clone()));
+        self.name = removed_key(&self.declared, &self.given, self.contributor.as_ref());
+    }
+
+    /// The name a sentence gives the option: its public one, or the plugin's own for it once it is
+    /// removed.
+    pub(crate) fn shown(&self) -> &str {
+        if self.removed.is_some() {
+            self.own_name()
+        } else {
+            &self.name
+        }
+    }
+
     /// Only the binding of an installed configuration source can supply this option.
     pub(crate) fn bound_to(&self, binding: Option<&str>) -> bool {
         binding.is_some_and(|identity| {
@@ -139,7 +180,12 @@ impl OptionInput {
         self.name = edited.name;
         self.respelled = edited.respelled;
         self.taken = edited.taken;
-        if self.respelled.is_some() {
+        for layer in edited.layers {
+            self.extensions.extend(layer);
+        }
+        if edited.removed {
+            self.remove(edits);
+        } else if self.respelled.is_some() {
             let site = if global {
                 plugin_option_site(identity, self)
             } else {
@@ -151,7 +197,7 @@ impl OptionInput {
     }
 
     pub(crate) fn site(&self, command: Option<&str>, path: &[String]) -> InputSite {
-        option_site(command, path, &self.name, &self.decl, self.origin)
+        option_site(command, path, self.shown(), &self.decl, self.origin)
     }
 }
 
@@ -273,6 +319,10 @@ pub(crate) struct CommandDeclaration {
     /// `ctx.stdin` is `None`.
     pub(crate) typed_stdin: bool,
     pub(crate) groups: Vec<OptionGroup>,
+    /// The options an application's edits removed from the plugins that contribute them here.
+    pub(crate) removed: Vec<OptionInput>,
+    /// The keys edits removed from the sets this Command, or this set, applied.
+    pub(crate) set_removals: Vec<SetRemoval>,
     pub(crate) children: Vec<CommandDeclaration>,
     pub(crate) action: Option<ErasedAction>,
     pub(crate) results: Vec<ResultCall>,
@@ -485,6 +535,12 @@ impl CommandDeclaration {
             InputDeclaration::Argument(argument) => Some(&**argument),
             InputDeclaration::Option(_) => None,
         })
+    }
+
+    /// Every option the code of its contributors reads here: the live ones, and the removed ones,
+    /// which read as omitted.
+    pub(crate) fn readable_options(&self) -> impl Iterator<Item = &OptionInput> {
+        self.options().chain(&self.removed)
     }
 
     /// The local options as one scope at `path`.
@@ -733,11 +789,10 @@ impl CommandDeclaration {
             ));
         }
         let mut registry = self.descriptors.clone();
-        let extensions = input_extensions(
-            &decl.facts().extensions,
+        let extensions = option_extensions(
+            &decl,
             &mut registry,
             &site,
-            "1.extend.0",
             ExtensionSubject {
                 phrase: format!("on {subject} option {}", quoted(name)),
                 sentence: site.subject.clone(),
@@ -754,6 +809,7 @@ impl CommandDeclaration {
             parted: false,
             respelled: None,
             taken: Vec::new(),
+            removed: None,
         };
         {
             let mut scope = self.scope_options(&path);
@@ -872,11 +928,12 @@ impl CommandDeclaration {
         resolve: impl Fn(&Self, &str) -> Option<String>,
         in_set: bool,
     ) -> Result<(), DeclarationError> {
-        let (call, word) = match kind {
-            OptionGroupKind::Exclusive => ("exclusive", "exclusive"),
-            OptionGroupKind::OneRequired => ("one_required", "oneRequired"),
-            OptionGroupKind::RequiredTogether => ("required_together", "requiredTogether"),
-            OptionGroupKind::Requires => ("requires", "requires"),
+        let word = kind.word();
+        let call = match kind {
+            OptionGroupKind::Exclusive => "exclusive",
+            OptionGroupKind::OneRequired => "one_required",
+            OptionGroupKind::RequiredTogether => "required_together",
+            OptionGroupKind::Requires => "requires",
         };
         let arguments = if let (OptionGroupKind::Requires, Some((option, needed))) =
             (kind, names.split_first())
@@ -979,10 +1036,20 @@ impl CommandDeclaration {
                 .filter(|group| asks_together(group))
                 .collect()
         };
+        // The one member a removal left a `oneRequired` group is required as well.
+        let required = |option: &OptionInput| {
+            option.decl.requires_presence()
+                || self
+                    .groups
+                    .iter()
+                    .filter_map(sole_required)
+                    .any(|only| only == option.name)
+        };
         for rule in exclusive {
-            if let Some(required) = self.options().find(|option| {
-                rule.members().any(|name| name == option.name) && option.decl.requires_presence()
-            }) {
+            if let Some(required) = self
+                .options()
+                .find(|option| rule.members().any(|name| name == option.name) && required(option))
+            {
                 return Err(fail(
                     format!(
                         "{subject} exclusive group contains required option {}.",
@@ -1015,6 +1082,79 @@ impl CommandDeclaration {
         Ok(())
     }
 
+    /// Takes the groups of a set this declaration applied, which the set judged, and the keys its
+    /// edits removed. `public` answers the name this declaration gave each of the set's options.
+    pub(crate) fn adopt_set<'a>(
+        &mut self,
+        set: &CommandDeclaration,
+        public: impl Fn(&str) -> Option<&'a String>,
+        contributor: Option<&Arc<str>>,
+    ) {
+        for group in &set.groups {
+            let mut group = group.clone();
+            group.rename(&public);
+            self.groups.push(group);
+        }
+        self.set_removals
+            .extend(set.set_removals.iter().map(|removal| SetRemoval {
+                declared: removal.declared.clone(),
+                contributor: contributor.cloned(),
+            }));
+    }
+
+    /// Leaves the removed options out of the groups, and rejects a removal the declaration cannot do
+    /// without: a required option's, or one a group still needs.
+    pub(crate) fn reduce_groups(&mut self) -> Result<(), DeclarationError> {
+        if self.removed.is_empty() {
+            return Ok(());
+        }
+        let subject = command_subject(self.name.as_deref());
+        let fault = |option: &OptionInput, group| {
+            let edit = option.removed.as_ref()?;
+            let owner = EditOwner::plugin(&option.contributor.as_ref()?.identity);
+            Some(edit.still_needed(&owner, Some(&subject), group))
+        };
+        let required = self
+            .removed
+            .iter()
+            .find(|option| option.decl.requires_presence())
+            .and_then(|option| fault(option, None));
+        if let Some(fault) = required {
+            return Err(fault);
+        }
+        let removed = |name: &str| self.removed.iter().find(|option| option.name == name);
+        match without_removed(&self.groups, &|name| removed(name).is_some()) {
+            Ok(groups) => {
+                self.groups = groups;
+                Ok(())
+            }
+            Err(needs) => removed(&needs.member)
+                .and_then(|option| fault(option, Some(needs.kind)))
+                .map_or(Ok(()), Err),
+        }
+    }
+
+    /// Moves the inputs an edit removed out of the declaration's own.
+    fn part_removed(&mut self) {
+        let mut position = 0;
+        let mut before_stdin = 0;
+        let stdin_position = self.stdin_position;
+        let removed = &mut self.removed;
+        self.inputs.retain(|input| {
+            let index = position;
+            position += 1;
+            match input {
+                InputDeclaration::Option(option) if option.removed.is_some() => {
+                    removed.push((**option).clone());
+                    before_stdin += usize::from(index < stdin_position);
+                    false
+                }
+                _ => true,
+            }
+        });
+        self.stdin_position -= before_stdin;
+    }
+
     /// `extend(values)`: one layer, judged against the descriptors the Command already admitted.
     pub(crate) fn extend(
         &mut self,
@@ -1042,9 +1182,22 @@ impl CommandDeclaration {
             .find(|option| option.own_name() == name && option.owned_by(identity))
     }
 
-    /// Whether this Command or one below it holds a local option that passes `test`.
+    /// Whether this Command or one below it holds a local option that passes `test`, a removed one
+    /// included.
     pub(crate) fn any_option(&self, test: &impl Fn(&OptionInput) -> bool) -> bool {
-        self.options().any(test) || self.children.iter().any(|child| child.any_option(test))
+        self.readable_options().any(test)
+            || self.children.iter().any(|child| child.any_option(test))
+    }
+
+    /// Whether the plugin `identity` applied, here or on a Command below, a set that an edit took
+    /// the option `declared` from.
+    pub(crate) fn any_set_removal(&self, identity: &str, declared: &str) -> bool {
+        self.set_removals.iter().any(|removal| {
+            removal.declared == declared && removal.contributor.as_deref() == Some(identity)
+        }) || self
+            .children
+            .iter()
+            .any(|child| child.any_set_removal(identity, declared))
     }
 
     /// The plugin that contributed the Command at `path` below this root. A plugin's Commands join
@@ -1068,6 +1221,9 @@ impl CommandDeclaration {
         for input in &mut self.inputs {
             *input.contributor_mut() = Some(contributor.clone());
         }
+        for removal in &mut self.set_removals {
+            removal.contributor = Some(Arc::clone(&contributor.identity));
+        }
         for edit in edits {
             self.check_one_own(contributor, &edit.declared, path, globals)?;
         }
@@ -1088,6 +1244,8 @@ impl CommandDeclaration {
             });
         }
         self.part_own_names(&contributor.identity, globals);
+        self.part_removed();
+        self.reduce_groups()?;
         for child in &mut self.children {
             let mut child_path = path.to_vec();
             child_path.push(child.name.clone().unwrap_or_default());
@@ -1543,21 +1701,28 @@ impl CommandDeclaration {
     }
 }
 
-/// Validates an option or argument's own values into its store: used where a declaration other
-/// than a Command's call carries them, such as a global option.
+/// An option's own extension values, validated, and then each layer its edits added.
 pub(crate) fn option_extensions(
     decl: &OptionDecl,
     registry: &mut DescriptorRegistry,
     site: &InputSite,
     subject: ExtensionSubject,
 ) -> Result<ExtensionStore, DeclarationError> {
-    input_extensions::<OptionTarget>(
+    let mut store = input_extensions::<OptionTarget>(
         &decl.facts().extensions,
         registry,
         site,
         "1.extend.0",
         subject,
-    )
+    )?;
+    // The `with_options` call that stated a layer validated its values.
+    for layer in &decl.facts().layers {
+        for (descriptor, _) in layer {
+            admit_descriptor(registry, descriptor, None)?;
+        }
+        store.extend(layer.clone());
+    }
+    Ok(store)
 }
 
 #[cfg(test)]

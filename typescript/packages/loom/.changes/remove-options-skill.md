@@ -1,0 +1,1 @@
+- Teach both authoring skills to remove an option from a plugin or an option set, `withOptions({ fields: false })` in `loom-typescript` and `edits.named("fields").disable()` in `loom-rust`, and to have a plugin's own sentences leave out a step whose option the application removed.

@@ -237,6 +237,9 @@ pub struct PluginState {
     pub(crate) identity: String,
     /// The plugin's own global options, in declaration order.
     pub(crate) options: Vec<crate::commands::declaration::OptionInput>,
+    /// The global options the application's edits removed, which the plugin's own code reads as
+    /// omitted.
+    pub(crate) removed: Vec<crate::commands::declaration::OptionInput>,
     /// The local option set the plugin's type names, which core places unless a hook does.
     pub(crate) local: Option<crate::commands::OptionSet>,
     /// What the application's edits state for the plugin's options, one entry per declared name.

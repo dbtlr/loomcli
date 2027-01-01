@@ -15,6 +15,11 @@ function usageHint(command: readonly string[], option: string): string {
   return `Run "${shownCommand([...command, option])}" to see the usage.`;
 }
 
+/** `command` runs the help Command for the page, which a help option with no spelling leaves as the route. */
+function commandUsageHint(command: readonly string[]): string {
+  return `Run "${shownCommand(command)}" to see the usage.`;
+}
+
 /** The accepted-values sentence help derives from a closed set, its values already listed and escaped. */
 function acceptedValues(values: string): string {
   return `One of: ${values}.`;
@@ -170,6 +175,7 @@ export {
   argumentsHeading,
   childHint,
   commandsHeading,
+  commandUsageHint,
   configFactLabel,
   defaultFact,
   deprecatedFact,

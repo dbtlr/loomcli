@@ -493,15 +493,40 @@ function hint(
   return prose(context.localize(say(named, context.style)), { lead: '' }, context);
 }
 
+/** The spellings of an option that ask for each page variant, or nothing for an option with none. */
+function variantSpellings(option: OptionNode | undefined): VariantSpellings | undefined {
+  const extended = option?.long ?? option?.short ?? undefined;
+  return extended === undefined ? undefined : { compact: option?.short ?? extended, extended };
+}
+
+/** How an operator asks the help option for a page: the spelling of each variant. */
+type VariantSpellings = Readonly<Record<HelpVariant, string>>;
+
+/** How an operator reaches a help page: a spelling of the help option, or the help Command. */
+type HelpRoute =
+  | { readonly kind: 'option'; readonly spellings: VariantSpellings }
+  | { readonly kind: 'command'; readonly name: string };
+
 /**
- * The global option that prints help, as the graph holds it: the one marked `opensHelp`, or else a
- * Boolean option named `help`.
+ * The route the hints name: the global option marked `opensHelp` when it has a spelling, or else the
+ * visible child of the root marked so, or else an unmarked Boolean option named `help` with a
+ * spelling.
  */
-function helpOptionOf(graph: CommandGraph): OptionNode | undefined {
-  const marked = graph.globals.find(
-    (option) => readExtension(option, helpInput)?.opensHelp === true,
+function helpRouteOf(graph: CommandGraph): HelpRoute | undefined {
+  const marked = variantSpellings(
+    graph.globals.find((option) => readExtension(option, helpInput)?.opensHelp === true),
   );
-  return marked ?? graph.globals.find(isHelpByName);
+  if (marked !== undefined) {
+    return { kind: 'option', spellings: marked };
+  }
+  const command = visible(graph.root.children).find(
+    (child) => commandHelp(child)?.opensHelp === true,
+  );
+  if (typeof command?.name === 'string') {
+    return { kind: 'command', name: command.name };
+  }
+  const named = variantSpellings(graph.globals.find(isHelpByName));
+  return named && { kind: 'option', spellings: named };
 }
 
 /** Whether an option is a Boolean one named `help`, which an unmarked graph falls back to. */
@@ -510,44 +535,48 @@ function isHelpByName(option: OptionNode): boolean {
 }
 
 /**
- * The closing hints, which spell the help option as the application installed it. The child hint
- * prints when the page printed child rows and spells the variant's own help option. The pointer
- * prints on the compact page alone, when the extended page of the same node holds a block the compact
- * page omitted. A graph with no help option gets no hint, because no command line would answer it.
+ * The closing hints, which spell the help option as the application installed it, or name the help
+ * Command where no help option has a spelling. The child hint prints when the page printed child rows
+ * and spells the variant's own help option. The pointer prints on the compact page alone, when the
+ * extended page of the same node holds a block the compact page omitted. A graph with neither route
+ * gets no hint, because no command line would answer it.
  */
 function hints(
   {
     children,
+    command,
     graph,
     omitted,
-    path,
     variant,
   }: {
     children: readonly CommandNode[];
+    command: CommandNode;
     graph: CommandGraph;
     omitted: boolean;
-    path: string;
     variant: HelpVariant;
   },
   context: ViewContext,
 ): string[] {
-  const option = helpOptionOf(graph);
-  const extended = option?.long ?? option?.short ?? undefined;
-  if (extended === undefined) {
+  const route = helpRouteOf(graph);
+  if (route === undefined) {
     return [];
   }
   const { style } = context;
-  const spelled = (spelling: string) => style.highlight(style.escape(spelling));
-  const name = spelled(path);
-  const child = spelled(variant === 'compact' ? (option?.short ?? extended) : extended);
-  const command = `${name} ${style.dim.italic('<command>')} ${child}`;
+  const spelled = (words: readonly string[]) => style.highlight(style.escape(words.join(' ')));
+  const words =
+    route.kind === 'command'
+      ? [graph.name, route.name, ...command.path]
+      : [graph.name, ...command.path];
+  const asking = (page: HelpVariant) =>
+    route.kind === 'command' ? [] : [spelled([route.spellings[page]])];
+  const child = [spelled(words), style.dim.italic('<command>'), ...asking(variant)].join(' ');
   return [
     ...(isEmpty(children)
       ? []
-      : hint(command, (named, said) => helpPhrase('childHint', named, said), context)),
+      : hint(child, (named, said) => helpPhrase('childHint', named, said), context)),
     ...(variant === 'compact' && omitted
       ? hint(
-          `${name} ${spelled(extended)}`,
+          [spelled(words), ...asking('extended')].join(' '),
           (named, said) => helpPhrase('extendedHint', named, said),
           context,
         )
@@ -644,7 +673,7 @@ function renderPage({ command, graph, variant }: HelpPage, context: ViewContext)
     ...options(command, graph, context),
     groupLines(command, context),
     extended ? listed : [],
-    hints({ children, graph, omitted, path, variant }, context),
+    hints({ children, command, graph, omitted, variant }, context),
     ...epilogsOf(graph, command).map((source) => renderDetails(source, context)),
   ]
     .filter((block) => !isEmpty(block))

@@ -332,16 +332,19 @@ async fn the_refresh_starts_with_the_name_the_application_gave_its_option() {
             edits.named("refresh-notice").rename("look-again");
         })
     };
-    let restricted = mock_process(fields(&["add"]));
-    let no_refresh = plugin().with_options(|edits| {
+    let closed = plugin().with_options(|edits| {
         edits.named("refresh-notice").cli(false);
     });
-    assert_eq!(run_on(&restricted, no_refresh).await.status, 0);
-    assert!(restricted.calls().is_empty());
-    assert!(
-        !sandbox.file.exists(),
-        "a skipped refresh must not mark the cache fresh"
-    );
+    let removed = plugin().with_options(|edits| edits.named("refresh-notice").disable());
+    for no_refresh in [closed, removed] {
+        let restricted = mock_process(fields(&["add"]));
+        assert_eq!(run_on(&restricted, no_refresh).await.status, 0);
+        assert!(restricted.calls().is_empty());
+        assert!(
+            !sandbox.file.exists(),
+            "a skipped refresh must not mark the cache fresh"
+        );
+    }
 
     let started = mock_process(fields(&["add"]));
     assert_eq!(run_on(&started, plugin()).await.status, 0);

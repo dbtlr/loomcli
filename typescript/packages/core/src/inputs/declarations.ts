@@ -5,9 +5,10 @@ import type { InputSite } from '../diagnostics/facts.js';
 import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import type { Phrase } from '../localization/phrase.js';
+import type { ExtensionLayer } from '../plugins/extension.js';
 import type { ValidationLedger } from './ledger.js';
 import { editedConfig } from './option-edits.js';
-import type { EditTable } from './option-edits.js';
+import type { EditSource, EditTable, StatedEdit } from './option-edits.js';
 import type { OptionGroup } from './option-groups.js';
 import type { OptionValues, SpellingTable } from './options.js';
 import type { Owners } from './own-names.js';
@@ -44,6 +45,13 @@ export interface OptionInput<
   readonly authored?: string;
   /** The spellings the plugin's code gave the option and the application's edit took away. */
   readonly taken?: TakenSpellings;
+  /** The extension values edits added over the config's own, one validated layer for each edit. */
+  readonly layers?: readonly ExtensionLayer[];
+  /**
+   * The edit that removed the option, where one did. Only the code of the plugin that declared the
+   * option still knows it, as an option no invocation supplies.
+   */
+  readonly removed?: EditSource;
 }
 
 /** What one edit took from an option: its letter, and each name or alias it left out. */
@@ -118,13 +126,32 @@ export function authoredNameOf(input: InputDeclaration): string {
   return input.kind === 'option' ? (input.authored ?? input.name) : input.name;
 }
 
+/** An option an edit removed, which only the code of the plugin that declared it still knows. */
+export type RemovedOption = OptionInput & { readonly removed: EditSource };
+
+/** Whether an edit removed the option. */
+export function isRemoved(input: InputDeclaration): input is RemovedOption {
+  return input.kind === 'option' && input.removed !== undefined;
+}
+
+/** The name an input goes by where people read it: its public name, or a removed option's declared one. */
+export function shownNameOf(
+  input: Pick<OptionInput, 'declared' | 'name' | 'removed'> | ArgumentInput,
+): string {
+  return 'removed' in input && input.removed !== undefined
+    ? (input.declared ?? input.name)
+    : input.name;
+}
+
 /**
  * One input as a sentence names it: by its public name, or, where an application's edit renamed a
  * plugin's option, by its declared name and then the public one.
  */
-export function namedInput(input: Pick<OptionInput, 'authored' | 'declared' | 'name'>): string {
-  return input.authored === undefined
-    ? quoted(input.name)
+export function namedInput(
+  input: Pick<OptionInput, 'authored' | 'declared' | 'name' | 'removed'>,
+): string {
+  return input.authored === undefined || input.removed !== undefined
+    ? quoted(shownNameOf(input))
     : `${quoted(input.declared ?? input.authored)}, renamed ${quoted(input.name)}`;
 }
 
@@ -185,7 +212,7 @@ export function scoped(inputs: ScopedInputs): ScopedInput[] {
 }
 
 export function identityOf({ global, input }: ScopedInput): InputIdentity {
-  return { global, kind: input.kind, name: input.name };
+  return { global, kind: input.kind, name: shownNameOf(input) };
 }
 
 /**
@@ -193,7 +220,7 @@ export function identityOf({ global, input }: ScopedInput): InputIdentity {
  * An argument declares and reads under one name, so the two namings differ for options alone.
  */
 export function declarationSubject(input: InputDeclaration): string {
-  return inputSubject({ kind: input.kind, spelling: input.name });
+  return inputSubject({ kind: input.kind, spelling: shownNameOf(input) });
 }
 
 /** Where the call that declared one input sits: the call's name and the Command it is on. */
@@ -238,6 +265,11 @@ export function unavailableSpellings(input: OptionInput): TakenSpellings | undef
   return input.taken ?? (input.config.cli === false ? originalSpellings(input) : undefined);
 }
 
+/** Whether any command-line word can supply the option: not one without CLI input or a removed one. */
+export function acceptsWords(input: OptionInput): boolean {
+  return input.config.cli !== false && !isRemoved(input);
+}
+
 /** The spellings an option had and an edit left it without. */
 function takenSpellings(
   input: OptionInput,
@@ -255,8 +287,34 @@ function takenSpellings(
 }
 
 /**
+ * The option a removal leaves for its own plugin's code. The public name it takes holds spaces, so
+ * it is no name a declaration may have: whatever a run keys by public name holds nothing for the
+ * option and never another owner's value, and a group can still name the option until it reduces.
+ */
+function removedOption(input: OptionInput, { call, owner }: StatedEdit): RemovedOption {
+  const declared = declaredNameOf(input);
+  return {
+    ...input,
+    authored: authoredNameOf(input),
+    declared,
+    name: `${owner} option ${declared}`,
+    removed: { call, owner },
+    taken: originalSpellings(input),
+  };
+}
+
+/** The call that applied an option stays on record for the option an edit makes of it. */
+function appliedAs(input: OptionInput, edited: OptionInput): OptionInput {
+  const applying = appliedOptions.get(input);
+  if (applying !== undefined) {
+    appliedOptions.set(edited, applying);
+  }
+  return edited;
+}
+
+/**
  * One option as the edits of its declared name leave it, or the option itself when no edit changes
- * it. A new name keeps the name the option was declared under, the name its action reads, and the
+ * it. A removed option is answered too, and each caller keeps it out of the options it offers. A new name keeps the name the option was declared under, the name its action reads, and the
  * call that declared it. Whatever spelling the edit takes away stays on record, because the plugin's
  * remap words still use it.
  */
@@ -266,22 +324,39 @@ export function editedOption(input: OptionInput, edits: EditTable): OptionInput 
   if (stated === undefined) {
     return input;
   }
+  if (stated.removed) {
+    return appliedAs(input, removedOption(input, stated));
+  }
   const config = editedConfig(input.config, stated, declared);
   const { name = input.name } = stated.edit;
-  if (name === input.name && config === input.config) {
+  if (name === input.name && config === input.config && stated.layers.length === 0) {
     return input;
   }
-  const edited: OptionInput = {
+  return appliedAs(input, {
     ...input,
     config,
     ...(name === input.name ? {} : { authored: authoredNameOf(input), declared, name }),
+    layers: [...(input.layers ?? []), ...stated.layers],
     taken: takenSpellings(input, { config, name }),
+  });
+}
+
+/** The options of one list that edits kept, and those they removed. */
+export interface EditedOptions {
+  readonly kept: readonly OptionInput[];
+  readonly removed: readonly RemovedOption[];
+}
+
+/**
+ * Parts the options an edit removed from the ones it kept. An option set and
+ * a plugin's global options part through it. A Command's state and an attached Command test
+ * `isRemoved` as they place each input, so whatever reads the kept ones never sees a removed one.
+ */
+export function partRemoved(inputs: readonly OptionInput[]): EditedOptions {
+  return {
+    kept: inputs.filter((input) => !isRemoved(input)),
+    removed: inputs.filter((input) => isRemoved(input)),
   };
-  const applying = appliedOptions.get(input);
-  if (applying !== undefined) {
-    appliedOptions.set(edited, applying);
-  }
-  return edited;
 }
 
 /**

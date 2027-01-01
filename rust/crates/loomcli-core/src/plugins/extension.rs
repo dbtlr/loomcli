@@ -220,6 +220,16 @@ impl<T> Clone for ExtensionValue<T> {
     }
 }
 
+// The value can be a secret, so the text names the descriptor alone.
+impl<T> std::fmt::Debug for ExtensionValue<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExtensionValue")
+            .field("identity", &self.descriptor.identity)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Why a descriptor refused a value when it was made.
 #[derive(Clone, Debug)]
 pub(crate) enum ValueFault {
@@ -371,6 +381,9 @@ where
     C::read(identity, stored)
 }
 
+/// One validated layer: at most one value per descriptor, in the order each first arrived.
+pub(crate) type ExtensionLayer = Vec<(AnyExtension, serde_json::Value)>;
+
 /// The descriptors one declaration or Application has admitted, by identity: one identity names
 /// one descriptor.
 pub(crate) type DescriptorRegistry = BTreeMap<&'static str, AnyExtension>;
@@ -453,9 +466,9 @@ pub(crate) fn validate_layer<T>(
     registry: &mut DescriptorRegistry,
     site: &ExtensionSite,
     subject: &ExtensionSubject,
-) -> Result<Vec<(AnyExtension, serde_json::Value)>, DeclarationError> {
+) -> Result<ExtensionLayer, DeclarationError> {
     let mut staged = registry.clone();
-    let mut layer: Vec<(AnyExtension, serde_json::Value)> = Vec::new();
+    let mut layer = ExtensionLayer::new();
     for (index, value) in values.iter().enumerate() {
         let descriptor = &value.descriptor;
         admit_descriptor(&mut staged, descriptor, Some(site.entry(index, None)))?;
@@ -511,7 +524,7 @@ pub(crate) struct ExtensionStore {
 impl ExtensionStore {
     /// Adds a validated layer: a later value replaces an ordinary extension's output whole, and a
     /// collecting extension keeps every output.
-    pub(crate) fn extend(&mut self, layer: Vec<(AnyExtension, serde_json::Value)>) {
+    pub(crate) fn extend(&mut self, layer: ExtensionLayer) {
         for (descriptor, output) in layer {
             match self
                 .entries

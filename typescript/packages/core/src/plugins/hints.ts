@@ -67,7 +67,8 @@ interface FailureHookContext {
   /**
    * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
    * a global option, or a local option it contributed to `command`, which is the Command at `path`
-   * unless the call names another. It is `null` where the plugin has no such option. A hint spells
+   * unless the call names another. It is `null` where the plugin has no such option or the
+   * application removed it. A hint spells
    * its option through this node, because an application can rename it.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names

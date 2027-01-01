@@ -1,0 +1,5 @@
+audit=false
+trace=0
+mode=plain
+cache=true
+limit=none

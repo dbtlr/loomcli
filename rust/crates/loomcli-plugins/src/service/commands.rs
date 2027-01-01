@@ -97,13 +97,15 @@ impl Declared {
         };
         // The same edit applies to every child that declares the system option.
         let system = on(Child::Install, SYSTEM);
+        let account = on(Child::Install, ACCOUNT);
         Flags {
             system_cli: system.cli,
             system: Child::ALL
                 .into_iter()
                 .map(|child| (child, on(child, SYSTEM).spelling))
                 .collect(),
-            account: on(Child::Install, ACCOUNT).spelling,
+            account_cli: account.cli,
+            account: account.spelling,
         }
     }
 

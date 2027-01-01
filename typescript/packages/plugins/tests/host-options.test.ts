@@ -191,7 +191,7 @@ test('completion and suggestions offer no CLI input or correction for a host val
   expect(rejected.stderr).not.toContain('Did you mean');
 });
 
-test('the help Command still works but cannot recommend a disabled help option', async () => {
+test('the help Command still works and answers for a disabled help option', async () => {
   const app = new Application('kit', {
     plugins: [help({ command: true }).withOptions({ help: { cli: false } })],
   }).command(new Command('list').action(() => undefined));
@@ -201,7 +201,7 @@ test('the help Command still works but cannot recommend a disabled help option',
   expect(page.stdout).not.toContain('--help');
   const error = await runOnMock(app, { argv: ['list', '--bogus'] });
   expect(error.status).toBe(2);
-  expect(error.stderr).not.toContain('Run ');
+  expect(error.stderr).toContain('Run "kit help list" to see the usage.\n');
 });
 
 test('the MCP Command description never advertises a transport option the operator cannot use', async () => {

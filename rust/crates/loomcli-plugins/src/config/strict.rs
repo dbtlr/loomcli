@@ -1,12 +1,11 @@
 //! Strict configuration coverage, graph checks, and the input failure shared by readers.
 
-use crate::own_spelling::OwnSpelling;
 use std::sync::Arc;
 
 use loomcli_core::{
     CommandGraph, DeclarationError, DiagnosticParts, DiagnosticRule, Error, Finding, InputError,
     InputIdentity, InputKind, InputProblem, InvokedBy, Issue, OptionNode, diagnostic_rule,
-    escape_control_characters,
+    escape_control_characters, reported_spelling,
 };
 
 use super::document::{Step, Value};
@@ -256,11 +255,12 @@ pub(super) struct OwnName {
     pub(super) spelling: String,
 }
 
-/// How a failure names the two options that choose the configuration file.
+/// How a failure names the two options that choose the configuration file, each one absent when the
+/// application removed it.
 #[derive(Clone, Debug)]
 pub(super) struct FileOptions {
-    pub(super) config: OwnName,
-    pub(super) no_config: OwnName,
+    pub(super) config: Option<OwnName>,
+    pub(super) no_config: Option<OwnName>,
 }
 
 impl FileOptions {
@@ -270,15 +270,15 @@ impl FileOptions {
         invoked_by: InvokedBy,
     ) -> Self {
         let named = |declared: &str| {
-            let OwnSpelling { name, spelling, .. } =
-                OwnSpelling::of(own_option(declared), declared);
-            OwnName {
+            let node = own_option(declared)?;
+            let name = node.name();
+            Some(OwnName {
                 spelling: match invoked_by {
-                    InvokedBy::Name => name.clone(),
-                    InvokedBy::Argv => spelling,
+                    InvokedBy::Name => name.to_owned(),
+                    InvokedBy::Argv => reported_spelling(&node),
                 },
                 input: InputIdentity::new(true, InputKind::Option, name),
-            }
+            })
         };
         Self {
             config: named("config"),
@@ -287,16 +287,17 @@ impl FileOptions {
     }
 }
 
-/// The strict read's ordered input problems. The file's issues use the file diagnostic text.
+/// The strict read's ordered input problems. The file's issues use the file diagnostic text, and
+/// make no problem when the application removed `config`, because no option names the file.
 /// A linked value keeps the option's spelling, issue paths, and source label.
 pub(super) fn failure(
     file_lines: Vec<loomcli_core::Phrase>,
     linked: Vec<LinkedProblem>,
-    config: &OwnName,
+    config: Option<&OwnName>,
 ) -> InputError {
     let mut problems = Vec::new();
     let mut lines = file_lines;
-    if !lines.is_empty() {
+    if let Some(config) = config.filter(|_| !lines.is_empty()) {
         problems.push(InputProblem::Invalid {
             input: config.input.clone(),
             spelling: config.spelling.clone(),
