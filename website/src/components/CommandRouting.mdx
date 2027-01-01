@@ -1,0 +1,10 @@
+import { recipeVersions } from '../loom-release.ts';
+import { languages } from '../project-language.ts';
+
+Loom {recipeVersions[props.language]} for {languages[props.language]}
+
+## Which words reach the command?
+
+When the application declares an `arrivals` command, pass the name `arrivals` as well as its arguments. The normal entry point already supplies these words. Removing the name in the old router would leave Loom looking for a command among the remaining options.
+
+Keep any global options the old tool accepted before the command. Declare them in Loom when forwarding the original arguments. Compare repeated options, help, errors and empty results before changing which calls reach this branch.

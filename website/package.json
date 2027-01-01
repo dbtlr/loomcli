@@ -11,7 +11,8 @@
     "check": "pnpm run check:types && oxlint --deny-warnings && oxfmt --check",
     "check:types": "ASTRO_TELEMETRY_DISABLED=1 astro check",
     "fix": "oxlint --fix && oxfmt",
-    "test": "pnpm run build && playwright test",
+    "test": "pnpm run test:rust && pnpm run build && playwright test",
+    "test:rust": "cd examples/rust && cargo test --locked",
     "test:ci": "node --test scripts/ci-routing.test.ts scripts/site-artifact.test.ts scripts/publish.test.ts",
     "pack:site": "node scripts/pack-site.ts",
     "check:packed": "node --test scripts/packed-site.test.ts"

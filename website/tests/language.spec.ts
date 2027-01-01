@@ -43,9 +43,12 @@ test('the shared guide links only to pages in the current language', async ({ pa
     ]) {
       await expect(page.locator(`main a[href="#${section}"]`)).toHaveCount(1);
     }
+    await expect(
+      page.getByRole('main').getByRole('link', { name: 'Keep a script working' }),
+    ).toHaveAttribute('href', `/${language}/cookbook/keep-a-script-working/`);
     if (language === 'rust') {
-      await expect(page.locator('a[rel=next]')).toHaveCount(0);
-      await expect(page.locator('nav.sidebar')).not.toContainText('Cookbook');
+      await expect(page.locator('a[rel=next]')).toHaveAttribute('href', '/rust/cookbook/');
+      await expect(page.locator('nav.sidebar')).toContainText('Cookbook');
     }
   }
 });
@@ -92,16 +95,21 @@ test('search scopes the index and its empty state to the page language', async (
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const query = dialog.getByRole('searchbox');
-  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await expect(dialog.getByRole('link')).toHaveCount(10);
   await expect(dialog).toContainText('Results for Rust');
   await query.fill('Formatter');
+  await expect(dialog.getByRole('link', { name: 'Formatter', exact: true })).toHaveAttribute(
+    'href',
+    '/rust/plugins/format/',
+  );
+  await query.fill('xyznosuchrecipe');
   await expect(dialog).toContainText('No matches in Rust');
   await query.fill('agent');
   await dialog.getByRole('link', { name: 'Build with an agent' }).click();
   await expect(page).toHaveURL('/rust/guides/build-with-an-agent/');
   await page.goto('/typescript/getting-started/');
   await page.keyboard.press('Control+k');
-  await expect(dialog.getByRole('link')).toHaveCount(7);
+  await expect(dialog.getByRole('link')).toHaveCount(12);
   await query.fill('Formatter');
   await dialog.getByRole('link', { name: 'Formatter', exact: true }).click();
   await expect(page).toHaveURL('/typescript/plugins/format/');
@@ -160,7 +168,7 @@ test('the search field stays visible while scrolling the results', async ({ page
   await page.goto('/typescript/getting-started/');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('link')).toHaveCount(7);
+  await expect(dialog.getByRole('link')).toHaveCount(12);
   await dialog.getByRole('link').last().scrollIntoViewIfNeeded();
   await expect(dialog.getByRole('searchbox')).toBeInViewport();
   await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport();

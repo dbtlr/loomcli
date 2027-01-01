@@ -1,10 +1,94 @@
 ---
 import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
 
-import { pathLanguage } from '../project-language.ts';
+import { tasks } from '../cookbook/tasks.ts';
+import { recipeVersions } from '../loom-release.ts';
+import { languages, pathLanguage } from '../project-language.ts';
+
 const language = pathLanguage(Astro.url.pathname);
+const [, , area, slug, part] = Astro.url.pathname.split('/');
+const task = area === 'cookbook' && tasks.find((item) => item.slug === slug);
+const directory = '/' + language + '/cookbook/';
+const reference =
+  (area === 'plugins' && slug === 'format') || (area === 'reference' && slug === 'command-routing');
+const tested =
+  language && (area === 'cookbook' || reference) ? recipeVersions[language] : undefined;
 ---
 
-<div data-pagefind-filter={language && `project:${language}`}>
-  <PageTitle />
+<div
+  data-cookbook={area === 'cookbook' || undefined}
+  data-pagefind-filter={language && `project:${language}`}
+>
+  {language && tested && (
+    <template data-tested={tested} data-pagefind-ignore>
+      <div class="unavailable">
+        <p>
+          There’s no {languages[language]} <span data-requested></span> edition of “
+          {Astro.locals.starlightRoute.entry.data.title}” here.
+        </p>
+        <a href={Astro.url.pathname}>
+          Read the {languages[language]} {task && !part ? 'recipe' : 'page'} for {tested}
+        </a>
+        {Astro.url.pathname !== directory && <a href={directory}>All recipes</a>}
+      </div>
+    </template>
+  )}
+  <div class="available">
+    {task &&
+      (part ? (
+        <a class="back" href={directory + task.slug + '/#' + part}>
+          <span aria-hidden="true">← </span>Back to {task.title}
+        </a>
+      ) : (
+        <a class="back md:sl-hidden" href={directory + '#' + task.slug}>
+          <span aria-hidden="true">← </span>All recipes
+        </a>
+      ))}
+    {reference && <a class="back" data-recipe-return hidden data-pagefind-ignore></a>}
+    <PageTitle />
+  </div>
 </div>
+<script>
+  import { setupCookbook } from '../cookbook/navigation.ts';
+  setupCookbook();
+</script>
+<style>
+  .back,
+  .unavailable a {
+    color: var(--sl-color-text-accent);
+    text-underline-offset: 3px;
+  }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+  .back[hidden],
+  .unavailable {
+    display: none;
+  }
+  .unavailable a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    margin: 1rem 1.25rem 0 0;
+  }
+  .unavailable p {
+    margin-top: 1rem;
+    overflow-wrap: anywhere;
+  }
+  @media (min-width: 50rem) {
+    .back[class~='md:sl-hidden'] {
+      display: none;
+    }
+  }
+  :global([data-missing-edition]) .unavailable {
+    display: block;
+  }
+  :global([data-missing-edition]) .available .back,
+  :global([data-missing-edition] main .content-panel + .content-panel),
+  :global([data-missing-edition] starlight-toc),
+  :global([data-missing-edition] mobile-starlight-toc) {
+    display: none;
+  }
+</style>

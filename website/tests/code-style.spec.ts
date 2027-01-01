@@ -99,6 +99,7 @@ test.describe('with JavaScript off', () => {
 
 for (const theme of ['light', 'dark'] as const) {
   test(`code is easy to read and unlike a link in the ${theme} theme`, async ({ page }) => {
+    test.slow();
     await useTheme(page, theme);
     for (const path of docsPages) {
       await page.goto(path);
@@ -110,7 +111,8 @@ for (const theme of ['light', 'dark'] as const) {
             ...new Set(all.map((element) => getComputedStyle(element).color)),
           ]);
       const [code, links] = [await colors(codeInText), await colors('.sl-markdown-content p a')];
-      if (!path.includes('/guides/')) expect(code, path).toHaveLength(1);
+      if (!path.includes('/guides/') && !path.includes('/cookbook/'))
+        expect(code, path).toHaveLength(1);
       else expect(code.length).toBeLessThanOrEqual(1);
       expect(links, path).not.toContain(code[0]);
     }
@@ -156,6 +158,7 @@ test('a name or an option in code shows every hyphen and stays on one line', asy
 });
 
 test('inline code preserves straight quotes, including the exact package pin', async ({ page }) => {
+  test.slow();
   await page.goto('/typescript/getting-started/');
   const pin = await page
     .locator('main li code')

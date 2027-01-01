@@ -1,20 +1,21 @@
 ---
-title: Migrate a hand-written command
+pagefind: false
+title: Migrate one command
 description: Route one command of an existing TypeScript tool to Loom, and compare every call with the old version.
 ---
 
 import { Code } from '@astrojs/starlight/components';
-import after from '../../../../../examples/migration/after.ts?raw';
-import arrivals from '../../../../../examples/migration/arrivals.ts?raw';
-import before from '../../../../../examples/migration/before.ts?raw';
-import calls from '../../../../../examples/migration/calls.txt?raw';
-import record from '../../../../../examples/migration/record.sh?raw';
-import trains from '../../../../../examples/migration/trains.ts?raw';
-import { libraryVersion } from '../../../../loom-release.ts';
+import after from '../../../../../../examples/migration/after.ts?raw';
+import arrivals from '../../../../../../examples/migration/arrivals.ts?raw';
+import before from '../../../../../../examples/migration/before.ts?raw';
+import calls from '../../../../../../examples/migration/calls.txt?raw';
+import record from '../../../../../../examples/migration/record.sh?raw';
+import trains from '../../../../../../examples/migration/trains.ts?raw';
+import { libraryVersion } from '../../../../../loom-release.ts';
 
 Use this recipe when a TypeScript tool chooses its commands by hand, such as with a `switch` on the first word, and one command needs JSON or better help. That command moves to Loom. The others stay on the old code.
 
-The example is `rail`, a station timetable with two commands, `arrivals` and `stations`. We tested it with Loom {libraryVersion} on Node.js. We haven’t tested a migration in Rust. The commands are for a macOS or Linux shell.
+The example is `rail`, a station timetable with two commands, `arrivals` and `stations`. We tested it with Loom {libraryVersion} on Node.js. The commands are for a macOS or Linux shell.
 
 ## Before you copy the example
 

@@ -1,0 +1,20 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+import { Content, getHeadings } from '../../../components/CommandRouting.mdx';
+import { languageIds } from '../../../project-language.ts';
+
+export function getStaticPaths() {
+  return languageIds.map((language) => ({ params: { language } }));
+}
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Command routing',
+    description: 'Keep the command name and arguments when moving one branch of a router to Loom.',
+  }}
+  headings={getHeadings()}
+>
+  <Content language={Astro.params.language} />
+</StarlightPage>

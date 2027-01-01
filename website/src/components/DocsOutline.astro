@@ -20,6 +20,17 @@ import ProjectLanguage from './ProjectLanguage.astro';
       --sl-mobile-toc-height: 3.375rem;
       --sl-menu-button-size: 2.75rem;
     }
+    :global([data-missing-edition]) .compact {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      inset-inline: 0;
+      top: var(--sl-nav-height);
+      padding-inline: var(--sl-nav-pad-x);
+      height: var(--sl-mobile-toc-height);
+      background: var(--sl-color-bg-nav);
+      border-bottom: 1px solid var(--sl-color-hairline);
+    }
     :global(.sl-menu-button) {
       align-items: center;
       justify-content: center;

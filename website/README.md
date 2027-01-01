@@ -8,7 +8,7 @@ This directory is its own pnpm workspace with its own lockfile. It builds withou
 
 ## Run it
 
-You need Node.js 24 or later and pnpm 12.21.0. Run every command from `website/`.
+You need Node.js 24 or later and pnpm 12.21.0. To test the Rust examples, install rustup. The examples pin the toolchain in `examples/rust/rust-toolchain.toml`. Run every command from `website/`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -24,7 +24,8 @@ When a coding agent starts `pnpm dev` or `pnpm preview`, Astro runs the server i
 ```sh
 pnpm check     # types, lint and formatting
 pnpm fix       # apply lint and formatting fixes
-pnpm test      # build, then test the built pages in Chromium
+pnpm test      # test the Rust examples, build and test the pages in Chromium
+pnpm test:rust # run just the Rust example tests with the locked dependencies
 ```
 
 Three more checks cover the parts that publish the site. The workflow tests use Bash and jq, with local stand-ins for GitHub and Wrangler. Run them after `pnpm test`, because the last two read its build.
@@ -85,15 +86,18 @@ Check the examples against the published packages and crates. Compare terminal a
 
 | Path | What it holds |
 | --- | --- |
-| `src/loom-release.ts` | The CLI version for setup and the TypeScript library version for the examples |
+| `src/loom-release.ts` | The CLI version for setup and the two library releases for the examples |
 | `src/setup-requests.ts` | Setup requests shared by the homepage and each language’s Getting started page |
 | `src/pages/index.astro`, `src/components/home/` | The homepage |
 | `src/content/docs/` | Language-specific documentation on Starlight’s layout |
 | `src/components/BuildWithAgent.mdx`, `src/pages/[language]/guides/build-with-an-agent.astro` | One shared guide rendered at both language URLs |
 | `src/project-language.ts`, `src/docs-navigation.ts` | Browser preference and language-specific navigation |
+| `src/cookbook/` | Task groups, steps and transcripts shared between the recipe pages and Markdown, plus navigation between editions and references |
+| `src/pages/[language]/cookbook/` | The directory, recipes, Markdown downloads, previews and examples |
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
 | `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
 | `examples/migration/` | The hand-written `rail` tool before and after one command moves to Loom, and the script that compares them |
+| `examples/rust/` | Standalone Cargo package for the Rust examples, with tests against released crates |
 | `src/components/RequestBox.astro` | A request that readers copy and send to their coding agent |
 | `src/code-words.ts` | The Markdown step that keeps options such as `--limit` on one line |
 | `src/styles/` | Shared homepage rules, and Loom's fonts and colors for Starlight |
@@ -102,7 +106,7 @@ Check the examples against the published packages and crates. Compare terminal a
 
 ## Read the Formatter answer as Markdown
 
-The Add JSON output guide and the Keep a script working recipe link to the same answer about adding JSON without changing what an existing script reads. The Formatter page owns that explanation.
+The TypeScript Add JSON output guide and the Keep a script working recipe link to the same answer about adding JSON without changing what an existing script reads. The Formatter page owns that explanation.
 
 | What to read | Path in the built site |
 | --- | --- |
@@ -117,7 +121,7 @@ The build renders the HTML and both Markdown files from the same source. A reade
 
 The `website` job in [`ci.yml`](../.github/workflows/ci.yml) runs the checks above on every push to `main`, and when a pull request changes `website/`, `brand/` or a path every job shares, such as `.github/`. The required `Node LTS / verify` check fails when the website job fails.
 
-A pull request that changes only `website/` skips the Linux TypeScript and Rust build and test jobs in `ci.yml`. The separate [PR guard](../.github/workflows/pr.yml) still builds the Loom CLI. The macOS checks still apply.
+A pull request that changes only `website/` skips the Linux TypeScript and Rust build and test jobs in `ci.yml`. The website job still tests the standalone examples against published crates. The separate [PR guard](../.github/workflows/pr.yml) still builds the Loom CLI. The macOS checks still apply.
 
 When every check has passed, the job uploads `packed/` as the artifact `loom-website`. The job has no Cloudflare credentials and never publishes the site. The website publishes independently of CLI and library releases.
 
@@ -247,9 +251,9 @@ The [CLI, TypeScript libraries and Rust crates release independently](../docs/ma
 
 1. For a CLI release, wait for the npm package, Cargo launcher and GitHub release. Change `loomVersion` in `src/loom-release.ts`.
 2. Follow both updated setup requests in empty projects. Check `loom --version`, the pin and the installed skills, and restore each project from a fresh clone.
-3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. TypeScript recipes, Formatter and the two TypeScript-only Guides read `libraryVersion` from the exact `@loomcli/core` pin. For a Rust library release, update the Rust examples' exact crate pins and lockfile together and check the release shown on the Rust pages. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude` when updating TypeScript.
+3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. TypeScript recipes, Formatter and the two TypeScript-only Guides read `libraryVersion` from the exact `@loomcli/core` pin. For a Rust library release, change `rustVersion`, the exact crate pins in `examples/rust/Cargo.toml` and the lockfile together. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude` when updating TypeScript.
 4. Correct any claim that the release changed. Check the setup instructions and prerequisites against [install](../docs/toolchain/install.md), [init](../docs/toolchain/init.md) and [build](../docs/toolchain/build.md). Compare the output examples with [Formatter](../docs/plugins/format.md) and [results](../docs/core/results.md).
-5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/typescript/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command.mdx`.
+5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/typescript/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command/example.mdx`. Compare the Rust examples against the same calls in their recipes.
 
 ## Fonts
 

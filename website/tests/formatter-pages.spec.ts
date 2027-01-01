@@ -75,6 +75,7 @@ test('a reader goes from setup to the Guide, the recipe and the answer', async (
   await expect(page).toHaveURL('/typescript/guides/add-json-output/');
   await main.getByRole('link', { name: 'Keep a script working' }).first().click();
   await expect(page).toHaveURL(recipePath);
+  await main.locator('a#example').click();
   for (const path of [markdownPath, answerPath]) {
     await expect(main.locator(`a[href="${path}"]`)).toBeVisible();
   }
@@ -164,7 +165,7 @@ test('the code on each page is the code these checks compile and run', async ({
   expect(change?.code).toBeTruthy();
   expect(third.replace(`  ${change?.code}`, '')).toBe(second);
 
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const program = page.locator('figure').filter({ hasText: 'new Application' });
   const lines = await program.locator('.ec-line').allTextContents();
   // The site renders an empty line as a line break of its own.
@@ -190,7 +191,7 @@ test('the recipe’s commands compare the output in a real shell', async ({ page
   const run = async (script: string) =>
     await promisify(execFile)('sh', ['-c', script], { cwd: folder, env: environment });
 
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const scripts = await page.locator('pre[data-language="sh"]').allInnerTexts();
   const [save = '', compare = '', json = '', ...rest] = scripts;
   expect(rest).toEqual([]);

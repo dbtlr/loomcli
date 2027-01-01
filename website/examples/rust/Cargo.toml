@@ -1,0 +1,14 @@
+[package]
+name = "cookbook"
+edition = "2024"
+publish = false
+
+[dependencies]
+loomcli-core = "=0.23.0"
+loomcli-plugins = { version = "=0.23.0", features = ["format", "table"] }
+loomcli-validators = "=0.23.0"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+loomcli-testing = "=0.23.0"
+tokio = { version = "1", features = ["macros", "rt"] }
