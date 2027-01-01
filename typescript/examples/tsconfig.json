@@ -23,6 +23,7 @@
     { "path": "custom-validator" },
     { "path": "stream-rows" },
     { "path": "migrate-a-command" },
-    { "path": "host-selected-connection" }
+    { "path": "host-selected-connection" },
+    { "path": "different-callers" }
   ]
 }

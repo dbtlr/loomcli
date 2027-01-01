@@ -148,6 +148,8 @@ mod manifest_document;
 mod manpage_generate;
 #[cfg(all(feature = "manpage", feature = "help"))]
 mod manpage_install;
+#[cfg(all(feature = "mcp", feature = "help", feature = "format"))]
+mod mcp_caller_routes;
 #[cfg(feature = "mcp")]
 mod mcp_calls;
 #[cfg(all(feature = "mcp", feature = "help", feature = "format"))]
