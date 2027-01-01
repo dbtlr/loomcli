@@ -1,6 +1,7 @@
 ---
 import { Code, Icon } from '@astrojs/starlight/components';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { getCollection, render } from 'astro:content';
 
 import CodeText from '../../../../components/CodeText.astro';
 import { recipe } from '../../../../cookbook/recipes.ts';
@@ -9,6 +10,12 @@ import { recipePaths } from '../../../../cookbook/tasks.ts';
 export const getStaticPaths = recipePaths;
 const { task, language } = Astro.props;
 const entry = recipe(language, task);
+// The two TypeScript walkthroughs previously lived on the recipe URLs.
+const [walkthrough] = await getCollection(
+  'docs',
+  (doc) => language === 'typescript' && doc.id === `typescript/cookbook/${task.slug}/example`,
+);
+const sections = walkthrough ? (await render(walkthrough)).headings : [];
 const headings = entry.steps.map((step) => ({ depth: 2, slug: step.id, text: step.title }));
 ---
 
@@ -54,6 +61,22 @@ const headings = entry.steps.map((step) => ({ depth: 2, slug: step.id, text: ste
       Example <Icon name="right-arrow" size="1.1rem" />
     </a>
   </div>
+  {sections.length > 0 && (
+    <noscript>
+      <nav aria-label="Sections in the worked example" data-pagefind-ignore>
+        <strong>In the worked example</strong>
+        <ul>
+          {sections.map(({ slug, text }) => (
+            <li>
+              <a id={slug} href={entry.example + '#' + slug}>
+                {text}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </noscript>
+  )}
 </StarlightPage>
 
 <style>

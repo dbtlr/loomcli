@@ -22,6 +22,12 @@ export function setupCookbook() {
   if (missing) {
     document.documentElement.dataset.missingEdition = '';
     available.content.querySelector('[data-requested]')!.textContent = edition;
+    // The static template knows the path. Only the browser sees the answer fragment.
+    const recovery = available.content.querySelector<HTMLAnchorElement>('[data-available-page]')!;
+    const target = new URL(recovery.href, location.href);
+    target.hash = location.hash;
+    if (task) target.searchParams.set('from', task.slug);
+    recovery.href = target.href;
     const heading = document.querySelector('main h1')!;
     heading.textContent = 'This edition is unavailable';
     heading.after(available.content);

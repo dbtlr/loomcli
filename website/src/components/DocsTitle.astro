@@ -26,7 +26,7 @@ const tested =
           There’s no {languages[language]} <span data-requested></span> edition of “
           {Astro.locals.starlightRoute.entry.data.title}” here.
         </p>
-        <a href={Astro.url.pathname}>
+        <a data-available-page href={Astro.url.pathname}>
           Read the {languages[language]} {task && !part ? 'recipe' : 'page'} for {tested}
         </a>
         {Astro.url.pathname !== directory && <a href={directory}>All recipes</a>}

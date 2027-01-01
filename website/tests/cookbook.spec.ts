@@ -141,15 +141,72 @@ test('each example displays the tested sources and returns to its recipe', async
     }
   }
 });
-test('bookmarks into the two original TypeScript examples still reach their sections', async ({
+// These were links into the original pages before their worked examples moved.
+const originalSections = {
+  'keep-a-script-working': [
+    'before-you-start',
+    'save-what-the-script-gets-today',
+    'add-formatter',
+    'compare-the-output',
+    'read-the-json',
+    'leave-the-piped-view-alone',
+  ],
+  'migrate-one-command': [
+    'before-you-copy-the-example',
+    'save-what-callers-get-today',
+    'move-the-command',
+    'compare-every-call',
+    'check-the-new-output',
+    'differences-that-remain',
+  ],
+};
+for (const javaScriptEnabled of [true, false]) {
+  test.describe(`original bookmarks with JavaScript ${javaScriptEnabled ? 'on' : 'off'}`, () => {
+    test.use({ javaScriptEnabled });
+    test('all twelve saved sections lead to their worked examples', async ({ page }) => {
+      test.slow();
+      for (const [slug, ids] of Object.entries(originalSections)) {
+        const recipe = '/typescript/cookbook/' + slug + '/';
+        for (const id of ids) {
+          await page.goto(recipe + '#' + id);
+          const target = recipe + 'example/#' + id;
+          if (!javaScriptEnabled) {
+            const link = page.locator('a#' + id);
+            await expect(link).toBeInViewport();
+            await expect(link).toHaveAttribute('href', target);
+            await link.click();
+          }
+          await expect(page).toHaveURL(target);
+          await expect(page.locator('h2#' + id)).toBeInViewport();
+        }
+      }
+    });
+  });
+}
+
+test('recovering a rule restores its section and only a recognized recipe return', async ({
   page,
 }) => {
-  for (const [slug, id] of [
-    ['keep-a-script-working', 'read-the-json'],
-    ['migrate-one-command', 'differences-that-remain'],
-  ]) {
-    await page.goto('/typescript/cookbook/' + slug + '/#' + id);
-    await expect(page.locator('#' + id)).toBeInViewport();
+  const path = '/rust/plugins/format/';
+  const hash = '#will-adding-json-break-my-script';
+  const recipe = 'keep-a-script-working';
+  for (const from of [recipe, 'unknown', 'migrate-one-command']) {
+    await page.goto(path + '?from=' + from + '&edition=0.22.0' + hash);
+    const notice = page.locator('main .unavailable');
+    await expect(notice.getByRole('link', { name: 'All recipes' })).toHaveAttribute(
+      'href',
+      '/rust/cookbook/',
+    );
+    await notice.getByRole('link', { name: /Read the Rust page/ }).click();
+    await expect(page).toHaveURL(path + (from === recipe ? '?from=' + recipe : '') + hash);
+    await expect(page.locator(hash)).toBeInViewport();
+    if (from === recipe) {
+      await page.getByRole('link', { name: 'Back to Keep a script working' }).click();
+      await expect(page).toHaveURL('/rust/cookbook/' + recipe + '/#rule');
+      await expect(page.locator('main #rule')).toBeInViewport();
+    } else {
+      await expect(page.locator('[data-recipe-return]')).not.toBeVisible();
+    }
   }
 });
 
