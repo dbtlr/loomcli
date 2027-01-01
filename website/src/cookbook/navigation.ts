@@ -59,7 +59,8 @@ export function setupCookbook() {
       continue;
     const selector = link.matches('[data-project-language] a');
     const target = new URL(link.href);
-    if (selector && task && back) target.searchParams.set('from', task.slug);
+    const samePageSection = target.pathname === location.pathname && target.hash;
+    if ((selector || samePageSection) && task && back) target.searchParams.set('from', task.slug);
     if (edition && (!missing || selector)) target.searchParams.set('edition', edition);
     if (target.href !== link.href) link.href = target.href;
   }

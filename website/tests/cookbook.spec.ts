@@ -235,23 +235,74 @@ test.describe('static Cookbook links', () => {
   });
 });
 
-test('all five rule answers keep the departure, edition and shared section after a language switch', async ({
+for (const [width, height, source, destination] of [
+  [390, 740, 'typescript', 'rust'],
+  [1440, 900, 'rust', 'typescript'],
+  [1280, 800, 'typescript', 'rust'],
+] as const) {
+  test(`all five rule answers keep the recipe, edition and section at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    for (const [slug, title] of tasks) {
+      await page.goto('/' + source + '/cookbook/' + slug + '/?edition=0.23.0');
+      const rule = page.locator('main #rule');
+      const anchor = await rule.evaluate((link: HTMLAnchorElement) => link.hash);
+      await rule.click();
+      await expect(page.locator(anchor)).toBeInViewport();
+      await page.locator('details[data-project-language]:visible summary').click();
+      await page
+        .locator('details[data-project-language]:visible a[data-language="' + destination + '"]')
+        .click();
+      await expect(page).toHaveURL(
+        (url) => url.pathname.startsWith('/' + destination + '/') && url.hash === anchor,
+      );
+      await expect(page.locator(anchor)).toBeInViewport();
+      await page.getByRole('link', { name: 'Back to ' + title }).click();
+      await expect(page).toHaveURL(
+        '/' + destination + '/cookbook/' + slug + '/?edition=0.23.0#rule',
+      );
+      await expect(rule).toBeInViewport();
+    }
+  });
+}
+
+test('links within Formatter keep the way back without changing the plain sidebar link', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 740 });
-  for (const [slug, title] of tasks) {
-    await page.goto('/typescript/cookbook/' + slug + '/?edition=0.23.0');
-    const rule = page.locator('main #rule');
-    const anchor = await rule.evaluate((link: HTMLAnchorElement) => link.hash);
-    await rule.click();
-    await expect(page.locator(anchor)).toBeInViewport();
-    await page.locator('details[data-project-language]:visible summary').click();
-    await page.getByRole('link', { name: 'Rust', exact: true }).click();
-    await expect(page.locator(anchor)).toBeInViewport();
-    await page.getByRole('link', { name: 'Back to ' + title }).click();
-    await expect(page).toHaveURL('/rust/cookbook/' + slug + '/?edition=0.23.0#rule');
-    await expect(rule).toBeInViewport();
+  const path = '/typescript/cookbook/keep-a-script-working/?edition=0.23.0';
+  for (const name of ['Formatter adds an option', 'how to make JSON the default for a pipe']) {
+    await page.goto(path);
+    await page.locator('main #rule').click();
+    await page.getByRole('main').getByRole('link', { name, exact: true }).click();
+    await expect(
+      page.locator('nav.sidebar').getByRole('link', { name: 'Formatter', exact: true }),
+    ).toHaveAttribute(
+      'href',
+      new URL('/typescript/plugins/format/?edition=0.23.0', page.url()).href,
+    );
+    await page.getByRole('link', { name: 'Back to Keep a script working' }).click();
+    await expect(page).toHaveURL(path + '#rule');
   }
+});
+
+test('unavailable editions use the same recovery link colour in both places', async ({ page }) => {
+  await page.goto('/rust/cookbook/select-fields/?edition=0.22.0');
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    const link = page.locator('main .unavailable a').first();
+    await expect(link).toBeVisible();
+    await expect(page.locator('nav.sidebar .recovery a')).toHaveCSS(
+      'color',
+      await link.evaluate((el) => getComputedStyle(el).color),
+    );
+  }
+});
+
+test('the streaming example marks the failure name and package as code', async ({ page }) => {
+  await page.goto('/typescript/cookbook/stream-json-lines/example/');
+  const names = await page.locator('main p code').allTextContents();
+  expect(names).toEqual(expect.arrayContaining(['FatalError', '@loomcli/core']));
 });
 
 test('the Rust release on the site agrees with every direct Loom crate pin', async () => {

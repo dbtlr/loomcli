@@ -6,6 +6,7 @@ import after from '../../../../../examples/formatter/after.ts?raw';
 import piped from '../../../../../examples/formatter/piped.ts?raw';
 import stream from '../../../../../examples/formatter/stream.ts?raw';
 import manifest from '../../../../../examples/rust/Cargo.toml?raw';
+import CodeText from '../../../../components/CodeText.astro';
 import { recipe } from '../../../../cookbook/recipes.ts';
 import { recipePaths } from '../../../../cookbook/tasks.ts';
 import { recipeVersions } from '../../../../loom-release.ts';
@@ -94,14 +95,14 @@ const headings = [
   ) : (
     <>
       <p>
-        In a fresh project with Node.js 24, save this as <code>items.ts</code>.
+        In a fresh project with Node.js 24, save this as <code>items.mts</code>.
       </p>
-      <Code code={source} lang="ts" title="items.ts" />
+      <Code code={source} lang="ts" title="items.mts" />
       <Code
         code={
           streaming
-            ? "import { stream } from './items.ts';\nawait stream().run();"
-            : "import { application } from './items.ts';\nawait application.run();"
+            ? "import { stream } from './items.mts';\nawait stream().run();"
+            : "import { application } from './items.mts';\nawait application.run();"
         }
         lang="ts"
         title="main.mts"
@@ -140,12 +141,21 @@ const headings = [
       caller relies on its words.
     </p>
   )}
+  {migration && (
+    <p>
+      <CodeText text="This example uses Loom’s `integer()` validator for the same range. It accepts different spellings from the original parser. For example, `--limit +2` worked before the move and now exits with status 2. Reuse the original check if callers rely on that spelling." />
+    </p>
+  )}
   {streaming && (
     <p>
       To see an incomplete export, replace the second row with a failure.{' '}
-      {rust
-        ? 'Return an error from the iterator on its second call.'
-        : 'Throw a FatalError from @loomcli/core after the first yield.'}{' '}
+      <CodeText
+        text={
+          rust
+            ? 'Return an error from the iterator on its second call.'
+            : 'Throw a `FatalError` from `@loomcli/core` after the first `yield`.'
+        }
+      />{' '}
       Check the line already written, the error on standard error and the exit status.
     </p>
   )}

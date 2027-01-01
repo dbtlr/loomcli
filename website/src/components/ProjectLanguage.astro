@@ -94,10 +94,16 @@ const icons = { rust: 'seti:rust', typescript: 'seti:typescript' } as const;
       const active = document.querySelector<HTMLAnchorElement>(
         'starlight-toc a[aria-current=true], mobile-starlight-toc a[aria-current=true]',
       );
-      // At the top, the URL may still name a section the reader scrolled away from.
+      // Near the end of a page the linked heading may never reach the outline's
+      // active line. Keep that heading until the reader scrolls away from it.
+      const linked = document.getElementById(location.hash.slice(1));
+      const box = linked instanceof HTMLHeadingElement ? linked.getBoundingClientRect() : undefined;
+      const inView = box && box.top >= 0 && box.top < window.innerHeight;
       const hash = document.documentElement.hasAttribute('data-missing-edition')
         ? ''
-        : (active?.hash ?? location.hash);
+        : inView
+          ? location.hash
+          : (active?.hash ?? location.hash);
       for (const option of options) {
         const headings = option.dataset.headings?.split(' ');
         option.hash = headings?.includes(hash.slice(1)) ? hash : '';

@@ -4,7 +4,8 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+
+import { shownFile } from './shown-file.ts';
 
 const recipePath = '/typescript/cookbook/migrate-one-command/';
 const example = new URL('../examples/migration/', import.meta.url);
@@ -39,16 +40,6 @@ async function installRail(folder: string) {
   };
 }
 
-/** The text a reader copies from a code block, which has no final newline. */
-async function shownFile(page: Page, title: string) {
-  const caption = page.locator('figcaption').getByText(title, { exact: true });
-  const figure = page.locator('figure').filter({ has: caption });
-  await expect(figure, title).toHaveCount(1);
-  const lines = await figure.locator('.ec-line .code').allTextContents();
-  // The site renders an empty line as a line break of its own.
-  return lines.map((line) => line.replace(/^\n$/u, '')).join('\n');
-}
-
 test('a reader goes from setup to each guide and the migration recipe', async ({ page }) => {
   const main = page.locator('main');
   await page.goto('/typescript/getting-started/');
@@ -56,7 +47,11 @@ test('a reader goes from setup to each guide and the migration recipe', async ({
   await expect(page).toHaveURL('/typescript/guides/build-with-an-agent/');
   await main.locator('a[rel=next]').click();
   await expect(page).toHaveURL('/typescript/guides/move-one-command/');
-  await main.getByRole('link', { exact: true, name: 'Migrate a hand-written command' }).click();
+  await expect(main.getByRole('link', { name: 'comparison script', exact: true })).toHaveAttribute(
+    'href',
+    recipePath + 'example/#save-what-callers-get-today',
+  );
+  await main.getByRole('link', { exact: true, name: 'Migrate one command' }).click();
   await expect(page).toHaveURL(recipePath);
 });
 

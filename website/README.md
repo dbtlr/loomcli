@@ -1,6 +1,6 @@
 # Loom website
 
-The Loom website includes the homepage, Getting started, Guides, Cookbook recipes and the Formatter reference. [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) build the static site in `dist/`.
+The Loom website includes the homepage, Getting started, Guides, Cookbook recipes and the Formatter and Command routing references. [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) build the static site in `dist/`.
 
 This directory is its own pnpm workspace with its own lockfile. It builds without the packages in `typescript/` or `rust/`, and they don't depend on it. It reads the logo and icon from [`brand/`](../brand).
 
@@ -93,9 +93,9 @@ Check the examples against the published packages and crates. Compare terminal a
 | `src/components/BuildWithAgent.mdx`, `src/pages/[language]/guides/build-with-an-agent.astro` | One shared guide rendered at both language URLs |
 | `src/project-language.ts`, `src/docs-navigation.ts` | Browser preference and language-specific navigation |
 | `src/cookbook/` | Task groups, steps and transcripts shared between the recipe pages and Markdown, plus navigation between editions and references |
-| `src/pages/[language]/cookbook/` | The directory, recipes, Markdown downloads, previews and examples |
+| `src/pages/[language]/cookbook/` | The directory, recipes, Markdown downloads, previews and generated examples. The two longer TypeScript examples live in `src/content/docs/typescript/cookbook/`. |
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
-| `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
+| `examples/formatter/` | The example app before and after Formatter, with JSON as the piped view, and streaming JSON Lines |
 | `examples/migration/` | The hand-written `rail` tool before and after one command moves to Loom, and the script that compares them |
 | `examples/rust/` | Standalone Cargo package for the Rust examples, with tests against released crates |
 | `src/components/RequestBox.astro` | A request that readers copy and send to their coding agent |
