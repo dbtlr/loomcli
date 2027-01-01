@@ -53,11 +53,31 @@ Changing the theme requires JavaScript. Without it, the homepage is light and th
 
 ## Project language
 
-Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started and Build with an agent. The other two Guides, both Cookbook recipes and Formatter are currently available in TypeScript. The [Formatter Markdown links](#read-the-formatter-answer-as-markdown) use the same language prefix.
+Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started, Build with an agent and the Cookbook. The Move one command to Loom and Add JSON output Guides are available in TypeScript. Keep the links from those Guides to their matching TypeScript recipes.
 
 The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
 On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons and saving a preference require JavaScript.
+
+## Cookbook links
+
+Start at `/typescript/cookbook/` or `/rust/cookbook/`. A recipe keeps its name in the URL when it moves between groups. For example, `/rust/cookbook/keep-a-script-working/` opens the recipe and `/rust/cookbook/keep-a-script-working.md` returns the Markdown directly, without JavaScript.
+
+| Task | Name in both languages |
+| --- | --- |
+| Keep a script working when adding optional JSON | `keep-a-script-working` |
+| Change the output for pipes | `change-piped-output` |
+| Select fields | `select-fields` |
+| Stream JSON Lines | `stream-json-lines` |
+| Migrate one command | `migrate-one-command` |
+
+The browser page and the Markdown share the same instructions, comparison and links to the example and the rule. Name the exact library release tested in that language. A reader who lands on one recipe can use it without reading a Guide first. Keep the rule in its reference. For instance, the recipe checks what a script reads and Formatter explains why the output stays the same.
+
+The **Markdown** link opens a readable preview with a link to the plain `.md` file. Link back from the preview, the example and the rule to the point of departure in the recipe. For example, open **Will adding JSON break my script?** from the TypeScript recipe, switch to Rust and follow the return link. It leads to the same question in the Rust recipe. Ordinary links work without a saved preference. Keep the existing TypeScript recipe and Formatter bookmarks working.
+
+The site covers one tested release per language. Both start at 0.23.0. In a browser with JavaScript, append `?edition=0.22.0` to a recipe URL to check whether the recipe covers that release. Show the [unavailable edition message](DESIGN.md#cookbook) for a mismatch. Carry the request through a language switch and let the reader explicitly choose the available release. This query only checks availability in the browser. Static files always name the release they cover, including when JavaScript is off. There is no historical archive here.
+
+Check the examples against the published packages and crates. Compare terminal and redirected output, standard error and exit status. For JSON Lines, check that a row reaches the caller before the source finishes, then fail the source and check which lines remain. Before first publication, have a fresh coding agent apply each technique to a different app in each language and check the result independently. Keep those trials outside the Loom CLI.
 
 ## Where things are
 
@@ -225,7 +245,7 @@ The [CLI and TypeScript libraries release independently](../docs/maintaining/rel
 
 1. For a CLI release, wait for the npm package, Cargo launcher and GitHub release. Change `loomVersion` in `src/loom-release.ts`.
 2. Follow both updated setup requests in empty projects. Check `loom --version`, the pin and the installed skills, and restore each project from a fresh clone.
-3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. The TypeScript-only Guides, recipes and Formatter read `libraryVersion` from the exact `@loomcli/core` pin. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude`.
+3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. TypeScript recipes, Formatter and the two TypeScript-only Guides read `libraryVersion` from the exact `@loomcli/core` pin. For a Rust library release, update the Rust examples' exact crate pins and lockfile together and check the release shown on the Rust pages. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude` when updating TypeScript.
 4. Correct any claim that the release changed. Check the setup instructions and prerequisites against [install](../docs/toolchain/install.md), [init](../docs/toolchain/init.md) and [build](../docs/toolchain/build.md). Compare the output examples with [Formatter](../docs/plugins/format.md) and [results](../docs/core/results.md).
 5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/typescript/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command.mdx`.
 
