@@ -13,6 +13,8 @@ Adding Formatter keeps the views your command already declares, including its de
 
 A command that prints directly instead of declaring a result needs a view first. Check names throughout the application before adding the plugin.
 
+To try this in your app, [ask your agent](/rust/guides/add-json-output/) or give it [the recipe](/rust/cookbook/keep-a-script-working/).
+
 ## What Formatter adds
 
 Enable the `format` feature of `loomcli-plugins`. Add `format()` to the application’s plugins. Formatter adds `--format` to commands with results and supplies the missing `json` and `jsonl` views. It adds `--fields` when it contributes an encoding. Existing views keep their own field selection.

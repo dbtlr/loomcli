@@ -11,9 +11,8 @@ function languagePages(language: string) {
   return [
     `/${language}/getting-started/`,
     `/${language}/guides/build-with-an-agent/`,
-    ...(language === 'typescript'
-      ? ['/typescript/guides/move-one-command/', '/typescript/guides/add-json-output/']
-      : []),
+    `/${language}/guides/move-one-command/`,
+    `/${language}/guides/add-json-output/`,
     `/${language}/cookbook/`,
     ...recipeNames.flatMap((name) =>
       ['', 'markdown/', 'example/'].map((part) => `/${language}/cookbook/${name}/${part}`),

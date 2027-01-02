@@ -16,7 +16,7 @@ export default defineConfig({
   integrations: [
     starlight({
       customCss: ['./src/styles/docs.css'],
-      // The shared Guide and routing answer render in both languages outside the docs collection.
+      // The shared Guides and routing answer render in both languages outside the docs collection.
       markdown: { processedDirs: ['./src/components'] },
       components: {
         PageTitle: './src/components/DocsTitle.astro',
@@ -37,9 +37,8 @@ export default defineConfig({
             label: 'Guides',
             items: [
               { label: 'Build with an agent', link: `/${id}/guides/build-with-an-agent/` },
-              ...(id === 'typescript'
-                ? ['typescript/guides/move-one-command', 'typescript/guides/add-json-output']
-                : []),
+              { label: 'Move one command to Loom', link: `/${id}/guides/move-one-command/` },
+              { label: 'Add JSON output', link: `/${id}/guides/add-json-output/` },
             ],
           },
           {

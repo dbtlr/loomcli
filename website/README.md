@@ -54,7 +54,7 @@ Changing the theme requires JavaScript. Without it, the homepage is light and th
 
 ## Project language
 
-Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started, Build with an agent and the Cookbook. The Move one command to Loom and Add JSON output Guides are available in TypeScript. Keep the links from those Guides to their matching TypeScript recipes. In both languages, link the JSON request in Build with an agent to Keep a script working in the same language.
+Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started, all three Guides and the Cookbook. Link Move one command to Loom and Add JSON output to the matching recipes in the project language. Only the TypeScript migration example includes a comparison script. In both languages, link the JSON request in Build with an agent to Keep a script working in the same language.
 
 The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
@@ -90,7 +90,7 @@ Check the examples against the published packages and crates. Compare terminal a
 | `src/setup-requests.ts` | Setup requests shared by the homepage and each language’s Getting started page |
 | `src/pages/index.astro`, `src/components/home/` | The homepage |
 | `src/content/docs/` | Language-specific documentation on Starlight’s layout |
-| `src/components/BuildWithAgent.mdx`, `src/pages/[language]/guides/build-with-an-agent.astro` | One shared guide rendered at both language URLs |
+| `src/components/*.mdx`, `src/pages/[language]/guides/` | Shared Guides rendered at both language URLs |
 | `src/project-language.ts`, `src/docs-navigation.ts` | Browser preference and language-specific navigation |
 | `src/cookbook/` | Task groups, steps and transcripts shared between the recipe pages and Markdown, plus navigation between editions and references |
 | `src/pages/[language]/cookbook/` | The directory, recipes, Markdown downloads, previews and generated examples. The two longer TypeScript examples live in `src/content/docs/typescript/cookbook/`. |

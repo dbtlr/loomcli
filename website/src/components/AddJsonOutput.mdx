@@ -1,0 +1,23 @@
+import RequestBox from './RequestBox.astro';
+import { recipeVersions } from '../loom-release.ts';
+import { languages } from '../project-language.ts';
+
+A command can offer JSON to scripts and still print its usual output when you run it without a format option.
+
+## Offer JSON on request
+
+If you’re new to Loom, <a href={`/${props.language}/getting-started/`}>set up Loom</a> in your project first. Before you ask for JSON, save the output of a call you can safely repeat, both through a pipe and redirected to a file.
+
+<RequestBox text="Add JSON output to [command name]. Keep the default output the same and show me how to request JSON." />
+
+With Loom’s <a href={`/${props.language}/plugins/format/#will-adding-json-break-my-script`}>Formatter plugin</a>, `--format json` applies to a single call. The next call uses the usual format.
+
+## Keep existing scripts working
+
+Making JSON the default for pipes also changes what goes into redirected files and captured output. Repeat the call both ways with the same data and compare the output with what you saved. Run your existing script too.
+
+Now request `--format json` and check that the JSON contains the same results. Run the original command again to confirm the default hasn’t changed.
+
+The <a href={`/${props.language}/cookbook/keep-a-script-working/`}>Keep a script working</a> recipe shows how to compare the output, errors and exit status before and after adding Formatter.
+
+<small>Loom {languages[props.language]} {recipeVersions[props.language]}</small>

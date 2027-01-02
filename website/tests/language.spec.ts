@@ -18,7 +18,7 @@ test('the homepage links to the chosen setup and remembers the choice', async ({
   await expect(page.getByRole('radio', { name: 'Rust' })).toBeChecked();
 });
 
-test('the shared guide links only to pages in the current language', async ({ page }) => {
+test('Build with an agent links only to pages in the current language', async ({ page }) => {
   for (const language of ['rust', 'typescript']) {
     await page.goto(`/${language}/getting-started/`);
     await page.locator('main a[rel=next]').click();
@@ -46,17 +46,16 @@ test('the shared guide links only to pages in the current language', async ({ pa
     await expect(
       page.getByRole('main').getByRole('link', { name: 'Keep a script working' }),
     ).toHaveAttribute('href', `/${language}/cookbook/keep-a-script-working/`);
-    if (language === 'rust') {
-      await expect(page.locator('a[rel=next]')).toHaveAttribute('href', '/rust/cookbook/');
-      await expect(page.locator('nav.sidebar')).toContainText('Cookbook');
-    }
+    await expect(page.locator('a[rel=next]')).toHaveAttribute(
+      'href',
+      `/${language}/guides/move-one-command/`,
+    );
+    await expect(page.locator('nav.sidebar')).toContainText('Cookbook');
   }
 });
 
 for (const width of [320, 768, 800, 1024, 1280]) {
-  test(`one selector keeps the topic and falls back from an unavailable guide at ${width}px`, async ({
-    page,
-  }) => {
+  test(`the language selector keeps the topic and section at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 750 });
     await page.goto('/rust/getting-started/#check-the-result');
     const summary = page.locator('details[data-project-language]:visible summary');
@@ -67,12 +66,12 @@ for (const width of [320, 768, 800, 1024, 1280]) {
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL('/typescript/getting-started/#check-the-result');
     await expect(page.locator('#check-the-result')).toBeInViewport();
-    await page.goto('/typescript/guides/move-one-command/');
+    await page.goto('/typescript/guides/move-one-command/#compare-existing-calls');
     await summary.click();
     await page.getByRole('link', { name: 'Rust', exact: true }).click();
-    await expect(page).toHaveURL('/rust/getting-started/');
+    await expect(page).toHaveURL('/rust/guides/move-one-command/#compare-existing-calls');
     await page.goBack();
-    await expect(page).toHaveURL('/typescript/guides/move-one-command/');
+    await expect(page).toHaveURL('/typescript/guides/move-one-command/#compare-existing-calls');
     await page.goto('/');
     await expect(page.getByRole('radio', { name: 'Rust' })).toBeChecked();
   });
@@ -95,7 +94,7 @@ test('search scopes the index and its empty state to the page language', async (
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const query = dialog.getByRole('searchbox');
-  await expect(dialog.getByRole('link')).toHaveCount(10);
+  await expect(dialog.getByRole('link')).toHaveCount(12);
   await expect(dialog).toContainText('Results for Rust');
   await query.fill('Formatter');
   await expect(dialog.getByRole('link', { name: 'Formatter', exact: true })).toHaveAttribute(
@@ -115,21 +114,53 @@ test('search scopes the index and its empty state to the page language', async (
   await expect(page).toHaveURL('/typescript/plugins/format/');
 });
 
-test('short requests use the reader’s command and preserve existing calls', async ({ page }) => {
-  for (const [slug, request] of [
-    [
-      'move-one-command',
-      'Move [command name] to Loom. Keep existing calls working and show me what changed.',
-    ],
-    [
-      'add-json-output',
-      'Add JSON output to [command name]. Keep the default output the same and show me how to request JSON.',
-    ],
-  ] as const) {
-    await page.goto(`/typescript/guides/${slug}/`);
-    await expect(page.locator('main [data-request]')).toHaveText(request);
-  }
-});
+for (const [title, slug, recipe, request] of [
+  [
+    'Move one command to Loom',
+    'move-one-command',
+    'migrate-one-command',
+    'Move [command name] to Loom. Keep existing calls working and show me what changed.',
+  ],
+  [
+    'Add JSON output',
+    'add-json-output',
+    'keep-a-script-working',
+    'Add JSON output to [command name]. Keep the default output the same and show me how to request JSON.',
+  ],
+] as const) {
+  test(`Rust readers can find ${title} and follow its links`, async ({ page }) => {
+    await page.goto('/rust/getting-started/');
+    const guide = `/rust/guides/${slug}/`;
+    const main = page.getByRole('main');
+    await expect(main.getByRole('link', { name: title, exact: true })).toHaveAttribute(
+      'href',
+      guide,
+    );
+    await expect(
+      page.locator('nav.sidebar').getByRole('link', { name: title, exact: true }),
+    ).toHaveAttribute('href', guide);
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('searchbox').fill(title);
+    await dialog.getByRole('link', { name: title, exact: true }).click();
+    await expect(page).toHaveURL(guide);
+    await expect(main.locator('[data-request]')).toHaveText(request);
+    await expect(
+      main.locator('.sl-markdown-content a[href="/rust/getting-started/"]'),
+    ).toBeVisible();
+    await expect(main.locator(`a[href="/rust/cookbook/${recipe}/"]`)).toBeVisible();
+    if (slug === 'add-json-output') {
+      await expect(main.getByRole('link', { name: 'Formatter plugin' })).toHaveAttribute(
+        'href',
+        '/rust/plugins/format/#will-adding-json-break-my-script',
+      );
+    }
+    await page.locator('details[data-project-language]:visible summary').click();
+    await page.getByRole('link', { name: 'TypeScript', exact: true }).click();
+    await expect(page).toHaveURL(`/typescript/guides/${slug}/`);
+    await expect(main.locator('[data-request]')).toHaveText(request);
+  });
+}
 
 test('404 search prefers a URL prefix, then the explicit choice', async ({ page }) => {
   await page.goto('/');
