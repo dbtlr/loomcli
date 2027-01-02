@@ -1,0 +1,8 @@
+/// `loom.markdown`: Loom's Markdown subset read into a tree, and written as marked terminal text
+/// or as roff.
+Package {
+    name: "loom.markdown"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "loom.style", caps: [] }]
+}

@@ -1,0 +1,118 @@
+namespace loom.markdown
+
+test "blocks print the reference's lines" {
+    for case in BLOCK_CASES { std.test.assert_eq(case.0, shown(case.1), case.2) }
+}
+
+test "inline constructs print the reference's text" {
+    for case in INLINE_CASES { std.test.assert_eq(case.0, shown(case.1), "  ${case.2}") }
+}
+
+test "inline constructs never span authored lines" {
+    assert shown("*first\nsecond*\n`first\nsecond`\n[text\n](url)") == "  *first\n  second*\n  `first\n  second`\n  [text\n  ](url)"
+}
+
+test "markdown that prints nothing has no lines" {
+    for source in ["", "#", "```\n```", "~~~\n\n~~~", "# ###"] { assert render(source, piped(), .None).is_empty() }
+}
+
+test "container edges follow the stated block rules" {
+    assert shown("- first\n  - nested\nlazy") == "  ● first\n    ● nested\n      lazy"
+    assert shown("- ```\n  code\noutside") == "  ●   code\n  outside"
+    assert shown("- ```\n  code\n\n\n  last\n  ```") == "  ●   code\n\n\n      last"
+}
+
+test "a depth three item keeps every lazy paragraph line" {
+    let source = "- outer\n  - middle\n    - inner\n${std.text.repeat("wrapped line\n", 200)}"
+    assert shown(source) == "  ● outer\n    ● middle\n      ● inner${std.text.repeat("\n        wrapped line", 200)}"
+}
+
+test "link text and word boundaries read as the reference's" {
+    assert shown("[![image](img)](image)") == "  image (img) (image)"
+    assert shown("𐐀_name_ _name_𐐀") == "  𐐀_name_ _name_𐐀"
+    assert shown("[<https://a]>](url)") == "  https://a] (url)"
+}
+
+test "details with a heading, a list, inline constructs and a fence print exact lines" {
+    assert shown("Intro.\n\n# Title\n- A **key**: `a.b`.\n- See [format](https://example.org).\n\n```ts\n**literal**\n```")
+        == "  Intro.\n\n  Title\n  ─────\n  ● A key: `a.b`.\n  ● See format (https://example.org).\n\n    **literal**"
+}
+
+/// The three-color theme of the reference's fixtures.
+fn themed(modifiers: bool) -> loom.style.Renderer fails { loom.style.Error } {
+    let theme = loom.style.Theme.new()
+        .with("dim", loom.style.new().magenta())?
+        .with("highlight", loom.style.new().cyan())?
+        .with("primary", loom.style.new().green())?
+    loom.style.Renderer { capabilities: loom.style.Capabilities { color: true, modifiers }, palette: theme.palette(.None) }
+}
+
+fn bytes(source: str, r: loom.style.Renderer) -> Vec<str> { [r.resolve(line) for line in render(source, r, .None)] }
+
+test "themed bytes pin every block and inline style" {
+    assert bytes("Plain line.\n# Heading `code`\n**bold _nested_**\n**`code`**\n*[link](url)*\n[url](url) <https://a>\n- item\n> quote\n---\n```\n  code\n```", themed(true)?) == [
+        "  \u{1b}[32mPlain line.\u{1b}[39m"
+        "  \u{1b}[35mHeading \u{1b}[36m`code`\u{1b}[39m"
+        "  \u{1b}[35m──────────────\u{1b}[39m"
+        "  \u{1b}[32;1mbold \u{1b}[3mnested\u{1b}[39;22;23m"
+        "  \u{1b}[36;1m`code`\u{1b}[39;22m"
+        "  \u{1b}[32;3mlink\u{1b}[39m \u{1b}[35m(url)\u{1b}[39;23m"
+        "  \u{1b}[32murl https://a\u{1b}[39m"
+        "  \u{1b}[35m●\u{1b}[39m \u{1b}[32mitem\u{1b}[39m"
+        "  \u{1b}[35m>\u{1b}[39m \u{1b}[32mquote\u{1b}[39m"
+        "  \u{1b}[32m---\u{1b}[39m"
+        "    \u{1b}[36m  code\u{1b}[39m"
+    ]
+}
+
+test "a level 2 heading and right-aligned markers are dim" {
+    assert bytes("## Sub\n9. nine\n9. ten", themed(false)?) == [
+        "  \u{1b}[35mSub\u{1b}[39m"
+        "  \u{1b}[35m 9.\u{1b}[39m \u{1b}[32mnine\u{1b}[39m"
+        "  \u{1b}[35m10.\u{1b}[39m \u{1b}[32mten\u{1b}[39m"
+    ]
+}
+
+test "style delimiters in the source print literally" {
+    assert bytes("# Heading \u{e001}red\u{e002}\n`\u{e003}`\n```\n\u{e001}code\u{e002}\n```\n[text](\u{e001}url\u{e002})", themed(true)?) == [
+        "  \u{1b}[35mHeading \u{e001}red\u{e002}\u{1b}[39m"
+        "  \u{1b}[35m─────────────\u{1b}[39m"
+        "  \u{1b}[36m`\u{e003}`\u{1b}[39m"
+        "    \u{1b}[36m\u{e001}code\u{e002}\u{1b}[39m"
+        "  \u{1b}[32mtext\u{1b}[39m \u{1b}[35m(\u{e001}url\u{e002})\u{1b}[39m"
+    ]
+}
+
+test "disabled modifiers add no escapes" {
+    assert bytes("# Heading\n**bold** _italic_", themed(false)?) == [
+        "  \u{1b}[35mHeading\u{1b}[39m", "  \u{1b}[35m───────\u{1b}[39m", "  \u{1b}[32mbold italic\u{1b}[39m",
+    ]
+    assert shown("# Heading\n**bold** _italic_") == "  Heading\n  ───────\n  bold italic"
+}
+
+test "a link that prints as its address takes the styles around it" {
+    assert bytes("[**u**](u)\n*[**u**](u)*\n[`u`](`u`)", themed(true)?) == [
+        "  \u{1b}[32mu\u{1b}[39m", "  \u{1b}[32;3mu\u{1b}[39;23m", "  \u{1b}[32m`u`\u{1b}[39m",
+    ]
+}
+
+test "a plain paragraph line is one primary value in the marked string" {
+    assert render("One plain line.", piped(), .None) == ["  ${loom.style.new().primary().apply("One plain line.")}"]
+}
+
+test "a terminal reflows text to its width and leaves rows and code alone" {
+    let source = "A paragraph that is long\nenough to wrap `code span here` and go on.\n\n- an item that wraps too\n  > a quote in it that wraps\n\n# A level one heading\n\n| a row | never wraps at all |\n\n    code never wraps either, whatever its length"
+    assert shown(source, .Some(30)) == "  A paragraph that is long\n  enough to wrap\n  `code span here` and go on.\n\n  ● an item that wraps too\n    > a quote in it that wraps\n\n  A level one heading\n  ───────────────────\n\n  | a row | never wraps at all |\n\n    code never wraps either, whatever its length"
+    assert shown(source, .Some(14)) == "  A paragraph\n  that is long\n  enough to\n  wrap\n  `code span here`\n  and go on.\n\n  ● an item\n    that wraps\n    too\n    > a quote\n    > in it\n    > that\n    > wraps\n\n  A level one\n  heading\n  ───────────\n\n  | a row | never wraps at all |\n\n    code never wraps either, whatever its length"
+}
+
+test "an item whose word cannot hang continues at the list's indent" {
+    let source = "- extraordinarily long words\n- a\n  1. incomprehensibilities here"
+    assert shown(source, .Some(14)) == "  ● extraordinarily\n  long words\n  ● a\n    1. incomprehensibilities\n    here"
+    assert shown(source, .Some(30)) == "  ● extraordinarily long words\n  ● a\n    1. incomprehensibilities\n       here"
+}
+
+test "tabs expand from each authored line's start on a terminal only" {
+    assert shown("a\tb\n`x\ty`\n\n    c\td", .Some(30)) == "  a       b `x      y`\n\n    c       d"
+    assert shown("a\tb\n`x\ty`\n\n    c\td") == "  a\tb\n  `x\ty`\n\n    c\td"
+}

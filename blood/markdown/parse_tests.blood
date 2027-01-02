@@ -1,0 +1,123 @@
+namespace loom.markdown
+
+test "the parser records authored separators on nested and top-level blocks" {
+    let blocks = parse("one\n\n# two\n- item\n\n  next")
+    assert kinds(blocks) == "paragraph _heading list"
+    assert kinds(only_item(blocks[2])) == "paragraph _paragraph"
+}
+
+test "empty headings create no block and keep an authored separator" {
+    assert parse("#\n# ###").is_empty()
+    assert kinds(parse("one\n\n#\ntwo")) == "paragraph _paragraph"
+}
+
+test "an unmatched backtick run never opens a span from its middle" {
+    assert parse_inline("``open`end") == [Inline.Text("``open`end")]
+}
+
+test "images stay distinct, and code content stands apart from its delimiters" {
+    assert parse_inline("![x](y) ``a`b`` `C:\\`") == [
+        Inline.Image { children: [Inline.Text("x")], destination: "y" }
+        Inline.Text(" ")
+        Inline.Code { content: "a`b", backtick_length: 2 }
+        Inline.Text(" ")
+        Inline.Code { content: "C:\\", backtick_length: 1 }
+    ]
+}
+
+test "list identity and numbering are recorded" {
+    let blocks = parse("007) a\n1) b\n- c")
+    assert blocks.len() == 2
+    let .List { marker: first, items } = blocks[0].kind else { assert false; return }
+    assert first == ListMarker.Ordered { delimiter: ')', start: 7 }
+    assert items.len() == 2
+    let .List { marker: second, .. } = blocks[1].kind else { assert false; return }
+    assert second == ListMarker.Bullet { character: '-' }
+}
+
+test "table rows interrupt a paragraph and continue an item's paragraph as rows" {
+    let blocks = parse("intro\n| a | b |\n| c | d |\nafter\n\n| e |\n\n- item\n  | f |")
+    assert kinds(blocks) == "paragraph table paragraph _table _list"
+    assert texts(blocks[0]) == ["intro"]
+    assert texts(blocks[1]) == ["| a | b |", "| c | d |"]
+    assert texts(blocks[2]) == ["after"]
+    assert texts(blocks[3]) == ["| e |"]
+    let item = only_item(blocks[4])
+    assert kinds(item) == "paragraph table"
+    assert texts(item[0]) == ["item"] && texts(item[1]) == ["| f |"]
+}
+
+test "an indented line after rows is paragraph text" {
+    let after_text = parse("Para.\n| a | b |\n    indented line after rows")
+    assert kinds(after_text) == "paragraph table paragraph"
+    assert texts(after_text[1]) == ["| a | b |"] && texts(after_text[2]) == ["indented line after rows"]
+    let opening = parse("| a | b |\n    indented line after rows")
+    assert kinds(opening) == "table paragraph"
+    assert texts(opening[1]) == ["indented line after rows"]
+    let item = only_item(parse("- item\n  | a | b |\n      deeper line")[0])
+    assert kinds(item) == "paragraph table paragraph"
+    assert texts(item[1]) == ["| a | b |"] && texts(item[2]) == ["deeper line"]
+}
+
+test "a heading inside an item is read with the paragraph after it" {
+    let item = only_item(parse("- # Title *now*\n\n  text")[0])
+    assert kinds(item) == "heading _paragraph"
+    let .Heading { level, .. } = item[0].kind else { assert false; return }
+    assert level == 1
+    assert texts(item[0]) == ["Title now"] && texts(item[1]) == ["text"]
+}
+
+test "nesting stops at the depth limit and the rest is text" {
+    // One marker past the limit prints.
+    let limit: u64 = 64
+    assert shown(std.text.repeat("> ", limit + 1)) == "  ${std.text.repeat("> ", limit)}>"
+    let blocks = parse("${std.text.repeat(">", limit + 1)}a")
+    for _ in 0..limit {
+        let .Quote { blocks: inner } = blocks[0].kind else { assert false; return }
+        blocks = inner.clone()
+    }
+    assert texts(blocks[0]) == [">a"]
+}
+
+/// Pieces that open, close and hide every construct, and text that tests its edges.
+const PIECES: [str; 56] = [
+    "*", "**", "_", "__", "***", "`", "``", "```", "[", "]", "(", ")", "](", "![", "<http://a>", "<https://", "<mailto:x>", "<"
+    "\\", "\\*", "\\`", "a", "b c", "é", "𐐀", "\u{301}", "。", "|", "-", "+", ".", "#", "##", " ", "  ", "    ", "\t", "\u{a0}"
+    "\u{feff}", "> ", "- ", "1. ", "007) ", "1234567890. ", "---", "~~~", "\u{1b}[1m", "\u{7}", "\u{e000}", "\u{e001}"
+    "\u{e002}", "\n", "\n\n", "\r\n", "\u{85}", "\u{2028}",
+]
+
+/// Runs every public entry over one text.
+fn check_total(source: str) {
+    let r = piped()
+    let _ = parse_inline(source)
+    let authored = render(source, r, .None)
+    for columns in [0u64, 1, 9, 40, std.u64.MAX] { assert render(source, r, .Some(columns)).is_empty() == authored.is_empty() }
+    for line in loom.markdown.roff.notes([source.clone(), source.clone()]) {
+        assert !line.is_empty() && std.text.is_ascii(line)
+    }
+    for line in loom.markdown.roff.details(source, true) { assert !line.contains("\n") }
+}
+
+// The tape is made here rather than taken as a parameter, which would run the test in the slow VM.
+test "random text never traps" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..200 {
+        let source = ""
+        for _ in 0..t.pick(60) { source.push(PIECES[t.pick(PIECES.len())]) }
+        check_total(source)
+        check_total(t.utf8(40))
+    }
+}
+
+test "long and deep text is read without a trap" {
+    for piece in ["> ", "- ", "1. ", "[", "![", "*a ", "a* ", "`", "\\`", "[a](", "(", "<http://", "#", "\n", "- a\n\n", "```\n", "- - ", "\t", "*a _b "] {
+        let many = std.text.repeat(piece, 4000)
+        assert parse("${many}x").len() > 0
+        let _ = parse_inline(many)
+        let _ = parse("$many${std.text.repeat("](x)", 4000)}")
+    }
+    let steps = ""
+    for i in 0..300 { steps.push("${std.text.repeat("  ", i)}- a\n") }
+    assert parse(steps).len() > 0
+}
