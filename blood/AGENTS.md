@@ -34,7 +34,7 @@ Never work around the language to copy a TypeScript or Rust shape. Find the Bloo
 ```sh
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=/path/to/clang   # Clang 16 or newer
 blood check && blood lint && blood test                        # from blood/
-./scripts/conformance.sh --only group-options                  # judge the applications, or one group
+./scripts/conformance.sh --only group-options-                 # one application by its case prefix, or no argument for all
 ```
 
 Put tests in a sibling `*_tests.blood`. Test behavior through public functions: the main path, the likely failures, and exact bytes for output.
