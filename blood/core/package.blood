@@ -3,5 +3,6 @@ Package {
     name: "loom"
     version: "0.1.0"
     caps: []
-    test_caps: [.Stdio]
+    test_caps: [.Env, .Stdio]
+    deps: [Dep { name: "loom.style", caps: [] }]
 }

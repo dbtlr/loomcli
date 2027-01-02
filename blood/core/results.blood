@@ -1,0 +1,178 @@
+/// A Command's result: one value or a sequence of rows, shown in the view the run selected.
+///
+/// A row is data first, so any view can encode it. Rows go out as they arrive when the view allows
+/// it. When the source fails partway, the run says how much was written before it reports why.
+namespace loom
+
+/// A value a Command produces. `text` shows it in the views its author named; the encodings need
+/// nothing from it. An empty implementation, `impl loom.Row for T {}`, is a value with no text view.
+pub trait Row {
+    fn text(row: Self, view: str, c: Context) -> str { "" }
+}
+
+/// The fields an operator asked to keep, and the spelling that asked.
+pub struct Selection { pub fields: Vec<str>, pub spelling: str }
+
+/// A sequence under way. Every `push` may already have reached the reader.
+pub struct Rows<T> {
+    priv view: str
+    priv media_type: str
+    priv selection: Option<Selection>
+    priv context: Context
+    /// What a view that needs every row has collected.
+    priv held: Vec<std.json.Value>
+    priv yielded: u64
+    priv written: u64
+    priv warned: bool
+}
+
+/// Writes one value as the Command's result.
+pub fn result<T: std.Json + Row>(inv: Invocation, value: T) -> () needs { Out } fails { Failure } {
+    let c = Out.screens().out
+    let media = inv.media_type()
+    if media != JSON && media != JSON_LINES {
+        Out.write(.Out, Row.text(value, inv.view, c))?
+        return
+    }
+    let warned = false
+    let data = to_json(value)
+    if inv.selection is .Some(s) { data = select_value(s, data, mut warned)? }
+    if media == JSON { Out.write(.Out, encoded(data, true))?; return }
+    match data {
+        .List(items) => { for i in 0..std.buf.len(items) { Out.write(.Out, encoded(std.buf.get(items, i), false))? } }
+        _ => Out.write(.Out, encoded(data, false))?
+    }
+}
+
+/// Writes the rows `body` pushes as the Command's result.
+pub fn rows<T: std.Json + Row>(inv: Invocation, body: (mut Rows<T>) -> () fails E) -> () needs { Out } fails { Failure, E } {
+    let r: Rows<T> = Rows {
+        view: inv.view.clone(), media_type: inv.media_type(), selection: inv.selection.clone()
+        context: Out.screens().out, held: [], yielded: 0, written: 0, warned: false
+    }
+    errdefer stopped(inv.path, r.yielded, r.written)
+    body(mut r)?
+    if r.media_type == JSON { Out.write(.Out, encoded(list_of(r.held), true))? }
+}
+
+/// Adds one row. A view that streams has written it when this returns.
+pub fn Rows.push<T: std.Json + Row>(mut r: Rows<T>, row: T) -> () needs { Out } fails { Failure } {
+    r.yielded += 1
+    if r.media_type != JSON && r.media_type != JSON_LINES {
+        Out.write(.Out, Row.text(row, r.view, r.context))?
+        r.written += 1
+        return
+    }
+    let data = to_json(row)
+    if r.selection is .Some(s) {
+        if r.yielded == 1 && data is .Object { .. } { judge(s, keys_of(data), true)? }
+        data = pick(s, data, mut r.warned)?
+    }
+    if r.media_type == JSON { r.held.push(data); return }
+    Out.write(.Out, encoded(data, false))?
+    r.written += 1
+}
+
+/// Held until the run reports the failure, because a failure written as JSON stands alone.
+priv fn stopped(path: Vec<str>, yielded: u64, written: u64) -> () needs { Out } {
+    let who = if path.len() == 0 { "the root Command" } else { "Command ${quoted(path[path.len() - 1])}" }
+    Out.hold("Output is incomplete: $who stopped after $yielded rows, $written written.\n")
+}
+
+priv fn to_json<T: std.Json>(value: T) -> std.json.Value { std.json.Value.parse(std.json.encode<T>(value)) ?? .Null }
+
+/// JSON text for the destination. Marked text and terminal controls inside a string stay data.
+priv fn encoded(data: std.json.Value, indent: bool) -> str {
+    let compact = std.json.encode<std.json.Value>(data)
+    let text = if indent { std.json.format_pretty_with(compact, std.json.PrettyOptions { indent: 2 }) ?? compact } else { compact }
+    json_line(text)
+}
+
+/// One line of JSON a plugin wrote itself, ready for [[Out.write]].
+pub fn json_line(text: str) -> str { "${loom.style.escape(escape_c1(text))}\n" }
+
+/// DEL and the C1 controls, which JSON leaves raw and a terminal would act on.
+priv fn escape_c1(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        let one = ""
+        std.text.push_char(mut one, c)
+        if u >= 0x7f && u <= 0x9f { out.push(escape_controls(one)) } else { out.push(one) }
+    }
+    out
+}
+
+// ── Selecting fields ────────────────────────────────────────────────────────────────────────
+
+priv fn keys_of(data: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if data is .Object { keys, .. } {
+        for i in 0..std.buf.len(keys) {
+            let k = std.buf.get(keys, i).clone()
+            if !out.contains(k) { out.push(k) }
+        }
+    }
+    out
+}
+
+priv fn shown(text: str) -> str { loom.style.escape(escape_controls(text)) }
+
+/// Warns once about the fields nothing holds. The action has already run, so this never fails it.
+priv fn judge(s: Selection, held: Vec<str>, rows: bool) -> () needs { Out } fails { Failure } {
+    let unknown = [f.clone() for f in s.fields if !held.contains(f)]
+    if unknown.len() == 0 { return }
+    let named = "Option \"${shown(s.spelling)}\" names ${std.text.join(["\"${shown(f)}\"" for f in unknown], ", ")}"
+    let what = if rows { "the first row" } else { "the output" }
+    let upper = if rows { "The first row" } else { "The output" }
+    if held.len() == 0 {
+        warn("$named, but $what holds no fields.")?
+    } else {
+        warn("$named, which $what does not hold. $upper holds ${std.text.join([shown(k) for k in held], ", ")}.")?
+    }
+}
+
+/// The selected fields of an object in the order they were named, and any other value unchanged.
+priv fn pick(s: Selection, data: std.json.Value, mut warned: bool) -> std.json.Value needs { Out } fails { Failure } {
+    let kind = match data {
+        .Object { .. } => {
+            let out = std.json.object()
+            for f in s.fields { if (try data.get(f)) is .Ok(v) { out.push(f, v) } }
+            return std.json.ObjectBuilder.finish(move out)
+        }
+        .List(_) => "an array"
+        .Bool { .. } => "a Boolean"
+        .Null => "null"
+        .Number { .. } => "a number"
+        .Str { .. } => "a string"
+    }
+    if !warned {
+        warned = true
+        warn("Option \"${shown(s.spelling)}\" selects fields of objects, but the output holds $kind, which is printed unchanged.")?
+    }
+    data.clone()
+}
+
+priv fn select_value(s: Selection, data: std.json.Value, mut warned: bool) -> std.json.Value needs { Out } fails { Failure } {
+    let held: Vec<str> = []
+    let objects = false
+    let array = data is .List(_)
+    let items: Vec<std.json.Value> = []
+    if data is .List(all) { for i in 0..std.buf.len(all) { items.push(std.buf.get(all, i).clone()) } } else { items.push(data.clone()) }
+    for item in items {
+        if !(item is .Object { .. }) { continue }
+        objects = true
+        for k in keys_of(item) { if !held.contains(k) { held.push(k.clone()) } }
+    }
+    if objects { judge(s, held, false)? }
+    if !array { return pick(s, data, mut warned)? }
+    let out: Vec<std.json.Value> = []
+    for item in items { out.push(pick(s, item, mut warned)?) }
+    list_of(out)
+}
+
+priv fn list_of(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for v in items { std.buf.push(mut out, v.clone()) }
+    .List(out)
+}

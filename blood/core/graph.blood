@@ -92,7 +92,12 @@ pub struct OptionGroup { pub kind: GroupKind, pub members: Vec<str> }
 @derive(Copy, std.Eq, std.Show)
 pub enum ResultKind { Value, Rows }
 
+/// A name `--format` accepts, and the encoding its text promises, if any. Core writes a view that
+/// promises JSON or JSON Lines itself, so a plugin can offer one on any result.
 pub struct ViewNode { pub name: str, pub media_type: str = "" }
+
+pub const JSON: str = "application/json"
+pub const JSON_LINES: str = "application/jsonl"
 
 pub struct ResultNode {
     pub kind: ResultKind
@@ -128,6 +133,33 @@ pub struct Graph {
     pub root: CommandNode
     /// The options every Command accepts, the application's own first.
     pub globals: Vec<OptionNode> = []
+    /// What the semantic tokens of marked text show as. One theme applies; a later one adds to it.
+    pub theme: loom.style.Theme = loom.style.Theme.new()
+    pub rendering: loom.style.Policy = .{}
+}
+
+/// The Command at `path`, to change.
+pub fn Graph.command_mut(mut g: Graph, path: [str], change: (mut CommandNode) -> ()) -> bool {
+    change_at(mut g.root, path, change)
+}
+
+priv fn change_at(mut c: CommandNode, path: [str], change: (mut CommandNode) -> ()) -> bool {
+    if path.len() == 0 {
+        change(mut c)
+        return true
+    }
+    for child in mut c.children {
+        if child.name == path[0] { return change_at(mut child, path[1..path.len()], change) }
+    }
+    false
+}
+
+/// Calls `change` with every Command, the root first and then each child in authoring order.
+pub fn Graph.each_command(mut g: Graph, change: (mut CommandNode) -> ()) { each_below(mut g.root, change) }
+
+priv fn each_below(mut c: CommandNode, change: (mut CommandNode) -> ()) {
+    change(mut c)
+    for child in mut c.children { each_below(mut child, change) }
 }
 
 /// The long spellings an option answers to, its own before its aliases.

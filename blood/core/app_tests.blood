@@ -93,9 +93,9 @@ layer Hint: loom.App needs { loom.App } {
 
 struct Ran { exit: u8, out: str, err: str }
 
-layer World = { std.sys.Stdio.Capture, loom.Out.Live, Live, Version, Hint }
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, loom.Out.Live, Live, Version, Hint }
 
-fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]

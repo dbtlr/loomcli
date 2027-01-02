@@ -1,0 +1,125 @@
+/// Where a run writes, and how each destination shows marked text.
+///
+/// An action's result goes to stdout and everything said about the work goes to stderr. The run
+/// settles color, width and verbosity once, before anything prints, so an action only writes.
+namespace loom
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Stream { Out, Err }
+
+/// What one destination can show. `columns` is its live width, or `.None` when it is no terminal.
+pub struct Context { pub renderer: loom.style.Renderer, pub columns: Option<u64> = .None }
+
+pub struct Screens {
+    pub out: Context
+    pub err: Context
+    /// Whether stdout is a terminal, which decides between a result's default and piped view.
+    pub terminal: bool = false
+    /// From -1 to 2. Notes print from 0.
+    pub verbosity: i64 = 0
+}
+
+/// Text a captured call wrote, in place of writing it.
+pub struct Captured { pub out: str = "", pub err: str = "" }
+
+pub service Out {
+    /// Sets how both destinations show text, once the run knows.
+    fn settle(screens: Screens) -> ()
+    fn screens() -> Screens
+    /// Writes marked text as the destination shows it.
+    fn write(to: Stream, text: str) -> () fails { Failure }
+    /// Keeps what is written until `release` instead of writing it. Captures nest.
+    fn capture() -> ()
+    fn release() -> Captured
+    /// Keeps a line for stderr until the run reports how it ended.
+    fn hold(text: str) -> ()
+    fn take_held() -> str
+}
+
+priv struct Writing { screens: Screens, captured: Vec<Captured>, held: str }
+
+/// A destination that shows no color and is no terminal, which is what a run starts from.
+pub fn Screens.plain() -> Screens { Screens { out: plain_context(), err: plain_context() } }
+
+priv fn plain_context() -> Context {
+    Context { renderer: loom.style.Renderer { capabilities: .{}, palette: loom.style.Palette.new() } }
+}
+
+pub layer Out.Live: Out needs { std.sys.Stdio } {
+    let state: std.sync.Shared<std.sync.Mutex<Writing>> =
+        std.sync.Shared.new_mutex<Writing>(Writing { screens: Screens.plain(), captured: [], held: "" })
+    fn settle(screens: Screens) -> () {
+        std.sync.Shared.with_mutex(state) { mut w => w.screens = screens.clone() }
+    }
+    fn screens() -> Screens { std.sync.Shared.with_mutex(state) { mut w => w.screens.clone() } }
+    fn capture() -> () { std.sync.Shared.with_mutex(state) { mut w => w.captured.push(Captured {}) } }
+    fn release() -> Captured {
+        std.sync.Shared.with_mutex(state) { mut w =>
+            let last: Option<Captured> = try w.captured.pop()
+            last ?? Captured {}
+        }
+    }
+    fn hold(text: str) -> () { std.sync.Shared.with_mutex(state) { mut w => w.held.push(text) } }
+    fn take_held() -> str { std.sync.Shared.with_mutex(state) { mut w => std.mem.take(mut w.held) } }
+    fn write(to: Stream, text: str) -> () fails { Failure } {
+        let shown: Option<str> = std.sync.Shared.with_mutex(state) { mut w => shown_by(mut w, to, text) }
+        let .Some(ready) = shown else { return }
+        if ready.is_empty() { return }
+        match to {
+            .Out => std.sys.Stdio.write_out_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail closed() }
+            .Err => std.sys.Stdio.write_err_bytes_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail closed() }
+        }
+    }
+}
+
+/// The text a destination receives, or `.None` when a capture kept it. Captured text is plain,
+/// because whoever reads it is no terminal.
+priv fn shown_by(mut w: Writing, to: Stream, text: str) -> Option<str> {
+    let n = w.captured.len()
+    if n > 0 {
+        let plain = w.screens.err.renderer.plain(text)
+        match to { .Out => w.captured[n - 1].out.push(plain), .Err => w.captured[n - 1].err.push(plain) }
+        return .None
+    }
+    .Some(match to { .Out => w.screens.out.renderer.resolve(text), .Err => w.screens.err.renderer.resolve(text) })
+}
+
+priv fn closed() -> Failure { Failure { code: "closed-pipe", message: "", exit: 141 } }
+
+/// Writes one line of a Command's output. A message that ends its own line gets no second break.
+pub fn print(text: str) -> () needs { Out } fails { Failure } { Out.write(.Out, line(text))? }
+
+/// Says what happened. One quiet step hides it.
+pub fn info(text: str) -> () needs { Out } fails { Failure } { note(text, .Info, loom.style.new().info(), 0)? }
+pub fn success(text: str) -> () needs { Out } fails { Failure } { note(text, .Success, loom.style.new().success(), 0)? }
+pub fn warn(text: str) -> () needs { Out } fails { Failure } { note(text, .Warning, loom.style.new().warning(), -1)? }
+pub fn error(text: str) -> () needs { Out } fails { Failure } { note(text, .Error, loom.style.new().error(), -1)? }
+
+priv fn line(text: str) -> str { if text.ends_with("\n") { text.clone() } else { "$text\n" } }
+
+/// A glyph, one space, and the message, whose later lines sit under its first.
+priv fn note(text: str, glyph: loom.style.Glyph, style: loom.style.Style, from: i64) -> () needs { Out } fails { Failure } {
+    let screens = Out.screens()
+    if screens.verbosity < from { return }
+    let c = screens.err
+    let mark = glyph.marked()
+    let gutter = c.renderer.width(mark) + 1
+    let body = text.clone()
+    if c.columns is .Some(columns) {
+        body = c.renderer.expand_tabs(text)
+        if columns > gutter { body = c.renderer.wrap(body, .Some(columns - gutter)) ?? body }
+    }
+    let margin = ""
+    for _ in 0..gutter { margin.push(" ") }
+    // Every line but an empty last one sits under the first, as a blank line inside a message does.
+    let lines = body.split("\n")
+    let laid = ""
+    for i in 0..lines.len() {
+        if i > 0 {
+            laid.push("\n")
+            if i + 1 < lines.len() || !lines[i].is_empty() { laid.push(margin) }
+        }
+        laid.push(lines[i])
+    }
+    Out.write(.Err, line("${style.apply(mark)} $laid"))?
+}

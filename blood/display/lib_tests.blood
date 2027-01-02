@@ -1,0 +1,55 @@
+namespace loom.display_tests
+
+@derive(loom.Command, Copy)
+enum App { Say }
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        loom.info("one\n\ntwo")?
+        loom.warn("careful")?
+        loom.print(loom.style.new().highlight().apply("done"))?
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, loom.Out.Live, Live, loom.display.Color, loom.display.Verbose }
+
+struct Ran { out: str, err: str }
+
+fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+    let _ = loom.run(words)
+    Ran { out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+test "a message keeps its margin and one quiet step hides notes" {
+    provide { World, loom.display.Theme(loom.style.Theme.new()) } {
+        let r = run("say")
+        assert r.out == "done\n"
+        assert r.err.contains(" one\n  \n  two\n") && r.err.ends_with(" careful\n")
+        assert run("say -q").err.ends_with(" careful\n") && !run("say -q").err.contains("one")
+        assert run("say -qv").err.contains("one")
+    }
+}
+
+test "the color choice holds for a result and for a bad command line" {
+    provide { World, loom.display.Theme(loom.style.Theme.new()) } {
+        assert run("say --color").out.contains("\u{1b}[") && run("say --color").out.ends_with("\n")
+        assert run("say --no-color").out == "done\n"
+        let both = run("say --color --no-color")
+        assert both.out == ""
+        assert both.err == "app: Option \"--no-color\" can be supplied only once. Remove the repeated option.\n"
+    }
+}
+
+test "every core token has a color" {
+    let t = loom.display.loom_theme()
+    for name in loom.style.CORE_TOKENS { assert t.names().contains(name) }
+    assert t.adapts()
+}

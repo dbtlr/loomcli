@@ -102,7 +102,7 @@ priv fn char_size(bytes: [u8]) -> u64 {
     0
 }
 
-priv fn is_delimiter(word: [u8]) -> bool { word.len == 2 && word[0] == DASH && word[1] == DASH }
+pub fn is_delimiter(word: [u8]) -> bool { word.len == 2 && word[0] == DASH && word[1] == DASH }
 
 /// `--` and more, or `-` and a letter. So `-`, `-5` and `-.5` are plain words.
 pub fn is_option_word(word: [u8]) -> bool {

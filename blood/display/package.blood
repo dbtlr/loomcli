@@ -1,0 +1,11 @@
+/// `loom.display`: the plugins that settle how a whole run looks: theme, color, plain and verbosity.
+Package {
+    name: "loom.display"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+    ]
+}

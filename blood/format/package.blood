@@ -1,0 +1,11 @@
+/// `loom.format`: `--format` and `--fields` on every Command that has a result.
+Package {
+    name: "loom.format"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+    ]
+}
