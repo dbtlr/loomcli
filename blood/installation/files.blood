@@ -1,0 +1,749 @@
+/// Installs and uninstalls what one plugin keeps outside the application, and records it.
+///
+/// The record lets a later run tell the files the library wrote from the operator's. GUARANTEES, each
+/// stated again beside the code that gives it:
+///
+/// - **Pending, then committed.** The plugin's file says what a run will do, and is on disk, before
+///   the first target changes, and what it did after the last one is on disk. The next install or
+///   uninstall resolves a pending file by what it finds, so a stopped run finishes.
+/// - **Refusal.** A target the record does not list, or one somebody edited, refuses the whole
+///   install with nothing written. The library never takes over a file it did not record.
+/// - **Only what is unchanged is removed.** An edited file or folder is kept and reported.
+/// - **One file per plugin.** No operation reads or writes another plugin's file.
+///
+/// The plugin runs the agent's own command between [[Record.write_pending_registration]] and
+/// [[Record.write_committed_registration]]. Every other operation is complete in itself. An
+/// operation reads the task scope it runs in before its first change, and does not stop after that.
+namespace loom.installation
+
+/// One file an install writes, by its absolute, normalized path.
+pub struct File {
+    pub path: str
+    pub content: Vec<u8>
+    /// The permission bits whatever the umask, or `.None` to follow it.
+    pub mode: Option<u32> = .None
+}
+
+/// One folder an install writes whole, in place of whatever the path held.
+pub struct Folder { pub path: str, pub files: Vec<FolderFile> }
+
+/// What an install writes. Each path is absolute, normalized and listed once.
+pub struct Install {
+    pub files: Vec<File> = []
+    pub folders: Vec<Folder> = []
+    /// The recorded folders to remove. Every other recorded folder that is not listed stays, on disk
+    /// and in the record.
+    pub remove: Vec<str> = []
+    /// The recorded folders dropped from the record, with nothing in them read or written.
+    pub release_folders: Vec<str> = []
+    /// Recorded folders with the files another of the plugin's records lists there, which this one
+    /// then records in place of its own. Nothing in them is read or written.
+    pub record_again: Vec<RecordedFolder> = []
+    /// The startup lines to hold.
+    pub lines: Vec<Line> = []
+    /// The startup files whose recorded lines are dropped, unread.
+    pub release: Vec<str> = []
+    pub entries: Vec<ListedEntry> = []
+    /// The recorded JSON entries that are dropped, with their files unread.
+    pub release_entries: Vec<Entry> = []
+    /// Replaces an unrecorded or changed folder in place of refusing, for an operator's `--force`.
+    pub force: bool = false
+    /// Adds no recorded line its startup file no longer holds, as an update must not.
+    pub update: bool = false
+    /// The permission bits of each folder the install creates, whatever the umask.
+    pub directory_mode: Option<u32> = .None
+}
+
+/// What an uninstall removes and leaves alone.
+pub struct Uninstall {
+    /// The recorded folders to remove, or `.None` for every one not released. With a list, an empty
+    /// one included, every other folder stays, on disk and in the record.
+    pub remove: Option<Vec<str>> = .None
+    pub release_folders: Vec<str> = []
+    pub release: Vec<str> = []
+    pub release_entries: Vec<Entry> = []
+}
+
+/// A path that refuses an install or an uninstall: a target, a startup file, or the plugin's own.
+@derive(std.Eq, std.Show)
+pub struct Refusal {
+    pub path: str
+    pub reason: Reason
+    /// The changed file inside a refused folder.
+    pub file: Option<str> = .None
+}
+
+/// What an install did, for the plugin to state.
+@derive(std.Eq, std.Show)
+pub struct Installed {
+    /// The files, then the folders, in the order listed.
+    pub written: Vec<str> = []
+    /// Recorded files no longer listed, then the folders named to remove.
+    pub removed: Vec<str> = []
+    /// Those of them somebody edited, which stay.
+    pub kept: Vec<str> = []
+    /// The folders the force mode took over.
+    pub replaced: Vec<str> = []
+    /// `.None` when no line was listed or recorded.
+    pub lines: Option<LinesOutcome> = .None
+    /// The listed entries in order, then the recorded ones no longer listed.
+    pub entries: Vec<EntryOutcome> = []
+}
+
+pub enum InstallOutcome {
+    /// Every path that refuses. Nothing was written.
+    Refused(Vec<Refusal>)
+    Installed(Installed)
+}
+
+/// What an uninstall did, for the plugin to state.
+@derive(std.Eq, std.Show)
+pub struct Uninstalled {
+    /// Recorded files, then recorded folders.
+    pub removed: Vec<str> = []
+    pub kept: Vec<str> = []
+    pub lines: Option<LinesOutcome> = .None
+    pub entries: Vec<EntryOutcome> = []
+}
+
+pub enum UninstallOutcome {
+    /// The plugin's own file cannot be read. Nothing was changed.
+    Refused(Vec<Refusal>)
+    Uninstalled(Uninstalled)
+}
+
+/// What a plugin's file records, as a run that recovers it first would find it.
+@derive(std.Eq, std.Show)
+pub struct Recorded {
+    pub files: Vec<FileDigest> = []
+    pub folders: Vec<RecordedFolder> = []
+    pub lines: Vec<Line> = []
+    pub entries: Vec<Entry> = []
+}
+
+pub enum RecordedRead {
+    Refused(Refusal)
+    Found(Recorded)
+}
+
+/// The folders a plugin's file lists of those a run asks about.
+@derive(std.Eq, std.Show)
+pub struct ListedFolders {
+    /// Each one recorded, a pending one as recovery would resolve it.
+    pub folders: Vec<RecordedFolder> = []
+    /// Each one the file names, whatever recovery makes of it.
+    pub named: Vec<str> = []
+}
+
+pub enum FoldersRead {
+    Refused(Refusal)
+    Found(ListedFolders)
+}
+
+pub enum RegistrationRead {
+    Refused(Refusal)
+    Found(Option<Registration>)
+}
+
+/// The permission bits of a plugin's file and of each missing folder above it, whatever the umask.
+@derive(Copy)
+pub struct Modes { pub file: u32, pub folder: u32 }
+
+/// One plugin's file, `<folder>/<plugin>.json`. `folder` is what [[record_directory]] answers, and
+/// `plugin` the plugin's name, or its name and a target, such as `skills.claude`.
+pub struct Record {
+    pub folder: str
+    pub plugin: str
+    /// For a record outside the operator's home. The umask decides when there are none.
+    pub modes: Option<Modes> = .None
+}
+
+pub fn Record.path(r: Record) -> str { std.path.join(r.folder, "${r.plugin}.json") }
+
+/// What an install does, which the pending file states before any target changes.
+priv struct Plan {
+    pending: Pending
+    committed: Committed
+    /// The folders to create, outermost first.
+    created: Vec<str>
+    /// The listed files that already hold their content, which are left in place.
+    unchanged: Vec<str>
+    removals: Vec<FileDigest>
+    folder_removals: Vec<RecordedFolder>
+    replaced: Vec<str>
+    lines: Vec<LineAction>
+    entries: Vec<EntryAction>
+}
+
+/// Every target an install lists, read against the record. `priors` is the digest each listed file
+/// holds now.
+priv struct Targets {
+    priors: Vec<Option<str>> = []
+    refused: Vec<Refusal> = []
+    replaced: Vec<str> = []
+    lines: Vec<LineAction> = []
+    entries: Vec<EntryAction> = []
+}
+
+/// Replaces the plugin's file whole. GUARANTEE: it is on disk when this returns, so whatever the
+/// caller does next can rely on it after a power cut.
+priv fn write_record(r: Record, file: PluginFile) needs { std.sys.Fs, std.Log } fails { Error } {
+    let path = r.path()
+    let folder_mode: Option<u32> = if r.modes is .Some(m) { .Some(m.folder) } else { .None }
+    let file_mode: Option<u32> = if r.modes is .Some(m) { .Some(m.file) } else { .None }
+    for folder in missing_parents(path)? { create_directory(folder, folder_mode) catch { e => fail write_failure(path, e) } }
+    replace_file(path, std.bytes.of_str(serialize(file)), file_mode) catch { e => fail write_failure(path, e) }
+    written(path)
+}
+
+priv fn joined(lists: Vec<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lists { for p in l { out.push(p.clone()) } }
+    out
+}
+
+/// Reads the plugin's file and checks that every path it records can be reached. GUARANTEE: one
+/// below a file, or below a link whose folder is gone, fails the run and is never dropped as gone.
+priv fn read_reachable(r: Record) -> FileRead needs { std.sys.Fs } fails { Error } {
+    let read = read_plugin_file(r.path())?
+    let paths: Vec<str> = match read {
+        .Found(.Committed(c)) => joined([[f.path.clone() for f in c.files], [f.path.clone() for f in c.folders], c.directories.clone()])
+        .Found(.Pending(p)) => joined([[f.path.clone() for f in p.files], [f.path.clone() for f in p.folders], p.directories.clone()])
+        _ => []
+    }
+    for p in paths { let _ = exists(p)? }
+    read
+}
+
+priv fn recovered_file(p: PendingFile) -> Option<FileDigest> needs { std.sys.Fs } fails { Error } {
+    let .File { digest, .. } = observe(p.path)? else { return .None }
+    if p.intended == .Some(digest.clone()) || p.prior == .Some(digest.clone()) { .Some(FileDigest { path: p.path.clone(), digest }) } else { .None }
+}
+
+/// The command line an agent holds after a stopped call, without asking it: the intended one, or the
+/// one before when it was being removed, so the next install replaces it and the next uninstall
+/// removes it.
+priv fn recovered_registration(p: PendingRegistration) -> Option<Registration> {
+    let command = if p.intended is .Some(c) { c.clone() } else if p.prior is .Some(c) { c.clone() } else { return .None }
+    .Some(Registration { name: p.name.clone(), command })
+}
+
+priv fn existing(directories: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for d in directories { if is_dir(d)? { out.push(d.clone()) } }
+    out
+}
+
+/// What a pending file resolves to, read without writing: a file that holds its intended or its prior
+/// digest stays recorded with it, one that is gone or holds another is dropped, and a folder, a line
+/// and an entry are resolved by what is on disk the same way.
+priv fn recovered(p: Pending) -> Committed needs { std.sys.Fs } fails { Error } {
+    let out = Committed { directories: existing(p.directories)? }
+    for f in p.files { if recovered_file(f)? is .Some(x) { out.files.push(x.clone()) } }
+    for f in p.folders { if recovered_folder(f)? is .Some(x) { out.folders.push(x.clone()) } }
+    for l in p.lines { if held_line(l)? is .Some(x) { out.lines.push(x.clone()) } }
+    for e in p.entries { if held_entry(e)? is .Some(x) { out.entries.push(x.clone()) } }
+    for r in p.registrations { if recovered_registration(r) is .Some(x) { out.registrations.push(x.clone()) } }
+    out
+}
+
+/// Resolves a stopped run: removes the staging files and folders it left beside the names it
+/// recorded, and nothing else, and commits what is there. It keeps no backup, so a stopped install
+/// finishes on the next run rather than restoring what it replaced.
+priv fn recover(r: Record, p: Pending) -> Committed needs { std.sys.Fs, std.Log } fails { Error } {
+    for f in p.files { remove_staging_files(f.path)? }
+    for f in p.folders { for gone in remove_folder_leftovers(f.path)? { removed(gone) } }
+    for e in p.entries { remove_staging_files(real_file(e.path)?)? }
+    for l in p.lines { remove_staging_files(real_file(l.path)?)? }
+    let out = recovered(p)?
+    write_record(r, .Committed(out.clone()))?
+    out
+}
+
+/// What the record holds for a run that is about to change it. A missing file records nothing.
+priv enum Held { Refused(Refusal), Committed(Committed) }
+
+priv fn refusal_of(r: Record, reason: Reason) -> Refusal { Refusal { path: r.path(), reason } }
+
+priv fn held(r: Record) -> Held needs { std.sys.Fs, std.Log } fails { Error } {
+    let read = read_reachable(r)?
+    if read is .Refused(reason) { return .Refused(refusal_of(r, reason)) }
+    remove_staging_files(r.path())?
+    match read {
+        .Found(.Committed(c)) => .Committed(c.clone())
+        .Found(.Pending(p)) => .Committed(recover(r, p)?)
+        _ => .Committed(Committed {})
+    }
+}
+
+/// Reads the JSON file of every entry a run lists or the record holds, changing nothing, so one the
+/// run cannot use fails it before recovery commits a pending file. Recovery cannot tell from such a
+/// file which value a stopped run left there.
+priv fn check_entries(r: Record, listed: Vec<ListedEntry>, release: Vec<Entry>) needs { std.sys.Fs } fails { Error } {
+    if r.read()? is .Found(found) {
+        let refused: Vec<Refusal> = []
+        let _ = plan_entries(listed, release, found.entries, mut refused)?
+    }
+}
+
+/// The refusal each target path would meet from an install: none for an absent one, or a recorded
+/// file whose digest is unchanged.
+pub fn target_refusals(paths: Vec<str>, files: Vec<FileDigest>) -> Vec<Refusal> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Refusal> = []
+    for p in paths { if target_refusal(p, observe(p)?, files) is .Some(r) { out.push(r.clone()) } }
+    out
+}
+
+priv fn target_refusal(path: str, seen: Observed, files: Vec<FileDigest>) -> Option<Refusal> {
+    let reason: Reason = match seen {
+        .Absent => return .None
+        .File { digest, .. } => {
+            let recorded: Option<str> = .None
+            for f in files { if f.path == path { recorded = .Some(f.digest.clone()) } }
+            match recorded {
+                .None => .Unrecorded
+                .Some(own) => if own == digest { return .None } else { .Changed }
+            }
+        }
+        .Link => .Link
+        .Directory => .Directory
+        .Special => .Special
+    }
+    .Some(Refusal { path: path.clone(), reason })
+}
+
+/// Each listed folder the record does not know, and each changed file of a listed recorded one.
+pub fn folder_refusals(paths: Vec<str>, folders: Vec<RecordedFolder>) -> Vec<Refusal> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<Refusal> = []
+    for p in paths {
+        if !folders.any({ f => f.path == p }) && exists(p)? { out.push(Refusal { path: p.clone(), reason: .Unrecorded }) }
+    }
+    for f in folders {
+        if !paths.contains(f.path) { continue }
+        for file in changed_files(f)? { out.push(Refusal { path: f.path.clone(), reason: .Changed, file: .Some(file.clone()) }) }
+    }
+    out
+}
+
+/// Every target, read before anything is written.
+priv fn read_targets(request: Install, c: Committed) -> Targets needs { std.sys.Fs } fails { Error } {
+    let out = Targets {}
+    let refused: Vec<Refusal> = []
+    for f in request.files {
+        let seen = observe(f.path)?
+        if target_refusal(f.path, seen, c.files) is .Some(r) { refused.push(r.clone()) }
+        out.priors.push(if seen is .File { digest, .. } { .Some(digest.clone()) } else { .None })
+    }
+    let folders = folder_refusals([f.path.clone() for f in request.folders], c.folders)?
+    out.replaced = unique([r.path.clone() for r in folders])
+    if !request.force { for r in folders { refused.push(r.clone()) } }
+    out.lines = plan_lines(request, c.lines, mut refused)?
+    out.entries = plan_entries(request.entries, request.release_entries, c.entries, mut refused)?
+    out.refused = move refused
+    out
+}
+
+/// A folder the run leaves, as the pending file holds it: its files as both the prior and the
+/// intended ones, so recovery records them whatever the folder holds.
+priv fn kept_folder(f: RecordedFolder) -> PendingFolder {
+    let prior: FolderPrior = if f.files is .Some(files) { .Files(files.clone()) } else { .Path }
+    PendingFolder { path: f.path.clone(), prior: .Some(prior), intended: f.files.clone() }
+}
+
+/// The files a run records for a folder: those it writes, or those another record lists there.
+priv fn intended_files(request: Install, path: str) -> Option<Vec<FolderFileDigest>> {
+    for f in request.folders { if f.path == path { return .Some(digests_of(f.files)) } }
+    for f in request.record_again { if f.path == path { return f.files.clone() } }
+    .None
+}
+
+/// Plans each recorded folder in the record's order, then each new one.
+priv fn plan_folders(request: Install, recorded: Vec<RecordedFolder>, mut plan: Plan) {
+    for f in recorded {
+        let intended = intended_files(request, f.path)
+        let pending = kept_folder(f)
+        if intended is .Some(files) {
+            plan.committed.folders.push(RecordedFolder { path: f.path.clone(), files: .Some(files.clone()) })
+            pending.intended = intended.clone()
+        } else if request.release_folders.contains(f.path) {
+            ()
+        } else if !request.remove.contains(f.path) {
+            plan.committed.folders.push(f.clone())
+        } else {
+            plan.folder_removals.push(f.clone())
+            pending.intended = .None
+        }
+        plan.pending.folders.push(move pending)
+    }
+    for f in request.folders {
+        if recorded.any({ r => r.path == f.path }) { continue }
+        let files = digests_of(f.files)
+        plan.pending.folders.push(PendingFolder { path: f.path.clone(), prior: .Some(.Unrecorded), intended: .Some(files.clone()) })
+        plan.committed.folders.push(RecordedFolder { path: f.path.clone(), files: .Some(files) })
+    }
+}
+
+priv fn plan_install(request: Install, c: Committed, move targets: Targets) -> Plan needs { std.sys.Fs } fails { Error } {
+    let parents: Vec<str> = []
+    for f in request.files { for p in missing_parents(f.path)? { parents.push(p.clone()) } }
+    for f in request.folders { for p in missing_parents(f.path)? { parents.push(p.clone()) } }
+    for l in targets.lines {
+        if l.change == .Add && l.found is .None { for p in missing_parents(l.path)? { parents.push(p.clone()) } }
+    }
+    let created = unique(parents)
+    let all = c.directories.clone()
+    for p in created { all.push(p.clone()) }
+    let directories = unique(all)
+    let plan = Plan {
+        pending: Pending { directories: directories.clone() }
+        committed: Committed { directories }
+        created
+        unchanged: []
+        removals: [f.clone() for f in c.files if !request.files.any({ own => own.path == f.path })]
+        folder_removals: []
+        replaced: targets.replaced.clone()
+        lines: []
+        entries: []
+    }
+    for i in 0..request.files.len() {
+        let path = request.files[i].path.clone()
+        let digest = digest_of(request.files[i].content)
+        let prior = targets.priors[i].clone()
+        if prior == .Some(digest.clone()) { plan.unchanged.push(path.clone()) }
+        plan.pending.files.push(PendingFile { path: path.clone(), prior, intended: .Some(digest.clone()) })
+        plan.committed.files.push(FileDigest { path, digest })
+    }
+    for f in plan.removals { plan.pending.files.push(PendingFile { path: f.path.clone(), prior: .Some(f.digest.clone()), intended: .None }) }
+    plan_folders(request, c.folders, mut plan)
+    for l in targets.lines {
+        if pending_line(l) is .Some(x) { plan.pending.lines.push(x.clone()) }
+        if committed_line(l) is .Some(x) { plan.committed.lines.push(x.clone()) }
+    }
+    for e in targets.entries {
+        if pending_entry(e) is .Some(x) { plan.pending.entries.push(x.clone()) }
+        if records(e.change) { plan.committed.entries.push(e.entry.clone()) }
+    }
+    plan.lines = targets.lines.clone()
+    plan.entries = targets.entries.clone()
+    plan
+}
+
+/// The plan of an uninstall: an install's that lists nothing.
+priv fn plan_uninstall(request: Uninstall, c: Committed) -> Plan needs { std.sys.Fs } fails { Error } {
+    let targets = Targets {}
+    unlisted_lines(c.lines, request.release, mut targets.lines)?
+    let refused: Vec<Refusal> = []
+    targets.entries = plan_entries([], request.release_entries, c.entries, mut refused)?
+    let remove = if request.remove is .Some(list) { list.clone() } else { [f.path.clone() for f in c.folders] }
+    plan_install(Install { remove, release_folders: request.release_folders.clone() }, c, move targets)?
+}
+
+/// Whether a file still holds the digest recorded for it.
+priv fn is_unchanged(f: FileDigest) -> bool needs { std.sys.Fs } fails { Error } {
+    observe(f.path)? is .File { digest, .. } && digest == f.digest
+}
+
+/// Removes each recorded file and folder nobody edited. GUARANTEE: an edited one is kept.
+priv fn remove_recorded(files: Vec<FileDigest>, folders: Vec<RecordedFolder>, mut gone: Vec<str>, mut kept: Vec<str>) needs { std.sys.Fs, std.Log } fails { Error } {
+    for f in files {
+        if is_unchanged(f)? {
+            if (remove_file(f.path) catch { e => fail write_failure(f.path, e) }) {
+                removed(f.path)
+                gone.push(f.path.clone())
+            }
+        } else if exists(f.path)? { kept.push(f.path.clone()) }
+    }
+    for f in folders {
+        if changed_files(f)?.len() > 0 {
+            kept.push(f.path.clone())
+            continue
+        }
+        if (remove_whole(f.path) catch { e => fail write_failure(f.path, e) }) {
+            removed(f.path)
+            gone.push(f.path.clone())
+        }
+    }
+}
+
+/// Installs the plugin's files, folders, startup lines and JSON entries.
+///
+/// It reads and checks every target first. A file target may be written when it is absent, or is a
+/// recorded file with its digest unchanged, and a folder target when it is absent, or recorded with
+/// no generated file edited. Any other refuses the whole install with nothing written, except a
+/// folder under `force`.
+///
+/// Then the order is: the pending record; the missing folders; the files, folders, lines and entries
+/// as listed; the recorded files no longer listed and the folders named to remove; the committed
+/// record. GUARANTEE: each is on disk before the next begins, so at any stop the record on disk
+/// lists everything the run may have touched.
+pub fn Record.install(r: Record, request: Install) -> InstallOutcome needs { std.sys.Fs, std.Log } fails { Error } {
+    check_entries(r, request.entries, request.release_entries)?
+    let c = match held(r)? {
+        .Refused(refusal) => return .Refused([refusal.clone()])
+        .Committed(c) => c.clone()
+    }
+    let targets = read_targets(request, c)?
+    if targets.refused.len() > 0 { return .Refused(targets.refused.clone()) }
+    let plan = plan_install(request, c, move targets)?
+    stop_if_cancelled()?
+    write_record(r, .Pending(plan.pending.clone()))?
+    for folder in plan.created { create_directory(folder, request.directory_mode) catch { e => fail write_failure(folder, e) } }
+    for f in request.files {
+        if plan.unchanged.contains(f.path) { continue }
+        replace_file(f.path, f.content, f.mode) catch { e => fail write_failure(f.path, e) }
+        written(f.path)
+    }
+    for f in request.folders { write_folder(f.path, f.files)? }
+    for l in plan.lines { apply_line(l)? }
+    apply_entries(plan.entries)?
+    let done = Installed {
+        written: joined([[f.path.clone() for f in request.files], [f.path.clone() for f in request.folders]])
+        replaced: plan.replaced.clone()
+        lines: lines_outcome(plan.lines)
+        entries: entry_outcomes(plan.entries)
+    }
+    remove_recorded(plan.removals, plan.folder_removals, mut done.removed, mut done.kept)?
+    write_record(r, .Committed(plan.committed.clone()))?
+    .Installed(done)
+}
+
+/// Uninstalls what the plugin recorded: removes each file and folder nobody edited, each recorded
+/// line and entry, and then each folder the library created that is empty, deepest first, and
+/// deletes the plugin's file. A path already gone is no error, and a startup file or a JSON file is
+/// never removed. When the request leaves a folder recorded, it writes the record pending and then
+/// committed as an install does, and leaves the created folders.
+///
+/// GUARANTEE: the plugin's file goes last, and each removal is on disk before it does, so a stopped
+/// uninstall is finished by running it again.
+pub fn Record.uninstall(r: Record, request: Uninstall) -> UninstallOutcome needs { std.sys.Fs, std.Log } fails { Error } {
+    check_entries(r, [], request.release_entries)?
+    let c = match held(r)? {
+        .Refused(refusal) => return .Refused([refusal.clone()])
+        .Committed(c) => c.clone()
+    }
+    let plan = plan_uninstall(request, c)?
+    stop_if_cancelled()?
+    let leaves = plan.committed.folders.len() > 0
+    if leaves { write_record(r, .Pending(plan.pending.clone()))? }
+    let done = Uninstalled { lines: lines_outcome(plan.lines), entries: entry_outcomes(plan.entries) }
+    remove_recorded(plan.removals, plan.folder_removals, mut done.removed, mut done.kept)?
+    for l in plan.lines { apply_line(l)? }
+    apply_entries(plan.entries)?
+    if leaves { write_record(r, .Committed(plan.committed.clone()))? } else {
+        let deepest = c.directories.clone()
+        deepest.sort_by({ a, b => b.len().cmp(a.len()) })
+        for folder in deepest { remove_empty_directory(folder)? }
+        r.delete()?
+    }
+    .Uninstalled(done)
+}
+
+/// What the record holds for a check, which writes nothing: a pending file as recovery would resolve
+/// it, once the folder leftovers recovery removes prove that they can be emptied. `.None` for a file
+/// that refuses, which the run itself reports. `cleanup` also checks the staging files.
+priv fn held_for_check(r: Record, cleanup: bool) -> Option<Committed> needs { std.sys.Fs } fails { Error } {
+    let read = read_reachable(r)?
+    if read is .Refused(_) { return .None }
+    if cleanup { check_staging(r.path())? }
+    match read {
+        .Found(.Committed(c)) => .Some(c.clone())
+        .Found(.Pending(p)) => {
+            for f in p.folders {
+                for leftover in folder_leftovers(f.path)? {
+                    if cleanup && exists(leftover)? { let _ = accepts(leftover, leftover)? }
+                    check_emptiable(leftover)?
+                }
+            }
+            let c = recovered(p)?
+            if cleanup {
+                for f in p.files { check_staging(f.path)? }
+                for l in p.lines { check_staging(real_file(l.path)?)? }
+                for e in p.entries { check_staging(real_file(e.path)?)? }
+            }
+            .Some(c)
+        }
+        _ => .Some(Committed {})
+    }
+}
+
+/// The recorded files and folders a run will remove.
+priv fn removable(plan: Plan, mut files: Vec<str>, mut folders: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    for f in plan.removals { if is_unchanged(f)? { files.push(f.path.clone()) } }
+    for f in plan.folder_removals { if changed_files(f)?.len() == 0 && exists(f.path)? { folders.push(f.path.clone()) } }
+}
+
+/// Checks everything [[Record.install]] reads, writes and removes, so a plugin that acts on several
+/// targets can check each before it changes any. GUARANTEE: it changes no target and no record.
+/// Refusals are left for the install to report.
+pub fn Record.check_install(r: Record, request: Install) needs { std.sys.Fs } fails { Error } {
+    let .Some(c) = held_for_check(r, false)? else { return }
+    let targets = read_targets(request, c)?
+    if targets.refused.len() > 0 { return }
+    let plan = plan_install(request, c, move targets)?
+    let files: Vec<str> = []
+    let folders: Vec<str> = []
+    removable(plan, mut files, mut folders)?
+    let seen: Set<str> = Set.new()
+    let _ = check_writable(r.path(), mut seen)?
+    for f in request.files { if !plan.unchanged.contains(f.path) { let _ = check_writable(f.path, mut seen)? } }
+    for f in request.folders { let _ = check_writable(f.path, mut seen)? }
+    for w in writes_by_file(plan.entries)? { let _ = check_writable(w.real, mut seen)? }
+    for p in files { let _ = check_writable(p, mut seen)? }
+    for p in folders { let _ = check_writable(p, mut seen)? }
+    check_folder_cleanup([f.path.clone() for f in request.folders], folders)?
+}
+
+/// A folder write also clears the staging and retired folders beside it.
+priv fn check_folder_cleanup(written: Vec<str>, gone: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    let leftovers: Vec<str> = []
+    for p in written { for l in folder_leftovers(p)? { leftovers.push(l.clone()) } }
+    for p in written { check_emptiable(p)? }
+    for p in gone { check_emptiable(p)? }
+    for p in leftovers { check_emptiable(p)? }
+}
+
+/// Checks everything [[Record.uninstall]] reads and removes, as [[Record.check_install]] does.
+pub fn Record.check_uninstall(r: Record, request: Uninstall) needs { std.sys.Fs } fails { Error } {
+    let .Some(c) = held_for_check(r, true)? else { return }
+    let plan = plan_uninstall(request, c)?
+    let files: Vec<str> = []
+    let folders: Vec<str> = []
+    let writes = writes_by_file(plan.entries)?
+    removable(plan, mut files, mut folders)?
+    let seen: Set<str> = Set.new()
+    for p in files { let _ = check_writable(p, mut seen)? }
+    for p in folders { let _ = check_writable(p, mut seen)? }
+    for w in writes { let _ = check_writable(w.real, mut seen)? }
+    if plan.committed.folders.len() == 0 {
+        for d in c.directories { if exists(d)? { let _ = check_writable(d, mut seen)? } }
+    }
+    if exists(r.path())? { let _ = check_writable(r.path(), mut seen)? }
+    for p in folders { check_emptiable(p)? }
+}
+
+/// Checks every folder a plugin writes with no record, then creates the folders above them.
+pub fn prepare_unrecorded_folders(folders: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    let parents: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for f in folders { for p in check_writable(f, mut seen)? { parents.push(p.clone()) } }
+    check_folder_cleanup(folders, [])?
+    for p in unique(parents) { create_directory(p) catch { e => fail write_failure(p, e) } }
+}
+
+/// What the plugin's file records, read without writing anything, as a `status` does. A missing file
+/// records nothing.
+pub fn Record.read(r: Record) -> RecordedRead needs { std.sys.Fs } fails { Error } {
+    let c = match read_reachable(r)? {
+        .Refused(reason) => return .Refused(refusal_of(r, reason))
+        .Missing => Committed {}
+        .Found(.Committed(c)) => c.clone()
+        .Found(.Pending(p)) => recovered(p)?
+    }
+    .Found(Recorded { files: c.files.clone(), folders: c.folders.clone(), lines: c.lines.clone(), entries: c.entries.clone() })
+}
+
+/// The folders the plugin's file lists of those `concerns` answers for, without checking that any
+/// other path in it can be reached, so a plugin with a file for each target can ask whether another
+/// target uses a folder.
+pub fn Record.listed_folders(r: Record, concerns: str -> bool) -> FoldersRead needs { std.sys.Fs } fails { Error } {
+    let out = ListedFolders {}
+    match read_plugin_file(r.path())? {
+        .Refused(reason) => return .Refused(refusal_of(r, reason))
+        .Missing => ()
+        .Found(.Committed(c)) => for f in c.folders {
+            if concerns(f.path) {
+                out.named.push(f.path.clone())
+                out.folders.push(f.clone())
+            }
+        }
+        .Found(.Pending(p)) => for f in p.folders {
+            if concerns(f.path) {
+                out.named.push(f.path.clone())
+                if recovered_folder(f)? is .Some(x) { out.folders.push(x.clone()) }
+            }
+        }
+    }
+    .Found(out)
+}
+
+/// Every folder a pending file names, whatever recovery makes of it, and none for any other file.
+pub fn Record.pending_folders(r: Record) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    if read_plugin_file(r.path())? is .Found(.Pending(p)) { [f.path.clone() for f in p.folders] } else { [] }
+}
+
+/// The folders the library created, as the plugin's file records them. A plugin with one file per
+/// shell or target reads them to hand a shared one to the file that outlives the other.
+pub fn Record.directories(r: Record) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    match read_reachable(r)? {
+        .Found(.Committed(c)) => c.directories.clone()
+        .Found(.Pending(p)) => existing(p.directories)?
+        _ => []
+    }
+}
+
+/// Adds folders to those the plugin's file records the library created, so the plugin's own
+/// uninstall removes each once it is empty. Answers whether the file records them: a missing or
+/// refused one does not, and is left as it is.
+pub fn Record.adopt_directories(r: Record, directories: Vec<str>) -> bool needs { std.sys.Fs, std.Log } fails { Error } {
+    if !(read_reachable(r)? is .Found(_)) { return false }
+    let .Committed(c) = held(r)? else { return false }
+    let all = c.directories.clone()
+    for d in directories { all.push(d.clone()) }
+    let adopted = unique(all)
+    if adopted.len() != c.directories.len() {
+        let next = c.clone()
+        next.directories = adopted
+        write_record(r, .Committed(next))?
+    }
+    true
+}
+
+/// Checks that the plugin's file can take a folder, before a handover begins. `false` for a missing
+/// or refused one.
+pub fn Record.check_adoption(r: Record) -> bool needs { std.sys.Fs } fails { Error } {
+    if held_for_check(r, true)? is .None || !exists(r.path())? { return false }
+    let seen: Set<str> = Set.new()
+    let _ = check_writable(r.path(), mut seen)?
+    true
+}
+
+/// Applies a checked handover. Fails when its recipient no longer has a record it can use.
+pub fn Record.apply_adoption(r: Record, directories: Vec<str>) needs { std.sys.Fs, std.Log } fails { Error } {
+    if !r.adopt_directories(directories)? { fail overtaken(r.path()) }
+}
+
+/// Whether the plugin's file is pending, read without writing.
+pub fn Record.has_pending(r: Record) -> bool needs { std.sys.Fs } fails { Error } { read_reachable(r)? is .Found(.Pending(_)) }
+
+/// The registration the plugin's file records, and for a pending file the one recovery would keep.
+pub fn Record.read_registration(r: Record) -> RegistrationRead needs { std.sys.Fs } fails { Error } {
+    match read_reachable(r)? {
+        .Refused(reason) => .Refused(refusal_of(r, reason))
+        .Missing => .Found(.None)
+        .Found(.Committed(c)) => .Found(c.registrations.get_cloned(0))
+        .Found(.Pending(p)) => {
+            for own in p.registrations { if recovered_registration(own) is .Some(x) { return .Found(.Some(x.clone())) } }
+            .Found(.None)
+        }
+    }
+}
+
+/// Writes the plugin's file pending, before the agent's own command adds or removes a registration.
+/// `prior` is the command line recorded before, and `intended` the one that command will leave.
+pub fn Record.write_pending_registration(r: Record, name: str, prior: Option<Vec<str>>, intended: Option<Vec<str>>) needs { std.sys.Fs, std.Log } fails { Error } {
+    write_record(r, .Pending(Pending { registrations: [PendingRegistration { name: name.clone(), prior: prior.clone(), intended: intended.clone() }] }))?
+}
+
+/// Writes the plugin's file committed, with the registration the agent holds now.
+pub fn Record.write_committed_registration(r: Record, registration: Registration) needs { std.sys.Fs, std.Log } fails { Error } {
+    write_record(r, .Committed(Committed { registrations: [registration.clone()] }))?
+}
+
+/// Removes the staging files a stopped write left beside the plugin's file.
+pub fn Record.remove_staging(r: Record) needs { std.sys.Fs, std.Log } fails { Error } { remove_staging_files(r.path())? }
+
+/// Deletes the plugin's file. One already gone is no error.
+pub fn Record.delete(r: Record) needs { std.sys.Fs, std.Log } fails { Error } {
+    let path = r.path()
+    if (remove_file(path) catch { e => fail write_failure(path, e) }) { removed(path) }
+}

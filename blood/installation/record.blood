@@ -1,0 +1,373 @@
+/// A plugin's file in the installation record, `<plugin>.json`, in the reference's exact bytes: one
+/// line of JSON, the members in the contract's order, and a line feed. A TypeScript, a Rust and a
+/// Blood build of one application read each other's.
+namespace loom.installation
+
+/// A recorded file and the digest the library wrote to it.
+@derive(std.Eq, std.Show)
+pub struct FileDigest { pub path: str, pub digest: str }
+
+/// A file inside an installed folder, by its path from the folder, with `/` between segments.
+@derive(std.Eq, std.Show)
+pub struct FolderFileDigest {
+    pub path: str
+    pub digest: str
+    /// Whether the plugin generated this file. Only a change to a generated file changes its folder.
+    pub generated: bool = false
+}
+
+/// An installed folder. `files` is absent for one an earlier format recorded by its path alone.
+@derive(std.Eq, std.Show)
+pub struct RecordedFolder { pub path: str, pub files: Option<Vec<FolderFileDigest>> }
+
+/// One line of a shell's startup file, recorded by its text and never by the file's digest, because
+/// the file is the operator's.
+@derive(std.Eq, std.Show)
+pub struct Line { pub path: str, pub line: str }
+
+/// One value in an array of a JSON file the operator owns. `pointer` is the member names that lead
+/// to the array, and is never empty. `value` is never null, which a pending entry reads as none.
+@derive(std.Eq, std.Show)
+pub struct Entry { pub path: str, pub pointer: Vec<str>, pub value: std.json.Value }
+
+/// A registration an agent holds, and the command line it starts.
+@derive(std.Eq, std.Show)
+pub struct Registration { pub name: str, pub command: Vec<str> }
+
+/// What a finished run recorded.
+priv struct Committed {
+    directories: Vec<str> = []
+    files: Vec<FileDigest> = []
+    folders: Vec<RecordedFolder> = []
+    lines: Vec<Line> = []
+    entries: Vec<Entry> = []
+    registrations: Vec<Registration> = []
+}
+
+/// A file a run under way touches: the digest it held before, and the one it will hold.
+priv struct PendingFile { path: str, prior: Option<str>, intended: Option<str> }
+
+@derive(std.Eq)
+priv enum FolderPrior { Unrecorded, Path, Files(Vec<FolderFileDigest>) }
+
+/// `prior` is absent for an entry read from format 1, which recorded a path alone.
+priv struct PendingFolder { path: str, prior: Option<FolderPrior>, intended: Option<Vec<FolderFileDigest>> }
+
+priv struct PendingLine { path: str, prior: Option<str>, intended: Option<str> }
+
+priv struct PendingEntry { path: str, pointer: Vec<str>, prior: Option<std.json.Value>, intended: Option<std.json.Value> }
+
+priv struct PendingRegistration { name: str, prior: Option<Vec<str>>, intended: Option<Vec<str>> }
+
+/// What a run was doing when it wrote the file, which a later run recovers.
+priv struct Pending {
+    directories: Vec<str> = []
+    files: Vec<PendingFile> = []
+    folders: Vec<PendingFolder> = []
+    lines: Vec<PendingLine> = []
+    entries: Vec<PendingEntry> = []
+    registrations: Vec<PendingRegistration> = []
+}
+
+priv enum PluginFile { Committed(Committed), Pending(Pending) }
+
+priv enum FileRead { Missing, Refused(Reason), Found(PluginFile) }
+
+/// Why a path refuses an install or an uninstall.
+@derive(Copy, std.Eq, std.Show)
+pub enum Reason {
+    /// A file or folder the record does not list.
+    Unrecorded
+    /// A recorded one somebody edited.
+    Changed
+    Link
+    Directory
+    Special
+    /// The plugin's own file is not the record's shape, or has a `format` this library does not know.
+    Damaged
+    UnknownFormat
+}
+
+/// The reason as the reference spells it.
+pub fn Reason.text(r: Reason) -> str {
+    match r {
+        .Unrecorded => "unrecorded"
+        .Changed => "changed"
+        .Link => "link"
+        .Directory => "directory"
+        .Special => "special"
+        .Damaged => "damaged"
+        .UnknownFormat => "unknown-format"
+    }
+}
+
+/// Whether some text can be a startup line: one line, not empty.
+pub fn is_line_text(text: str) -> bool { !text.is_empty() && !text.contains("\n") && !text.contains("\r") }
+
+priv fn is_digest(text: str) -> bool {
+    if text.len() != 71 || !text.starts_with("sha256:") { return false }
+    for i in 7..71 {
+        let b = text.byte(i)
+        if !(is_digit(b) || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+priv fn text_of(v: std.json.Value) -> Option<str> { v.as_str() }
+
+priv fn digest_in(v: std.json.Value) -> Option<str> {
+    let text = v.as_str()?
+    if is_digest(text) { .Some(text) } else { .None }
+}
+
+priv fn path_in(v: std.json.Value) -> Option<str> {
+    let text = v.as_str()?
+    if std.path.is_abs_in(std.path.host_flavor(), text) { .Some(text) } else { .None }
+}
+
+priv fn line_in(v: std.json.Value) -> Option<str> {
+    let text = v.as_str()?
+    if is_line_text(text) { .Some(text) } else { .None }
+}
+
+/// A list of texts that is not empty, as a pointer and a command line are.
+priv fn texts_in(v: std.json.Value) -> Option<Vec<str>> {
+    let texts = every<str>(v, text_of)?
+    if texts.len() > 0 { .Some(texts) } else { .None }
+}
+
+/// Every item of an array `read` accepts, or `.None` when it is no array or one item is refused.
+priv fn every<T>(v: std.json.Value, read: std.json.Value -> Option<T>) -> Option<Vec<T>> {
+    let .List { items } = v else { return .None }
+    let out: Vec<T> = []
+    for i in 0..items.len() { out.push(read(items.get(i))?) }
+    .Some(out)
+}
+
+/// [[every]] of a member a file may leave out.
+priv fn optional<T>(v: std.json.Value, name: str, read: std.json.Value -> Option<T>) -> Option<Vec<T>> {
+    match v.get_view(name) {
+        .Some(found) => every<T>(found, read)
+        .None => .Some([])
+    }
+}
+
+/// A member that is null, as `.Some(.None)`, or one `read` accepts. It must be there.
+priv fn or_null<T>(v: std.json.Value, name: str, read: std.json.Value -> Option<T>) -> Option<Option<T>> {
+    let found = v.get_view(name)?
+    if found.is_null() { return .Some(.None) }
+    .Some(.Some(read(found)?))
+}
+
+priv fn folder_file_in(v: std.json.Value) -> Option<FolderFileDigest> {
+    let path = v.get_view("path")?.as_str()?
+    for part in path.split("/") { if part.is_empty() || part == "." || part == ".." { return .None } }
+    let generated = match v.get_view("generated") {
+        .None => false
+        .Some(mark) => if mark.as_bool() == .Some(true) { true } else { return .None }
+    }
+    .Some(FolderFileDigest { path, digest: digest_in(v.get_view("digest")?)?, generated })
+}
+
+priv fn folder_files_in(v: std.json.Value) -> Option<Vec<FolderFileDigest>> { every<FolderFileDigest>(v, folder_file_in) }
+
+priv fn folder_in(v: std.json.Value) -> Option<RecordedFolder> {
+    let path = path_in(v.get_view("path")?)?
+    match v.get_view("files") {
+        .None => .Some(RecordedFolder { path, files: .None })
+        .Some(files) => .Some(RecordedFolder { path, files: .Some(folder_files_in(files)?) })
+    }
+}
+
+priv fn old_pending_folder_in(v: std.json.Value) -> Option<PendingFolder> {
+    .Some(PendingFolder { path: folder_in(v)?.path, prior: .None, intended: .None })
+}
+
+priv fn pending_folder_in(v: std.json.Value) -> Option<PendingFolder> {
+    let before = v.get_view("prior")?
+    let prior: FolderPrior = if before.is_null() { .Unrecorded }
+        else if before.as_str() == .Some("path") { .Path }
+        else { .Files(folder_files_in(before)?) }
+    let path = path_in(v.get_view("path")?)?
+    .Some(PendingFolder { path, prior: .Some(prior), intended: or_null<Vec<FolderFileDigest>>(v, "intended", folder_files_in)? })
+}
+
+priv fn file_in(v: std.json.Value) -> Option<FileDigest> {
+    .Some(FileDigest { path: path_in(v.get_view("path")?)?, digest: digest_in(v.get_view("digest")?)? })
+}
+
+priv fn pending_file_in(v: std.json.Value) -> Option<PendingFile> {
+    let path = path_in(v.get_view("path")?)?
+    .Some(PendingFile { path, prior: or_null<str>(v, "prior", digest_in)?, intended: or_null<str>(v, "intended", digest_in)? })
+}
+
+priv fn startup_line_in(v: std.json.Value) -> Option<Line> {
+    .Some(Line { path: path_in(v.get_view("path")?)?, line: line_in(v.get_view("line")?)? })
+}
+
+priv fn pending_line_in(v: std.json.Value) -> Option<PendingLine> {
+    let path = path_in(v.get_view("path")?)?
+    .Some(PendingLine { path, prior: or_null<str>(v, "prior", line_in)?, intended: or_null<str>(v, "intended", line_in)? })
+}
+
+priv fn any_in(v: std.json.Value) -> Option<std.json.Value> { .Some(v.clone()) }
+
+priv fn entry_in(v: std.json.Value) -> Option<Entry> {
+    let value = v.get_view("value")?
+    if value.is_null() { return .None }
+    .Some(Entry { path: path_in(v.get_view("path")?)?, pointer: texts_in(v.get_view("pointer")?)?, value: any_in(value)? })
+}
+
+priv fn pending_entry_in(v: std.json.Value) -> Option<PendingEntry> {
+    let path = path_in(v.get_view("path")?)?
+    let pointer = texts_in(v.get_view("pointer")?)?
+    let prior = or_null<std.json.Value>(v, "prior", any_in)?
+    .Some(PendingEntry { path, pointer, prior, intended: or_null<std.json.Value>(v, "intended", any_in)? })
+}
+
+priv fn name_in(v: std.json.Value) -> Option<str> {
+    let name = v.get_view("name")?.as_str()?
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+priv fn registration_in(v: std.json.Value) -> Option<Registration> {
+    .Some(Registration { name: name_in(v)?, command: texts_in(v.get_view("command")?)? })
+}
+
+priv fn pending_registration_in(v: std.json.Value) -> Option<PendingRegistration> {
+    let name = name_in(v)?
+    .Some(PendingRegistration { name, prior: or_null<Vec<str>>(v, "prior", texts_in)?, intended: or_null<Vec<str>>(v, "intended", texts_in)? })
+}
+
+priv fn plugin_file_in(v: std.json.Value, old: bool) -> Option<PluginFile> {
+    let directories = every<str>(v.get_view("directories")?, path_in)?
+    match v.get_view("state")?.as_str()? {
+        "committed" => .Some(.Committed(Committed {
+            directories
+            files: every<FileDigest>(v.get_view("files")?, file_in)?
+            folders: optional<RecordedFolder>(v, "folders", folder_in)?
+            lines: optional<Line>(v, "lines", startup_line_in)?
+            entries: optional<Entry>(v, "entries", entry_in)?
+            registrations: optional<Registration>(v, "registrations", registration_in)?
+        }))
+        "pending" => .Some(.Pending(Pending {
+            directories
+            files: every<PendingFile>(v.get_view("files")?, pending_file_in)?
+            folders: if old { optional<PendingFolder>(v, "folders", old_pending_folder_in)? } else { optional<PendingFolder>(v, "folders", pending_folder_in)? }
+            lines: optional<PendingLine>(v, "lines", pending_line_in)?
+            entries: optional<PendingEntry>(v, "entries", pending_entry_in)?
+            registrations: optional<PendingRegistration>(v, "registrations", pending_registration_in)?
+        }))
+        _ => .None
+    }
+}
+
+priv fn parsed(text: str) -> FileRead {
+    let v = read_strict(text) catch { Broken { .. } => return .Refused(.Damaged) }
+    if !v.is_object() { return .Refused(.Damaged) }
+    let format: f64 = match v.get_view("format") {
+        .Some(f) => f.as_f64() ?? 0.0
+        .None => 0.0
+    }
+    if format != 1.0 && format != 2.0 { return .Refused(.UnknownFormat) }
+    match plugin_file_in(v, format == 1.0) {
+        .Some(file) => .Found(file)
+        .None => .Refused(.Damaged)
+    }
+}
+
+/// Reads a plugin's file. Bytes that are not UTF-8 read as U+FFFD, as the reference reads them.
+priv fn read_plugin_file(path: str) -> FileRead needs { std.sys.Fs } fails { Error } {
+    match (try std.sys.Fs.read(path)) {
+        .Ok(bytes) => parsed(std.text.from_utf8_lossy(bytes))
+        .Err(e) => if e.kind is .NotFound { .Missing } else { fail read_failure(path, e) }
+    }
+}
+
+priv fn object(members: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for m in members { out.push(m.0, m.1) }
+    out.finish()
+}
+
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items.clone() } }
+
+priv fn text_value(text: str) -> std.json.Value { .Str(text.clone()) }
+
+priv fn texts_value(texts: Vec<str>) -> std.json.Value { list([text_value(t) for t in texts]) }
+
+priv fn maybe(text: Option<str>) -> std.json.Value { if text is .Some(t) { text_value(t) } else { .Null } }
+
+priv fn maybe_value(v: Option<std.json.Value>) -> std.json.Value { if v is .Some(own) { own.clone() } else { .Null } }
+
+priv fn maybe_texts(texts: Option<Vec<str>>) -> std.json.Value { if texts is .Some(t) { texts_value(t) } else { .Null } }
+
+priv fn folder_files_value(files: Vec<FolderFileDigest>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for f in files {
+        let members: Vec<(str, std.json.Value)> = [("path", text_value(f.path)), ("digest", text_value(f.digest))]
+        if f.generated { members.push(("generated", .Bool(true))) }
+        items.push(object(members))
+    }
+    list(items)
+}
+
+priv fn folder_value(f: RecordedFolder) -> std.json.Value {
+    let members: Vec<(str, std.json.Value)> = [("path", text_value(f.path))]
+    if f.files is .Some(files) { members.push(("files", folder_files_value(files))) }
+    object(members)
+}
+
+priv fn pending_folder_value(f: PendingFolder) -> std.json.Value {
+    let members: Vec<(str, std.json.Value)> = [("path", text_value(f.path))]
+    if f.prior is .Some(prior) {
+        let before: std.json.Value = match prior {
+            .Unrecorded => .Null
+            .Path => text_value("path")
+            .Files(files) => folder_files_value(files)
+        }
+        members.push(("prior", before))
+        members.push(("intended", if f.intended is .Some(files) { folder_files_value(files) } else { .Null }))
+    }
+    object(members)
+}
+
+/// The file as one line. `format` is 2 only when a folder is listed, so a file with none reads the
+/// same in every version that knows format 1, and a list with nothing in it is left out.
+priv fn serialize(file: PluginFile) -> str {
+    let state = ""
+    let directories: std.json.Value = .Null
+    let files: Vec<std.json.Value> = []
+    let folders: Vec<std.json.Value> = []
+    let lines: Vec<std.json.Value> = []
+    let entries: Vec<std.json.Value> = []
+    let registrations: Vec<std.json.Value> = []
+    match file {
+        .Committed(c) => {
+            state = "committed"
+            directories = texts_value(c.directories)
+            for f in c.files { files.push(object([("path", text_value(f.path)), ("digest", text_value(f.digest))])) }
+            for f in c.folders { folders.push(folder_value(f)) }
+            for l in c.lines { lines.push(object([("path", text_value(l.path)), ("line", text_value(l.line))])) }
+            for e in c.entries { entries.push(object([("path", text_value(e.path)), ("pointer", texts_value(e.pointer)), ("value", e.value.clone())])) }
+            for r in c.registrations { registrations.push(object([("name", text_value(r.name)), ("command", texts_value(r.command))])) }
+        }
+        .Pending(p) => {
+            state = "pending"
+            directories = texts_value(p.directories)
+            for f in p.files { files.push(object([("path", text_value(f.path)), ("prior", maybe(f.prior)), ("intended", maybe(f.intended))])) }
+            for f in p.folders { folders.push(pending_folder_value(f)) }
+            for l in p.lines { lines.push(object([("path", text_value(l.path)), ("prior", maybe(l.prior)), ("intended", maybe(l.intended))])) }
+            for e in p.entries {
+                entries.push(object([("path", text_value(e.path)), ("pointer", texts_value(e.pointer)), ("prior", maybe_value(e.prior)), ("intended", maybe_value(e.intended))]))
+            }
+            for r in p.registrations { registrations.push(object([("name", text_value(r.name)), ("prior", maybe_texts(r.prior)), ("intended", maybe_texts(r.intended))])) }
+        }
+    }
+    let members: Vec<(str, std.json.Value)> = [("format", std.json.Value.from_u64(if folders.len() > 0 { 2 } else { 1 })), ("state", text_value(state)), ("directories", directories), ("files", list(files))]
+    if folders.len() > 0 { members.push(("folders", list(folders))) }
+    if lines.len() > 0 { members.push(("lines", list(lines))) }
+    if entries.len() > 0 { members.push(("entries", list(entries))) }
+    if registrations.len() > 0 { members.push(("registrations", list(registrations))) }
+    "${stringify(object(members))}\n"
+}

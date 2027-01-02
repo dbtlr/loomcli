@@ -1,0 +1,78 @@
+/// Turns a failed host call into a failure that names the path the caller asked about.
+namespace loom.installation
+
+/// Whether `kind` is a refusal of permission, which hosts spell two ways.
+priv fn is_denied(kind: std.sys.IoKind) -> bool { kind is .Denied | .NotPermitted }
+
+/// Whether the path, or a folder above it, is not there.
+priv fn is_missing(kind: std.sys.IoKind) -> bool { kind is .NotFound | .NotDir }
+
+/// The failure of a read at `path`.
+pub fn read_failure(path: str, e: std.sys.IoError) -> Error {
+    if e.kind is .NotDir { return .Told { kind: e.kind, sentence: path_blocked(path) } }
+    if is_denied(e.kind) { return .Told { kind: e.kind, sentence: path_unreadable(path) } }
+    .Io { error: e.clone() }
+}
+
+/// The failure of a write at `path`. One that already carries its sentence passes through.
+pub fn write_failure(path: str, e: Error) -> Error {
+    let .Io { error } = e else { return e.clone() }
+    let kind = error.kind
+    if kind is .NotDir | .Exists { return .Told { kind, sentence: path_blocked(path) } }
+    if is_denied(kind) { return .Told { kind, sentence: path_unwritable(path) } }
+    if kind is .Other { code } && code == std.os.EROFS { return .Told { kind, sentence: path_read_only(path) } }
+    e.clone()
+}
+
+priv fn overtaken(path: str) -> Error { .Told { kind: .NotFound, sentence: folder_overtaken(path) } }
+
+priv fn changed_json(path: str) -> Error { .Told { kind: .Invalid, sentence: json_changed(path) } }
+
+priv fn dangling(path: str) -> Error { .Told { kind: .NotFound, sentence: path_dangling(path) } }
+
+/// The entry at `path` itself, a link as a link, or `.None` when nothing is there. A path below a
+/// link whose folder is gone reads as missing, so a caller that would act on that asks [[present]].
+pub fn lstat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { Error } {
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(st) => .Some(st)
+        .Err(e) => if e.kind is .NotFound { .None } else { fail read_failure(path, e) }
+    }
+}
+
+/// What `path` resolves to through every link, or `.None` when that is nothing.
+priv fn followed(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) {
+        .Ok(st) => .Some(st)
+        .Err(e) => if e.kind is .NotFound { .None } else { fail e.clone() }
+    }
+}
+
+/// Whether the nearest entry at or above a missing path is a link to nothing.
+priv fn has_dangling_link(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let at = path.clone()
+    loop {
+        if lstat(at)? is .Some(st) {
+            if !(st.kind is .Symlink) { return false }
+            return (followed(at) catch { e => fail read_failure(at, e) }) is .None
+        }
+        let up = parent_of(at)
+        if up == at { return false }
+        at = up
+    }
+}
+
+/// [[lstat]] for a caller that acts on absence. GUARANTEE: a path hidden behind a link whose folder
+/// is gone fails, naming `named`, and is never read as gone, because the record would drop it while
+/// the folder may come back.
+priv fn present(path: str, named: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { Error } {
+    let st = lstat(path)?
+    if st is .None && has_dangling_link(parent_of(path))? { fail dangling(named) }
+    st
+}
+
+/// Whether anything is at `path`, a link included. Fails for a path that cannot be reached.
+pub fn exists(path: str) -> bool needs { std.sys.Fs } fails { Error } { present(path, path)?.is_some() }
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    present(path, path)? is .Some(st) && st.kind is .Dir
+}

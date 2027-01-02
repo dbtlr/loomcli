@@ -1,0 +1,209 @@
+/// Installed folders: written whole, judged by their generated files, kept, released, claimed.
+namespace loom.installation
+
+priv fn guide(path: str, text: str, generated: bool = false) -> Folder {
+    Folder { path: path.clone(), files: [FolderFile { path: "SKILL.md", content: bytes(text), generated }] }
+}
+
+priv fn guides(move folders: Vec<Folder>) -> Install { Install { folders } }
+
+priv fn recorded_guide(path: str, text: str) -> RecordedFolder {
+    RecordedFolder { path: path.clone(), files: .Some([FolderFileDigest { path: "SKILL.md", digest: digest_of(bytes(text)) }]) }
+}
+
+priv const OVERTAKEN: str = "Cannot write /s/notes because another run changed the folder at the same time. Wait for that run to finish, then run the command again."
+
+test "a folder is replaced whole with whatever else it held" {
+    provide { Memory } {
+        let _ = done(plugin(), guides([guide("/s/notes", "one")]))?
+        put("/s/notes/mine.md", "mine")?
+        put("/s/.notes.0123456789abcdef.loom-retired/x", "left")?
+        put("/s/.other.0123456789abcdef.loom-retired/x", "another's")?
+        let _ = changes()
+        let _ = done(plugin(), guides([guide("/s/notes", "two")]))?
+        assert changes() == ["File written. /state/notes.json", "File removed. /s/.notes.0123456789abcdef.loom-retired", "File written. /s/notes", "File written. /state/notes.json"]
+        assert text_at("/s/notes/SKILL.md") == "two" && entries_of("/s/notes")? == ["SKILL.md"]
+        assert entries_of("/s")? == [".other.0123456789abcdef.loom-retired", "notes"]
+    }
+}
+
+test "only an edit to a generated file changes a folder" {
+    for generated in [true, false] {
+        provide { Memory } {
+            let _ = done(plugin(), guides([guide("/s/notes", "one", generated)]))?
+            put("/s/notes/SKILL.md", "edited")?
+            let next = guides([guide("/s/notes", "two", generated)])
+            if generated {
+                assert refused(plugin(), next)? == [Refusal { path: "/s/notes", reason: .Changed, file: .Some("SKILL.md") }]
+                assert undone(plugin(), Uninstall {})?.kept == ["/s/notes"]
+                assert text_at("/s/notes/SKILL.md") == "edited"
+            } else {
+                assert done(plugin(), next)?.written == ["/s/notes"]
+            }
+        }
+    }
+}
+
+test "the force mode takes over an unrecorded and a changed folder, and a link alone" {
+    provide { Memory } {
+        put("/s/notes/a.md", "mine")?
+        put("/real/b.md", "real")?
+        std.sys.Fs.symlink("/real", "/s/link")?
+        let request = guides([guide("/s/notes", "one"), guide("/s/link", "one")])
+        assert refused(plugin(), request)?.len() == 2
+        assert text_at("/s/notes/a.md") == "mine"
+        request.force = true
+        assert done(plugin(), request)?.replaced == ["/s/notes", "/s/link"]
+        assert entries_of("/s/notes")? == ["SKILL.md"] && text_at("/s/link/SKILL.md") == "one"
+        assert entries_of("/real")? == ["b.md"]
+    }
+}
+
+test "an install leaves each folder it neither lists nor names" {
+    provide { Memory } {
+        let _ = done(plugin(), guides([guide("/s/a", "old"), guide("/s/b", "old")]))?
+        put("/s/b/SKILL.md", "edited")?
+        std.sys.Fs.make_dir_all("/s/alien")?
+        let request = guides([guide("/s/a", "new")])
+        request.remove = ["/s/alien"]
+        let next = done(plugin(), request)?
+        assert next.removed == [] && next.kept == []
+        assert text_at("/s/b/SKILL.md") == "edited" && exists("/s/alien")?
+        assert found(plugin())?.folders == [recorded_guide("/s/a", "new"), recorded_guide("/s/b", "old")]
+    }
+}
+
+test "an uninstall with a list leaves the rest, and the record with them" {
+    provide { Memory } {
+        let _ = done(plugin(), guides([guide("/s/a", "old"), guide("/s/b", "old")]))?
+        assert undone(plugin(), Uninstall { remove: .Some([]) })? == Uninstalled {}
+        assert undone(plugin(), Uninstall { remove: .Some(["/s/a"]) })?.removed == ["/s/a"]
+        assert found(plugin())?.folders == [recorded_guide("/s/b", "old")]
+        assert undone(plugin(), Uninstall { remove: .Some(["/s/b"]) })?.removed == ["/s/b"]
+        assert !exists("/s")? && !exists("/state/notes.json")?
+    }
+}
+
+test "a folder is released and recorded again with nothing in it read or written" {
+    provide { Memory } {
+        let _ = done(plugin(), guides([guide("/s/a", "old", true), guide("/s/b", "old")]))?
+        put("/s/a/SKILL.md", "edited")?
+        let again = Install { release_folders: ["/s/a"], record_again: [recorded_guide("/s/b", "theirs"), recorded_guide("/s/none", "x")] }
+        let next = done(plugin(), again)?
+        assert next.removed == [] && next.kept == []
+        assert text_at("/s/a/SKILL.md") == "edited" && text_at("/s/b/SKILL.md") == "old"
+        assert found(plugin())?.folders == [recorded_guide("/s/b", "theirs")]
+        assert plugin().listed_folders({ p => p == "/s/b" })? is .Found(l) && l.named == ["/s/b"] && l.folders.len() == 1
+        assert plugin().listed_folders({ p => p == "/s/a" })? is .Found(l) && l.named == []
+    }
+}
+
+priv fn pending_guide(prior: str, intended: str) -> str {
+    "{\"format\":2,\"state\":\"pending\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/s/a\",\"prior\":$prior,\"intended\":$intended}]}"
+}
+
+priv fn list_of(text: str) -> str { "[{\"path\":\"SKILL.md\",\"digest\":\"${digest_of(bytes(text))}\"}]" }
+
+test "a pending folder is resolved by what is at its path" {
+    let old = recorded_guide("/s/a", "old")
+    let new = recorded_guide("/s/a", "new")
+    let bare = RecordedFolder { path: "/s/a", files: .None }
+    let cases: Vec<(str, str, str, Option<RecordedFolder>)> = [
+        (list_of("old"), list_of("new"), "new", .Some(new.clone())),
+        (list_of("old"), list_of("new"), "old", .Some(old.clone())),
+        (list_of("old"), list_of("new"), "edited", .Some(old.clone())),
+        (list_of("old"), list_of("new"), "", .Some(new.clone())),
+        (list_of("old"), "null", "old", .Some(old.clone())),
+        (list_of("old"), "null", "", .None),
+        ("null", list_of("new"), "theirs", .None),
+        ("\"path\"", list_of("new"), "old", .Some(bare.clone())),
+        ("\"path\"", "null", "old", .Some(bare.clone())),
+    ]
+    for c in cases {
+        provide { Memory } {
+            if !c.2.is_empty() { put("/s/a/SKILL.md", c.2)? }
+            put("/state/notes.json", pending_guide(c.0, c.1))?
+            let want: Vec<RecordedFolder> = if c.3 is .Some(f) { [f.clone()] } else { [] }
+            assert found(plugin())?.folders == want
+            assert plugin().pending_folders()? == ["/s/a"]
+        }
+    }
+}
+
+test "a format 1 folder stays recorded by its path until an install writes it" {
+    provide { Memory } {
+        put("/s/a/SKILL.md", "old")?
+        put("/state/notes.json", "{\"format\":1,\"state\":\"committed\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/s/a\"}]}")?
+        let _ = done(plugin(), Install {})?
+        assert text_at("/state/notes.json") == "{\"format\":2,\"state\":\"committed\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/s/a\"}]}\n"
+        let _ = done(plugin(), guides([guide("/s/a", "new")]))?
+        assert found(plugin())?.folders == [recorded_guide("/s/a", "new")]
+    }
+}
+
+priv fn write_notes(text: str) -> str needs { std.sys.Fs, std.Log } {
+    match (try write_folder("/s/notes", guide("", text).files)) {
+        .Ok(_) => "<written>"
+        .Err(e) => e.failure().message
+    }
+}
+
+test "a run another one overtook fails and the path still holds a whole folder" {
+    // The other run publishes its own folder right before this one's rename into place, after this
+    // one moved the old folder aside.
+    provide { Memory } {
+        put("/s/notes/SKILL.md", "old")?
+        put("/theirs/SKILL.md", "theirs")?
+        let said = provide { Meanwhile(.Rename { to: "/s/notes" }, .Move { from: "/theirs", to: "/s/notes" }) } { write_notes("new") }
+        assert said == OVERTAKEN
+        assert text_at("/s/notes/SKILL.md") == "theirs"
+        // The old folder waits under a retired name, and the next write clears it.
+        assert entries_of("/s")?.len() == 2
+        assert write_notes("next") == "<written>"
+        assert entries_of("/s")? == ["notes"]
+    }
+    // The other run's cleanup claims the staging folder before this one's rename.
+    provide { Memory } {
+        put("/s/notes/SKILL.md", "old")?
+        provide { ClaimedStaging } { assert write_notes("new") == OVERTAKEN }
+        assert text_at("/s/notes/SKILL.md") == "old" && entries_of("/s")? == ["notes"]
+    }
+}
+
+/// Another run's cleanup takes this run's staging folder away before its second file.
+layer ClaimedStaging: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if to == "/s/notes" && from.contains(STAGING) { std.sys.Fs.remove_tree(from)? }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+/// A write that began before the claim lands while the claimed folder is being removed.
+layer LateWrite: std.sys.Fs needs { std.sys.Fs } {
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        std.sys.Fs.write("$path/late.md", std.bytes.of_str("late"))?
+        fail std.sys.io(.NotEmpty, path)
+    }
+    ..
+}
+
+test "a removal reports the folder gone though a late write keeps its retired name" {
+    provide { Memory } {
+        put("/s/notes/SKILL.md", "old")?
+        provide { LateWrite } { assert remove_whole("/s/notes")? }
+        assert !exists("/s/notes")? && entries_of("/s")?.len() == 1
+        // The next write removes it.
+        assert write_notes("next") == "<written>" && entries_of("/s")? == ["notes"]
+    }
+}
+
+test "stale files are named once in order" {
+    provide { Memory } {
+        put("/s/notes/a.md", "one")?
+        put("/s/notes/old.md", "x")?
+        let files: Vec<FolderFile> = [FolderFile { path: "b.md", content: bytes("b") }, FolderFile { path: "a.md", content: bytes("one") }]
+        let recorded: Vec<FolderFileDigest> = [FolderFileDigest { path: "old.md", digest: "" }, FolderFileDigest { path: "gone.md", digest: "" }]
+        assert stale_files("/s/notes", files, recorded)? == ["b.md", "old.md"]
+    }
+}
