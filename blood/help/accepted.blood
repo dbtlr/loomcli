@@ -6,12 +6,12 @@ priv const MOST_VALUES: u64 = 8
 
 /// What an author wrote with `accepts`, or the list of a closed set read from the schema; empty
 /// when neither says anything.
-priv fn accepted(authored: str, schema: Option<std.json.Value>) -> str {
+priv fn accepted(authored: str, schema: Option<std.json.Value>, b: loom.Phrasebook) -> str {
     if !authored.is_empty() { return authored.clone() }
     let .Some(s) = schema else { return "" }
     let values = closed_set(s) ?? []
     if values.len() == 0 || values.len() > MOST_VALUES { return "" }
-    "One of: ${std.text.join([listed_value(v) for v in values], ", ")}."
+    b.say(ACCEPTED_VALUES.say().with("values", std.text.join([listed_value(v) for v in values], ", ")))
 }
 
 /// A value as written, or as its JSON string when it would not read as one word of a list.

@@ -34,7 +34,7 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
         loom.App.check(inv, mut issues)
         if !is_own_command(inv) { return }
         for a in inv.parsed.arguments { for w in a.words {
-            if (try std.text.from_utf8_slice(w)).is_err() { issues.push(loom.Issue { message: "Argument \"command\": Supply valid UTF-8 text." }) }
+            if (try std.text.from_utf8_slice(w)).is_err() { issues.push(loom.Issue.of(loom.UTF8_TEXT.say()).on(loom.ARGUMENT_SUBJECT.say().with("name", "command"))) }
         } }
     }
     fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
@@ -44,7 +44,7 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
     }
     fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
         let out: Vec<str> = []
-        if f.usage { if hint_words(inv, settings.command) is .Some(words) { out.push(usage_hint(words)) } }
+        if f.usage { if usage_hint(inv, settings.command) is .Some(hint) { out.push(inv.say(hint)) } }
         out.append_move(loom.App.hints(f, inv))
         out
     }
@@ -117,18 +117,18 @@ priv fn named_path(inv: loom.Invocation) -> Vec<str> fails { loom.Failure } {
     path
 }
 
-/// What to type for the page of the Command a failure reached. It holds declared names only.
-priv fn hint_words(inv: loom.Invocation, has_command: bool) -> Option<Vec<str>> {
+/// The line that says what to type for the page of the Command a failure reached. It holds declared names only.
+priv fn usage_hint(inv: loom.Invocation, has_command: bool) -> Option<loom.Phrase> {
     let out: Vec<str> = [inv.graph.name.clone()]
     let option = inv.option(IDENTITY, "help")
     if option is .Some(o) && o.cli {
         for p in inv.path { out.push(p.clone()) }
         out.push(o.spelling())
-        return .Some(out)
+        return .Some(USAGE_HINT.say().with("command", loom.shown(std.text.join(out, " "))))
     }
     if !has_command { return .None }
     out.push("help")
     // The page of the help Command is the application's.
     if !is_own_command(inv) { for p in inv.path { out.push(p.clone()) } }
-    .Some(out)
+    .Some(COMMAND_USAGE_HINT.say().with("command", loom.shown(std.text.join(out, " "))))
 }

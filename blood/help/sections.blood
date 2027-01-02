@@ -3,12 +3,18 @@
 namespace loom.help
 
 /// The path of headings each row of a page sits under, by the row's place in its own list.
-priv struct Member { section: Vec<str>, row: u64 }
+priv struct Member { section: Vec<str>, row: u64, standard: bool = false }
 
 /// A heading, the rows right under it by their place in the list they came from, and its inner
 /// headings.
 @derive(std.Eq, std.Show)
-pub struct Section { pub heading: str, pub rows: Vec<u64> = [], pub below: Vec<Section> = [] }
+pub struct Section {
+    pub heading: str
+    pub rows: Vec<u64> = []
+    pub below: Vec<Section> = []
+    /// Whether an author named it. A page says any other heading in the language of the run.
+    pub authored: bool = false
+}
 
 priv fn position(all: [Section], heading: str) -> Option<u64> {
     for i in 0..all.len() { if all[i].heading == heading { return .Some(i) } }
@@ -27,6 +33,7 @@ priv fn collect(members: Vec<Member>) -> Vec<Section> {
     let out: Vec<Section> = []
     for m in members {
         let i = place(mut out, heading_of(m.section[0]))
+        if !m.standard { out[i].authored = true }
         if m.section.len() == 1 {
             out[i].rows.push(m.row)
         } else {
@@ -69,10 +76,10 @@ priv fn ordered(order: Vec<Vec<str>>, members: Vec<Member>) -> Vec<Section> {
 }
 
 /// One block of lines for each outer section.
-priv fn section_blocks(sections: Vec<Section>, rows: Vec<Row>, c: loom.views.Context) -> Vec<Vec<str>> {
+priv fn section_blocks(sections: Vec<Section>, rows: Vec<Row>, c: loom.views.Context, b: loom.Phrasebook) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
     for s in sections {
-        let lines: Vec<str> = [dim(s.heading)]
+        let lines: Vec<str> = [dim(if s.authored { s.heading.clone() } else { loom.style.escape(standard_heading(b, s.heading)) })]
         lines.append_move(column_lines([rows[i].clone() for i in s.rows], ROW_INDENT, c))
         for below in s.below {
             lines.push("$ROW_INDENT${dim(below.heading)}")
