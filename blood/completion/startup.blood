@@ -75,9 +75,20 @@ priv struct LinePlan { lines: Lines, steady: bool }
 /// The new startup file is judged first, and one that is no file refuses the install. Then each line
 /// recorded in another file goes, and then the new line is placed. A shell that loads the script
 /// from its own folder has no startup file.
-priv fn plan_lines(s: Site, startup: Option<loom.installation.Line>, recorded: Vec<loom.installation.Line>) -> LinePlan
+///
+/// A recorded path that leads to the same file, as through a link, stands for the new one. Its line is
+/// the one the file holds, so it is never removed as another file's.
+priv fn plan_lines(s: Site, asked: Option<loom.installation.Line>, recorded: Vec<loom.installation.Line>) -> LinePlan
     needs { std.sys.Fs } fails { loom.installation.Error, loom.Failure }
 {
+    let startup = asked.clone()
+    let aliases: Vec<str> = []
+    if asked is .Some(wanted) {
+        let real = loom.installation.real_path(wanted.path)?
+        for r in recorded { if loom.installation.real_path(r.path)? == real { aliases.push(r.path.clone()) } }
+        // The path the record already has is kept, so one file is never listed twice.
+        if aliases.len() > 0 && !aliases.contains(wanted.path) { startup = .Some(loom.installation.Line { path: aliases[0].clone(), line: wanted.line.clone() }) }
+    }
     let judged: Judged = .NotFile
     if startup is .Some(wanted) {
         judged = judge(wanted.path, wanted.line)?
@@ -91,6 +102,10 @@ priv fn plan_lines(s: Site, startup: Option<loom.installation.Line>, recorded: V
             continue
         }
         out.steady = false
+        if aliases.contains(r.path) {
+            out.lines.released.push(r.path.clone())
+            continue
+        }
         if must_release(judge(r.path, r.line)?) {
             out.lines.notices.push(removal(s, r))
             out.lines.released.push(r.path.clone())

@@ -118,7 +118,12 @@ pub fn load(names: Names, cwd: std.path.OsPath, env: Vec<std.sys.EnvEntryBytes>)
         }
         let count: u64 = 0
         let skipped: Vec<Note> = []
-        for f in expand_file(parsed.assignments, file, held, given) {
+        let room = text.len().saturating_mul(2).saturating_add(MOST_ADDED)
+        let .Some(found) = expand_file(parsed.assignments, file, held, given, room) else {
+            out.warnings.push(FILE_TOO_LONG.say().with("file", loom.shown(file)))
+            continue
+        }
+        for f in found {
             let why = names.exclusion(f.name)
             if why.is_none() && held.contains(f.name) { why = .Some(.Set) }
             if why.is_none() && given.get_view(f.name) is .Some(k) { why = .Some(.Specific { file: k.file.clone() }) }
@@ -165,14 +170,20 @@ priv fn read_file(path: std.path.OsPath) -> FileText needs { std.sys.Fs } {
     }
 }
 
+/// What references may add to a file's values beyond twice its own length. Linux gives a program about 2
+/// MiB for all of its variables.
+priv const MOST_ADDED: u64 = 1_048_576
+
 /// One file's variables with their references read, each at its first place with its last value. A
-/// reference reads the environment, then the more specific files, then the lines above it.
-priv fn expand_file(assignments: Vec<Assignment>, file: str, held: Map<str, Known>, given: Map<str, Known>) -> Vec<Found> {
+/// reference reads the environment, then the more specific files, then the lines above it. Answers
+/// `.None` when all of them together would be longer than `room`.
+priv fn expand_file(assignments: Vec<Assignment>, file: str, held: Map<str, Known>, given: Map<str, Known>, room: u64) -> Option<Vec<Found>> {
+    let left = room
     let out: Vec<Found> = []
     let places: Map<str, u64> = Map.new()
     for a in assignments {
         let outside: Option<Outside> = .None
-        let text = expand(a.value, a.quote) { name =>
+        let whole = expand(a.value, a.quote, left) { name =>
             let found: Option<Known> = held.lookup(name)
             if found.is_some() {
                 if found is .Some(k) && k.outside is .Some(o) {
@@ -185,6 +196,8 @@ priv fn expand_file(assignments: Vec<Assignment>, file: str, held: Map<str, Know
             }
             if found is .Some(k) { .Some(k.text.clone()) } else { .None }
         }
+        let .Some(text) = whole else { return .None }
+        left = left.saturating_sub(text.len())
         let known = Known { text, outside, file: file.clone() }
         if places.lookup(a.name) is .Some(i) {
             out[i].known = known
@@ -193,7 +206,7 @@ priv fn expand_file(assignments: Vec<Assignment>, file: str, held: Map<str, Know
             out.push(Found { name: a.name.clone(), known })
         }
     }
-    out
+    .Some(out)
 }
 
 priv fn not_text(o: Outside) -> loom.Phrase {

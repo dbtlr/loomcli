@@ -10,7 +10,9 @@ priv fn startup_of(s: Site, shell: Shell, script: str) -> Option<loom.installati
         .Bash | .Zsh => startup_path(s, shell)?
         .Pwsh => ask_profile(s, loom.installation.required_home(s.name)?)?
     }
-    .Some(loom.installation.Line { path, line: startup_line(shell, s.name, script) })
+    let line = startup_line(shell, s.name, script)
+    if !loom.installation.is_line_text(line) { fail fatal(script_breaks_line(s.name, script)) }
+    .Some(loom.installation.Line { path, line })
 }
 
 /// Installs the script of the shell named, or of the login shell, and the line that loads it.

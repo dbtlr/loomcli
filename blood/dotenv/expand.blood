@@ -7,14 +7,19 @@ namespace loom.dotenv
 ///
 /// A default is read where it stands, up to its closing brace, rather than by a call for each: a
 /// value may nest as many as it likes.
-priv fn expand(text: str, quote: Quote, lookup: str -> Option<str>) -> str {
-    if quote == .Single { return text.clone() }
+///
+/// Answers `.None` when the value would be longer than `room`, as a few lines that repeat each other can
+/// make it.
+priv fn expand(text: str, quote: Quote, room: u64, lookup: str -> Option<str>) -> Option<str> {
+    if quote == .Single { return .Some(text.clone()) }
     let bytes: [u8] = text
     let out = std.bytes.Bytes.with_capacity(bytes.len)
-    // The closing brace of each default being read.
+    // The closing brace of each default being read, and of every `${` seen on the way to one.
     let closing: Vec<u64> = []
+    let pairs: Map<u64, u64> = Map.new()
     let i: u64 = 0
     while i < bytes.len {
+        if out.len() > room { return .None }
         let depth = closing.len()
         let limit = if depth > 0 { closing[depth - 1] } else { bytes.len }
         if i >= limit {
@@ -29,10 +34,13 @@ priv fn expand(text: str, quote: Quote, lookup: str -> Option<str>) -> str {
         } else if bytes[i] == '$' && is_name_byte(next) {
             let end = name_end(bytes[0..limit], i + 1)
             let name = text[i + 1..end].clone()
-            out.push_str(lookup(name) ?? "")
+            if lookup(name) is .Some(value) {
+                if out.len() + value.len() > room { return .None }
+                out.push_str(value)
+            }
             i = end
         } else if bytes[i] == '$' && next == '{' {
-            let close = closing_brace(bytes[0..limit], i + 2)
+            let close = pairs.lookup(i) ?? closing_brace(bytes[0..limit], i, mut pairs)
             let end = name_end(bytes[0..close], i + 2)
             let name = text[i + 2..end].clone()
             let plain = end == close
@@ -43,6 +51,7 @@ priv fn expand(text: str, quote: Quote, lookup: str -> Option<str>) -> str {
                 out.push_bytes(bytes[i..stop])
                 i = stop
             } else if lookup(name) is .Some(value) {
+                if out.len() + value.len() > room { return .None }
                 out.push_str(value)
                 i = close + 1
             } else if plain {
@@ -56,7 +65,7 @@ priv fn expand(text: str, quote: Quote, lookup: str -> Option<str>) -> str {
             i += 1
         }
     }
-    out.to_str() ?? ""
+    .Some(out.to_str() ?? "")
 }
 
 /// What a backslash before `next` reads as, or `.None` for a plain backslash.
@@ -72,20 +81,21 @@ priv fn escaped(next: u8, quote: Quote) -> Option<u8> {
     }
 }
 
-/// The brace that closes the `${` before `from`, past each nested one, or the end.
-priv fn closing_brace(bytes: [u8], from: u64) -> u64 {
-    let depth: u64 = 1
-    let i = from
+/// The brace that closes the `${` at `open`, past each nested one, or the end. It notes the pair of each
+/// nested one in `pairs`, so a deep nest is scanned once.
+priv fn closing_brace(bytes: [u8], open: u64, mut pairs: Map<u64, u64>) -> u64 {
+    let opened: Vec<u64> = [open]
+    let i = open + 2
     while i < bytes.len {
         let pair = if i + 1 < bytes.len { bytes[i + 1] } else { 0 }
         if bytes[i] == '\\' && pair == '$' {
             i += 1
         } else if bytes[i] == '$' && pair == '{' {
-            depth += 1
+            opened.push(i)
             i += 1
-        } else if bytes[i] == '}' {
-            depth -= 1
-            if depth == 0 { return i }
+        } else if bytes[i] == '}' && (try opened.pop()) is .Ok(at) {
+            let _ = pairs.insert(at, i)
+            if opened.len() == 0 { return i }
         }
         i += 1
     }

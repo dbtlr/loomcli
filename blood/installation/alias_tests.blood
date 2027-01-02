@@ -1,0 +1,23 @@
+/// One startup file under two paths.
+namespace loom.installation
+
+test "two changes to one file under two paths both land" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-twice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/dot/rc", "a\n")?
+        std.sys.Fs.symlink("dot/rc", "$root/rc")?
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let _ = done(r, Install { lines: [Line { path: "$root/rc", line: "old" }] })?
+        // The same line under the other path stays.
+        let _ = done(r, Install { lines: [Line { path: "$root/dot/rc", line: "old" }] })?
+        assert text_at("$root/dot/rc") == "a\nold\n"
+        // Another line is added and the old one removed, in one run and one file.
+        let _ = done(r, Install { lines: [Line { path: "$root/rc", line: "new" }] })?
+        assert text_at("$root/dot/rc").contains("new\n")
+        let _ = undone(r, Uninstall {})?
+        assert !text_at("$root/dot/rc").contains("new")
+        assert (try r.install(Install { lines: [Line { path: "$root/rc", line: "a\nb" }] })) is .Err(.Defect { .. })
+    }
+}

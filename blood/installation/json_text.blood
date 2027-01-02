@@ -232,12 +232,13 @@ priv fn value_of(t: Tree, at: u64) -> std.json.Value {
         }
         .Object(members) => {
             let object = std.json.object()
-            for i in 0..members.len() {
-                let name = members[i].name
-                if members.find_index({ m => m.name == name }) is .Some(first) && first < i { continue }
-                let last = i
-                for j in i + 1..members.len() { if members[j].name == name { last = j } }
-                object.push(name, value_of(t, members[last].value))
+            let last: Map<str, u64> = Map.new()
+            for i in 0..members.len() { let _ = last.insert(members[i].name.clone(), i) }
+            for m in members {
+                // Taken out at its first place, so a repeated name is not written again.
+                let .Some(i) = last.lookup(m.name) else { continue }
+                let _ = last.remove(m.name)
+                object.push(m.name, value_of(t, members[i].value))
             }
             object.finish()
         }

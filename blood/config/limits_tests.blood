@@ -1,0 +1,25 @@
+/// Files small on disk and large in what they ask for.
+namespace loom.config.lib_tests
+
+test "text a file repeats by name stops adding up" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        // 200,000 characters named 60,000 times would be 12 GB.
+        let text = "extras: &a '"
+        for _ in 0..20_000 { text.push("0123456789") }
+        text.push("'\ntags: [")
+        for _ in 0..60_000 { text.push("*a,") }
+        text.push("]\nminBytes: '7'\n")
+        write("/a.yaml", text)
+        assert loom.testing.run("show -c /a.yaml").out.starts_with("7 false ")
+    }
+}
+
+test "very many wrong values end in time, and a key they fill goes whole" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let text = "{\"minBytes\":\"5\",\"size\":["
+        for i in 0..16_000 { text.push(if i == 0 { "\"x\"" } else { ",\"x\"" }) }
+        text.push("]}")
+        let r = with_file(text, "show")
+        assert r.exit == 0 && r.out == "5 false [] 0 -\n"
+    }
+}

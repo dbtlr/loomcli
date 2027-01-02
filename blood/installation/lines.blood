@@ -81,7 +81,10 @@ priv fn unlisted_lines(recorded: Vec<Line>, release: Vec<str>, mut out: Vec<Line
 /// not a file or nothing is refused.
 priv fn plan_lines(request: Install, recorded: Vec<Line>, mut refused: Vec<Refusal>) -> Vec<LineAction> needs { std.sys.Fs } fails { Error } {
     let out: Vec<LineAction> = []
+    let there: Vec<Line> = []
     for listed in request.lines {
+        if !is_line_text(listed.line) { fail .Defect { sentence: "A startup line has to be one line of text." } }
+        there.push(Line { path: real_path(listed.path)?, line: listed.line.clone() })
         let prior: Option<str> = .None
         for r in recorded { if r.path == listed.path { prior = .Some(r.line.clone()) } }
         match changeable(listed.path)? {
@@ -91,7 +94,13 @@ priv fn plan_lines(request: Install, recorded: Vec<Line>, mut refused: Vec<Refus
         }
     }
     let unlisted: Vec<Line> = [r.clone() for r in recorded if !request.lines.any({ l => l.path == r.path })]
-    unlisted_lines(unlisted, request.release, mut out)?
+    // A recorded path that leads to a listed file holds that file's line, which stays.
+    let release = request.release.clone()
+    for r in unlisted {
+        let real = real_path(r.path)?
+        if there.any({ l => l.path == real && l.line == r.line }) { release.push(r.path.clone()) }
+    }
+    unlisted_lines(unlisted, release, mut out)?
     out
 }
 
@@ -122,12 +131,15 @@ priv fn add_line(path: str, line: str, found: Option<Text>) needs { std.sys.Fs }
     if !holds_line(created.text, line) { append(path, std.bytes.of_str(appendix(created.text, line)))? }
 }
 
+/// Makes one change. The file is read again first, because an earlier change of this run may have written
+/// it under another path.
 priv fn apply_line(a: LineAction) needs { std.sys.Fs, std.Log } fails { Error } {
     match a.change {
-        .Add => add_line(a.path, a.line, a.found)?
+        .Add => add_line(a.path, a.line, if a.found.is_some() && changeable(a.path)? is .Found(now) { .Some(now.clone()) } else { a.found.clone() })?
         .Replace | .Remove => {
-            let .Some(found) = a.found else { return }
-            rewrite_lines(a.path, found, a.prior ?? "", if a.change == .Replace { .Some(a.line.clone()) } else { .None })?
+            if a.found.is_none() { return }
+            let .Found(now) = changeable(a.path)? else { return }
+            rewrite_lines(a.path, now, a.prior ?? "", if a.change == .Replace { .Some(a.line.clone()) } else { .None })?
         }
         .Hold | .Present | .NotHeld | .Release => return
     }

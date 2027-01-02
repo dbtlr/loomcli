@@ -1,0 +1,39 @@
+/// One startup file under two paths, and a folder whose path no startup line can hold.
+namespace loom.completion
+
+test "a startup file reached by two paths keeps its one line" {
+    provide { Disk, Live(kit()), Plugin } {
+        let dir = provide { std.sys.SystemEnv } { std.r#test.TempDir.with_prefix("loom-alias")? }
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path()
+        at_home(home)
+        put("$home/dot/.zshrc", "set -o vi\n")?
+        std.sys.Fs.symlink("dot/.zshrc", "$home/.zshrc")?
+        let script = "$home/.local/share/kit/completion/zsh/_loom_kit"
+        let _ = said("completion install zsh")
+        let held = "set -o vi\n${startup_line(.Zsh, "kit", script)}\n"
+        assert text_at("$home/dot/.zshrc") == held
+        std.sys.Env.Test.set("ZDOTDIR", "$home/dot")
+        assert said("completion install zsh") == "\u{2139} $script is unchanged.\n\u{2139} $home/.zshrc already loads it.\n"
+        assert text_at("$home/dot/.zshrc") == held
+        // Another data folder replaces the line, and never adds it beside the old one or loses both.
+        std.sys.Env.Test.set("XDG_DATA_HOME", "$home/data")
+        let _ = said("completion install zsh")
+        assert text_at("$home/dot/.zshrc") == "set -o vi\n${startup_line(.Zsh, "kit", "$home/data/kit/completion/zsh/_loom_kit")}\n"
+        let _ = said("completion uninstall zsh")
+        assert text_at("$home/dot/.zshrc") == "set -o vi\n"
+    }
+}
+
+test "a folder whose path holds a line break is refused before anything is written" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        put("/home/me/.bashrc", "set -o vi\n")?
+        for broken in ["/home/me/da\nta", "/home/me/da\rta"] {
+            std.sys.Env.Test.set("XDG_DATA_HOME", broken)
+            let refused = said("completion install bash")
+            assert refused.starts_with("1 The path ") && refused.ends_with(" holds a line break, so kit cannot write the startup line that loads it. Use a folder without one.\n")
+            assert text_at("/home/me/.bashrc") == "set -o vi\n" && !std.sys.Fs.exists("$RECORDS/completion.bash.json")?
+        }
+    }
+}

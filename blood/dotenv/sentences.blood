@@ -2,6 +2,7 @@
 namespace loom.dotenv
 
 priv const FILE_UNREADABLE: loom.Sentence = loom.Sentence { id: "dotenv.fileUnreadable", english: "Skipped {file}: the file could not be read. Make it readable, or remove it." }
+priv const FILE_TOO_LONG: loom.Sentence = loom.Sentence { id: "dotenv.fileTooLong", english: "Skipped {file}: its values refer to each other until they pass 1 MiB. Shorten them, or remove the references." }
 priv const LINE_MALFORMED: loom.Sentence = loom.Sentence { id: "dotenv.lineMalformed", english: "Skipped {name} on line {line} of {file}: the line is not a valid assignment. Correct the line, or remove it." }
 priv const REFERENCE_NOT_UTF8: loom.Sentence = loom.Sentence { id: "dotenv.referenceNotUtf8", english: "The value of {variable} is not UTF-8, so {file} cannot refer to it. Set {variable} to a UTF-8 value, or remove the reference from {file}." }
 priv const IMPORTED_ONE: loom.Sentence = loom.Sentence { id: "dotenv.importedVariable", english: "Imported {count} variable from {file}." }
@@ -14,7 +15,7 @@ priv const SKIPPED_SPECIFIC: loom.Sentence = loom.Sentence { id: "dotenv.skipped
 /// Every sentence this package says, which a phrasebook for it is checked against.
 pub fn sentences() -> Vec<loom.Sentence> {
     [
-        FILE_UNREADABLE, LINE_MALFORMED, REFERENCE_NOT_UTF8, IMPORTED_ONE, IMPORTED, SKIPPED_EXCEPTED,
+        FILE_UNREADABLE, FILE_TOO_LONG, LINE_MALFORMED, REFERENCE_NOT_UTF8, IMPORTED_ONE, IMPORTED, SKIPPED_EXCEPTED,
         SKIPPED_NOT_ONLY, SKIPPED_SET, SKIPPED_SPECIFIC
     ]
 }

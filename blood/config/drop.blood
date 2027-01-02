@@ -13,6 +13,9 @@ priv struct Written { out: std.bytes.Bytes, spans: Vec<Span>, most: u64 }
 priv const TOO_DEEP: u64 = 132
 /// A YAML file can name one value many times. Past this many bytes each further value reads as null.
 priv const LONGEST: u64 = 16_777_216
+/// Each wrong value costs one more reading of the whole document. Past this many bytes read, the key
+/// that holds a wrong value goes as a whole, and past twice as many every key does.
+priv const MOST_READ: u64 = 33_554_432
 
 priv fn write_document(d: loom.formats.Document) -> Written {
     let w = Written { out: std.bytes.Bytes.new(), spans: [], most: std.num.max(LONGEST, d.text.len().saturating_mul(8)) }
@@ -30,7 +33,7 @@ priv fn write_value(mut w: Written, d: loom.formats.Document, node: u64, up: Opt
         // JSON has no infinity, and a type that reads a number rejects null.
         .Number { value } => w.out.push_str(if std.f64.is_finite(value) { loom.formats.js_number_text(value) } else { "null" })
         .Integer { digits } => w.out.push_str(digits)
-        .Text { text } => w.out.push_str(std.json.encode<str>(text))
+        .Text { text } => w.out.push_str(if full { "null" } else { std.json.encode<str>(text) })
         .Array { items, .. } => if full { w.out.push_str("null") } else {
             w.out.push_str("[")
             for i in 0..items.len() {
@@ -141,13 +144,16 @@ priv fn empty_document() -> loom.formats.Document {
 /// Drops what `Schema` rejects from `d` and answers each removal beside the file it was made from, or
 /// fails when the type rejects an empty file too, which is its author's mistake.
 priv fn drop_rejected(mut d: loom.formats.Document, schema: Option<std.json.Value>, removed: (Removal, loom.formats.Document) -> () from { removed }) -> () needs { Schema } fails { loom.Failure } {
+    let read: u64 = 0
     loop {
         let w = write_document(d)
+        read += w.out.len()
         let .Some(bad) = Schema.reject(w.out.to_str() ?? "{}") else { return }
         let r = removal_of(d, w, bad, schema)
         if is_empty(d) {
             fail loom.Failure.new("internal", loom.style.escape("The configuration schema rejects an empty file: ${ended(loom.escape_controls(r.message))} Make every key optional, and keep every refinement true for an empty file."))
         }
+        if read > MOST_READ { r.path.truncate(if read > 2 * MOST_READ { 0 } else { 1 }) }
         removed(r, d)
         if r.path.len() == 0 { d = empty_document() } else { d.remove(r.path) }
     }

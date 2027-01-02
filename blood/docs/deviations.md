@@ -13,10 +13,14 @@ binds: blood
 | Completion | Values that an author's code offers come from one layer of `loom.completion.Completer`, asked by Command and input. There is no named hint for them, and so no diagnostic for a name nobody declared. | Blood does not store functions. |
 | Completion | A refresh after a self-update shows what the new program wrote when it ends, not while it runs. | `std` offers a child's output whole, or hands it the terminal with no record of it. |
 | Completion | Whether a startup file belongs to someone else is found by setting the mode it already has. Root is never refused, so a run as root changes another user's file. The reference prints the line to add. | `std` does not tell a file's owner. |
+| Completion | `install` refuses a script path that holds a line break. | The line it would add to a startup file would be several, and no later run could find it again. |
+| Completion | A startup file reached by another path than the recorded one, as through a link, keeps its recorded path and its one line. | The reference compares the paths as they are written, and would remove the line it had just found. |
 | Configuration | A YAML directive with a non-ASCII name reports its column in characters. | The Rust reader counts bytes there, and an editor counts characters. |
 | Configuration | The application says what its file holds with a layer of `loom.config.Schema`, and an action reads the rest with `loom.config.read<T>`, so a wrong file is reported when the action asks for it. | A plugin is a layer, and a layer cannot be generic over the application's type. |
 | Configuration | A link to a key is checked only against the plugins inside `loom.config.Plugin`. | A layer does not see the layers that wrap it. |
 | Configuration | A YAML file whose aliases expand past 16 MiB reads the excess as null. | A small file could otherwise use all memory, and an allocation failure in Blood ends the process. |
+| Configuration | A file with so many wrong values that reading them one by one would take seconds loses the whole key that holds them, and in the end every key. | Blood's decoder stops at the first wrong value, so each one costs another reading of the file. |
+| Dotenv | A file whose values refer to each other until they pass 1 MiB beyond twice the file's own length is skipped with a warning. | A file of 243 bytes could otherwise use all memory, and an allocation failure in Blood ends the process. |
 | External commands | A program is found by its mode bits, and the search moves on from one the system then refuses to start for this user. | Asking ahead, with `access(2)`, needs native code in Blood. |
 | External commands | On Windows the plugin runs nothing and the unknown command is reported. | Nothing here has run on Windows. |
 | Help | Opening a long page in a pager is a layer of its own, `loom.help.Paging`. | It starts programs, and an application that does not page should not have to grant that. |

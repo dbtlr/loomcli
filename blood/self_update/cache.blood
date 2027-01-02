@@ -46,7 +46,7 @@ priv fn time_of(text: str) -> Option<std.time.Timestamp> {
 
 priv fn is_fresh(checked: str, now: std.time.Timestamp) -> bool {
     let .Some(t) = time_of(checked) else { return false }
-    t.ns <= now.ns && now.ns - t.ns < FRESH_NS
+    t.ns <= now.ns && now.ns.saturating_sub(t.ns) < FRESH_NS
 }
 
 /// Whether the member `key` holds exactly `value`.

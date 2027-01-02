@@ -1,0 +1,24 @@
+/// Files small on disk and large in what they ask for.
+namespace loom.dotenv
+
+test "values that repeat each other past the limit skip their file, and the next one is read" {
+    let text = "A=xxxxxxxxxx\n"
+    for (name, of) in [("B", "A"), ("C", "B"), ("D", "C"), ("E", "D"), ("F", "E"), ("G", "F"), ("H", "G"), ("I", "H"), ("J", "I"), ("K", "J")] {
+        text.push("$name=")
+        for _ in 0..10 { text.push("$$$of") }
+        text.push("\n")
+    }
+    let i = load_from(.All, [(".env.local", text.clone()), (".env", "TOKEN=base")], environment([]))?
+    assert said(i.warnings) == ["Skipped .env.local: its values refer to each other until they pass 1 MiB. Shorten them, or remove the references."]
+    assert added(i) == "TOKEN=base"
+}
+
+test "a deep nest of defaults is read once" {
+    let text = ""
+    for _ in 0..40_000 { text.push("$${A:-") }
+    text.push("x")
+    for _ in 0..40_000 { text.push("}") }
+    assert expand(text, .Unquoted, 1_000_000) { _ => .None } == .Some("x")
+    // A brace behind a backslash still opens nothing, so the first one after it closes the default.
+    assert expand("$${A:-\\$${B}}", .Unquoted, 100) { _ => .None } == .Some("$${B}")
+}
