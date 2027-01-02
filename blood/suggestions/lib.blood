@@ -15,6 +15,7 @@ priv const SHORTEST: u64 = 2
 priv const MOST: u64 = 3
 
 priv fn suggest(f: loom.Failure, inv: loom.Invocation) -> Option<str> {
+    if f.issues.len() > 0 { return suggest_values(f.issues) }
     let .Some(fault) = f.fault else { return .None }
     let .Some(command) = inv.graph.at(inv.path) else { return .None }
     match fault {
@@ -32,6 +33,28 @@ priv fn suggest(f: loom.Failure, inv: loom.Invocation) -> Option<str> {
     }
 }
 
+/// The same lines, with a rejected value's reason replaced by the values nearest to it.
+priv fn suggest_values(issues: Vec<loom.Issue>) -> Option<str> {
+    let lines: Vec<str> = []
+    let changed = false
+    for i in issues {
+        let word = i.received.clone() ?? ""
+        let near = if i.accepted.contains(word) { [] } else { nearest(word, [[a.clone()] for a in i.accepted], false) }
+        if near.len() == 0 {
+            lines.push(i.line())
+            continue
+        }
+        changed = true
+        lines.push("${i.subject}: ${offer(near)}")
+    }
+    if changed { .Some(std.text.join(lines, "\n")) } else { .None }
+}
+
+priv fn offer(names: Vec<str>) -> str {
+    if names.len() == 1 { return "Did you mean ${loom.quoted(names[0])}?" }
+    "Did you mean one of these: ${std.text.join([loom.escape_controls(n) for n in names], ", ")}?"
+}
+
 /// The long spelling, and a two-way Boolean's negative one after it.
 priv fn push_spellings(mut out: Vec<Vec<str>>, o: loom.OptionNode) {
     if !o.cli || o.hidden || !o.deprecated.is_empty() || o.short_only { return }
@@ -46,9 +69,7 @@ priv fn push_spellings(mut out: Vec<Vec<str>>, o: loom.OptionNode) {
 
 priv fn sentence(kind: str, typed: str, names: Vec<str>) -> Option<str> {
     if names.len() == 0 { return .None }
-    let lead = "Unknown $kind ${loom.quoted(typed)}."
-    if names.len() == 1 { return .Some("$lead Did you mean ${loom.quoted(names[0])}?") }
-    .Some("$lead Did you mean one of these: ${std.text.join([loom.escape_controls(n) for n in names], ", ")}?")
+    .Some("Unknown $kind ${loom.quoted(typed)}. ${offer(names)}")
 }
 
 priv struct Scored { distance: u64, name: str }

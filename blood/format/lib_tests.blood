@@ -79,7 +79,7 @@ test "fields keeps what was named and warns about what nothing holds" {
 
 test "a format or field list that cannot apply is refused before the action" {
     provide { World, loom.format.Plugin(loom.format.Settings { short: "o" }) } {
-        assert loom.testing.run("list -o xml").err == "interrupted: Option \"-o\": Supply one of list, json, jsonl.\n"
+        assert loom.testing.run("list -o xml").err == "interrupted: Option \"--format\": Supply one of list, json, jsonl.\n"
         assert loom.testing.run("list --fields name").err == "interrupted: Option \"--fields\" applies only to the json and jsonl output the formatter provides. Remove the option, or select json or jsonl with \"--format\".\n"
     }
 }

@@ -30,7 +30,7 @@ binds: blood
 Known differences that are not intended. Each leaves this list when it is fixed.
 
 - A path that is not valid UTF-8 is refused. Rust keeps the original bytes, as [its principles](../../rust/docs/principles.md#2-preserve-the-operators-input) require. `loom.Value` reads text, so it needs a second way in for native words.
-- An issue carries its sentence and no code or parameters, so a program cannot tell one rejection from another.
+- An issue carries its sentence, its input and the values that were accepted, and no code, so a program cannot tell one kind of rejection from another.
 - There is no time zone validator.
 - Installation refuses a state folder whose path is not valid UTF-8, for the same reason.
 - A power cut while a line is added to a startup file can leave part of that line. The next install adds the whole one, and nothing else in the file changes.

@@ -22,6 +22,8 @@ pub struct CommandAttrs {
     /// On a variant: what the Command above does when no child is named.
     pub root: bool = false
     pub hidden: bool = false
+    /// On a `Vec` field: at least one value.
+    pub required: bool = false
     pub deprecated: str = ""
     /// Environment variables, separated by spaces, the first one set winning.
     pub env: str = ""
@@ -74,9 +76,6 @@ pub fn check<T: Command>(inv: Invocation, mut issues: Vec<Issue>) {
 /// The inputs of the routed Command, typed.
 pub fn read<T: Command>(inv: Invocation) -> T fails { Failure } {
     Command.read<T>(inv, 0) catch {
-        Issues { all } => fail Failure {
-            code: "invalid-input", exit: 2, usage: true
-            message: std.text.join([i.message.clone() for i in all], "\n")
-        }
+        Issues { all } => fail Failure.invalid(all)
     }
 }

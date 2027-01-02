@@ -67,6 +67,14 @@ pub struct Failure {
     /// Whether the application's name opens each line, as it does for what an operator typed.
     pub usage: bool = false
     pub fault: Option<Fault> = .None
+    /// Each input that did not read, in the order they print.
+    pub issues: Vec<Issue> = []
+}
+
+/// The failure of inputs that did not read.
+pub fn Failure.invalid(issues: Vec<Issue>) -> Failure {
+    let message = std.text.join([i.line() for i in issues], "\n")
+    Failure { code: "invalid-input", exit: 2, usage: true, message, issues: issues.clone() }
 }
 
 /// A failure an action raises. `message` is a whole sentence that says what to do next.
@@ -223,10 +231,7 @@ priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outco
     refused_values(inv, mut issues)
     App.check(inv, mut issues)
     check_groups(inv, withdrawn, mut issues)
-    if issues.len() > 0 {
-        let lines = std.text.join([i.message.clone() for i in issues], "\n")
-        fail Failure { code: "invalid-input", message: lines, exit: 2, usage: true }
-    }
+    if issues.len() > 0 { fail Failure.invalid(issues) }
     App.dispatch(inv)?
 }
 

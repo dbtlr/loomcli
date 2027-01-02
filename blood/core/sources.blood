@@ -127,7 +127,8 @@ pub fn OptionNode.spelling(o: OptionNode) -> str {
     if longs.len() > 0 { longs[0].clone() } else if !o.short.is_empty() { "-${o.short}" } else { o.name.clone() }
 }
 
-/// An option as a sentence opens with it, with the source that filled it.
+/// An option as a sentence about its value opens with it: its own first spelling, whichever one was
+/// typed, and the source that filled it.
 pub fn Held.subject(h: Held) -> str {
     let from = if h.origin.is_empty() { "" } else { " (from ${escape_controls(h.origin)})" }
     "Option ${quoted(h.spelling)}$from"
@@ -136,6 +137,6 @@ pub fn Held.subject(h: Held) -> str {
 /// The values a variable held that its option cannot read.
 priv fn refused_values(inv: Invocation, mut issues: Vec<Issue>) {
     for h in inv.parsed.options {
-        if !h.refused.is_empty() { issues.push(Issue { message: "${h.subject()}: ${h.refused}" }) }
+        if !h.refused.is_empty() { issues.push(Issue { message: h.refused.clone(), subject: h.subject() }) }
     }
 }

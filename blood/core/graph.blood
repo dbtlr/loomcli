@@ -187,6 +187,22 @@ priv fn change_at(mut c: CommandNode, path: [str], change: (mut CommandNode) -> 
     false
 }
 
+/// Adds a plugin's global options. The application's own come first on every page, and then each
+/// plugin's, the outermost plugin first, whatever order the layers run in.
+pub fn Graph.add_globals(mut g: Graph, options: Vec<OptionNode>) {
+    let out: Vec<OptionNode> = [o.clone() for o in g.globals if o.plugin.is_empty()]
+    for o in options { out.push(o.clone()) }
+    for o in g.globals { if !o.plugin.is_empty() { out.push(o.clone()) } }
+    g.globals = out
+}
+
+/// Adds a plugin's Commands to the root, ahead of the application's own.
+pub fn Graph.add_commands(mut g: Graph, commands: Vec<CommandNode>) {
+    let out = commands.clone()
+    for c in g.root.children { out.push(c.clone()) }
+    g.root.children = out
+}
+
 /// Calls `change` with every Command, the root first and then each child in authoring order.
 pub fn Graph.each_command(mut g: Graph, change: (mut CommandNode) -> ()) { each_below(mut g.root, change) }
 

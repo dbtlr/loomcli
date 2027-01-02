@@ -50,6 +50,7 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
     let default = std.meta.attr_str(attrs, "default", "")?
     let polarity = std.meta.attr_str(attrs, "polarity", "")?
     if !(polarity.is_empty() || polarity == "both" || polarity == "negative") { fail refuse(name, "`polarity` is `both` or `negative`") }
+    let needed = std.meta.attr_bool(attrs, "required")?
     let stdin = std.meta.attr_bool(attrs, "stdin")?
     let least = std.meta.attr_int(attrs, "min", -1)?
     let most = std.meta.attr_int(attrs, "max", -1)?
@@ -59,7 +60,7 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
         loom.internal.Facts { name: $spelled, doc: $about, attrs: loom.CommandAttrs {
             short: $short, alias: $alias, visible_alias: $visible, positional: $positional
             hidden: $hidden, deprecated: $deprecated, env: $env, default: $default, polarity: $polarity
-            stdin: $stdin, min: $min, max: $max
+            required: $needed, stdin: $stdin, min: $min, max: $max
         } }
     }
 }

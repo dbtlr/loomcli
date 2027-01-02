@@ -142,12 +142,11 @@ priv fn host_fix(c: CommandNode, name: str) -> str {
     "Supply it through the application."
 }
 
-/// An option by the spelling that was typed, or by its first one. One without a spelling goes by name.
+/// An option by its own first spelling. One the command line cannot spell goes by name.
 priv fn spelled(inv: Invocation, c: CommandNode, name: str) -> str {
     for o in c.options {
         if o.name != name { continue }
         if !o.cli { return name.clone() }
-        if local(inv, name) is .Some(h) { return h.spelling.clone() }
         return o.spelling()
     }
     name.clone()

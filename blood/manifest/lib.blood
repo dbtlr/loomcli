@@ -17,11 +17,11 @@ pub struct Settings {
 pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        g.globals.push(loom.OptionNode {
+        g.add_globals([loom.OptionNode {
             name: settings.name.clone(), declared: "manifest", plugin: IDENTITY.clone()
             kind: .Boolean { polarity: .Positive }, short: settings.short.clone(), control: true
             description: "Print this command's manifest as JSON."
-        })
+        }])
     }
     fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
         if !asked(inv) { return loom.App.answer(inv)? }

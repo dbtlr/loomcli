@@ -17,7 +17,7 @@ pub layer Theme(over: loom.style.Theme): loom.App needs { loom.App } {
 pub layer Color: loom.App needs { loom.App } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        g.globals.push(loom.OptionNode { mark: .Color, kind: .Boolean { polarity: .Both }, ..control("color", "color", "Turn color on or off, overriding NO_COLOR.") })
+        g.add_globals([loom.OptionNode { mark: .Color, kind: .Boolean { polarity: .Both }, ..control("color", "color", "Turn color on or off, overriding NO_COLOR.") }])
     }
     ..
 }
@@ -26,7 +26,7 @@ pub layer Color: loom.App needs { loom.App } {
 pub layer Plain: loom.App needs { loom.App } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        g.globals.push(loom.OptionNode { mark: .Plain, kind: .Boolean { polarity: .Positive }, ..control("plain", "plain", "Never redraw: print progress as plain lines and ask questions line by line.") })
+        g.add_globals([loom.OptionNode { mark: .Plain, kind: .Boolean { polarity: .Positive }, ..control("plain", "plain", "Never redraw: print progress as plain lines and ask questions line by line.") }])
     }
     ..
 }
@@ -35,8 +35,10 @@ pub layer Plain: loom.App needs { loom.App } {
 pub layer Verbose: loom.App needs { loom.App } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        g.globals.push(loom.OptionNode { mark: .Verbose, short: "v", kind: .Count, ..control("verbose", "verbose", "Show more detail. Repeat it for more.") })
-        g.globals.push(loom.OptionNode { mark: .Quiet, short: "q", kind: .Count, ..control("verbose", "quiet", "Hide info and success messages.") })
+        g.add_globals([
+            loom.OptionNode { mark: .Verbose, short: "v", kind: .Count, ..control("verbose", "verbose", "Show more detail. Repeat it for more.") }
+            loom.OptionNode { mark: .Quiet, short: "q", kind: .Count, ..control("verbose", "quiet", "Hide info and success messages.") }
+        ])
     }
     ..
 }

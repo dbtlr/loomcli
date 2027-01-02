@@ -1,0 +1,217 @@
+/// A list of names read through each usage, validation, result, format and failure path an operator
+/// reaches.
+namespace outcomes
+
+/// Read a list of names.
+@derive(loom.Command)
+enum App {
+    /// The root reads the same source its Commands read, so a `-f` before one carries to it.
+    @loom.Command(root: true) Names(NamesArgs)
+    /// Print one name and its position.
+    Show(ShowArgs)
+    /// Print the names, one per line.
+    @loom.Command(alias: "ls") List(ListArgs)
+    /// Print the named names as a JSON array.
+    Pick(PickArgs)
+    /// Report facts about the names.
+    Stats(Stats)
+    /// Write each name as a row.
+    Entries(NamesArgs)
+    /// Print one name and its position.
+    @loom.Command(deprecated: "Use show instead.") Fetch(ShowArgs)
+    /// Print the names as JSON.
+    @loom.Command(hidden: true) Dump(DumpArgs)
+}
+
+@derive(loom.Command)
+enum Stats {
+    /// Measure the names.
+    Length(Length)
+}
+
+@derive(loom.Command)
+enum Length {
+    /// Print the length of the longest name.
+    Max(NamesArgs)
+}
+
+@derive(loom.Command)
+struct NamesArgs {
+    /// The names to read, as a JSON array. Omit it to read piped text.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+}
+
+@derive(loom.Command)
+struct ShowArgs {
+    /// The names to read, as a JSON array. Omit it to read piped text.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+    layout: Layout
+    /// The name to print.
+    @loom.Command(positional: true) name: str
+}
+
+@derive(loom.Command)
+struct ListArgs {
+    /// The names to read, as a JSON array. Omit it to read piped text.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+    /// Print only the names that start with it.
+    @loom.Command(positional: true) prefix: Option<str>
+}
+
+@derive(loom.Command)
+struct PickArgs {
+    /// The names to read, as a JSON array. Omit it to read piped text.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+    /// A name to pick. Repeat it for several.
+    @loom.Command(short: "n", required: true) name: Vec<Nonempty>
+    layout: Layout
+}
+
+@derive(loom.Command)
+struct DumpArgs {
+    /// The names to read, as a JSON array. Omit it to read piped text.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+    layout: Layout
+}
+
+/// The two ways to lay out printed JSON, which no Command may combine.
+@derive(loom.Command, Copy)
+@loom.Command(exclusive: "compact indent")
+struct Layout {
+    /// Print the JSON on one line.
+    compact: bool
+    /// Indent nested JSON by this many spaces, from 0 to 8.
+    @loom.Command(default: "2") indent: Indent
+}
+
+@derive(Copy)
+struct Indent { spaces: u64 }
+
+const INDENTS: loom.validators.Bounds<i64> = loom.validators.Bounds { min: .Some(0), max: .Some(8) }
+
+impl loom.Value for Indent {
+    fn read(word: str) -> Indent fails { loom.Issues } { Indent { spaces: loom.validators.integer(word, INDENTS)?.to_u64() } }
+    fn schema() -> Option<std.json.Value> { loom.validators.integer_schema(INDENTS) }
+}
+
+struct Nonempty { text: str }
+
+impl loom.Value for Nonempty {
+    fn read(word: str) -> Nonempty fails { loom.Issues } { Nonempty { text: loom.validators.text(word, loom.validators.TextRules {})? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.text_schema(loom.validators.TextRules {}) }
+}
+
+/// One name in the list and its place in it, counted from 1.
+@derive(std.Json)
+struct Name { name: str, position: u64 }
+
+impl loom.Row for Name {}
+
+fn Layout.print(l: Layout, value: std.json.Value) -> () needs { loom.Out } fails { loom.Failure } {
+    let indent = ""
+    if !l.compact { for _ in 0..l.indent.spaces { indent.push(" ") } }
+    loom.print(loom.style.escape(loom.views.stringify(value, indent)))?
+}
+
+/// Names the source at `-v`, counts the names at `-vv`, and returns the list in order.
+fn read_names(file: loom.Content) -> Vec<Name> needs { std.Log, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    if file.is_stdin() { std.Log.debug("Reading stdin.") } else { std.Log.debug("Reading {file}.", [.Str("file", file.name)]) }
+    let text = file.text()?
+    let value = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => fail loom.Failure {
+            code: "invalid-json", exit: 65, message: "The names are not valid JSON. Correct the syntax, or supply another file."
+        }
+    }
+    let out: Vec<Name> = []
+    let array = value is .List(_)
+    for i in 0..if array { value.len() } else { 0 } {
+        let .Some(item) = value.at_view(i) else { break }
+        let .Str(name) = item else {
+            array = false
+            break
+        }
+        out.push(Name { name: name.clone(), position: i + 1 })
+    }
+    if !array {
+        fail loom.Failure.fatal("Expected a JSON array of names. Supply a file that holds one, or pipe one to stdin.")
+    }
+    std.Log.trace("Read {count} names.", [.Uint("count", out.len())])
+    out
+}
+
+fn show(a: ShowArgs) needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    for n in read_names(a.file)? {
+        if n.name == a.name { return a.layout.print(std.json.Value.parse(std.json.encode<Name>(n)) ?? .Null)? }
+    }
+    fail loom.Failure { code: "name-not-found", exit: 65, message: "Name not found: \"${loom.shown(a.name)}\". Run outcomes to list the names." }
+}
+
+fn list(a: ListArgs) needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    for n in read_names(a.file)? { if n.name.starts_with(a.prefix ?? "") { loom.print(loom.style.escape(n.name))? } }
+}
+
+fn pick(a: PickArgs) needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    let held = [n.name.clone() for n in read_names(a.file)?]
+    let picked: Vec<str> = []
+    for n in a.name {
+        if held.contains(n.text) { picked.push(n.text.clone()) } else {
+            loom.warn("Name not found: \"${loom.shown(n.text)}\". Run outcomes to list the names.")?
+        }
+    }
+    a.layout.print(std.json.Value.parse(std.json.encode<Vec<str>>(picked)) ?? .Null)?
+}
+
+fn names(inv: loom.Invocation, a: NamesArgs, count: bool) needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    let all = read_names(a.file)?
+    if count { loom.info("${all.len()} ${if all.len() == 1 { "name" } else { "names" }}")? }
+    loom.rows<Name>(inv) { mut out => for n in all { out.push(Name { name: n.name.clone(), position: n.position })? } }?
+}
+
+fn longest(a: NamesArgs) needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    let most: u64 = 0
+    for n in read_names(a.file)? { most = std.num.max(most, std.text.char_count(n.name)) }
+    loom.print("$most")?
+}
+
+fn records() -> loom.Layout { .Records { view: loom.views.Records { identifier: "name" } } }
+
+layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "outcomes"
+        g.version = "0.0.0"
+        g.root.description = "Read a list of names."
+        loom.Command.declare<App>(mut g.root)
+        g.root.result = .Some(loom.ResultNode { kind: .Rows, default: "records", piped: "records", views: [loom.ViewNode { name: "records", layout: records() }] })
+        let _ = g.command_mut(["entries"]) { mut c => c.result = .Some(loom.ResultNode {
+            kind: .Rows, default: "list", piped: "jsonl"
+            views: [
+                loom.ViewNode { name: "list", layout: records() }
+                loom.ViewNode { name: "table", layout: .Table { view: loom.views.Table { columns: [loom.views.Column { key: "name" }, loom.views.Column { key: "position" }] } } }
+            ]
+        }) }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Names(a) => names(inv, a, true)?
+            .Show(a) => show(a)?
+            .List(a) => list(a)?
+            .Pick(a) => pick(a)?
+            .Stats(.Length(.Max(a))) => longest(a)?
+            .Entries(a) => names(inv, a, false)?
+            .Fetch(a) => show(a)?
+            .Dump(a) => a.layout.print(std.json.Value.parse(std.json.encode<Vec<str>>([n.name.clone() for n in read_names(a.file)?])) ?? .Null)?
+        }
+        .Done
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, Live
+        loom.display.Verbose, loom.display.Color, loom.display.Theme(loom.style.Theme.new())
+        loom.manifest.Plugin(loom.manifest.Settings {}), loom.format.Plugin(loom.format.Settings { short: "o" }), loom.suggestions.Plugin
+    } {
+        loom.main_with_args()
+    }
+}

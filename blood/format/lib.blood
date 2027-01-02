@@ -129,7 +129,7 @@ priv fn check_options(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
         let word = h.text() ?? ""
         if view_named(word, names).is_none() {
             let all = std.text.join([loom.escape_controls(n) for n in names], ", ")
-            issues.push(loom.Issue { message: "Option ${loom.quoted(h.spelling)}: Supply one of $all." })
+            issues.push(loom.Issue { message: "Supply one of $all.", subject: subject(inv, "format"), received: .Some(word), accepted: names })
         }
     }
     if inv.held(IDENTITY, "fields") is .Some(h) {
@@ -137,10 +137,15 @@ priv fn check_options(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
             let empty = false
             for name in list.split(",") { if name.is_empty() { empty = true } }
             if empty {
-                issues.push(loom.Issue { message: "Option ${loom.quoted(h.spelling)}: Supply field names separated by commas, such as name,size." })
+                issues.push(loom.Issue { message: "Supply field names separated by commas, such as name,size.", subject: subject(inv, "fields") })
             }
         }
     }
+}
+
+priv fn subject(inv: loom.Invocation, declared: str) -> str {
+    let o = inv.option(IDENTITY, declared)
+    "Option ${loom.quoted(if o is .Some(x) { x.spelling() } else { "--$declared" })}"
 }
 
 /// `--fields` reads the formatter's own encodings. An author's view decides its own fields.

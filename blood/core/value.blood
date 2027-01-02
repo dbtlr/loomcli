@@ -4,9 +4,22 @@
 /// The graph therefore keeps what a value accepts as data and never holds a function.
 namespace loom
 
-/// What is wrong with a value. It never repeats the value, which may be a secret.
+/// What is wrong with a value. `message` never repeats the value, which may be a secret.
+///
+/// The run fills in the rest when it reads an input, so a plugin can word the issue better.
 @derive(std.Eq, std.Show)
-pub struct Issue { pub message: str }
+pub struct Issue {
+    pub message: str
+    /// The input a sentence opens with, such as `Option "--limit"`; empty when `message` names it.
+    pub subject: str = ""
+    /// What was supplied. Compare it, and never print it.
+    pub received: Option<str> = .None
+    /// The only values the input takes, when it takes a fixed set.
+    pub accepted: Vec<str> = []
+}
+
+/// The line an operator reads.
+pub fn Issue.line(i: Issue) -> str { if i.subject.is_empty() { i.message.clone() } else { "${i.subject}: ${i.message}" } }
 
 /// Every issue one word raised, in the order a reader should fix them.
 @derive(std.Show)
@@ -85,4 +98,17 @@ impl Value for u64 {
         if read_integer(word) is .Some(n) && n >= 0 { n.to_u64() } else { fail Issues.one("Expected a whole number of at least 0.") }
     }
     fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer","minimum":0}"#) }
+}
+
+/// The values a schema's `enum` lists, or none when it is open.
+pub fn closed_set(schema: Option<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(s) = schema else { return out }
+    let .Some(all) = s.get_view("enum") else { return out }
+    for i in 0..all.len() {
+        let .Some(v) = all.at_view(i) else { return out }
+        let .Str(text) = v else { return [] }
+        out.push(text.clone())
+    }
+    out
 }
