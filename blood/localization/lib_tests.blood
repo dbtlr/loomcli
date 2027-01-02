@@ -1,0 +1,292 @@
+/// Runs an application whose sentences are German, after `rust/crates/loomcli-plugins/tests/suite/localization.rs`.
+namespace loom.localization_tests
+
+struct Mode { name: str }
+
+impl loom.Value for Mode {
+    fn read(word: str) -> Mode fails { loom.Issues } { Mode { name: loom.validators.one_of(word, ["json", "yaml"])? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(["json", "yaml"]) }
+}
+
+@derive(loom.Command)
+enum App {
+    /// List notes.
+    @loom.Command(visible_alias: "ls") List(ListArgs)
+    /// Show one note.
+    Show(ShowArgs)
+}
+
+@derive(loom.Command)
+@loom.Command(exclusive: "all limit")
+struct ListArgs {
+    /// Filter by tag.
+    tag: Vec<str>
+    @loom.Command(env: "NOTES_LIMIT") limit: Option<u64>
+    mode: Option<Mode>
+    all: bool
+}
+
+@derive(loom.Command)
+struct ShowArgs { @loom.Command(positional: true) name: str }
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        loom.Command.declare<App>(mut g.root)
+        let _ = g.command_mut(["list"]) { mut c =>
+            assert loom.config.link_option(mut c, "limit", "limit")
+            let records = loom.ViewNode { name: "records", layout: .Records { view: loom.views.Records { identifier: "title" } } }
+            c.result = .Some(loom.ResultNode { kind: .Rows, views: [records], default: "records", piped: "records" })
+        }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .List(_) => loom.rows<Note>(inv) { mut out =>
+                out.push(Note { title: "a" })?
+                out.push(Note { title: "b" })?
+            }?
+            .Show(a) => fail loom.Failure.new("no-such-note", "No note is named ${loom.shown(a.name)}.")
+        }
+        .Done
+    }
+}
+
+@derive(std.Json)
+struct Note { title: str }
+
+impl loom.Row for Note {}
+
+fn first_line(r: loom.testing.Ran) -> str { r.err.split("\n")[0].clone() }
+
+fn german() -> Vec<loom.localization.Language> {
+    [loom.localization.Language { tag: "de", books: [
+        loom.localization.book(loom.sentences(), [
+            ("failures.unknownOption", "Unbekannte Option „{spelling}“.")
+            ("inputs.issueLine", "{subject} – {issue}")
+            ("inputs.requiredArgument", "Für „{name}“ fehlt ein Wert.")
+            ("inputs.groupSentence.exclusive", "{members} schließen sich aus.")
+            ("wording.quotedFrom", "„{name}“ (aus {origin})")
+            ("wording.list.two", "{first} und {last}")
+            ("common.expectedIntegerMin", "Erwartet wird eine ganze Zahl ab {min}.")
+            ("common.recordCount", "{count} Einträge")
+        ])
+        loom.localization.book(loom.validators.sentences(), [("common.expectedOneOf", "Erwartet wird eines von: {values}.")])
+        loom.localization.book(loom.help.sentences(), [
+            ("help.usageHeading", "VERWENDUNG"), ("help.commandsHeading", "BEFEHLE"), ("help.aliasFactLabel", "Kurzform: ")
+            ("help.repeatableFact", "wiederholbar"), ("help.childHint", "Befehlsdetails zeigt {command}.")
+            ("help.usageHint", "„{command}“ zeigt die Verwendung.")
+        ])
+        loom.localization.book(loom.format.sentences(), [
+            ("format.formatIssue", "Gib eines von {names} an."), ("format.fieldsNeedEncoding", "„{spelling}“ gilt für {views}; wähle {choices} mit „{format}“.")
+            ("format.either", "{first} oder {last}")
+        ])
+        loom.localization.book(loom.suggestions.sentences(), [("suggestions.valueSuggestion", "Meintest du „{name}“?")])
+        loom.localization.book(loom.version.sentences(), [("version.platformLabel", "Plattform für Läufe")])
+        loom.localization.book(loom.dotenv.sentences(), [
+            ("dotenv.lineMalformed", "{file}:{line}: {name} übersprungen.")
+            ("dotenv.importedVariable", "{count} Variable aus {file} gelesen.")
+        ])
+    ] }]
+}
+
+fn said(locale: str, line: str) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    std.sys.Env.Test.set("LANG", locale)
+    loom.testing.run(line)
+}
+
+test "a fault is said in the operator's language, and in English where no phrase or no language is" {
+    provide { loom.testing.World, Live, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {}), loom.localization.Plugin(german()) } {
+        let r = said("de_AT.UTF-8", "list --bogus")
+        assert r.exit == 2 && r.out == ""
+        std.test.assert_eq_str("de", r.err, "notes: Unbekannte Option „--bogus“.\n„notes list --help“ zeigt die Verwendung.\n")
+        for locale in ["C", "fr_FR"] {
+            std.test.assert_eq_str(locale, said(locale, "list --bogus").err, "notes: Unknown option \"--bogus\". Supply a declared option; prefix a hyphenated path with \"./\".\nRun \"notes list --help\" to see the usage.\n")
+        }
+        assert said("de", "lisst").err.starts_with("notes: Unknown command \"lisst\". Use one of: list, show.\n")
+    }
+}
+
+test "a rejected value is said in the frame and with the reason of the book" {
+    provide { loom.testing.World, Live, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {}), loom.localization.Plugin(german()) } {
+        std.test.assert_eq_str("whole", first_line(said("de", "list --limit x")), "notes: Option \"--limit\" – Erwartet wird eine ganze Zahl ab 0.")
+        std.test.assert_eq_str("closed", first_line(said("de", "list --mode jsno")), "notes: Option \"--mode\" – Erwartet wird eines von: json, yaml.")
+        std.test.assert_eq_str("format", first_line(said("de", "list --format yaml")), "notes: Option \"--format\" – Gib eines von records, json, jsonl an.")
+        std.test.assert_eq_str("fields", first_line(said("de", "list --fields a")), "notes: „--fields“ gilt für json und jsonl; wähle json oder jsonl mit „--format“.")
+        std.test.assert_eq_str("missing", first_line(said("de", "show")), "notes: Für „name“ fehlt ein Wert.")
+        std.test.assert_eq_str("author", said("de", "show x").err, "No note is named x.\n")
+    }
+}
+
+test "a rule over options names its members in the language of the run" {
+    provide { loom.testing.World, Live, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {}), loom.localization.Plugin(german()) } {
+        assert said("de", "list --all --limit 3").err.starts_with("notes: \"--all\" und \"--limit\" schließen sich aus.\n")
+        assert said("C", "list --all --limit 3").err.starts_with("notes: Options \"--all\" and \"--limit\" cannot be used together. Supply only one of them.\n")
+    }
+}
+
+test "what a program reads stays English" {
+    provide { loom.testing.World, Live, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {}), loom.localization.Plugin(german()) } {
+        let r = said("de", "list --limit x --format json")
+        std.test.assert_eq_str("json", r.err, said("C", "list --limit x --format json").err)
+        assert r.err.contains("Expected a whole number of at least 0.") && r.err.contains("to see the usage.")
+    }
+}
+
+test "a help page differs from the English one in its translations alone" {
+    provide { loom.testing.World, Live, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {}), loom.localization.Plugin(german()) } {
+        for line in ["--help", "list --help"] {
+            let page = said("de", line).out
+            let back = page.replace("VERWENDUNG", "USAGE").replace("BEFEHLE", "COMMANDS").replace("Kurzform: ", "alias: ").replace("wiederholbar", "repeatable").replace(" und ", " and ")
+                .replace("Befehlsdetails zeigt notes <command> --help.", "Run notes <command> --help for command details.")
+            assert page != back
+            std.test.assert_eq_str(line, back, said("C", line).out)
+        }
+        assert said("de", "--help").out.ends_with("Befehlsdetails zeigt notes <command> --help.\n")
+        assert said("de", "list --help").out.contains("\nOPTIONS\n")
+    }
+}
+
+/// Lists one Command under a heading of the author's that reads like help's own.
+layer Headed: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let _ = g.command_mut(["list"]) { mut c => c.extensions.push(loom.help.CommandFacts { section: ["Commands"] }.extension()) }
+    }
+    ..
+}
+
+test "a heading an author named prints as written" {
+    provide { loom.testing.World, Live, Headed, loom.help.Plugin(loom.help.Settings {}), loom.localization.Plugin(german()) } {
+        let page = said("de", "--help").out
+        assert page.contains("\nCOMMANDS\n") && !page.contains("BEFEHLE")
+    }
+}
+
+test "a suggestion takes the place of the reason inside the frame" {
+    provide { loom.testing.World, Live, loom.suggestions.Plugin, loom.localization.Plugin(german()) } {
+        std.test.assert_eq_str("de", said("de", "list --mode jsno").err, "notes: Option \"--mode\" – Meintest du „json“?\n")
+        std.test.assert_eq_str("C", said("C", "list --mode jsno").err, "notes: Option \"--mode\": Did you mean \"json\"?\n")
+    }
+}
+
+test "the record count and the labels of a version are said in the language of the run" {
+    let facts = loom.version.Facts { platform: "linux-x64" }
+    provide { loom.testing.World, Live, loom.version.Plugin(loom.version.Settings { extended: .Some(facts) }), loom.localization.Plugin(german()) } {
+        assert said("de", "list").out == "title  a\n\ntitle  b\n\n2 Einträge\n"
+        assert said("C", "list").out == "title  a\n\ntitle  b\n\n2 records\n"
+        // A label is padded by what a terminal shows of it, not by its bytes.
+        let lines = said("de", "--version").out.split("\n")
+        std.test.assert_eq_str("channel", lines[1], "channel              ")
+        std.test.assert_eq_str("platform", lines[6], "Plattform für Läufe  linux-x64")
+    }
+}
+
+layer Verbose: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode { name: "verbose", short: "v", kind: .Count, mark: .Verbose }])
+    }
+    ..
+}
+
+test "the dotenv files are reported in the language of the run" {
+    provide { loom.testing.World, Live, Verbose, loom.dotenv.Plugin(.All), loom.localization.Plugin(german()) } {
+        std.sys.write_text(".env", "BAD no-equals\nGOOD=1\n")?
+        let de = said("de", "list -v").err
+        assert de.contains(" .env:1: BAD übersprungen.\n") && de.contains(" 1 Variable aus .env gelesen.\n")
+        let en = said("C", "list -v").err
+        assert en.contains(" Skipped BAD on line 1 of .env: the line is not a valid assignment. Correct the line, or remove it.\n")
+        assert en.contains(" Imported 1 variable from .env.\n")
+    }
+}
+
+@derive(std.Json, Copy)
+struct Held { limit: Option<u64> }
+
+layer Holds: loom.config.Schema {
+    fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<Held>(json) }
+}
+
+test "a configuration file that cannot be used is reported in the language of the run" {
+    let books: Vec<loom.localization.Language> = [loom.localization.Language { tag: "de", books: [loom.localization.book(loom.config.sentences(), [
+        ("config.namedFileIssue", "Datei „{file}“ {reason}: {fix}"), ("config.reason.doesNotExist", "fehlt")
+        ("config.skippedUnusable", "{file} {reason}, {fix}"), ("config.reasonAt", "{reason} in Zeile {line}, Spalte {column}")
+        ("config.readFrom", "Einstellungen aus {file} gelesen.")
+    ])] }]
+    provide { loom.testing.World, Live, Verbose, Holds, loom.config.Live(loom.config.Settings {}), loom.config.Plugin, loom.localization.Plugin(books) } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.test.assert_eq_str("named", said("de", "list --config x.json").err, "notes: Option \"--config\": Datei „x.json“ fehlt: Supply the path of an existing file.\n")
+        std.sys.write_text(".notes.json", "{ x")?
+        assert said("de", "list").err.contains(" .notes.json is not valid JSON in Zeile 1, Spalte ")
+        std.sys.write_text(".notes.json", "{}")?
+        assert said("de", "list -v").err.contains(" Einstellungen aus .notes.json gelesen.\n")
+        assert said("C", "list -v").err.contains(" Read configuration from .notes.json.\n")
+    }
+}
+
+test "a call by name answers a program in English and a person in the language of the run" {
+    provide { loom.testing.World, Live, loom.localization.Plugin(german()) } {
+        std.sys.Env.Test.set("LANG", "de")
+        let r = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["show"] })
+        assert r.err == "notes: Für „name“ fehlt ein Wert.\n"
+        assert r.failure is .Some(f) && f.message == "Argument \"name\" requires a value. Supply a value for \"name\"."
+    }
+}
+
+fn one(tag: str, text: str) -> Vec<loom.localization.Language> {
+    [loom.localization.Language { tag: tag.clone(), books: [loom.localization.book(loom.sentences(), [("failures.unknownOption", text.clone())])] }]
+}
+
+test "the first book that holds a sentence says it, and an outer plugin comes before an inner one" {
+    let several = one("en", "A {spelling}")
+    several[0].books.push(loom.localization.book(loom.sentences(), [("failures.unknownOption", "B {spelling}"), ("failures.repeatedOption", "B2 {spelling}")]))
+    provide { loom.testing.World, Live, loom.localization.Plugin(several) } {
+        assert said("C", "list --x").err == "notes: A --x\n"
+        assert said("C", "list --limit 1 --limit 2").err == "notes: B2 --limit\n"
+    }
+    provide { loom.testing.World, Live, loom.localization.Plugin(several), loom.localization.Plugin(one("en", "C {spelling}")) } {
+        assert said("C", "list --x").err == "notes: C --x\n"
+    }
+}
+
+fn under(tag: str, phrases: Vec<(str, str)>) -> Vec<loom.localization.Language> {
+    [loom.localization.Language { tag: tag.clone(), books: [loom.localization.book(loom.sentences(), phrases)] }]
+}
+
+test "each mistake in a phrasebook ends every run with its sentence" {
+    let cases: Vec<(Vec<(str, str)>, str)> = [
+        ([("failures.unknownOptoin", "x")], "\"failures.unknownOptoin\" under \"de\" is not a sentence of the package its phrasebook is for. Use the id of one of that package's sentences.")
+        ([("failures.unknownOption", "{spelling} {speling}")], "\"failures.unknownOption\" under \"de\" names the placeholder {speling}, which the sentence does not take. Use {spelling}.")
+        ([("inputs.utf8Text", "{x}")], "\"inputs.utf8Text\" under \"de\" names the placeholder {x}, which the sentence does not take. Remove it.")
+        ([("failures.unknownOption", "Unbekannt.")], "\"failures.unknownOption\" under \"de\" leaves out the placeholder {spelling}. Add it to the text.")
+        ([("inputs.utf8Text", "x"), ("inputs.utf8Text", "y")], "\"inputs.utf8Text\" under \"de\" is listed twice in one phrasebook. Remove one of the two.")
+    ]
+    for (phrases, fault) in cases {
+        provide { loom.testing.World, Live, loom.localization.Plugin(under("de", phrases)) } {
+            // The language of the run is another one, and the mistake is told all the same.
+            let r = said("C", "list")
+            assert r.exit == 1 && r.out == ""
+            std.test.assert_eq_str("fault", r.err, "notes: Plugin \"@loomcli/plugins/localization\" phrase $fault\n")
+        }
+    }
+}
+
+test "a language is keyed by its canonical subtag" {
+    for (tag, write) in [("iw", " Write \"he\"."), ("de-AT", " Write \"de\"."), ("DE", " Write \"de\"."), ("german", ""), ("", "")] {
+        provide { loom.testing.World, Live, loom.localization.Plugin(under(tag, [])) } {
+            std.test.assert_eq_str(tag, said("C", "list").err, "notes: Plugin \"@loomcli/plugins/localization\" installs phrasebooks under ${loom.quoted(tag)}, which is not a canonical language subtag.$write Key each list by a language subtag of two or three lowercase letters, such as \"de\" or \"fil\".\n")
+        }
+    }
+    provide { loom.testing.World, Live, loom.localization.Plugin(under("he", [("failures.repeatedOption", "פעמיים {spelling}")])) } {
+        assert said("iw_IL", "list --limit 1 --limit 2").err == "notes: פעמיים --limit\n"
+    }
+}
+
+test "every sentence has an id of its own" {
+    let seen: Set<str> = Set.new()
+    for table in [
+        loom.sentences(), loom.help.sentences(), loom.format.sentences(), loom.suggestions.sentences()
+        loom.version.sentences(), loom.dotenv.sentences(), loom.config.sentences()
+    ] { for s in table { std.test.assert_msg(seen.insert(s.id.clone()), s.id) } }
+}
