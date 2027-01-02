@@ -1,0 +1,112 @@
+/// The records view: each row as a block of labelled fields. The table prints its rows in the same
+/// layout when its columns cannot fit.
+namespace loom.views
+
+/// Rows as blocks of one field a line, with a blank line between blocks and the count last. It
+/// prints each row as it arrives: [[Records.head]], [[Records.row]] for each, [[Records.tail]].
+pub struct Records {
+    /// The field whose value identifies a record, which prints in `highlight`. It adds no line of
+    /// its own.
+    pub identifier: str
+    /// The fields to print, in order, or none to print every field each row has. Listed fields
+    /// share one label width across the rows; otherwise each row has its own.
+    pub fields: Vec<Field> = []
+}
+
+/// One field of a record. Its key is its label.
+pub struct Field {
+    pub key: str
+    pub text: Text = .Data
+}
+
+/// What prints before the first row: nothing.
+pub fn Records.head(_r: Records, _c: Context) -> str { "" }
+
+/// The row at `index`, counting from 0. Each row may take a context of its own, so a row after a
+/// resize wraps at the new width.
+pub fn Records.row(r: Records, row: std.json.Value, index: u64, c: Context) -> str {
+    let entries: Vec<Entry> = if r.fields.is_empty() {
+        [r.entry(row, key, .Data) for key in own_keys(row)]
+    } else {
+        [r.entry(row, f.key, f.text) for f in r.fields]
+    }
+    let block = record_block(entries, c)
+    if index == 0 { block } else { "\n$block" }
+}
+
+/// What prints after the last of `count` rows: `2 records`.
+pub fn Records.tail(_r: Records, count: u64, _c: Context) -> str {
+    let summary = dim(if count == 1 { "1 record" } else { "$count records" })
+    if count == 0 { "$summary\n" } else { "\n$summary\n" }
+}
+
+/// Every row at once, with the head and the tail.
+pub fn Records.render(r: Records, rows: [std.json.Value], c: Context) -> str {
+    let out = r.head(c)
+    for i in 0..rows.len() { out.push(r.row(rows[i], i, c)) }
+    out.push(r.tail(rows.len(), c))
+    out
+}
+
+priv fn Records.entry(r: Records, row: std.json.Value, key: str, text: Text) -> Entry {
+    let style = if key == r.identifier { loom.style.new().highlight() } else { loom.style.new().primary() }
+    Entry { label: loom.style.escape(key), value: marked(text, field_string(row, key), style) }
+}
+
+/// One labelled value of a record, both as marked text.
+priv struct Entry {
+    label: str
+    value: str
+    align: loom.style.Alignment = .Left
+}
+
+/// The columns between the labels and the values, and between two columns of a table.
+priv const GAP: u64 = 2
+
+/// A record as `LABEL  value` lines. On a terminal each value wraps in the columns its label
+/// leaves, its later lines start under its first, and a line with no value ends at its label. When
+/// the labels leave no column, a value does not wrap.
+priv fn record_block(entries: [Entry], c: Context) -> str {
+    let width: u64 = 0
+    for e in entries { width = std.num.max(width, width_of(c, e.label)) }
+    let column = width + GAP
+    let indent = spaces(column)
+    let room: Option<u64> = if room_of(c) is .Some(n) && n > column { .Some(n - column) } else { .None }
+    let out: Vec<str> = []
+    for e in entries {
+        if c.columns.is_none() {
+            out.push("${dim(padded(e.label, width, .Left))}  ${e.value}")
+            continue
+        }
+        let lines = aligned(loom.style.split_lines(terminal_wrap(e.value, room, c)), e.align, c)
+        for i in 0..lines.len() {
+            let line = lines[i]
+            out.push(if i > 0 { continuation(line, indent, c) } else if is_blank(c, line) { "${dim(e.label)}$line" } else { "${dim(padded(e.label, width, .Left))}  $line" })
+        }
+    }
+    ended(out)
+}
+
+/// A value's lines aligned within the widest of them, with no padding after a line and none on a
+/// blank one.
+priv fn aligned(move lines: Vec<str>, align: loom.style.Alignment, c: Context) -> Vec<str> {
+    if align == .Left { return lines }
+    let widest: u64 = 0
+    for line in lines { widest = std.num.max(widest, width_of(c, line)) }
+    let out: Vec<str> = []
+    for line in lines {
+        let room = widest - width_of(c, line)
+        out.push(continuation(line, spaces(if align == .Right { room } else { room / 2 }), c))
+    }
+    out
+}
+
+/// Rows under a status headline: each name indented two spaces and padded to the longest name plus
+/// two. Names and values are text as it will print, not marked text.
+pub fn aligned_rows(rows: [(str, str)]) -> str {
+    let widest: u64 = 0
+    for row in rows { widest = std.num.max(widest, loom.style.width(row.0)) }
+    let out: str = ""
+    for row in rows { out.push("  ${row.0}${spaces(widest + GAP - loom.style.width(row.0))}${row.1}\n") }
+    out
+}

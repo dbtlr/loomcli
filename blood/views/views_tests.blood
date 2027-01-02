@@ -1,0 +1,377 @@
+namespace loom.views
+
+priv fn at(columns: Option<u64>) -> Context {
+    Context { renderer: loom.style.Renderer { capabilities: loom.style.Capabilities {}, palette: loom.style.Palette.new() }, columns }
+}
+
+/// A terminal that writes color and modifiers, where `primary` is cyan and `dim` bright black.
+priv fn colored(columns: u64) -> Context fails { loom.style.Error } {
+    let theme = loom.style.Theme.new().with("primary", loom.style.new().cyan())?.with("dim", loom.style.new().bright_black())?
+    Context {
+        renderer: loom.style.Renderer { capabilities: loom.style.Capabilities { color: true, modifiers: true, hyperlinks: true }, palette: theme.palette(.None) }
+        columns: .Some(columns)
+    }
+}
+
+/// What the destination receives for a view's output.
+priv fn shown(text: str, c: Context) -> str { c.renderer.resolve(text) }
+
+priv fn rows(text: str) -> Vec<std.json.Value> fails { std.json.Bad } {
+    match std.json.Value.parse(text)? {
+        .List { items } => items.view_of().to_vec()
+        _ => []
+    }
+}
+
+priv fn red(text: str) -> str { loom.style.new().red().apply(text) }
+
+priv fn notes() -> Vec<std.json.Value> fails { std.json.Bad } {
+    rows(r#"[{"name":"build","note":"compiles every package and bundles the examples"},{"name":"check","note":"runs the formatter, the linter, and the type checker"}]"#)?
+}
+
+priv fn note_table() -> Table {
+    Table { columns: [Column { key: "name", header: .Some("NAME") }, Column { key: "note", header: .Some("NOTE") }] }
+}
+
+priv const SEQUENCE: str = "\u{e000}[\"style\",[[\"foreground\",\"red\"]]]\u{e001}data\u{e002}"
+
+// Table
+
+test "a table aligns its columns and pads no last cell" {
+    let c = at(.None)
+    let t = Table { columns: [Column { key: "count", header: .Some("COUNT"), align: .Right }, Column { key: "source" }] }
+    let data = rows(r#"[{"count":6,"source":"one.txt"},{"count":2,"source":"two words.txt"}]"#)?
+    assert shown(t.render(data, c), c) == "COUNT  source\n    6  one.txt\n    2  two words.txt\n"
+    let centered = Table { columns: [Column { key: "value", header: .Some("ABCD"), align: .Center }] }
+    assert shown(centered.render(rows(r#"[{"value":"x"}]"#)?, c), c) == "ABCD\n x\n"
+}
+
+test "a table with no columns listed takes every key in first-seen order" {
+    let c = at(.None)
+    let data = rows(r#"[{"source":"one.txt","count":6},{"source":"two words.txt","extra":"yes","count":2}]"#)?
+    assert shown(Table {}.render(data, c), c) == "source         count  extra\none.txt        6      \ntwo words.txt  2      yes\n"
+    assert Table {}.render([], c) == ""
+    assert Table {}.render([], at(.Some(30))) == ""
+}
+
+test "null and missing values are empty cells, and wide text keeps its column" {
+    let c = at(.None)
+    let t = Table { columns: [Column { key: "nullish" }, Column { key: "missing" }, Column { key: "end" }] }
+    assert shown(t.render(rows(r#"[{"end":"x","nullish":null}]"#)?, c), c) == "nullish  missing  end\n                  x\n"
+    let wide = Table { columns: [Column { key: "label", header: .Some("N"), text: .Styled { style: loom.style.new().red() } }, Column { key: "count", align: .Right }] }
+    assert shown(wide.render(rows(r#"[{"count":1,"label":"猫猫"},{"count":20,"label":"styled"}]"#)?, c), c) == "N       count\n猫猫        1\nstyled     20\n"
+}
+
+test "a default cell shows markup and a marked cell applies it" {
+    let c = at(.None)
+    let t = Table { columns: [Column { key: "raw" }, Column { key: "raw", header: .Some("authored"), text: .Marked }] }
+    let row = std.json.object()
+    row.push("raw", .Str { value: SEQUENCE })
+    let out = shown(t.render([row.finish()], c), c)
+    assert out.contains("$SEQUENCE  data\n")
+}
+
+test "a table too wide for the terminal wraps its widest columns" {
+    let c = at(.Some(30))
+    assert shown(note_table().render(notes()?, c), c) == "NAME   NOTE\nbuild  compiles every package\n       and bundles the\n       examples\ncheck  runs the formatter, the\n       linter, and the type\n       checker\n"
+    let data = rows(r#"[{"long":"one two three","short":"x"}]"#)?
+    let ten = at(.Some(10))
+    let after = Table { columns: [Column { key: "long", header: .Some("L") }, Column { key: "short", header: .Some("S") }] }
+    let before = Table { columns: [Column { key: "short", header: .Some("S") }, Column { key: "long", header: .Some("L") }] }
+    assert shown(after.render(data, ten), ten) == "L        S\none two  x\nthree\n"
+    assert shown(before.render(data, ten), ten) == "S  L\nx  one two\n   three\n"
+}
+
+test "columns level from the top" {
+    assert level_widths([40, 20, 6], [5, 5, 6], 46) == [20, 20, 6]
+    assert level_widths([40, 20, 6], [5, 5, 6], 40) == [17, 17, 6]
+    assert level_widths([40, 20, 6], [5, 5, 6], 39) == [17, 16, 6]
+    assert level_widths([5, 10, 10], [1, 1, 1], 16) == [5, 6, 5]
+    assert level_widths([40, 20, 20], [30, 1, 1], 61) == [30, 16, 15]
+    assert level_widths([30, 30, 30], [5, 6, 5], 80) == [27, 27, 26]
+}
+
+test "a table whose words cannot fit prints records" {
+    let c = at(.Some(15))
+    let data = rows(r#"[{"name":"abcdefghijkl","note":"one two three four five"},{"name":"second","note":"tail"}]"#)?
+    assert shown(note_table().render(data, c), c) == "NAME  abcdefghijkl\nNOTE  one two\n      three\n      four five\n\nNAME  second\nNOTE  tail\n"
+    let twelve = at(.Some(12))
+    let bare = Table { columns: [Column { key: "name" }, Column { key: "note", header: .Some("") }] }
+    assert shown(bare.render(rows(r#"[{"name":"abcdefghijkl","note":null}]"#)?, twelve), twelve) == "name  abcdefghijkl\n\n"
+    let right = Table { columns: [Column { key: "name" }, Column { key: "note", align: .Right }] }
+    assert shown(right.render(rows(r#"[{"name":"abcdefghijkl","note":"one\n\nafter"}]"#)?, twelve), twelve) == "name  abcdefghijkl\nnote    one\n\n      after\n"
+}
+
+test "an empty table prints its header, fitted or overflowing" {
+    let t = Table { columns: [Column { key: "ALPHA" }, Column { key: "BETA" }] }
+    for columns in [Option<u64>.None, .Some(40), .Some(5)] {
+        let c = at(columns)
+        assert shown(t.render([], c), c) == "ALPHA  BETA\n"
+    }
+}
+
+test "a wrapped cell closes its style on each line, and a tab expands inside it" {
+    let c = colored(16)?
+    let t = Table { columns: [Column { key: "first", header: .Some("f") }, Column { key: "last", header: .Some("l"), text: .Styled { style: loom.style.new().red() } }] }
+    let gray = "\u{1b}[90m"
+    let off = "\u{1b}[39m"
+    assert shown(t.render(rows(r#"[{"first":"abcde","last":"b\tc d"}]"#)?, c), c) == "${gray}f$off      ${gray}l$off\n\u{1b}[36mabcde$off  \u{1b}[31mb       c$off\n       \u{1b}[31md$off\n"
+}
+
+test "off a terminal a cell keeps its line breaks and tabs" {
+    let c = at(.None)
+    let t = Table { columns: [Column { key: "left", header: .Some("A") }, Column { key: "right", align: .Right }] }
+    assert shown(t.render(rows(r#"[{"left":"x y z","right":"hello world\nsecond line"},{"left":"q","right":"zz"}]"#)?, c), c) == "A            right\nx y z  hello world\nsecond line\nq               zz\n"
+    assert shown(Table {}.render(rows(r#"[{"first":"abcde","last":"b\tc d"}]"#)?, c), c) == "first  last\nabcde  b\tc d\n"
+}
+
+test "a table of 100 columns refits at 60" {
+    let t = Table { columns: [Column { key: "count", header: .Some("COUNT"), align: .Right }, Column { key: "source", header: .Some("SOURCE") }] }
+    let data = rows(r#"[{"count":6,"source":"docs/guides/getting started with the loom command line framework.md"},{"count":2,"source":"notes.md"}]"#)?
+    let wide = at(.Some(100))
+    let narrow = at(.Some(60))
+    assert shown(t.render(data, wide), wide) == "COUNT  SOURCE\n    6  docs/guides/getting started with the loom command line framework.md\n    2  notes.md\n"
+    assert shown(t.render(data, narrow), narrow) == "COUNT  SOURCE\n    6  docs/guides/getting started with the loom command\n       line framework.md\n    2  notes.md\n"
+}
+
+// Records
+
+test "records print blocks and a count" {
+    let c = at(.None)
+    let r = Records { identifier: "key" }
+    let data = rows(r#"[{"key":"user","kind":"object with 3 keys"},{"key":"tags","kind":"array with 2 items"}]"#)?
+    assert shown(r.render(data, c), c) == "key   user\nkind  object with 3 keys\n\nkey   tags\nkind  array with 2 items\n\n2 records\n"
+    assert shown(r.render(rows(r#"[{"key":"user"}]"#)?, c), c) == "key  user\n\n1 record\n"
+    assert shown(r.render([], c), c) == "0 records\n"
+    let pieces = "${r.head(c)}${r.row(data[0], 0, c)}${r.row(data[1], 1, c)}${r.tail(2, c)}"
+    assert pieces == r.render(data, c)
+}
+
+test "listed fields share a label width, and found ones have a width per row" {
+    let c = at(.None)
+    let listed = Records { identifier: "key", fields: [Field { key: "nullish" }, Field { key: "missing" }, Field { key: "key" }] }
+    assert shown(listed.render(rows(r#"[{"key":"one","nullish":null}]"#)?, c), c) == "nullish  \nmissing  \nkey      one\n\n1 record\n"
+    let found = Records { identifier: "short" }
+    assert shown(found.render(rows(r#"[{"longest":"b","short":"a"},{"xx":"c","yy":"d"}]"#)?, c), c) == "longest  b\nshort    a\n\nxx  c\nyy  d\n\n2 records\n"
+}
+
+test "a record value wraps under itself" {
+    let r = Records { identifier: "key" }
+    let c = at(.Some(30))
+    let data = rows(r#"[{"key":"tags","kind":"array of 12 strings, none empty or longer than 40 characters"}]"#)?
+    assert shown(r.row(data[0], 0, c), c) == "key   tags\nkind  array of 12 strings,\n      none empty or longer\n      than 40 characters\n"
+    let broken = rows(r#"[{"key":"one","kind":"first\n\nthird","to":null}]"#)?
+    assert shown(r.row(broken[0], 0, c), c) == "key   one\nkind  first\n\n      third\nto\n"
+    let six = at(.Some(6))
+    assert shown(r.row(rows(r#"[{"key":"one","kind":"two words"}]"#)?[0], 0, six), six) == "key   one\nkind  two words\n"
+    let sixteen = at(.Some(16))
+    assert shown(Records { identifier: "first" }.row(rows(r#"[{"first":"aaa bbbbbb\tc"}]"#)?[0], 0, sixteen), sixteen) == "first  aaa\n       bbbbbb\n       c\n"
+}
+
+test "a record highlights its identifier and leaves a marked field alone" {
+    let r = Records { identifier: "id", fields: [Field { key: "id" }, Field { key: "note" }, Field { key: "mark", text: .Marked }] }
+    let row = std.json.object()
+    row.push("id", .Str { value: "a" })
+    row.push("note", .Str { value: "b" })
+    row.push("mark", .Str { value: red("c") })
+    let out = r.row(row.finish(), 0, at(.None))
+    assert out.contains(loom.style.new().highlight().apply("a"))
+    assert out.contains(loom.style.new().primary().apply("b"))
+    assert out.ends_with("  ${red("c")}\n")
+}
+
+test "aligned rows pad their names" {
+    assert aligned_rows([("a", "1"), ("猫猫", "2")]) == "  a     1\n  猫猫  2\n"
+    assert aligned_rows([]) == ""
+}
+
+// List
+
+test "a list nests items under their parent's text" {
+    let data = rows(r#"[{"name":"api-gateway"},{"name":"billing","parts":[{"name":"invoices"},{"name":"refunds"}]},{"name":"search","parts":[]}]"#)?
+    let bullets = List { key: .Some("name"), children: .Some("parts") }
+    let numbers = List { ordered: true, ..bullets.clone() }
+    for columns in [Option<u64>.None, .Some(40)] {
+        let c = at(columns)
+        assert shown(bullets.render(data, c), c) == "● api-gateway\n● billing\n  ● invoices\n  ● refunds\n● search\n"
+        assert shown(numbers.render(data, c), c) == "1. api-gateway\n2. billing\n   1. invoices\n   2. refunds\n3. search\n"
+    }
+}
+
+test "a list aligns its numbers and hangs wrapped text" {
+    let c = at(.Some(30))
+    let data = rows(r#"["a",null,"c","d","e","f","g","h","i","j"]"#)?
+    assert shown(List { ordered: true }.render(data, c), c) == " 1. a\n 2.\n 3. c\n 4. d\n 5. e\n 6. f\n 7. g\n 8. h\n 9. i\n10. j\n"
+    assert shown(List {}.render(rows(r#"["refunds, whose retry policy lands with this deploy"]"#)?, c), c) == "● refunds, whose retry policy\n  lands with this deploy\n"
+    assert shown(List {}.render(rows(r#"["above\n\nbelow","a\tb"]"#)?, c), c) == "● above\n\n  below\n● a       b\n"
+    let piped = at(.None)
+    assert shown(List {}.render(rows(r#"["above\n\nbelow","a\tb"]"#)?, piped), piped) == "● above\n\n  below\n● a\tb\n"
+    assert List {}.render([], c) == ""
+}
+
+test "a list styles its markers dim and its items primary" {
+    let c = colored(40)?
+    assert shown(List {}.render(rows(r#"["a",null]"#)?, c), c) == "\u{1b}[90m●\u{1b}[39m \u{1b}[36ma\u{1b}[39m\n\u{1b}[90m●\u{1b}[39m\n"
+    assert shown(List { ordered: true }.render(rows(r#"["a"]"#)?, c), c) == "\u{1b}[90m1.\u{1b}[39m \u{1b}[36ma\u{1b}[39m\n"
+}
+
+test "a default item prints as String(value)" {
+    let c = at(.None)
+    let data = rows(r#"[true,1.0,-0.0,1e21,9007199254740993,[1,null,["a","b"]],{"a":1}]"#)?
+    assert shown(List {}.render(data, c), c) == "● true\n● 1\n● 0\n● 1e+21\n● 9007199254740993\n● 1,,a,b\n● [object Object]\n"
+}
+
+// Heading, rule, prose and step
+
+test "a level one heading underlines its widest line" {
+    let c = at(.Some(20))
+    assert shown(Heading {}.render("Deployment summary", c), c) == "Deployment summary\n──────────────────\n"
+    assert shown(Heading {}.render("猫の手\n", c), c) == "猫の手\n──────\n"
+    assert shown(Heading { level: .Two }.render("Services", c), c) == "Services\n"
+    let ten = at(.Some(10))
+    assert shown(Heading {}.render("Configuration overview", ten), ten) == "Configuration\noverview\n─────────────\n"
+    let color = colored(40)?
+    assert shown(Heading {}.render("Hi ${red("there")}", color), color) == "\u{1b}[90mHi \u{1b}[31mthere\u{1b}[39m\n\u{1b}[90m────────\u{1b}[39m\n"
+}
+
+test "a rule fills the width around its label" {
+    let c = at(.Some(20))
+    let line = "─"
+    assert shown(rule("", c), c) == "${line.repeat(20)}\n"
+    assert shown(rule("Checks", c), c) == "── Checks ${line.repeat(10)}\n"
+    assert shown(rule("Checks for the staging cluster", c), c) == "── Checks for the\n   staging cluster ─\n"
+    assert shown(rule("a\n\n", c), c) == "── a\n    ${line.repeat(16)}\n"
+    let twelve = at(.Some(12))
+    assert shown(rule("Extraordinary", twelve), twelve) == "── Extraordinary ─\n"
+    let piped = at(.None)
+    assert shown(rule("Checks", piped), piped) == "── Checks ${line.repeat(70)}\n"
+    assert shown(rule("Checks\n\nstaging", piped), piped) == "── Checks\n\n   staging ${line.repeat(69)}\n"
+    let color = colored(12)?
+    assert shown(rule("Hi", color), color) == "\u{1b}[90m── \u{1b}[39mHi\u{1b}[90m ──────\u{1b}[39m\n"
+}
+
+test "prose wraps on a terminal and prints as written off one" {
+    let text = "Three services rolled out to the staging cluster. One health check is still warming up."
+    let c = at(.Some(34))
+    let piped = at(.None)
+    assert prose(text, c) == "Three services rolled out to the\nstaging cluster. One health check\nis still warming up.\n"
+    assert prose(text, piped) == "$text\n"
+    assert prose("Done.\n", c) == "Done.\n"
+    assert prose("Done.\n", piped) == "Done.\n"
+    assert prose("a\tb", c) == "a       b\n"
+    assert prose("a\tb", piped) == "a\tb\n"
+    let fourteen = at(.Some(14))
+    assert prose("    Indented text wraps here\n\nNext", fourteen) == "    Indented\ntext wraps\nhere\n\nNext\n"
+    let open = "\u{1b}]8;;https://example.com\u{1b}\\"
+    let close = "\u{1b}]8;;\u{1b}\\"
+    let linked = colored(14)?
+    assert shown(prose("${open}see the release notes$close", linked), linked) == "${open}see the$close\n${open}release notes$close\n"
+}
+
+test "a step points at bold text" {
+    let c = at(.Some(44))
+    assert shown(step("Running the test suite against the built packages, with coverage", c), c) == "❯ Running the test suite against the built\n  packages, with coverage\n"
+    let piped = at(.None)
+    assert shown(step("one\n\ntwo", piped), piped) == "❯ one\n\n  two\n"
+    let color = colored(8)?
+    assert shown(step("aa ${red("bb cc dd")} ee", color), color) == "\u{1b}[36m❯\u{1b}[39m \u{1b}[1maa \u{1b}[31mbb\u{1b}[39;22m\n  \u{1b}[31;1mcc dd\u{1b}[39;22m\n  \u{1b}[1mee\u{1b}[22m\n"
+    let console = Context { renderer: loom.style.Renderer { capabilities: loom.style.Capabilities { main_glyphs: false }, palette: loom.style.Palette.new() }, columns: .Some(12) }
+    assert shown(step("Build all packages", console), console) == "> Build all\n  packages\n"
+}
+
+test "text that shows nothing prints nothing, and a bare rule" {
+    for text in ["", red(""), loom.style.nowrap("")] {
+        for columns in [Option<u64>.None, .Some(30)] {
+            let c = at(columns)
+            assert Heading {}.render(text, c) == ""
+            assert prose(text, c) == ""
+            assert step(text, c) == ""
+            assert Boxed { title: .Some("T") }.render(text, c) == ""
+            assert c.renderer.width(rule(text, c)) == (columns ?? 80)
+        }
+    }
+}
+
+// Box
+
+test "a box frames text and its title" {
+    let c = at(.Some(30))
+    let text = "All three services passed their health checks."
+    assert shown(Boxed {}.render(text, c), c) == "╭───────────────────────────╮\n│ All three services passed │\n│ their health checks.      │\n╰───────────────────────────╯\n"
+    assert shown(Boxed { title: .Some("Result summary") }.render("ok", c), c) == "╭─ Result summary ─╮\n│ ok               │\n╰──────────────────╯\n"
+    let piped = at(.None)
+    assert shown(Boxed {}.render("a\tb\nabcdefghij", piped), piped) == "╭────────────╮\n│ a       b  │\n│ abcdefghij │\n╰────────────╯\n"
+    let color = colored(40)?
+    assert shown(Boxed { title: .Some("T") }.render("Hi", color), color) == "\u{1b}[90m╭─ \u{1b}[36;1mT\u{1b}[90;22m ─╮\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m Hi  \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m╰─────╯\u{1b}[39m\n"
+}
+
+test "a box narrows the view it frames" {
+    let pools = rows(r#"[{"pool":"blue","instances":4,"status":"ready"},{"pool":"green","instances":4,"status":"warming"}]"#)?
+    let want = "╭─ Pools ───────────────────╮\n│ pool   instances  status  │\n│ blue   4          ready   │\n│ green  4          warming │\n╰───────────────────────────╯\n"
+    for columns in [Option<u64>.None, .Some(60)] {
+        let c = at(columns)
+        assert shown(BoxedRows { title: .Some("Pools") }.render(pools, c), c) == want
+    }
+    let tasks = rows(r#"[{"name":"build","note":"compiles everything"}]"#)?
+    let c = at(.Some(22))
+    let b = Boxed {}
+    assert b.inside(c).columns == .Some(18)
+    assert shown(b.frame(note_table().render(tasks, b.inside(c)), c), c) == "╭───────────────────╮\n│ NAME   NOTE       │\n│ build  compiles   │\n│        everything │\n╰───────────────────╯\n"
+    assert BoxedRows {}.render([], c) == ""
+}
+
+// JSON
+
+test "json indents one document and jsonl writes one line for each element" {
+    let value = std.json.Value.parse(r#"{"a":[],"b":{},"c":[{"d":null}]}"#)?
+    assert json(value) == "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    {\n      \"d\": null\n    }\n  ]\n}\n"
+    assert jsonl(value) == "{\"a\":[],\"b\":{},\"c\":[{\"d\":null}]}\n"
+    let list = std.json.Value.parse(r#"[{"count":1},[2,3]]"#)?
+    assert jsonl(list) == "{\"count\":1}\n[2,3]\n"
+    assert jsonl_row(list) == "[{\"count\":1},[2,3]]\n"
+    assert jsonl(std.json.Value.parse("[]")?) == ""
+    assert json(std.json.Value.parse("[]")?) == "[]\n"
+    assert stringify(list, "\t") == "[\n\t{\n\t\t\"count\": 1\n\t},\n\t[\n\t\t2,\n\t\t3\n\t]\n]"
+}
+
+test "JSON numbers print as JavaScript prints them" {
+    let numbers = std.json.Value.parse("[1.0,0.5,1e21,1.5e-7,123456789012345680000.0,0.000001,-0.0,-0,100,9007199254740993,18446744073709551615,-9223372036854775808,100000000000000000000,1e400,5e-324,1.7976931348623157e308,1e2,926077562005520.2]")?
+    assert stringify(numbers) == "[1,0.5,1e+21,1.5e-7,123456789012345680000,0.000001,0,0,100,9007199254740993,18446744073709551615,-9223372036854775808,100000000000000000000,null,5e-324,1.7976931348623157e+308,100,926077562005520.2]"
+    assert stringify(.Number { value: std.json.Number { text: "no number" } }) == "null"
+    let small: f64 = 0.00001
+    assert stringify(std.json.Value.from_f64(small)) == "0.00001"
+}
+
+test "JSON strings escape what JSON.stringify and the views escape" {
+    let value: std.json.Value = .Str { value: "a\"b\\c/\n\t\u{8}\u{c}\u{1}é\u{2028}" }
+    assert jsonl(value) == "\"a\\\"b\\\\c/\\n\\t\\b\\f\\u0001é\u{2028}\"\n"
+    let controls: std.json.Value = .Str { value: "a\u{1b}b\u{9b}c\u{7f}d\u{a0}" }
+    assert jsonl(controls) == "\"a\\u001bb\\u009bc\\u007fd\u{a0}\"\n"
+    assert stringify(controls) == "\"a\\u001bb\u{9b}c\u{7f}d\u{a0}\""
+    let c = at(.None)
+    assert shown(jsonl(.Str { value: SEQUENCE }), c).contains("\u{e000}[")
+}
+
+test "a repeated key keeps its first place and its last value" {
+    assert stringify(std.json.Value.parse(r#"{"a":1,"b":2,"a":3}"#)?) == "{\"a\":3,\"b\":2}"
+}
+
+// Every view at every width
+
+test "no width traps" {
+    let data = rows(r#"[{"name":"猫 supercalifragilistic","parts":[{"name":"a\tb\r\nc"}]},["x"],"yz",7,null]"#)?
+    for columns in [Option<u64>.None, .Some(0), .Some(1), .Some(2), .Some(3), .Some(4), .Some(5), .Some(6), .Some(65536), .Some(std.u64.MAX)] {
+        let c = at(columns)
+        let t = Table { columns: [Column { key: "name", align: .Center }, Column { key: "0", align: .Right }, Column { key: "99999999999999999999" }] }
+        let _ = t.render(data, c)
+        let _ = Table {}.render(data, c)
+        let _ = Records { identifier: "name" }.render(data, c)
+        let _ = List { ordered: true, key: .Some("name"), children: .Some("parts") }.render(data, c)
+        let _ = BoxedRows { content: .Records { view: Records { identifier: "" } } }.render(data, c)
+        let _ = Boxed { title: .Some("t") }.render("one two", c)
+        let _ = Heading {}.render("one two", c)
+        let _ = prose("one two", c)
+        let _ = step("one two", c)
+        assert rule("one two", c).ends_with("\n")
+    }
+}
