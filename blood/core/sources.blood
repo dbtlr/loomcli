@@ -45,7 +45,7 @@ priv fn fill_from_environment(mut inv: Invocation, env: Environment) {
     let options: Vec<(OptionNode, bool)> = [(o.clone(), true) for o in inv.graph.globals]
     if inv.graph.at(inv.path) is .Some(c) { for o in c.options { options.push((o.clone(), false)) } }
     for (o, global) in options {
-        if o.env.len() == 0 || inv.parsed.faulted.contains(o.name) { continue }
+        if o.env.len() == 0 || inv.parsed.faulted.contains(o.name) || inv.parsed.excluded.contains(o.name) { continue }
         if inv.parsed.options.any({ h => h.name == o.name && h.global == global }) { continue }
         for name in o.env {
             let .Some(value) = env.get(name) else { continue }
@@ -138,5 +138,29 @@ pub fn Held.subject(h: Held) -> str {
 priv fn refused_values(inv: Invocation, mut issues: Vec<Issue>) {
     for h in inv.parsed.options {
         if !h.refused.is_empty() { issues.push(Issue { message: h.refused.clone(), subject: h.subject() }) }
+    }
+}
+
+/// A value a configuration file gives an option. `label` names the place, as a sentence repeats it.
+pub struct Answer { pub option: str, pub value: std.json.Value, pub label: str }
+
+/// Asks the configuration plugin about every option that is still empty.
+priv fn fill_from_configuration(mut inv: Invocation) needs { App } fails { Failure } {
+    let wanted: Vec<(OptionNode, bool)> = [(o.clone(), true) for o in inv.graph.globals]
+    if inv.graph.at(inv.path) is .Some(c) { for o in c.options { wanted.push((o.clone(), false)) } }
+    let empty: Vec<(OptionNode, bool)> = []
+    for (o, global) in wanted {
+        if inv.parsed.faulted.contains(o.name) || inv.parsed.excluded.contains(o.name) { continue }
+        if inv.parsed.options.any({ h => h.name == o.name && h.global == global }) { continue }
+        empty.push((o.clone(), global))
+    }
+    if empty.len() == 0 { return }
+    for a in App.configure(inv, [o.clone() for (o, _) in empty])? {
+        for (o, global) in empty {
+            if o.name != a.option { continue }
+            let p = Parsed { command: 0 }
+            lower_option(mut p, o, global, a.value)
+            for h in p.options { inv.parsed.options.push(Held { origin: a.label.clone(), configured: true, ..h.clone() }) }
+        }
     }
 }

@@ -21,6 +21,10 @@ pub enum Fault {
     Repeated { spelling: str }
     ExtraArguments { path: Vec<str>, accepted: u64 }
     NotText
+    /// A call by name gave an option, an argument or a passthrough that is not declared.
+    UnknownName { name: str }
+    UndeclaredArgument { path: Vec<str>, name: str }
+    NoPassthrough { path: Vec<str> }
 }
 
 /// The text with each control character, line separator and bidirectional mark written as `\uXXXX`,
@@ -135,5 +139,8 @@ pub fn Fault.message(f: Fault) -> str {
             }
         }
         .NotText => "Supply valid UTF-8 text."
+        .UnknownName { name } => "Unknown option ${quoted(name)}. Supply the name of a declared option."
+        .UndeclaredArgument { path, name } => "${subject(path)} declares no argument ${quoted(name)}. Supply the name of a declared argument."
+        .NoPassthrough { path } => "${subject(path)} declares no passthrough. Remove passthrough from the values."
     }
 }

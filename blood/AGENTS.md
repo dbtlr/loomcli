@@ -21,6 +21,14 @@ An experimental port of Loom CLI. Start with the repository's [AGENTS.md](../AGE
 
 Never work around the language to copy a TypeScript or Rust shape. Find the Blood form that gives the same safety, and record a difference an operator or author can see in [docs/deviations.md](docs/deviations.md).
 
+## Writing a plugin
+
+- Add options with `g.add_globals`, `c.attach`, or the typed `g.add_global_options<T>` and `g.attach_options<T>`. Add Commands with `g.add_commands` or `g.add_plugin_commands<T>`. They keep every page in the reference's order.
+- Read your own options by the names you declared, with `loom.own_options<T>`, `inv.held` or `inv.option`. An application may have renamed or removed them, which `loom.Edits` does.
+- An application lists the outermost plugin last: `provide { loom.Host, Live, .., loom.format.Plugin(..), loom.help.Plugin(..), loom.Edits([..]) }`. That is the reference's order reversed.
+- `answer` runs ahead of a fault, `prepare` settles the view, `check` reports inputs, `dispatch` wraps the action, and `configure` fills options from a file. Forward with `..` or by calling the layer inside first.
+- `loom.call` runs a Command by name and returns what it wrote. `loom.locate` places a half-typed word.
+
 ## Rules
 
 - **The bytes are the product.** Operator output matches `../conformance/expected/` exactly. The Rust port under `../rust/crates/` is the closest source to read, and its sentences are the reference's.

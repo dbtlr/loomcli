@@ -34,7 +34,7 @@ test "a page outgrows the screen once it has as many lines as rows" {
 }
 
 /// A terminal of `rows` rows.
-layer Rows(rows: u16): std.sys.Tty {
+layer Rows(rows: u16): std.sys.Tty needs { std.sys.Tty } {
     fn winsize(fd: std.os.Fd) -> std.sys.Winsize { std.sys.Winsize { rows, cols: 80, x_pixels: 0, y_pixels: 0 } }
     fn raw_mode(fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
     fn restore(fd: std.os.Fd, mode: std.sys.TtyMode) { () }

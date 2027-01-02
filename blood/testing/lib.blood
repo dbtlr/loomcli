@@ -2,7 +2,7 @@
 /// system. Provide [[World]] and the application's layers in a test, then call [[run]].
 namespace loom.testing
 
-pub layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.Log.Null, loom.Out.Live, loom.LogLines }
+pub layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines }
 
 /// What one run wrote, and its exit code.
 @derive(std.Eq, std.Show)

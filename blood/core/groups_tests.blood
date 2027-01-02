@@ -43,7 +43,7 @@ layer Live: loom.App needs { loom.Out } {
     }
 }
 
-layer World = { std.sys.Stdio.Capture, std.sys.MemFs, std.Log.Null, std.sys.Env.Test, loom.Out.Live, Live }
+layer World = { std.sys.Stdio.Capture, std.sys.MemFs, loom.NoTerminal, std.Log.Null, std.sys.Env.Test, loom.Out.Live, Live }
 
 struct Ran { out: str, err: str }
 

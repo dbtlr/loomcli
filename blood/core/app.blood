@@ -18,6 +18,10 @@ pub struct Invocation {
     pub env: Environment = Environment.new()
     /// The plugin whose own names inputs are read under; empty for the application.
     pub reader: str = ""
+    /// Whether a host called the Command by name, so a hint about typing one does not apply.
+    pub by_name: bool = false
+    /// Why the configuration could not be read, held like any other fault.
+    pub unconfigured: Option<Failure> = .None
 }
 
 /// How the selected view lays the result out.
@@ -100,6 +104,8 @@ pub fn Fault.code(f: Fault) -> str {
         .Repeated { .. } => "repeated-option"
         .ExtraArguments { .. } => "unexpected-argument"
         .NotText => "invalid-input"
+        .UnknownName { .. } => "unknown-option"
+        .UndeclaredArgument { .. } | .NoPassthrough { .. } => "unexpected-argument"
     }
 }
 
@@ -108,6 +114,8 @@ pub service App {
     fn declare(mut g: Graph) -> ()
     /// Adds variables before any input is read from them. It runs for every command line.
     fn environment(mut env: Environment) -> () fails { Failure } { () }
+    /// Answers for options no word and no variable supplied, from a configuration file.
+    fn configure(inv: Invocation, wanted: Vec<OptionNode>) -> Vec<Answer> fails { Failure } { [] }
     /// Settles what the run shows before anything prints, such as the view `--format` selects. It runs
     /// even when the command line has a fault.
     fn prepare(mut inv: Invocation) -> () { () }
@@ -138,7 +146,16 @@ pub fn graph() -> Graph needs { App } {
 
 /// What a run uses of the system. An application's `main` provides it, and so does nothing else, so
 /// its `needs` states everything the program may touch.
-pub layer Host = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.Log.Null, Out.Live, LogLines }
+pub layer Host = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Tty.Live, std.Log.Null, Out.Live, LogLines }
+
+/// A process with no terminal, for a run in memory.
+pub layer NoTerminal: std.sys.Tty {
+    fn winsize(fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { fail no_terminal() }
+    fn raw_mode(fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { fail no_terminal() }
+    fn restore(fd: std.os.Fd, mode: std.sys.TtyMode) fails { std.sys.IoError } { fail no_terminal() }
+}
+
+priv fn no_terminal() -> std.sys.IoError { std.sys.IoError { path: "/dev/tty", kind: .NotFound } }
 
 /// Runs the program's own arguments and answers its exit code.
 pub fn main_with_args() -> u8 needs { App, Host } {
@@ -158,20 +175,10 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
     let parsed = parse(grammar, words)
     let path = grammar.commands[parsed.command].path.clone()
     let inv = Invocation { graph: g, path, parsed }
-    let terminal = Out.screens().terminal
-    if inv.graph.at(inv.path) is .Some(c) {
-        if c.result is .Some(r) { inv.view = if terminal { r.default.clone() } else { r.piped.clone() } }
-    }
-    let piped = inv.view.clone()
     let prepared = try App.environment(mut env)
-    fill_from_environment(mut inv, env)
     inv.env = env
-    let withdrawn = withdraw(mut inv)
-    prepare_contents(mut inv)
-    App.prepare(mut inv)
-    // A failure keeps the encoding an operator asked for, and not one a pipe merely implied.
-    if inv.encoding.is_empty() && inv.view != piped { inv.encoding = inv.media_type() }
     if move prepared is .Err(f) { return report(inv, f) }
+    let withdrawn = settle(mut inv, Out.screens().terminal)
     match move (try execute(grammar, inv, withdrawn)) {
         .Ok(.Done) => 0
         .Ok(.Answered { exit }) => exit
@@ -179,9 +186,27 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
     }
 }
 
+/// Fills the inputs from every source and settles the view. Answers the options a higher source beat.
+/// A configuration file that fails is kept, so help can still answer before it is reported.
+priv fn settle(mut inv: Invocation, terminal: bool) -> Vec<str> needs { App, Host } {
+    if inv.graph.at(inv.path) is .Some(c) {
+        if c.result is .Some(r) { inv.view = if terminal { r.default.clone() } else { r.piped.clone() } }
+    }
+    let first = inv.view.clone()
+    fill_from_environment(mut inv, inv.env.clone())
+    let configured = try fill_from_configuration(mut inv)
+    if configured is .Err(f) { inv.unconfigured = .Some(f.clone()) }
+    let withdrawn = withdraw(mut inv)
+    prepare_contents(mut inv)
+    App.prepare(mut inv)
+    // A failure keeps the encoding an operator asked for, and not one a pipe merely implied.
+    if inv.encoding.is_empty() && inv.view != first { inv.encoding = inv.media_type() }
+    withdrawn
+}
+
 /// How both destinations show text: the application's policy, what the terminal can do, and the
 /// choices `words` make. It reads the words directly, so a report of a bad command line honors them.
-priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs { std.sys.Stdio } {
+priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs { std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
     let env: Map<str, str> = Map.new()
     for name in given.names { if given.text(name) is .Some(v) { env.insert(name.clone(), v.clone()) } }
     let (color, level) = choices(g, words)
@@ -189,17 +214,27 @@ priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs
     let palette = g.theme.palette(.None)
     let out_tty = std.sys.Stdio.is_tty(1)
     let err_tty = std.sys.Stdio.is_tty(2)
+    let wide: Option<u64> = if out_tty || err_tty { terminal_columns() } else { .None }
     Screens {
         out: loom.views.Context {
             renderer: loom.style.Renderer { capabilities: loom.style.capabilities(env, out_tty, policy), palette: palette.clone() }
-            columns: loom.style.columns(env, out_tty, .None)
+            columns: loom.style.columns(env, out_tty, wide)
         }
         err: loom.views.Context {
             renderer: loom.style.Renderer { capabilities: loom.style.capabilities(env, err_tty, policy), palette }
-            columns: loom.style.columns(env, err_tty, .None)
+            columns: loom.style.columns(env, err_tty, wide)
         }
         terminal: out_tty, verbosity: level
     }
+}
+
+/// The width of the terminal this process belongs to. `std` asks a descriptor it opened itself, and a
+/// process knows its terminal as `/dev/tty`.
+priv fn terminal_columns() -> Option<u64> needs { std.sys.Fs, std.sys.Tty } {
+    let fd = std.sys.Fs.open("/dev/tty", .Read) catch { std.sys.IoError { .. } => return .None }
+    let size: Option<std.sys.Winsize> = try std.sys.Tty.winsize(fd)
+    std.sys.Fs.close_quiet(move fd)
+    if size is .Some(s) && s.cols > 0 { .Some(s.cols.to_u64()) } else { .None }
 }
 
 priv fn choices(g: Graph, words: [Vec<u8>]) -> (Option<loom.style.ColorChoice>, i64) {
@@ -234,7 +269,8 @@ priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outco
     if !c.action {
         fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command) })
     }
-    let issues: Vec<Issue> = []
+    if inv.unconfigured is .Some(f) { fail f.clone() }
+    let issues: Vec<Issue> = [i.clone() for i in inv.parsed.unread]
     refused_values(inv, mut issues)
     App.check(inv, mut issues)
     check_groups(inv, withdrawn, mut issues)
@@ -242,17 +278,21 @@ priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outco
     App.dispatch(inv)?
 }
 
+/// A failure as data. Its message and hints are plain text, whatever style an author gave them.
+priv fn form_of(inv: Invocation, f: Failure) -> FailureForm needs { App, Out } {
+    let plain = Out.screens().err.renderer
+    FailureForm {
+        code: f.code.clone(), exit: f.exit, hints: [plain.plain(h) for h in App.hints(f, inv)]
+        message: if f.usage { f.message.clone() } else { plain.plain(f.message) }
+    }
+}
+
 /// Writes a failure the way its reader takes it. Nothing more can be said once stderr is gone.
 priv fn report(inv: Invocation, f: Failure) -> u8 needs { App, Out } {
     let message = App.explain(f, inv) ?? f.message.clone()
     let hints = App.hints(f, inv)
     let held = Out.take_held()
-    let plain = Out.screens().err.renderer
-    let form = FailureForm {
-        code: f.code.clone(), exit: f.exit, hints: [plain.plain(h) for h in hints]
-        message: if f.usage { f.message.clone() } else { plain.plain(f.message) }
-    }
-    let text = if App.encode(inv.encoding, form) is .Some(line) { line.clone() } else {
+    let text = if App.encode(if inv.by_name { "" } else { inv.encoding }, form_of(inv, f)) is .Some(line) { line.clone() } else {
         let out = held
         // What an operator typed is data. An author's sentence may carry style.
         for line in message.lines() {

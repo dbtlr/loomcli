@@ -40,6 +40,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - An issue carries its sentence, its input and the values that were accepted, and no code, so a program cannot tell one kind of rejection from another.
 - A declaration mistake found while the layers declare prints one sentence. The reference prints a Developer Diagnostic with the declaration, the finding and a correction.
 - There is no time zone validator.
-- A page and a table wrap to the terminal only when `COLUMNS` is set. Blood's `std` reads a terminal's size from a descriptor it opened by path, and core does not do that yet.
 - Installation refuses a state folder whose path is not valid UTF-8, for the same reason.
 - A power cut while a line is added to a startup file can leave part of that line. The next install adds the whole one, and nothing else in the file changes.

@@ -51,6 +51,21 @@ pub struct Parsed {
     pub escapable: Option<str> = .None
     /// The words after an unknown command, in their original form.
     pub unknown: Option<Vec<Vec<u8>>> = .None
+    /// Options a call by name leaves out, which no source fills.
+    pub excluded: Vec<str> = []
+    /// Values a call by name gave that no word could spell.
+    pub unread: Vec<Issue> = []
+}
+
+/// What the words before an unfinished one leave open.
+priv struct Half {
+    /// An option still waiting for its value.
+    awaiting: Option<str> = .None
+    /// Whether the routed Command read a word, so no later one names a child.
+    committed: bool = false
+    delimited: bool = false
+    /// How many plain words it read.
+    plain: u64 = 0
 }
 
 priv enum What {
@@ -132,24 +147,49 @@ priv fn find_equals(word: [u8]) -> Option<u64> {
     .None
 }
 
-pub fn parse(g: Grammar, words: [Vec<u8>]) -> Parsed {
+pub fn parse(g: Grammar, words: [Vec<u8>]) -> Parsed { read_all(g, words).0 }
+
+/// Reads the words before an unfinished one. A value that is still to come is no fault.
+priv fn parse_partial(g: Grammar, words: [Vec<u8>]) -> (Parsed, Half) {
+    let (parsed, half) = read_all(g, words)
+    // The last option waits for its value when nothing but that is wrong and no word stopped it.
+    if parsed.fault is .Some(f) {
+        let waiting = match f {
+            .MissingValue { stopped: false, .. } => true
+            .MissingGroup { refused: .None, .. } => true
+            _ => false
+        }
+        if waiting && parsed.faulted.len() == 1 {
+            half.awaiting = .Some(parsed.faulted[0].clone())
+            parsed.fault = .None
+            parsed.faulted = []
+        }
+    }
+    (parsed, half)
+}
+
+priv fn read_all(g: Grammar, words: [Vec<u8>]) -> (Parsed, Half) {
     let s = State { out: Parsed { command: 0 } }
+    let half = Half {}
     let start: u64 = match route(g, mut s, words) {
         .Some(i) => i
-        .None => return move s.out
+        .None => return (move s.out, half)
     }
     s.routed = true
     bind_pending(g, mut s)
+    half.committed = start < words.len && !is_delimiter(words[start])
     let i = start
     while i < words.len {
         if is_delimiter(words[i]) {
+            half.delimited = true
             read_tail(g, mut s, words[i + 1..words.len])
             break
         }
         i += 1 + read_word(g, mut s, words[i], words[i + 1..words.len])
     }
+    half.plain = s.positionals.len()
     finish(g, mut s)
-    move s.out
+    (move s.out, half)
 }
 
 priv fn read_tail(g: Grammar, mut s: State, tail: [Vec<u8>]) {

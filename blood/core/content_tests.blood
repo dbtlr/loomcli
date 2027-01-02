@@ -31,7 +31,7 @@ layer Live: loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
 
 fn run(line: str) -> (u8, str) needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
