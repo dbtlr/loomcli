@@ -1,0 +1,97 @@
+/// An application `notes` on a real disk whose programs answer from a script, for the suites beside it.
+namespace loom.external_commands_tests
+
+/// What a test decides about the programs, and what they were asked.
+struct Played { platform: str, answers: Vec<(str, loom.external_commands.Ended)>, calls: Vec<loom.external_commands.Call>, ended_by: Vec<u8>, lent: Vec<bool>, heard: Vec<str> }
+
+shareable service Script {
+    fn set(platform: str, answers: Vec<(str, loom.external_commands.Ended)>) -> ()
+    fn answer(call: loom.external_commands.Call, lent: bool) -> loom.external_commands.Ended
+    fn end_by(number: u8) -> ()
+    fn hear(line: str) -> ()
+    fn played() -> Played
+}
+
+fn unplayed(platform: str, answers: Vec<(str, loom.external_commands.Ended)>) -> Played { Played { platform: platform.clone(), answers: answers.clone(), calls: [], ended_by: [], lent: [], heard: [] } }
+
+layer Script.Live: Script {
+    let state: std.sync.Shared<std.sync.Mutex<Played>> = std.sync.Shared.new_mutex<Played>(unplayed("linux", []))
+    fn set(platform: str, answers: Vec<(str, loom.external_commands.Ended)>) -> () { std.sync.Shared.with_mutex(state) { mut p => p = unplayed(platform, answers) } }
+    fn answer(call: loom.external_commands.Call, lent: bool) -> loom.external_commands.Ended {
+        std.sync.Shared.with_mutex(state) { mut p =>
+            p.calls.push(call.clone())
+            p.lent.push(lent)
+            answered(p, call.program)
+        }
+    }
+    fn end_by(number: u8) -> () { std.sync.Shared.with_mutex(state) { mut p => p.ended_by.push(number) } }
+    fn hear(line: str) -> () { std.sync.Shared.with_mutex(state) { mut p => p.heard.push(line.clone()) } }
+    fn played() -> Played { std.sync.Shared.with_mutex(state) { mut p => p.clone() } }
+}
+
+fn answered(p: Played, program: str) -> loom.external_commands.Ended {
+    for (path, ended) in p.answers { if path == program { return ended } }
+    .Exited { code: 0 }
+}
+
+layer Scripted: loom.external_commands.Programs needs { loom.Out, Script } {
+    fn platform() -> str { Script.played().platform }
+    fn run(call: loom.external_commands.Call) -> loom.external_commands.Ended { Script.answer(call, loom.Out.is_lent()) }
+    fn end_by(number: u8) -> () { Script.end_by(number) }
+}
+
+layer Disk = { std.sys.SystemFs, std.sys.SystemEnv }
+
+/// Everything a run uses but its disk, and what stands in for the programs.
+layer Bench = { std.sys.Stdio.Capture, std.sys.Env.Test, loom.NoTerminal, loom.Out.Live, std.Log.Null, loom.LogLines, Script.Live, Scripted }
+
+fn command(name: str) -> loom.CommandNode { loom.CommandNode { name: name.clone(), action: true } }
+
+fn notes() -> loom.Graph {
+    let dry = loom.OptionNode { name: "dry-run", kind: .Boolean { polarity: .Positive } }
+    let cache = loom.CommandNode { children: [command("clear")], hidden: true, ..command("cache") }
+    cache.action = false
+    loom.Graph {
+        name: "notes", globals: [dry]
+        root: loom.CommandNode { name: "", children: [command("add"), command("list"), loom.CommandNode { hidden: true, ..command("secret") }, cache] }
+    }
+}
+
+layer Notes(g: loom.Graph): loom.App needs { loom.Out } {
+    fn declare(mut into: loom.Graph) -> () { into = g.clone() }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        loom.print("declared ${std.text.join(inv.path, " ")}")?
+        .Done
+    }
+}
+
+fn unknown(word: str) -> str { "notes: Unknown command \"$word\". Use one of: add, list.\nRun \"notes --help\" to see the usage.\n" }
+
+fn put(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, text)?
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, mode)?
+}
+
+/// A program in a folder of its own under `root`, and the folder.
+fn program(root: str, folder: str, name: str = "notes-foo", mode: u32 = 0o755) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/$folder")?
+    put("$root/$folder/$name", "#!/bin/sh\nexit 0\n", mode)?
+    "$root/$folder"
+}
+
+fn words(line: str) -> Vec<Vec<u8>> { [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()] }
+
+/// One run with `path` as its PATH.
+fn play(line: str, path: str) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    std.sys.Env.Test.set("PATH", path)
+    play_words(words(line))
+}
+
+fn play_words(line: Vec<Vec<u8>>) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let exit = loom.run(line)
+    loom.testing.Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}

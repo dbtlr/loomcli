@@ -1,0 +1,10 @@
+/// `loom.external_commands`: runs `<application>-<word>` from PATH for a word the application does not
+/// declare.
+Package {
+    name: "loom.external_commands"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty]
+    test_deps: [Dep { name: "loom.help", caps: [] }, Dep { name: "loom.suggestions", caps: [] }, Dep { name: "loom.testing", caps: [] }]
+    deps: [Dep { name: "loom", caps: [] }]
+}

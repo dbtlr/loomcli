@@ -1,0 +1,46 @@
+/// What an operator reads when a program on PATH does not start.
+namespace loom.external_commands
+
+priv const UTF8_ARGUMENTS: str = "Supply valid UTF-8 arguments to the external command."
+
+priv fn not_utf8(application: str, program: [u8]) -> str {
+    "${loom.shown(application)} cannot run ${loom.shown_whole(loom.display_word(program))}, because that path is not UTF-8. Move the program to a folder whose path is UTF-8, or remove its folder from PATH."
+}
+
+priv fn cannot_run(application: str, program: str, error: std.sys.IoKind) -> str {
+    let reason = match error_name(error) {
+        "EACCES" => "the system does not allow it to run. Check its permissions and the file system it is on, or remove it from PATH."
+        "ENOENT" => "the interpreter its first line names, or the file itself, is missing. Install the interpreter, or remove the file from PATH."
+        "ENOEXEC" => "this system cannot run it as a program. Replace it with a program for this system, or remove it from PATH."
+        "" => "the system refused to start it. Check that it is a program this system can run, or remove it from PATH."
+        name => "the system refused to start it ($name). Check that it is a program this system can run, or remove it from PATH."
+    }
+    "${loom.shown(application)} cannot run ${loom.shown(program)}, because $reason"
+}
+
+/// `ENOEXEC`, which `std` has no name for.
+priv const NOT_A_PROGRAM: std.sys.IoKind = std.sys.IoKind.Other { code: 8 }
+
+/// The system's name for why a program did not start; empty when it gave no reason.
+priv fn error_name(error: std.sys.IoKind) -> str {
+    match error {
+        .NotFound => "ENOENT"
+        .Denied => "EACCES"
+        .NotPermitted => "EPERM"
+        .Exists => "EEXIST"
+        .NotDir => "ENOTDIR"
+        .IsDir => "EISDIR"
+        .NotEmpty => "ENOTEMPTY"
+        .Invalid => "EINVAL"
+        .TimedOut => "ETIMEDOUT"
+        .BrokenPipe => "EPIPE"
+        .WouldBlock => "EAGAIN"
+        .UnexpectedEof => ""
+        .Other { code } => {
+            // What `exec` answers and `std` has no name for, by the numbers Linux and macOS share.
+            match code { 7 => return "E2BIG", 8 => return "ENOEXEC", 14 => return "EFAULT", 19 => return "ENODEV", 26 => return "ETXTBSY", _ => () }
+            let name = std.os.Errno { code }.name()
+            if name.is_empty() { "Unknown system error -$code" } else { name }
+        }
+    }
+}

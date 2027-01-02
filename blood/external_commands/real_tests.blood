@@ -1,0 +1,76 @@
+/// Real programs from a temporary folder, through the system's own process service.
+namespace loom.external_commands_tests
+
+/// A run with the system's own programs.
+layer Real = {
+    std.sys.Stdio.Capture, std.sys.Env.Test, loom.NoTerminal, loom.Out.Live, std.Log.Null, loom.LogLines
+    std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Signals.Live, loom.external_commands.Programs.Live
+}
+
+test "a real program gets each word apart and its exit code or signal is the run's" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/bin")?
+        let line = [std.bytes.of_str(w) for w in ["foo", "a", "--b", "--", "$$HOME", "x y", "", "*"]]
+        provide { Real, Notes(notes()), loom.external_commands.Search } {
+            std.sys.Env.Test.set("PATH", "$root/bin")
+            // A program writes to the streams of the process that runs the tests, so this one names a file.
+            std.sys.Env.Test.set("OUT", "$root/out")
+            let print = "printf '%s\\n' \"$$@\" > \"$$OUT\"\nexit 7\n"
+            put("$root/bin/notes-foo", "#!/bin/sh\n$print", 0o755)?
+            assert play_words(line) == ran(7)
+            assert std.sys.Fs.read_text("$root/out")? == "a\n--b\n--\n$$HOME\nx y\n\n*\n"
+            put("$root/bin/notes-foo", "#!/bin/sh\nkill -TERM $$$$\n", 0o755)?
+            assert play_words(line) == ran(143)
+            if std.os.target() is .Linux {
+                put("$root/bin/notes-foo", "printf '%s\\n' \"$$0\" > \"$$OUT\"\nexit 9\n", 0o755)?
+                assert play_words(line) == ran(9)
+                assert std.sys.Fs.read_text("$root/out")? == "$root/bin/notes-foo\n"
+            }
+        }
+    }
+}
+
+test "a real program whose interpreter is missing is reported" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/bin")?
+        put("$root/bin/notes-foo", "#!$root/no-interpreter\n", 0o755)?
+        provide { Real, Notes(notes()), loom.external_commands.Search } {
+            assert play("foo", "$root/bin") == loom.testing.Ran {
+                exit: 1, out: ""
+                err: "notes cannot run $root/bin/notes-foo, because the interpreter its first line names, or the file itself, is missing. Install the interpreter, or remove the file from PATH.\n"
+            }
+        }
+    }
+}
+
+/// Ctrl-C, once the program has made the file at `ready`.
+layer InterruptedOnce(ready: str): std.sys.Signals needs { std.sys.Fs, std.sys.Signals } {
+    fn try_recv(w: std.sys.SignalWatcher) -> Option<std.sys.Signal> fails { std.sys.IoError } {
+        if !std.sys.Fs.exists(ready)? { return std.sys.Signals.try_recv(w)? }
+        std.sys.Fs.remove(ready)?
+        .Some(.Int)
+    }
+    ..
+}
+
+test "Ctrl-C ends a program that ignores it, after the program has put things back" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        // It takes longer than the 500 ms other work gets.
+        put("$root/slow", "#!/bin/sh\ntrap '' INT\ntrap 'sleep 0.7; echo tidied > \"$root/out\"; exit 5' TERM\n: > \"$root/ready\"\nwhile :; do sleep 0.02; done\n", 0o755)?
+        provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Signals.Test, InterruptedOnce("$root/ready"), loom.external_commands.Programs.Live } {
+            let call = loom.external_commands.Call { program: "$root/slow", args: [], env: .None, watches: true }
+            assert loom.external_commands.Programs.run(call) == .Signalled { number: 2 }
+            assert std.sys.Signals.Test.open_count() == 0
+        }
+        assert std.sys.Fs.read_text("$root/out")? == "tidied\n"
+    }
+}
