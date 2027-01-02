@@ -73,7 +73,7 @@ priv fn check_groups(inv: Invocation, withdrawn: Vec<str>, mut issues: Vec<Issue
 priv fn one_required(inv: Invocation, c: CommandNode, members: Vec<str>, mut issues: Vec<Issue>) {
     let split = suppliers(inv, c, members)
     if members.len() == 1 {
-        let fix = if split.host.len() == 0 { "Supply a value." } else { host_fix(c, members[0]) }
+        let fix = if split.host.len() == 0 { own_fix(c, members[0]) } else { host_fix(c, members[0]) }
         issues.push(Issue { message: "Option ${quoted(spelled(inv, c, members[0]))} is required. $fix" })
         return
     }
@@ -135,6 +135,12 @@ priv fn suppliers(inv: Invocation, c: CommandNode, names: Vec<str>) -> Members {
         }
     }
     out
+}
+
+/// A flag and a count are supplied by their spelling alone.
+priv fn own_fix(c: CommandNode, name: str) -> str {
+    for o in c.options { if o.name == name && o.kind is .Boolean { .. } | .Count { return "Supply ${quoted(o.spelling())}." } }
+    "Supply a value."
 }
 
 priv fn host_fix(c: CommandNode, name: str) -> str {

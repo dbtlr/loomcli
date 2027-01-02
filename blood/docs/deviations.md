@@ -26,6 +26,8 @@ binds: blood
 | Markdown | Lists, quotes and emphasis nest at most 64 deep, and a marker past that is text. | Reading deeper could overflow the stack. |
 | Help | Opening a long page in a pager is a layer of its own, `loom.help.Paging`. | It starts programs, and an application that does not page should not have to grant that. |
 | Help | A fact with the wrong shape, such as an example with no command, fails when the page is asked for. The reference rejects it at the declaration. | Facts are plain data on the graph until something reads them. |
+| Plugins | An application edits a plugin's options with the layer `loom.Edits`, listed last, rather than on the plugin's value. | A plugin is a layer, so it has no value to call a method on. |
+| Plugins | A wrong edit, such as one that names no option, ends every run with its sentence and exit code 1. | There is no Developer Diagnostic with a source location yet, which is listed under Gaps. |
 
 ## Gaps
 
@@ -33,6 +35,7 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 
 - A path that is not valid UTF-8 is refused. Rust keeps the original bytes, as [its principles](../../rust/docs/principles.md#2-preserve-the-operators-input) require. `loom.Value` reads text, so it needs a second way in for native words.
 - An issue carries its sentence, its input and the values that were accepted, and no code, so a program cannot tell one kind of rejection from another.
+- A declaration mistake found while the layers declare prints one sentence. The reference prints a Developer Diagnostic with the declaration, the finding and a correction.
 - There is no time zone validator.
 - A page and a table wrap to the terminal only when `COLUMNS` is set. Blood's `std` reads a terminal's size from a descriptor it opened by path, and core does not do that yet.
 - Installation refuses a state folder whose path is not valid UTF-8, for the same reason.

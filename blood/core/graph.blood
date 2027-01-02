@@ -67,6 +67,8 @@ pub struct OptionNode {
     pub plugin: str = ""
     /// The name its plugin declared it under, which an application's rename leaves alone.
     pub declared: str = ""
+    /// Whether a plugin added it to a Command that did not declare it.
+    pub attached: bool = false
 }
 
 pub struct ArgumentNode {
@@ -169,6 +171,8 @@ pub struct Graph {
     /// What the semantic tokens of marked text show as. One theme applies; a later one adds to it.
     pub theme: loom.style.Theme = loom.style.Theme.new()
     pub rendering: loom.style.Policy = .{}
+    /// What the application got wrong, found while its layers declared. A run with one does nothing.
+    pub faults: Vec<str> = []
 }
 
 /// The Command at `path`, to change.

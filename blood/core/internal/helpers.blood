@@ -93,10 +93,10 @@ pub fn next(depth: u64) -> u64 { depth + 1 }
 /// Reached only when a graph was built from another type than the one that reads it.
 pub fn lost() -> loom.Issues { loom.Issues.one("This command line belongs to another application.") }
 
-priv fn held(inv: loom.Invocation, name: str) -> Option<u64> {
-    for i in 0..inv.parsed.options.len() {
-        if inv.parsed.options[i].name == name { return .Some(i) }
-    }
+/// Where the values of an input sit, found by the name its reader declared it under.
+priv fn held(inv: loom.Invocation, declared: str) -> Option<u64> {
+    let .Some(o) = inv.option(inv.reader, declared) else { return .None }
+    for i in 0..inv.parsed.options.len() { if inv.parsed.options[i].name == o.name { return .Some(i) } }
     .None
 }
 
@@ -119,13 +119,16 @@ priv fn called(inv: loom.Invocation, f: Facts) -> str {
     if f.attrs.positional { return "Argument ${loom.quoted(f.name)}" }
     if held(inv, f.name) is .Some(i) {
         let h = inv.parsed.options[i].clone()
-        h.spelling = spelling_of(f)
+        h.spelling = spelling_of(inv, f)
         return h.subject()
     }
-    "Option ${loom.quoted(spelling_of(f))}"
+    "Option ${loom.quoted(spelling_of(inv, f))}"
 }
 
-priv fn spelling_of(f: Facts) -> str { if f.attrs.polarity == "negative" { "--no-${f.name}" } else { "--${f.name}" } }
+priv fn spelling_of(inv: loom.Invocation, f: Facts) -> str {
+    if inv.option(inv.reader, f.name) is .Some(o) { return o.spelling() }
+    "--${f.name}"
+}
 
 priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], mut issues: loom.Issues, place: str = "") -> Option<T> {
     let text = std.text.from_utf8_slice(word) catch {
@@ -177,7 +180,7 @@ pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> 
 
 pub fn need_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
     let found = read_content(inv, f, mut issues)
-    if found.is_none() { missing(f, mut issues) }
+    if found.is_none() { missing(inv, f, mut issues) }
     found
 }
 
@@ -186,17 +189,17 @@ pub fn read_required<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: 
     if words.len() > 0 { return one<T>(inv, f, words[0], mut issues) }
     // A variable that held an unreadable value is already reported.
     if held(inv, f.name) is .Some(i) && !f.attrs.positional && !inv.parsed.options[i].refused.is_empty() { return .None }
-    missing(f, mut issues)
+    missing(inv, f, mut issues)
     .None
 }
 
-priv fn missing(f: Facts, mut issues: loom.Issues) {
+priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) {
     let name = loom.quoted(f.name)
     let amount = if f.attrs.required { "at least one value" } else { "a value" }
     issues.all.push(loom.Issue { message: if f.attrs.positional {
         "Argument $name requires $amount. Supply a value for $name."
     } else {
-        "Option ${loom.quoted("--${f.name}")} is required. Supply $amount."
+        "Option ${loom.quoted(spelling_of(inv, f))} is required. Supply $amount."
     } })
 }
 
@@ -208,7 +211,7 @@ pub fn read_optional<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: 
 pub fn read_many<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<T> {
     let out: Vec<T> = []
     let words = words_of(inv, f)
-    if words.len() == 0 && f.attrs.required { missing(f, mut issues) }
+    if words.len() == 0 && f.attrs.required { missing(inv, f, mut issues) }
     for i in 0..words.len() {
         match move one<T>(inv, f, words[i], mut issues, " at $i") { .Some(v) => out.push(move v), .None => () }
     }

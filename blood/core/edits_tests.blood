@@ -1,0 +1,64 @@
+namespace loom.edits_tests
+
+const TOOL: str = "@acme/tool"
+
+@derive(loom.Command)
+@loom.Command(require: "group stamp", together: "user token")
+struct Attached { stamp: Option<str>, group: Option<str>, user: Option<str>, token: Option<str> }
+
+@derive(loom.Command)
+struct Everywhere { @loom.Command(short: "t", default: "plain") tone: str }
+
+@derive(loom.Command)
+enum Tools { Report(ReportArgs) }
+
+@derive(loom.Command)
+struct ReportArgs { tone: Option<str> }
+
+@derive(loom.Command)
+enum App { List(ListArgs) }
+
+@derive(loom.Command)
+struct ListArgs { stamp: Option<str> }
+
+layer Live: loom.App {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+        g.add_plugin_commands<Tools>(TOOL)
+        g.add_global_options<Everywhere>(TOOL)
+        g.attach_options<Attached>(TOOL)
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+fn names(options: Vec<loom.OptionNode>) -> Vec<str> { [o.name.clone() for o in options] }
+
+test "an edit reaches an option wherever its plugin put it, and nothing of the same name" {
+    let edits: Vec<loom.Edit> = [
+        loom.edit(TOOL, "stamp").renamed("label"), loom.edit(TOOL, "tone").renamed("voice").with_short("")
+        loom.edit(TOOL, "tone").on(["report"]).renamed("style")
+    ]
+    provide { Live, loom.Edits(edits) } {
+        let g = loom.graph()
+        assert g.faults == []
+        assert names(g.globals) == ["voice"] && g.globals[0].short == ""
+        let .Some(list) = g.at(["list"]) else { assert false; return }
+        assert names(list.options) == ["stamp", "label", "group", "user", "token"]
+        assert list.groups.any({ g => g.members == ["group", "label"] })
+        let .Some(report) = g.at(["report"]) else { assert false; return }
+        assert names(report.options) == ["style", "label", "group", "user", "token"]
+    }
+}
+
+test "removing an option drops the rules it ends and refuses the ones it breaks" {
+    provide { Live, loom.Edits([loom.edit(TOOL, "group").removed()]) } {
+        let g = loom.graph()
+        let .Some(list) = g.at(["list"]) else { assert false; return }
+        assert g.faults == [] && list.groups.len() == 1
+    }
+    provide { Live, loom.Edits([loom.edit(TOOL, "token").removed()]) } { assert loom.graph().faults.len() > 0 }
+    provide { Live, loom.Edits([loom.edit(TOOL, "nope").removed()]) } {
+        assert loom.graph().faults == ["Plugin \"@acme/tool\" declares no option \"nope\" to edit."]
+    }
+}

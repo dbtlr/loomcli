@@ -1,0 +1,211 @@
+/// What an application changes about the options its plugins contribute.
+///
+/// An option remembers the plugin that declared it and the name it was declared under. An edit finds
+/// it by those, so the plugin needs no setting for it and goes on reading its own names. An option
+/// that was removed reads as one nobody supplied.
+namespace loom
+
+pub struct Edit {
+    priv plugin: str
+    priv declared: str
+    /// The plugin's own Command that declares the option; `.None` for a global or attached one.
+    priv at: Option<Vec<str>> = .None
+    priv name: Option<str> = .None
+    priv short: Option<str> = .None
+    priv aliases: Option<Vec<str>> = .None
+    priv visible_aliases: Option<Vec<str>> = .None
+    priv cli: Option<bool> = .None
+    priv extensions: Vec<Extension> = []
+    priv gone: bool = false
+}
+
+/// An edit of the option `plugin` declared as `declared`. An application's own has an empty `plugin`.
+pub fn edit(plugin: str, declared: str) -> Edit { Edit { plugin: plugin.clone(), declared: declared.clone() } }
+
+/// Means the option of the plugin's Command at `path`, rather than one it adds everywhere.
+pub fn Edit.on(move e: Edit, path: Vec<str>) -> Edit {
+    e.at = .Some(path.clone())
+    e
+}
+/// Gives the option another name. The old one keeps no spelling.
+pub fn Edit.renamed(move e: Edit, name: str) -> Edit {
+    e.name = .Some(name.clone())
+    e
+}
+/// Gives the option another letter; an empty one takes its letter away.
+pub fn Edit.with_short(move e: Edit, letter: str) -> Edit {
+    e.short = .Some(letter.clone())
+    e
+}
+/// Replaces the names help does not show.
+pub fn Edit.with_aliases(move e: Edit, names: Vec<str>) -> Edit {
+    e.aliases = .Some(names.clone())
+    e
+}
+/// Replaces the names help shows beside the option's own.
+pub fn Edit.with_visible_aliases(move e: Edit, names: Vec<str>) -> Edit {
+    e.visible_aliases = .Some(names.clone())
+    e
+}
+/// Leaves the option to the host: the command line cannot spell it, and a variable still fills it.
+pub fn Edit.host_only(move e: Edit) -> Edit {
+    e.cli = .Some(false)
+    e
+}
+pub fn Edit.with_extension(move e: Edit, x: Extension) -> Edit {
+    e.extensions.push(x.clone())
+    e
+}
+/// Takes the option away.
+pub fn Edit.removed(move e: Edit) -> Edit {
+    e.gone = true
+    e
+}
+
+/// Applies an application's edits. List it last, so every plugin has declared its options.
+pub layer Edits(edits: Vec<Edit>): App needs { App } {
+    fn declare(mut g: Graph) -> () {
+        App.declare(mut g)
+        for e in edits { apply_edit(mut g, e) }
+    }
+    ..
+}
+
+priv fn apply_edit(mut g: Graph, e: Edit) {
+    let found = false
+    let faults: Vec<str> = []
+    if e.at is .Some(path) {
+        let _ = g.command_mut(path) { mut c => found = edit_options(mut c.options, mut c.groups, e, mut faults) }
+    } else {
+        let none: Vec<OptionGroup> = []
+        if edit_options(mut g.globals, mut none, e, mut faults) { found = true }
+        g.each_command { mut c =>
+            // A Command's own option of that name is another one, which `Edit.on` names.
+            let own = !e.plugin.is_empty() && c.options.any({ o => o.plugin == e.plugin && o.declared == e.declared && !o.attached })
+            if !own && edit_options(mut c.options, mut c.groups, e, mut faults) { found = true }
+        }
+    }
+    g.faults.append_move(move faults)
+    if !found {
+        let who = if e.plugin.is_empty() { "The application" } else { "Plugin ${quoted(e.plugin)}" }
+        g.faults.push("$who declares no option ${quoted(e.declared)} to edit.")
+    }
+}
+
+/// Edits one Command's own options, for an application that shares a set and wants less of it.
+pub fn CommandNode.edit(mut c: CommandNode, e: Edit) -> bool {
+    let faults: Vec<str> = []
+    edit_options(mut c.options, mut c.groups, e, mut faults) && faults.len() == 0
+}
+
+priv fn edit_options(mut options: Vec<OptionNode>, mut groups: Vec<OptionGroup>, e: Edit, mut faults: Vec<str>) -> bool {
+    let found: Option<u64> = .None
+    for i in 0..options.len() { if options[i].plugin == e.plugin && options[i].declared == e.declared { found = .Some(i) } }
+    let .Some(at) = found else { return false }
+    let old = options[at].name.clone()
+    if e.gone {
+        let _ = options.remove(at) catch { NotFound {} => return false }
+        drop_member(mut groups, old, mut faults)
+        return true
+    }
+    if e.name is .Some(n) {
+        options[at].name = n.clone()
+        for g in mut groups { for m in mut g.members { if m == old { m = n.clone() } } }
+    }
+    if e.short is .Some(s) { options[at].short = s.clone() }
+    if e.aliases is .Some(a) { options[at].aliases = a.clone() }
+    if e.visible_aliases is .Some(a) { options[at].visible_aliases = a.clone() }
+    if e.cli is .Some(on) { options[at].cli = on }
+    for x in e.extensions {
+        let kept: Vec<Extension> = [k.clone() for k in options[at].extensions if k.identity != x.identity]
+        kept.push(x.clone())
+        options[at].extensions = kept
+    }
+    true
+}
+
+/// Takes an option out of the rules over it. A rule nobody could satisfy without it is a fault.
+priv fn drop_member(mut groups: Vec<OptionGroup>, name: str, mut faults: Vec<str>) {
+    let kept: Vec<OptionGroup> = []
+    for g in groups {
+        if !g.members.contains(name) {
+            kept.push(OptionGroup { kind: g.kind, members: g.members.clone() })
+            continue
+        }
+        let left: Vec<str> = [m.clone() for m in g.members if m != name]
+        let broken = match g.kind {
+            .Exclusive => false
+            .OneRequired => left.len() == 0
+            .RequiredTogether => left.len() > 0
+            .Requires => g.members[0] != name
+        }
+        if broken { faults.push("Option ${quoted(name)} was removed, and a rule over ${list_quoted(g.members)} needs it.") }
+        let keep = match g.kind { .Exclusive => left.len() > 1, .OneRequired => left.len() > 0, _ => false }
+        if keep && !broken { kept.push(OptionGroup { kind: g.kind, members: left }) }
+    }
+    groups = kept
+}
+
+// ── What a plugin declares and reads through its own types ──────────────────────────────────
+
+/// The options `T` declares, as `plugin` owns them.
+priv fn declared_by<T: Command>(plugin: str) -> CommandNode {
+    let c = CommandNode { name: "" }
+    Command.declare<T>(mut c)
+    for o in mut c.options { o.plugin = plugin.clone() }
+    c
+}
+
+/// Adds `T`'s options to every Command, as `plugin`'s.
+pub fn Graph.add_global_options<T: Command>(mut g: Graph, plugin: str) { g.add_globals(declared_by<T>(plugin).options) }
+
+/// Adds `T`'s Commands to the root, as `plugin`'s. Read them with [[own_options]].
+pub fn Graph.add_plugin_commands<T: Command>(mut g: Graph, plugin: str) {
+    let c = CommandNode { name: "" }
+    Command.declare<T>(mut c)
+    for child in mut c.children { own_all(mut child, plugin) }
+    g.add_commands(c.children)
+}
+
+priv fn own_all(mut c: CommandNode, plugin: str) {
+    c.plugin = plugin.clone()
+    for o in mut c.options { o.plugin = plugin.clone() }
+    for child in mut c.children { own_all(mut child, plugin) }
+}
+
+/// Whether the routed Command is one `plugin` added.
+pub fn Invocation.is_command_of(inv: Invocation, plugin: str) -> bool {
+    if inv.graph.at(inv.path) is .Some(c) { c.plugin == plugin } else { false }
+}
+
+/// Adds `T`'s options and rules to each Command that runs, other than another plugin's.
+pub fn Graph.attach_options<T: Command>(mut g: Graph, plugin: str) {
+    let own = declared_by<T>(plugin)
+    g.each_command { mut c =>
+        if c.action && (c.plugin.is_empty() || c.plugin == plugin) {
+            c.attach(own.options)
+            for r in own.groups { c.groups.push(OptionGroup { kind: r.kind, members: r.members.clone() }) }
+        }
+    }
+}
+
+/// Adds a plugin's options to one Command: after the Command's own, and ahead of those of the plugins
+/// inside this one.
+pub fn CommandNode.attach(mut c: CommandNode, options: Vec<OptionNode>) {
+    let out: Vec<OptionNode> = [o.clone() for o in c.options if o.plugin == c.plugin && !o.attached]
+    for o in options { out.push(OptionNode { attached: true, ..o.clone() }) }
+    for o in c.options { if o.attached || o.plugin != c.plugin { out.push(o.clone()) } }
+    c.options = out
+}
+
+/// What was supplied for the options `plugin` declared through `T`, under the names it gave them.
+pub fn own_options<T: Command>(inv: Invocation, plugin: str) -> T fails { Failure } {
+    Command.read<T>(Invocation { reader: plugin.clone(), ..inv.clone() }, 0) catch { Issues { all } => fail Failure.invalid(all) }
+}
+
+/// Reports what `plugin`'s options cannot read, for its `check` operation.
+pub fn check_options<T: Command>(inv: Invocation, plugin: str, mut issues: Vec<Issue>) {
+    if (try Command.read<T>(Invocation { reader: plugin.clone(), ..inv.clone() }, 0)) is .Err(found) {
+        for i in found.all { issues.push(i.clone()) }
+    }
+}

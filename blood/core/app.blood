@@ -16,6 +16,8 @@ pub struct Invocation {
     /// The encoding a failure is written in, which the view decides unless a plugin sets it.
     pub encoding: str = ""
     pub env: Environment = Environment.new()
+    /// The plugin whose own names inputs are read under; empty for the application.
+    pub reader: str = ""
 }
 
 /// How the selected view lays the result out.
@@ -146,6 +148,10 @@ pub fn main_with_args() -> u8 needs { App, Host } {
 /// Runs one command line and answers its exit code.
 pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
     let g = graph()
+    if g.faults.len() > 0 {
+        for f in g.faults { Out.write(.Err, loom.style.escape("${escape_controls(g.name)}: $f\n")) catch { Failure { .. } => return 1 } }
+        return 1
+    }
     let grammar = Grammar.of(g)
     let env = read_environment()
     Out.settle(screens(g, words, env))

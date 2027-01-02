@@ -42,8 +42,7 @@ priv fn attach(mut c: loom.CommandNode, short: str) {
     let .Some(result) = c.result.clone() else {
         // A group hides both, so an option given before its Command's name still finds its way.
         if !c.action {
-            c.options.push(format_option(["json", "jsonl"], "Select the output format.", short, true))
-            c.options.push(fields_option(true))
+            c.attach([format_option(["json", "jsonl"], "Select the output format.", short, true), fields_option(true)])
         }
         return
     }
@@ -61,8 +60,9 @@ priv fn attach(mut c: loom.CommandNode, short: str) {
         provided.push(name.clone())
     }
     c.result = .Some(result)
-    c.options.push(format_option(names, about, short, false))
-    if provided.len() > 0 { c.options.push(fields_option(false)) }
+    let own: Vec<loom.OptionNode> = [format_option(names, about, short, false)]
+    if provided.len() > 0 { own.push(fields_option(false)) }
+    c.attach(own)
     let listed = std.json.Value.parse(std.json.encode<Vec<str>>(provided)) ?? .Null
     c.extensions.push(loom.Extension { identity: PROVIDED.clone(), value: listed })
 }
