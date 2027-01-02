@@ -1,0 +1,226 @@
+/// What a run does to each value in an array of a JSON file the operator owns, and the one write
+/// that carries out every change to one file.
+namespace loom.installation
+
+/// One entry an install lists.
+pub struct ListedEntry {
+    pub entry: Entry
+    /// The recorded entry it stands for.
+    pub recorded: Option<Entry> = .None
+    /// Leaves the recorded entry as it is, with its file unread.
+    pub hold: bool = false
+}
+
+/// What happened to one entry.
+@derive(Copy, std.Eq, std.Show)
+pub enum EntryChange {
+    /// Added as the last item of its array.
+    Added
+    /// Written in place of each item equal to the recorded value.
+    Replaced
+    Unchanged
+    /// Already there and not recorded, because the operator added it.
+    Present
+    /// Left as the operator changed it, and still recorded as it was.
+    Held
+    Removed
+    /// No longer in its file.
+    NotHeld
+    /// Dropped from the record with its file unread.
+    Released
+}
+
+@derive(std.Eq, std.Show)
+pub struct EntryOutcome { pub entry: Entry, pub change: EntryChange }
+
+/// `prior` is the recorded value, and `found` what the plan read of the file, which a held or a
+/// released entry has none of.
+priv struct EntryAction { entry: Entry, change: EntryChange, prior: Option<std.json.Value>, found: Option<JsonRead> }
+
+/// A JSON file as the library reads it.
+@derive(std.Eq, std.Show)
+pub enum JsonRead {
+    Absent
+    NotFile(Reason)
+    /// Not UTF-8.
+    UnknownEncoding
+    /// The text past a byte order mark, and whether there was one.
+    Text { text: str, marked: bool }
+}
+
+/// The mode of a JSON file the library creates, whatever the umask, because an agent's settings can
+/// hold credentials.
+priv const JSON_MODE: u32 = 0o600
+
+/// Reads a JSON file through any link. One the run may not reach or read fails, naming it.
+pub fn read_json_file(path: str) -> JsonRead needs { std.sys.Fs } fails { Error } {
+    match read_owned(path)? {
+        .Absent => .Absent
+        .NotFile(reason) => .NotFile(reason)
+        .Unreadable => fail .Told { kind: .Denied, sentence: path_unreadable(path) }
+        .UnknownEncoding => .UnknownEncoding
+        .Found(found) => .Text { text: found.text.clone(), marked: found.marked }
+    }
+}
+
+/// Whether two entries are one: the same file, pointer and value.
+pub fn same_entry(a: Entry, b: Entry) -> bool { a.path == b.path && a.pointer == b.pointer && equal_json(a.value, b.value) }
+
+priv fn writes(c: EntryChange) -> bool { c is .Added | .Replaced | .Removed }
+
+priv fn records(c: EntryChange) -> bool { c is .Added | .Replaced | .Unchanged | .Held }
+
+priv fn holds(read: JsonRead, pointer: Vec<str>, value: std.json.Value) -> bool { read is .Text { text, .. } && holds_item(text, pointer, value) }
+
+/// Reads each file once, so one plan judges and changes the same bytes. The plugin judged the file
+/// before, so text the pointer cannot follow was saved since.
+priv fn read_once(mut reads: Map<str, JsonRead>, e: Entry) -> JsonRead needs { std.sys.Fs } fails { Error } {
+    if !reads.contains(e.path) { reads.insert(e.path.clone(), read_json_file(e.path)?) }
+    let read = reads.get_cloned(e.path) ?? .Absent
+    if read is .Text { text, .. } && !is_usable(text, e.pointer) { fail changed_json(e.path) }
+    read
+}
+
+priv fn plan_entries(listed: Vec<ListedEntry>, release: Vec<Entry>, recorded: Vec<Entry>, mut refused: Vec<Refusal>) -> Vec<EntryAction>
+    needs { std.sys.Fs } fails { Error } {
+    let reads: Map<str, JsonRead> = Map.new()
+    let refusals: Vec<Refusal> = []
+    for l in listed {
+        if l.hold { continue }
+        if read_once(mut reads, l.entry)? is .NotFile(reason) && !refusals.any({ r => r.path == l.entry.path }) {
+            refusals.push(Refusal { path: l.entry.path.clone(), reason })
+        }
+    }
+    let out: Vec<EntryAction> = []
+    if refusals.len() > 0 {
+        for r in refusals { refused.push(r.clone()) }
+        return out
+    }
+    for l in listed { out.push(listed_entry(l, mut reads)?) }
+    for r in recorded {
+        if listed.any({ l => l.recorded is .Some(own) && same_entry(own, r) }) { continue }
+        let act = EntryAction { entry: r.clone(), change: .Released, prior: .Some(r.value.clone()), found: .None }
+        if !release.any({ other => same_entry(other, r) }) {
+            let found = read_once(mut reads, r)?
+            act.change = if holds(found, r.pointer, r.value) { .Removed } else { .NotHeld }
+            act.found = .Some(found)
+        }
+        out.push(move act)
+    }
+    out
+}
+
+priv fn listed_entry(l: ListedEntry, mut reads: Map<str, JsonRead>) -> EntryAction needs { std.sys.Fs } fails { Error } {
+    if l.hold && l.recorded is .Some(own) { return EntryAction { entry: own.clone(), change: .Held, prior: .Some(own.value.clone()), found: .None } }
+    let found = read_once(mut reads, l.entry)?
+    let e = l.entry
+    let prior: Option<std.json.Value> = if l.recorded is .Some(own) { .Some(own.value.clone()) } else { .None }
+    let outdated = prior is .Some(p) && !equal_json(p, e.value) && holds(found, e.pointer, p)
+    let change: EntryChange = if outdated { .Replaced }
+        else if !holds(found, e.pointer, e.value) { .Added }
+        else if prior is .Some(_) { .Unchanged }
+        else { .Present }
+    EntryAction { entry: e.clone(), change, prior, found: .Some(found) }
+}
+
+/// The pending form. A released entry has none, so recovery never reads its file, and neither has
+/// one the operator added, so recovery never records it.
+priv fn pending_entry(a: EntryAction) -> Option<PendingEntry> {
+    if a.change == .Released || a.change == .Present { return .None }
+    let intended: Option<std.json.Value> = if records(a.change) { .Some(a.entry.value.clone()) } else { .None }
+    .Some(PendingEntry { path: a.entry.path.clone(), pointer: a.entry.pointer.clone(), prior: a.prior.clone(), intended })
+}
+
+priv fn entry_outcomes(actions: Vec<EntryAction>) -> Vec<EntryOutcome> { [EntryOutcome { entry: a.entry.clone(), change: a.change } for a in actions] }
+
+/// The actions that write each file, by its real path, in the order the actions name the files.
+priv struct FileWrite { real: str, actions: Vec<u64> }
+
+priv fn writes_by_file(actions: Vec<EntryAction>) -> Vec<FileWrite> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<FileWrite> = []
+    for i in 0..actions.len() {
+        if !writes(actions[i].change) { continue }
+        let real = real_file(actions[i].entry.path)?
+        match out.find_index({ w => w.real == real }) {
+            .Some(at) => out[at].actions.push(i)
+            .None => out.push(FileWrite { real, actions: [i] })
+        }
+    }
+    out
+}
+
+priv fn edit_entry(a: EntryAction, text: str, l: Layout) -> Option<str> {
+    let prior = a.prior ?? .Null
+    match a.change {
+        .Added => append_item(text, a.entry.pointer, a.entry.value, l)
+        .Replaced => replace_items(text, a.entry.pointer, prior, a.entry.value, l)
+        .Removed => remove_items(text, a.entry.pointer, prior)
+        _ => .Some(text.clone())
+    }
+}
+
+/// Carries out every change to one file in one write, from the bytes the plan read. GUARANTEE: right
+/// before the rename the file must still hold those bytes, or nothing when it is new, so an edit
+/// another program saved meanwhile is kept and the run fails. Only the moment between that read and
+/// the rename is left open.
+priv fn apply_file(w: FileWrite, actions: Vec<EntryAction>) needs { std.sys.Fs } fails { Error } {
+    let path = actions[w.actions[0]].entry.path
+    let found = actions[w.actions[0]].found ?? .Absent
+    let source = "{}\n"
+    let marked = false
+    let mode = JSON_MODE
+    if found is .Text { text, marked: own } {
+        source = text.clone()
+        marked = own
+        let st = std.sys.Fs.stat(w.real) catch { e => fail io(e) }
+        mode = st.mode.to_u32() & PERMISSION_BITS
+    }
+    // Every edit is written in the layout of the file as found.
+    let layout = layout_of(source)
+    let text = source
+    for i in w.actions {
+        let .Some(next) = edit_entry(actions[i], text, layout) else { fail changed_json(path) }
+        text = next
+    }
+    let staging = stage(w.real, encode(text, marked), .Some(mode))?
+    let same = still_holds(path, found) catch { e => fail dropped(staging, e) }
+    if !same { fail dropped(staging, changed_json(path)) }
+    publish(staging, w.real)?
+}
+
+priv fn still_holds(path: str, found: JsonRead) -> bool needs { std.sys.Fs } fails { Error } {
+    if found is .Text { .. } { read_json_file(path)? == found } else { !exists(path)? }
+}
+
+priv fn apply_entries(actions: Vec<EntryAction>) needs { std.sys.Fs, std.Log } fails { Error } {
+    for w in writes_by_file(actions)? {
+        let path = actions[w.actions[0]].entry.path
+        apply_file(w, actions) catch { e => fail write_failure(path, e) }
+        written(path)
+    }
+}
+
+/// The entry a pending one resolves to: the prior value when its file holds it, because a
+/// replacement leaves none of it, else the intended one when it holds that, else none. Equal values,
+/// as a held entry's are, stay without the file being read. One whose file cannot be used stays as
+/// it was meant to be, so the plugin meets that file and refuses it before anything is written.
+priv fn held_entry(p: PendingEntry) -> Option<Entry> needs { std.sys.Fs } fails { Error } {
+    let candidates: Vec<std.json.Value> = []
+    if p.prior is .Some(v) { candidates.push(v.clone()) }
+    if p.intended is .Some(v) { candidates.push(v.clone()) }
+    if candidates.len() == 0 { return .None }
+    let at = candidates.len()
+    if at == 2 && equal_json(candidates[0], candidates[1]) { at = 1 } else {
+        let read = read_json_file(p.path)?
+        match read {
+            .Absent => ()
+            .Text { text, .. } => {
+                if !is_usable(text, p.pointer) { at = 0 }
+                for i in 0..candidates.len() { if at == candidates.len() && holds(read, p.pointer, candidates[i]) { at = i } }
+            }
+            _ => { at = 0 }
+        }
+    }
+    if at == candidates.len() { return .None }
+    .Some(Entry { path: p.path.clone(), pointer: p.pointer.clone(), value: candidates[at].clone() })
+}

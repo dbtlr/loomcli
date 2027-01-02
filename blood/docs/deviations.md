@@ -20,6 +20,9 @@ binds: blood
 | Results | An empty list of table columns or record fields shows every key. | The reference shows nothing, which no author would ask for, and the empty list is Blood's default. |
 | Logging | An application logs through `std.Log`. `loom.LogLines` shows its events at `-v`. | It is Blood's own logging service, so a program's other libraries reach the same lines. |
 | Commands | The rule that one option needs others is the attribute `require`. | `requires` is a keyword in Blood, and its own command-line library uses `require`. |
+| Installation | Every step is flushed to disk before the next relies on it, so a run survives a power cut as well as a kill. It costs several flushes per file. | The reference leaves flushing to the system. An operator's files are worth the wait. |
+| Installation | Checking that a folder can be written creates an empty file there and removes it. A kill between the two leaves the empty file. | Asking the system directly, with `access(2)`, needs native code in Blood. |
+| Installation | JSON nested more than 500 levels deep counts as broken. | Reading it deeper could overflow the stack. |
 
 ## Gaps
 
@@ -28,3 +31,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - A path that is not valid UTF-8 is refused. Rust keeps the original bytes, as [its principles](../../rust/docs/principles.md#2-preserve-the-operators-input) require. `loom.Value` reads text, so it needs a second way in for native words.
 - An issue carries its sentence and no code or parameters, so a program cannot tell one rejection from another.
 - There is no time zone validator.
+- Installation refuses a state folder whose path is not valid UTF-8, for the same reason.
+- A power cut while a line is added to a startup file can leave part of that line. The next install adds the whole one, and nothing else in the file changes.

@@ -1,0 +1,83 @@
+/// The installation lock: two commands that change what one plugin installed for an application take
+/// turns, so neither plans from a record the other is about to replace.
+///
+/// It is the system's lock on `<plugin>.lock` beside the plugin's files, the Rust port's file and
+/// protocol, so a Rust and a Blood build of one application take turns too. `std.sys.Fs.try_lock_path`
+/// locks another name and leaves its file for good, so neither would hold with it.
+namespace loom.installation
+
+/// How long a command waits between two tries, and after how many it says so and gives up.
+priv const INTERVAL_MS: i64 = 50
+priv const SAYS_SO: u64 = 20
+priv const GIVES_UP: u64 = 200
+
+/// A command's turn. No other command changes the plugin's installed files until [[Turn.end]]. It
+/// holds no lock where none can be made.
+pub linear struct Turn { priv held: Option<HeldLock> }
+
+priv linear struct HeldLock { fd: std.os.Fd, path: str }
+
+/// Whether the open file is still the one at the path.
+priv fn is_at(fd: std.os.Fd, path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let held = std.sys.Fs.stat_fd(fd)?
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(there) => there.file_id() is .Some(a) && held.file_id() is .Some(b) && a == b
+        .Err(e) => if e.kind is .NotFound { false } else { fail e.clone() }
+    }
+}
+
+/// One try: the locked file, or `.None` while another command holds it. GUARANTEE: a lock counts only
+/// on the file at the path, because a holder removes its file before it lets go, and a second file
+/// could be made and locked beside the old one.
+priv fn try_lock(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_of(path))?
+    let fd = match move (try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreate, FILE_MODE)) {
+        .Ok(fd) => fd
+        .Err(e) => if e.kind is .NotFound { return .None } else { fail e.clone() }
+    }
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let locked = match (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) {
+        .Ok(_) => is_at(fd, path)?
+        .Err(e) => if e.kind is .WouldBlock { false } else { fail e.clone() }
+    }
+    if locked { .Some(move fd) } else {
+        std.sys.Fs.close_quiet(move fd)
+        .None
+    }
+}
+
+/// Waits for `plugin`'s lock in the record folder. Take it before the first read of a plugin's file
+/// and keep it until the last write. A command that waits a second says so once, and one that waits
+/// ten fails with nothing changed, as a cancelled one does.
+///
+/// GUARANTEE: the system drops a dead command's lock, so a killed one holds nobody back. A lock that
+/// cannot be made is not waited for: the folder that refuses it refuses the plugin's file too, and a
+/// file system without locks leaves the command unprotected.
+pub fn take_turn(folder: str, plugin: str) -> Turn needs { std.sys.Fs, std.sys.Clock, loom.Out } fails { loom.Failure } {
+    let path = std.path.join(folder, "$plugin.lock")
+    loop (tries: u64 = 0) {
+        match move (try try_lock(path)) {
+            .Ok(.Some(fd)) => return Turn { held: .Some(HeldLock { fd, path }) }
+            .Err(_) => return Turn { held: .None }
+            .Ok(.None) => ()
+        }
+        if tries == GIVES_UP { fail fatal(CHANGED_BY_ANOTHER.clone()) }
+        if tries == SAYS_SO { loom.info(WAITING_FOR_ANOTHER)? }
+        std.sys.Clock.sleep(std.time.millis(INTERVAL_MS))
+        stop_if_cancelled() catch { e => fail e.failure() }
+        continue(tries + 1)
+    }
+}
+
+/// Ends the turn. The file goes while its lock is held, so no other command's file is ever removed.
+/// One that stays holds no one back.
+pub fn Turn.end(move t: Turn) needs { std.sys.Fs } {
+    let Turn { held } = move t
+    match move held {
+        .Some(HeldLock { fd, path }) => {
+            if is_at(fd, path) ?? false { std.sys.Fs.remove(path) ?? () }
+            std.sys.Fs.close_quiet(move fd)
+        }
+        .None => ()
+    }
+}

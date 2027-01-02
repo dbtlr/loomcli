@@ -1,0 +1,49 @@
+/// The folders an installing plugin reads from the host, and the refusals of a host that cannot name
+/// one. A path reaches the record and other programs as text, so a path outside UTF-8 is refused
+/// here, before anything is written.
+namespace loom.installation
+
+priv fn is_absolute(path: str) -> bool { std.path.is_abs_in(std.path.host_flavor(), path) }
+
+priv fn fatal(move message: str) -> loom.Failure { loom.Failure.new("fatal", message) }
+
+/// A path as text, or the refusal that names the application `name`.
+pub fn required_text(name: str, path: [u8]) -> str fails { loom.Failure } {
+    std.text.from_utf8_slice(path) catch { _ => fail fatal(path_not_text(name, path)) }
+}
+
+/// The words that start this application again, for a plugin that writes them into a file.
+pub fn required_program(name: str, words: [Vec<u8>]) -> Vec<str> fails { loom.Failure } {
+    let out: Vec<str> = []
+    for w in words { out.push(std.text.from_utf8_slice(w) catch { _ => fail fatal(program_not_text(name, w)) }) }
+    out
+}
+
+/// The absolute path an environment variable holds, or none when it is unset, empty or relative.
+pub fn absolute_variable(name: str, variable: str) -> Option<str> needs { std.sys.Env } fails { loom.Failure } {
+    let .Some(value) = std.sys.Env.var_bytes(variable) else { return .None }
+    if !std.path.OsPath.from_bytes(value).is_absolute() { return .None }
+    .Some(required_text(name, value)?)
+}
+
+/// The operator's home folder, or the refusal of one that is not an absolute path.
+pub fn required_home(name: str) -> str needs { std.sys.Env } fails { loom.Failure } {
+    absolute_variable(name, "HOME")? ?? fail fatal(home_not_absolute(name))
+}
+
+/// The folder that holds the application's installation record, normalized.
+pub fn record_directory(name: str) -> str needs { std.sys.Env } fails { loom.Failure } {
+    let mac = std.os.target() is .MacOs
+    let state: Option<str> = if mac { .None } else { absolute_variable(name, "XDG_STATE_HOME")? }
+    // A home the folder does not need is not read, so one that is not text refuses nothing.
+    let home: Option<str> = if state is .Some(_) { .None } else { absolute_variable(name, "HOME")? }
+    record_directory_in(name, state, home, mac)?
+}
+
+priv fn record_directory_in(name: str, state: Option<str>, home: Option<str>, mac: bool) -> str fails { loom.Failure } {
+    let base = if state is .Some(s) { s.clone() } else {
+        let .Some(h) = home else { fail fatal(record_not_absolute(name, "HOME")) }
+        std.path.join(h, if mac { "Library/Application Support" } else { ".local/state" })
+    }
+    std.path.normalize(std.path.join(std.path.join(base, name), "installation"))
+}

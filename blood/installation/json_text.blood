@@ -1,0 +1,513 @@
+/// Reads and edits a JSON file another program owns, keeping every byte outside the change.
+///
+/// `std.json` reports where a text breaks differently from the reference, and an operator reads that
+/// place as a line and a column. It also keeps no place for each value, which an edit needs. So the
+/// reference's scan is written out here.
+namespace loom.installation
+
+/// Where a text stops being strict JSON, as a byte offset.
+@derive(Copy, std.Eq, std.Show)
+pub struct Broken { pub at: u64 }
+
+/// A text nested deeper than this counts as broken, so a file cannot exhaust the stack.
+priv const DEEPEST: u64 = 500
+
+priv enum Data {
+    Scalar(std.json.Value)
+    /// Places in [[Tree]].
+    Array(Vec<u64>)
+    Object(Vec<Member>)
+}
+
+/// One member, whose bytes run from its name's quote to its value's end.
+priv struct Member { start: u64, name: str, value: u64 }
+
+/// One value and the bytes it holds.
+priv struct Node { start: u64, end: u64, data: Data }
+
+priv struct Tree { nodes: Vec<Node>, root: u64 }
+
+@derive(Copy, std.Eq)
+priv enum Token { Space, Text, Number, Word, Mark }
+
+@derive(Copy, std.Eq)
+priv enum Expect { Value, Item, Member, Colon, After, End }
+
+/// A container that is still open, with the member its next value belongs to.
+priv struct Open { start: u64, object: bool, items: Vec<u64>, members: Vec<Member>, key: Option<(u64, str)> }
+
+priv fn byte_at(text: [u8], at: u64) -> u8 { if at < text.len { text[at] } else { 0 } }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn digits_from(text: [u8], from: u64) -> u64 {
+    let at = from
+    while is_digit(byte_at(text, at)) { at += 1 }
+    at
+}
+
+priv fn is_hex(b: u8) -> bool { is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+/// The end of a string's valid start: where its closing quote stands, or what breaks it.
+priv fn string_body(text: [u8], from: u64) -> u64 {
+    let at = from + 1
+    while at < text.len {
+        let b = text[at]
+        if b == '"' || b < ' ' { return at }
+        if b != '\\' {
+            at += 1
+            continue
+        }
+        match byte_at(text, at + 1) {
+            '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => { at += 2 }
+            'u' => {
+                for i in at + 2..at + 6 { if !is_hex(byte_at(text, i)) { return at } }
+                at += 6
+            }
+            _ => return at
+        }
+    }
+    at
+}
+
+/// Where an exponent's digits start when `e` and an optional sign stand at `at`.
+priv fn exponent_mark(text: [u8], at: u64) -> Option<u64> {
+    let b = byte_at(text, at)
+    if b != 'e' && b != 'E' { return .None }
+    let sign = byte_at(text, at + 1)
+    .Some(if sign == '+' || sign == '-' { at + 2 } else { at + 1 })
+}
+
+/// The end of the longest number that starts at `from`, or `.None`.
+priv fn number_end(text: [u8], from: u64) -> Option<u64> {
+    let at = if byte_at(text, from) == '-' { from + 1 } else { from }
+    let first = byte_at(text, at)
+    if !is_digit(first) { return .None }
+    at = if first == '0' { at + 1 } else { digits_from(text, at) }
+    if byte_at(text, at) == '.' && is_digit(byte_at(text, at + 1)) { at = digits_from(text, at + 1) }
+    if exponent_mark(text, at) is .Some(digits) && is_digit(byte_at(text, digits)) { at = digits_from(text, digits) }
+    .Some(at)
+}
+
+/// Where a number lacks a digit after its point or its exponent, when it does.
+priv fn cut_short(text: [u8], from: u64, end: u64) -> Option<u64> {
+    let point = false
+    for i in from..end {
+        if text[i] == 'e' || text[i] == 'E' { return .None }
+        if text[i] == '.' { point = true }
+    }
+    if !point && byte_at(text, end) == '.' { return .Some(end + 1) }
+    exponent_mark(text, end)
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+/// The token at `at` and its end, or `.None` where nothing matches.
+priv fn token_at(text: [u8], at: u64) -> Option<(Token, u64)> {
+    let b = text[at]
+    if is_space(b) {
+        let end = at
+        while is_space(byte_at(text, end)) { end += 1 }
+        return .Some((.Space, end))
+    }
+    if b == '"' {
+        let end = string_body(text, at)
+        return if byte_at(text, end) == '"' { .Some((.Text, end + 1)) } else { .None }
+    }
+    if number_end(text, at) is .Some(end) { return .Some((.Number, end)) }
+    for word in ["true", "false", "null"] {
+        if text[at..text.len].starts_with(word) { return .Some((.Word, at + word.len())) }
+    }
+    if b == '{' || b == '}' || b == '[' || b == ']' || b == ':' || b == ',' { return .Some((.Mark, at + 1)) }
+    .None
+}
+
+/// A string token's text. A lone surrogate, which text cannot hold, reads as U+FFFD.
+priv fn decoded(token: [u8]) -> str {
+    let at: u64 = 0
+    std.json.get_str(token, mut at) ?? ""
+}
+
+priv fn scalar(token: [u8], kind: Token) -> std.json.Value {
+    match kind {
+        .Text => .Str(decoded(token))
+        // A number is a 64-bit float, and one that overflows, which JSON cannot write back, is null.
+        .Number => std.json.Value.from_f64(std.num.parse_f64_bytes(token) ?? 0.0)
+        _ => match token[0] {
+            't' => .Bool(true)
+            'f' => .Bool(false)
+            _ => .Null
+        }
+    }
+}
+
+/// Puts a finished value into the container it belongs to, or makes it the root.
+priv fn place(mut nodes: Vec<Node>, mut open: Vec<Open>, mut root: Option<u64>, move node: Node) {
+    let at = nodes.len()
+    nodes.push(move node)
+    if open.len() == 0 {
+        root = .Some(at)
+        return
+    }
+    let last = open.len() - 1
+    if open[last].object {
+        if std.mem.replace(mut open[last].key, .None) is .Some((start, name)) {
+            open[last].members.push(Member { start, name: name.clone(), value: at })
+        }
+    } else {
+        open[last].items.push(at)
+    }
+}
+
+/// Reads a whole strict JSON text, or says where it breaks.
+priv fn tree_of(text: [u8]) -> Tree fails { Broken } {
+    let nodes: Vec<Node> = []
+    let open: Vec<Open> = []
+    let root: Option<u64> = .None
+    let expect: Expect = .Value
+    let comma = false
+    let at: u64 = 0
+    while at < text.len {
+        let takes_value = expect == .Value || expect == .Item
+        let .Some((kind, end)) = token_at(text, at) else {
+            // A string or a number is entered only where one may stand.
+            if text[at] == '"' && (takes_value || expect == .Member) { fail Broken { at: string_body(text, at) } }
+            if text[at] == '-' && takes_value { fail Broken { at: at + 1 } }
+            fail Broken { at }
+        }
+        let start = at
+        at = end
+        if kind == .Space { continue }
+        let trailing = comma
+        comma = false
+        let after: Expect = if open.len() == 0 { .End } else { .After }
+        match text[start] {
+            '[' | '{' => {
+                if !takes_value || open.len() == DEEPEST { fail Broken { at: start } }
+                let object = text[start] == '{'
+                open.push(Open { start, object, items: [], members: [], key: .None })
+                expect = if object { .Member } else { .Item }
+            }
+            ']' | '}' => {
+                let object = text[start] == '}'
+                let ends = expect == .After || expect == .Item || expect == .Member
+                if open.len() == 0 || open[open.len() - 1].object != object || trailing || !ends { fail Broken { at: start } }
+                let .Ok(closed) = try open.pop() else { fail Broken { at: start } }
+                let data: Data = if object { .Object(closed.members.clone()) } else { .Array(closed.items.clone()) }
+                place(mut nodes, mut open, mut root, Node { start: closed.start, end, data })
+                expect = if open.len() == 0 { .End } else { .After }
+            }
+            ',' => {
+                if expect != .After { fail Broken { at: start } }
+                expect = if open[open.len() - 1].object { .Member } else { .Item }
+                comma = true
+            }
+            ':' => {
+                if expect != .Colon { fail Broken { at: start } }
+                expect = .Value
+            }
+            _ => {
+                if kind == .Text && expect == .Member {
+                    open[open.len() - 1].key = .Some((start, decoded(text[start..end])))
+                    expect = .Colon
+                    continue
+                }
+                if !takes_value { fail Broken { at: start } }
+                if kind == .Number && cut_short(text, start, end) is .Some(digit) { fail Broken { at: digit } }
+                place(mut nodes, mut open, mut root, Node { start, end, data: .Scalar(scalar(text[start..end], kind)) })
+                expect = after
+            }
+        }
+    }
+    if root is .Some(r) && expect == .End { Tree { nodes, root: r } } else { fail Broken { at: text.len } }
+}
+
+/// The value as `JSON.parse` builds it: a repeated member at its first place with its last value.
+priv fn value_of(t: Tree, at: u64) -> std.json.Value {
+    match t.nodes[at].data {
+        .Scalar(v) => v.clone()
+        .Array(items) => {
+            let out: Vec<std.json.Value> = [value_of(t, i) for i in items]
+            .List { items: out.items.clone() }
+        }
+        .Object(members) => {
+            let object = std.json.object()
+            for i in 0..members.len() {
+                let name = members[i].name
+                if members.find_index({ m => m.name == name }) is .Some(first) && first < i { continue }
+                let last = i
+                for j in i + 1..members.len() { if members[j].name == name { last = j } }
+                object.push(name, value_of(t, members[last].value))
+            }
+            object.finish()
+        }
+    }
+}
+
+/// The value a strict JSON text holds, as `JSON.parse` reads it.
+pub fn read_strict(text: str) -> std.json.Value fails { Broken } {
+    let t = tree_of(text)?
+    value_of(t, t.root)
+}
+
+/// Whether two values are equal: objects by their members whatever the order, arrays item by item,
+/// and numbers by value.
+pub fn equal_json(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.List { items: xs }, .List { items: ys }) => {
+            if xs.len() != ys.len() { return false }
+            for i in 0..xs.len() { if !equal_json(xs.get(i), ys.get(i)) { return false } }
+            true
+        }
+        (.Object { keys, values }, .Object { keys: others, .. }) => {
+            if keys.len() != others.len() { return false }
+            for i in 0..keys.len() {
+                let .Some(other) = b.get_view(keys.get(i)) else { return false }
+                if !equal_json(values.get(i), other) { return false }
+            }
+            true
+        }
+        (.Number { .. }, .Number { .. }) => a.as_f64() is .Some(x) && b.as_f64() is .Some(y) && x == y
+        _ => a == b
+    }
+}
+
+/// A number as ECMAScript writes it: plain decimals from 1e-6 up to 1e21, and an exponent beyond.
+priv fn number_text(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    let shortest = ""
+    std.text.push_f64_shortest_compact(mut shortest, if x < 0.0 { -x } else { x })
+    let digits = ""
+    // The value is 0.digits times ten to the `n`.
+    let n: i64 = 0
+    let point = false
+    let at: u64 = 0
+    while at < shortest.len() && shortest.byte(at) != 'e' {
+        let b = shortest.byte(at)
+        if b == '.' { point = true } else {
+            if digits.is_empty() && b == '0' { if point { n -= 1 } } else {
+                digits.push(shortest[at..at + 1])
+                if !point { n += 1 }
+            }
+        }
+        at += 1
+    }
+    if at < shortest.len() { n += std.num.parse_i64(shortest[at + 1..shortest.len()]) ?? 0 }
+    while digits.len() > 1 && digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone() }
+    let k = digits.len().to_i64()
+    let body = if k <= n && n <= 21 {
+        "$digits${zeros(n - k)}"
+    } else if 0 < n && n <= 21 {
+        "${digits[0..n.to_u64()]}.${digits[n.to_u64()..digits.len()]}"
+    } else if -6 < n && n <= 0 {
+        "0.${zeros(-n)}$digits"
+    } else {
+        let fraction = if k == 1 { "" } else { ".${digits[1..digits.len()]}" }
+        let power = n - 1
+        "${digits[0..1]}${fraction}e${if power < 0 { "-" } else { "+" }}${if power < 0 { -power } else { power }}"
+    }
+    if x < 0.0 { "-$body" } else { body }
+}
+
+priv fn zeros(n: i64) -> str {
+    let out = ""
+    for _ in 0..n { out.push("0") }
+    out
+}
+
+priv fn push_break(mut out: std.bytes.Bytes, indent: Option<str>, depth: u64) {
+    if indent is .Some(unit) {
+        out.push_str("\n")
+        for _ in 0..depth { out.push_str(unit) }
+    }
+}
+
+priv fn push_value(mut out: std.bytes.Bytes, v: std.json.Value, indent: Option<str>, depth: u64) {
+    match v {
+        .Null => out.push_str("null")
+        .Bool { value } => out.push_str(if value { "true" } else { "false" })
+        .Number { .. } => match v.as_f64() {
+            .Some(x) => out.push_str(number_text(x))
+            .None => out.push_str("null")
+        }
+        .Str { value } => std.json.push_str(mut out, value)
+        .List { items } => {
+            out.push_str("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(",") }
+                push_break(mut out, indent, depth + 1)
+                push_value(mut out, items.get(i), indent, depth + 1)
+            }
+            if items.len() > 0 { push_break(mut out, indent, depth) }
+            out.push_str("]")
+        }
+        .Object { keys, values } => {
+            out.push_str("{")
+            for i in 0..keys.len() {
+                if i > 0 { out.push_str(",") }
+                push_break(mut out, indent, depth + 1)
+                std.json.push_str(mut out, keys.get(i))
+                out.push_str(if indent is .Some(_) { ": " } else { ":" })
+                push_value(mut out, values.get(i), indent, depth + 1)
+            }
+            if keys.len() > 0 { push_break(mut out, indent, depth) }
+            out.push_str("}")
+        }
+    }
+}
+
+/// The text `JSON.stringify(value, null, indent)` writes, on one line with no `indent`.
+pub fn stringify(v: std.json.Value, indent: Option<str> = .None) -> str {
+    let out = std.bytes.Bytes.new()
+    push_value(mut out, v, indent, 0)
+    out.to_str() ?? ""
+}
+
+/// The innermost container on a pointer's way that a text holds, how deep it sits, and how many of
+/// the pointer's names it has.
+priv struct Place { tree: Tree, container: u64, depth: u64 }
+
+/// Follows the pointer as far as its members are there, or `.None` when the text is not strict JSON
+/// or the way does not pass through objects to an array. The last member of a name counts.
+priv fn locate(text: str, pointer: [str]) -> Option<Place> {
+    let tree = tree_of(text) catch { Broken { .. } => return .None }
+    let container = tree.root
+    for depth in 0..pointer.len {
+        let .Object(members) = tree.nodes[container].data else { return .None }
+        let found: Option<u64> = .None
+        for m in members { if m.name == pointer[depth] { found = .Some(m.value) } }
+        let .Some(next) = found else { return .Some(Place { tree, container, depth }) }
+        container = next
+    }
+    if tree.nodes[container].data is .Array(_) { .Some(Place { tree, container, depth: pointer.len }) } else { .None }
+}
+
+/// Whether some text is strict JSON whose pointer passes through objects to an array or nothing.
+priv fn is_usable(text: str, pointer: [str]) -> bool { locate(text, pointer) is .Some(_) }
+
+@derive(Copy)
+priv struct Span { start: u64, end: u64 }
+
+/// The bytes of each item equal to `value` in the array at the pointer.
+priv fn matches_of(p: Place, pointer: [str], value: std.json.Value) -> Vec<Span> {
+    let out: Vec<Span> = []
+    if p.depth < pointer.len { return out }
+    if p.tree.nodes[p.container].data is .Array(items) {
+        for i in items {
+            if equal_json(value_of(p.tree, i), value) { out.push(Span { start: p.tree.nodes[i].start, end: p.tree.nodes[i].end }) }
+        }
+    }
+    out
+}
+
+priv fn holds_item(text: str, pointer: [str], value: std.json.Value) -> bool {
+    match locate(text, pointer) {
+        .Some(p) => matches_of(p, pointer, value).len() > 0
+        .None => false
+    }
+}
+
+/// How a file breaks and indents its lines, which every edit of one run writes in.
+priv struct Layout { line_break: str, indent: str }
+
+/// A file's first line break, a line feed when it has none, and the whitespace that begins its first
+/// indented line, two spaces when no line is indented.
+priv fn layout_of(text: str) -> Layout {
+    let line_break: Option<str> = .None
+    let indent: Option<str> = .None
+    let start: u64 = 0
+    for i in 0..=text.len() {
+        let b = if i < text.len() { text.byte(i) } else { '\n' }
+        if b != '\n' && b != '\r' { continue }
+        if line_break is .None && i < text.len() {
+            line_break = .Some(if text[i..text.len()].starts_with("\r\n") { "\r\n" } else if b == '\r' { "\r" } else { "\n" })
+        }
+        let width = start
+        while width < i && (text.byte(width) == ' ' || text.byte(width) == '\t') { width += 1 }
+        if indent is .None && width > start && width < i { indent = .Some(text[start..width].clone()) }
+        start = i + 1
+    }
+    Layout { line_break: line_break ?? "\n", indent: indent ?? "  " }
+}
+
+priv fn line_at(l: Layout, depth: u64) -> str {
+    let out = l.line_break.clone()
+    for _ in 0..depth { out.push(l.indent) }
+    out
+}
+
+/// A value in the file's layout, its lines indented to the depth it sits at. A string escapes its
+/// own line breaks, so each line feed here ends a line of the layout.
+priv fn write_at(l: Layout, v: std.json.Value, depth: u64) -> str {
+    stringify(v, .Some(l.indent.clone())).replace("\n", line_at(l, depth))
+}
+
+priv fn splice(text: str, at: Span, replacement: str) -> str {
+    "${text[0..at.start]}$replacement${text[at.end..text.len()]}"
+}
+
+/// The bytes each child of a container holds, a member's from its name on.
+priv fn children_of(t: Tree, container: u64) -> Vec<Span> {
+    match t.nodes[container].data {
+        .Scalar(_) => []
+        .Array(items) => [Span { start: t.nodes[i].start, end: t.nodes[i].end } for i in items]
+        .Object(members) => [Span { start: m.start, end: t.nodes[m.value].end } for m in members]
+    }
+}
+
+/// The bytes between a container's brackets.
+priv fn inside_of(t: Tree, container: u64) -> Span {
+    Span { start: t.nodes[container].start + 1, end: t.nodes[container].end - 1 }
+}
+
+/// Adds `value` as the last item of the array at the pointer, creating each member it lacks.
+priv fn append_item(text: str, pointer: [str], value: std.json.Value, l: Layout) -> Option<str> {
+    let .Some(p) = locate(text, pointer) else { return .None }
+    let child = if p.depth == pointer.len { write_at(l, value, p.depth + 1) } else {
+        let items: Vec<std.json.Value> = [value.clone()]
+        let nested: std.json.Value = .List { items: items.items.clone() }
+        let i = pointer.len
+        while i > p.depth + 1 {
+            i -= 1
+            let object = std.json.object()
+            object.push(pointer[i], nested)
+            nested = object.finish()
+        }
+        "${stringify(.Str(pointer[p.depth].clone()))}: ${write_at(l, nested, p.depth + 1)}"
+    }
+    let line = line_at(l, p.depth + 1)
+    let children = children_of(p.tree, p.container)
+    if children.len() > 0 {
+        let end = children[children.len() - 1].end
+        return .Some(splice(text, Span { start: end, end }, ",$line$child"))
+    }
+    .Some(splice(text, inside_of(p.tree, p.container), "$line$child${line_at(l, p.depth)}"))
+}
+
+/// Replaces each item equal to `prior` in the array at the pointer with `value`, where it stands.
+priv fn replace_items(text: str, pointer: [str], prior: std.json.Value, value: std.json.Value, l: Layout) -> Option<str> {
+    let .Some(p) = locate(text, pointer) else { return .None }
+    let replacement = write_at(l, value, pointer.len + 1)
+    let found = matches_of(p, pointer, prior)
+    found.reverse()
+    let out = text.clone()
+    for item in found { out = splice(out, item, replacement) }
+    .Some(out)
+}
+
+/// Removes each item equal to `prior` from the array at the pointer, with the comma that separated
+/// it from the item beside it. The array stays.
+priv fn remove_items(text: str, pointer: [str], prior: std.json.Value) -> Option<str> {
+    let out = text.clone()
+    loop {
+        let .Some(p) = locate(out, pointer) else { return .None }
+        let found = matches_of(p, pointer, prior)
+        if found.len() == 0 { return .Some(out) }
+        let children = children_of(p.tree, p.container)
+        let at = children.find_index({ c => c.start == found[0].start }) ?? 0
+        let gone = if at > 0 { Span { start: children[at - 1].end, end: found[0].end } }
+            else if at + 1 < children.len() { Span { start: found[0].start, end: children[at + 1].start } }
+            else { inside_of(p.tree, p.container) }
+        out = splice(out, gone, "")
+    }
+}

@@ -1,0 +1,209 @@
+/// Installed folders: each is written whole through a staging folder and two renames, claimed by a
+/// rename before it is removed, and judged by its generated files alone.
+namespace loom.installation
+
+/// One file of an installed folder, by its path from the folder, such as `agents/run.sh`.
+pub struct FolderFile {
+    pub path: str
+    pub content: Vec<u8>
+    /// The permission bits whatever the umask, or `.None` to follow it.
+    pub mode: Option<u32> = .None
+    /// Whether the plugin generated it. An edit to a generated file keeps the folder.
+    pub generated: bool = false
+}
+
+/// Moves an entry of the folder at `path` to a fresh retired name. `.None` when another run took it.
+priv fn claim(path: str, entry: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    let retired = marked_path(path, RETIRED)?
+    std.sys.Fs.rename(entry, retired) catch { e => if e.kind is .NotFound { return .None } else { fail io(e) } }
+    flush_names(parent_of(path))?
+    .Some(retired)
+}
+
+/// Removes an entry this run holds under a marked name, its links as links. `false` when a write
+/// that began before the claim landed meanwhile, which leaves it for the next cleanup.
+priv fn remove_claimed(claimed: str) -> bool needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.remove_tree(claimed) catch { e => if is_occupied(e.kind) { return false } else { fail io(e) } }
+    flush_names(parent_of(claimed))?
+    true
+}
+
+/// Whether a rename or a removal failed because a folder still holds entries.
+priv fn is_occupied(kind: std.sys.IoKind) -> bool { kind is .NotEmpty | .Exists }
+
+/// Removes what is at `path` whole, a link as a link, and answers whether anything was. GUARANTEE:
+/// it is claimed first, so a folder another run publishes at the path meanwhile stays whole. A
+/// removal that stops after its claim leaves a retired name, which the next write of that folder
+/// removes.
+pub fn remove_whole(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if !exists(path)? { return false }
+    let .Some(claimed) = claim(path, path)? else { return false }
+    let _ = remove_claimed(claimed)?
+    true
+}
+
+/// The staging and retired entries beside the folder at `path`, for its own name alone.
+priv fn folder_leftovers(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let folder = parent_of(path)
+    let name = name_of(path)
+    [std.path.join(folder, e) for e in entries_of(folder)? if is_marked(e, name, STAGING) || is_marked(e, name, RETIRED)]
+}
+
+/// Claims and removes each leftover of the folder at `path`, and answers the ones it removed whole.
+pub fn remove_folder_leftovers(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for leftover in folder_leftovers(path)? {
+        let claimed = claim(path, leftover) catch { e => fail write_failure(path, e) }
+        if claimed is .Some(c) && remove_claimed(c)? { out.push(leftover.clone()) }
+    }
+    out
+}
+
+/// Writes each file under `staging`, creating the subfolders it needs one level at a time. It never
+/// creates `staging`, so one another run claimed fails the write and nothing is published short.
+pub fn fill_folder(staging: str, files: Vec<FolderFile>) needs { std.sys.Fs } fails { Error } {
+    let made: Set<str> = Set.new()
+    for f in files {
+        let folder = staging.clone()
+        let parts = f.path.split("/")
+        for i in 0..parts.len() {
+            let inner = std.path.join(folder, parts[i])
+            if i + 1 == parts.len() {
+                replace_file(inner, f.content, f.mode)?
+            } else if made.insert(inner.clone()) {
+                make_directory(inner, .None) catch { e => fail io(e) }
+                flush_names(folder)?
+            }
+            folder = inner
+        }
+    }
+}
+
+/// Moves what is at `path` aside, renames `staging` into place, and removes what was moved. When the
+/// rename into place fails, the old folder goes back unless another run claimed it or holds the path.
+priv fn swap_in(staging: str, path: str) needs { std.sys.Fs } fails { Error } {
+    let retired: Option<str> = .None
+    if exists(path)? {
+        let aside = marked_path(path, RETIRED)?
+        std.sys.Fs.rename(path, aside) catch { e => fail io(e) }
+        retired = .Some(aside)
+    }
+    std.sys.Fs.rename(staging, path) catch {
+        e => {
+            // The rename into place failed first, and that failure is the one to report.
+            if retired is .Some(aside) { std.sys.Fs.rename(aside, path) ?? () }
+            fail if is_occupied(e.kind) { overtaken(path) } else { io(e) }
+        }
+    }
+    flush_names(parent_of(path))?
+    if retired is .Some(aside) {
+        std.sys.Fs.remove_tree(aside) catch { e => fail io(e) }
+        flush_names(parent_of(path))?
+    }
+}
+
+/// Writes the folder at `path` whole. The folder above it exists. GUARANTEE: a reader of the path
+/// sees the old folder, the new one, or, between the two renames, nothing, and no run publishes a
+/// folder with files missing. A run another one overtook fails naming the folder. A run stopped
+/// between the renames leaves the path empty and a retired folder, which the next write removes.
+pub fn write_folder(path: str, files: Vec<FolderFile>) needs { std.sys.Fs, std.Log } fails { Error } {
+    let leftovers = remove_folder_leftovers(path)?
+    let staging = marked_path(path, STAGING)?
+    make_directory(staging, .None) catch { e => fail write_failure(path, io(e)) }
+    build_and_swap(staging, path, files) catch {
+        e => {
+            // The write's own failure is the one to report. A later write removes what stays.
+            std.sys.Fs.remove_tree(staging) ?? ()
+            fail if e is .Io { error } && error.kind is .NotFound { overtaken(path) } else { e.clone() }
+        }
+    }
+    for l in leftovers { removed(l) }
+    written(path)
+}
+
+priv fn build_and_swap(staging: str, path: str, files: Vec<FolderFile>) needs { std.sys.Fs } fails { Error } {
+    fill_folder(staging, files)?
+    swap_in(staging, path)?
+}
+
+/// Observes a file of a folder through real folders only, so no link inside one is followed.
+priv fn observe_in(folder: str, file: str) -> Observed needs { std.sys.Fs } fails { Error } {
+    if !is_dir(folder)? { return .Absent }
+    let at = folder.clone()
+    let parts = file.split("/")
+    for i in 0..parts.len() {
+        at = std.path.join(at, parts[i])
+        if i + 1 < parts.len() && !is_dir(at)? { return .Absent }
+    }
+    observe(at)?
+}
+
+priv fn digests_of(files: Vec<FolderFile>) -> Vec<FolderFileDigest> {
+    [FolderFileDigest { path: f.path.clone(), digest: digest_of(f.content), generated: f.generated } for f in files]
+}
+
+/// The generated files of a recorded folder that are there as anything but their recorded bytes.
+/// Nothing else changes a folder.
+pub fn changed_files(folder: RecordedFolder) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    let .Some(files) = folder.files else { return out }
+    for f in files {
+        if !f.generated { continue }
+        match observe_in(folder.path, f.path)? {
+            .Absent => ()
+            .File { digest, .. } if digest == f.digest => ()
+            _ => out.push(f.path.clone())
+        }
+    }
+    out
+}
+
+/// The wanted files that are missing or differ, and the recorded ones no longer wanted that are
+/// still there, each once, in code point order.
+pub fn stale_files(path: str, files: Vec<FolderFile>, recorded: Vec<FolderFileDigest>) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<str> = []
+    for f in files {
+        let matches = match observe_in(path, f.path)? {
+            .File { digest, mode } => digest == digest_of(f.content) && (f.mode is .None || runs(f.mode ?? 0) == runs(mode))
+            _ => false
+        }
+        if !matches { out.push(f.path.clone()) }
+    }
+    for f in recorded {
+        if !files.any({ wanted => wanted.path == f.path }) && !(observe_in(path, f.path)? is .Absent) { out.push(f.path.clone()) }
+    }
+    out.sort()
+    unique(out)
+}
+
+priv fn runs(mode: u32) -> bool { mode & 0o111 != 0 }
+
+/// The folder a pending one resolves to. The intended files when every one is there, whatever else
+/// the folder holds, and when nothing is at the path, so the next install writes them again. Else
+/// the ownership from before, which a takeover stopped before its swap has none of.
+priv fn recovered_folder(p: PendingFolder) -> Option<RecordedFolder> needs { std.sys.Fs } fails { Error } {
+    let recorded = RecordedFolder { path: p.path.clone(), files: .None }
+    let .Some(prior) = p.prior else { return .Some(recorded) }
+    if p.intended is .Some(files) && holds_files(p.path, files)? {
+        recorded.files = .Some(files.clone())
+        return .Some(recorded)
+    }
+    if exists(p.path)? {
+        match prior {
+            .Unrecorded => return .None
+            .Path => ()
+            .Files(files) => { recorded.files = .Some(files.clone()) }
+        }
+        return .Some(recorded)
+    }
+    let .Some(files) = p.intended else { return .None }
+    recorded.files = .Some(files.clone())
+    .Some(recorded)
+}
+
+priv fn holds_files(folder: str, files: Vec<FolderFileDigest>) -> bool needs { std.sys.Fs } fails { Error } {
+    for f in files {
+        if !(observe_in(folder, f.path)? is .File { digest, .. } && digest == f.digest) { return false }
+    }
+    true
+}

@@ -1,0 +1,282 @@
+/// The files the operator owns: startup lines and JSON entries, added, replaced and removed in
+/// memory, with another program acting in the middle of a run.
+namespace loom.installation
+
+/// What another program does once, right before this run takes a step.
+priv enum Deed {
+    Save { path: str, text: str }
+    Remove { path: str }
+    Move { from: str, to: str }
+}
+
+priv enum Moment {
+    /// A staging file is created in this folder.
+    Staging { folder: str }
+    /// Something is renamed onto this path.
+    Rename { to: str }
+    /// A file is created at this path, when it is not there.
+    Create { path: str }
+}
+
+priv fn act(deed: Deed) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match deed {
+        .Save { path, text } => std.sys.Fs.write(path, std.bytes.of_str(text))?
+        .Remove { path } => std.sys.Fs.remove_tree(path)?
+        .Move { from, to } => std.sys.Fs.rename(from, to)?
+    }
+}
+
+/// A file system where another program acts at a moment of this run.
+layer Meanwhile(move moment: Moment, move deed: Deed): std.sys.Fs needs { std.sys.Fs } {
+    let left: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(true)
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        let at = path.to_str_lossy()
+        let now = how is .CreateNew && ((moment is .Staging { folder } && parent_of(at) == folder && at.contains(STAGING)) || (moment is .Create { path: own } && own == at))
+        if now && first_time(left) { act(deed)? }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if moment is .Rename { to: own } && own == to && first_time(left) { act(deed)? }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+priv fn first_time(left: std.sync.Shared<std.sync.Mutex<bool>>) -> bool {
+    std.sync.Shared.with_mutex<bool, bool>(left, { mut m => std.mem.replace(mut m, false) })
+}
+
+priv fn rc(line: str) -> Install { Install { lines: [Line { path: "/home/rc", line: line.clone() }] } }
+
+priv fn added_to(before: str) -> str needs { std.sys.Fs, std.Log } fails { Error, std.sys.IoError } {
+    std.sys.Fs.write("/home/rc", bytes(before))?
+    let _ = done(plugin(), rc("new"))?
+    let after = text_at("/home/rc")
+    let _ = undone(plugin(), Uninstall {})?
+    after
+}
+
+test "a line is appended in the file's own ending and taken out again" {
+    provide { Memory } {
+        std.sys.Fs.make_dir_all("/home")?
+        for c in [("", "new\n"), ("a", "a\nnew\n"), ("a\n", "a\nnew\n"), ("a\r\nb", "a\r\nb\r\nnew\r\n"), ("a\nb\r\n", "a\nb\r\nnew\n"), ("\u{feff}a\n", "\u{feff}a\nnew\n")] {
+            assert added_to(c.0)? == c.1
+        }
+        // Removing keeps the line break the append had to add first.
+        assert added_to("a")? == "a\nnew\n" && text_at("/home/rc") == "a\n"
+    }
+}
+
+test "a line the operator added is reported and never recorded or removed" {
+    provide { Memory } {
+        put("/home/rc", "new\nmine\n")?
+        let first = done(plugin(), rc("new"))?
+        assert first.lines is .Some(l) && l.held.len() == 1 && l.added.len() == 0
+        assert found(plugin())?.lines.len() == 0
+        let _ = undone(plugin(), Uninstall {})?
+        assert text_at("/home/rc") == "new\nmine\n"
+    }
+}
+
+test "a recorded line is replaced where it stands, and every copy of it" {
+    provide { Memory } {
+        put("/home/rc", "a\n")?
+        let _ = done(plugin(), rc("new"))?
+        put("/home/rc", "new\r\n new\na\nnew")?
+        let next = done(plugin(), rc("newer"))?
+        assert next.lines is .Some(l) && l.replaced == [Line { path: "/home/rc", line: "newer" }]
+        assert text_at("/home/rc") == "newer\r\n new\na\nnewer"
+    }
+}
+
+test "an update adds no line the operator took out, and an install does" {
+    for update in [true, false] {
+        provide { Memory } {
+            put("/home/rc", "a\n")?
+            let _ = done(plugin(), rc("new"))?
+            put("/home/rc", "a\n")?
+            let request = rc("newer")
+            request.update = update
+            let next = done(plugin(), request)?
+            assert next.lines is .Some(l) && l.no_longer_held.len() == (if update { 1 } else { 0 })
+            assert text_at("/home/rc") == if update { "a\n" } else { "a\nnewer\n" }
+            assert found(plugin())?.lines.len() == if update { 0 } else { 1 }
+        }
+    }
+}
+
+test "a released line is dropped with its file unread" {
+    provide { Memory } {
+        put("/home/rc", "a\n")?
+        let _ = done(plugin(), rc("new"))?
+        std.sys.Fs.write("/home/rc", [255u8, 254u8])?
+        assert (try plugin().uninstall(Uninstall {})) is .Err(e) && e.failure().message == "Startup file \"/home/rc\" is not in an encoding the module reads."
+        let gone = undone(plugin(), Uninstall { release: ["/home/rc"] })?
+        assert gone.lines is .Some(l) && l.released.len() == 1
+        assert std.sys.Fs.read("/home/rc")? == [255u8, 254u8]
+    }
+}
+
+test "a missing startup file is created with its folders, which the record lists" {
+    provide { Memory } {
+        let request = Install { lines: [Line { path: "/home/zsh/.zshrc", line: "new" }] }
+        let _ = done(plugin(), request)?
+        assert text_at("/home/zsh/.zshrc") == "new\n"
+        assert plugin().directories()? == ["/home", "/home/zsh"]
+        let _ = undone(plugin(), Uninstall {})?
+        // The file is the operator's from then on, so it stays, and so do its folders.
+        assert text_at("/home/zsh/.zshrc") == ""
+    }
+}
+
+test "a startup file another run creates first gets the line after its own" {
+    provide { Memory } {
+        std.sys.Fs.make_dir_all("/home")?
+        provide { Meanwhile(.Create { path: "/home/rc" }, .Save { path: "/home/rc", text: "theirs" }) } { let _ = done(plugin(), rc("new"))? }
+        assert text_at("/home/rc") == "theirs\nnew\n"
+    }
+}
+
+test "a startup file is judged before a plugin lists a line" {
+    provide { Memory } {
+        put("/home/rc", "a\nnew\n")?
+        std.sys.Fs.write("/home/bad", [255u8])?
+        std.sys.Fs.symlink("/home/none", "/home/link")?
+        assert inspect_startup_file("/home/rc", "new")? == .Text { holds: true }
+        assert inspect_startup_file("/home/rc", "ne")? == .Text { holds: false }
+        assert inspect_startup_file("/home/bad", "new")? == .UnknownEncoding
+        assert inspect_startup_file("/home/link", "new")? == .NotFile
+        assert inspect_startup_file("/home", "new")? == .NotFile
+        assert inspect_startup_file("/home/gone", "new")? == .Absent
+        assert refused(plugin(), Install { lines: [Line { path: "/home/link", line: "new" }] })? == [Refusal { path: "/home/link", reason: .Link }]
+    }
+}
+
+priv fn hook(text: str) -> Entry { Entry { path: "/home/s.json", pointer: ["hooks", "Stop"], value: json(text) } }
+
+priv fn hooks(move entries: Vec<ListedEntry>) -> Install { Install { entries } }
+
+priv const ONE: str = "{\"hooks\":{\"Stop\":[1]}}"
+
+test "an entry is added, replaced and removed, and the operator's own stays" {
+    provide { Memory } {
+        put("/home/s.json", "\u{feff}{ \"x\" : 1.50,\n\t\"hooks\": { \"Stop\": [ {\"a\":1} ] } }")?
+        let r = plugin()
+        let first = done(r, hooks([ListedEntry { entry: hook("2") }, ListedEntry { entry: hook("{\"a\":1.0}") }]))?
+        assert [e.change for e in first.entries] == [EntryChange.Added, .Present]
+        assert text_at("/home/s.json") == "\u{feff}{ \"x\" : 1.50,\n\t\"hooks\": { \"Stop\": [ {\"a\":1},\n\t\t\t2 ] } }"
+        assert found(r)?.entries == [hook("2")]
+        let next = done(r, hooks([ListedEntry { entry: hook("3"), recorded: .Some(hook("2")) }]))?
+        assert next.entries[0].change == .Replaced
+        assert text_at("/home/s.json") == "\u{feff}{ \"x\" : 1.50,\n\t\"hooks\": { \"Stop\": [ {\"a\":1},\n\t\t\t3 ] } }"
+        let gone = undone(r, Uninstall {})?
+        assert gone.entries[0].change == .Removed
+        assert text_at("/home/s.json") == "\u{feff}{ \"x\" : 1.50,\n\t\"hooks\": { \"Stop\": [ {\"a\":1} ] } }"
+    }
+}
+
+test "a new JSON file is created whole, and its folder is not" {
+    provide { Memory } {
+        std.sys.Fs.make_dir_all("/home")?
+        let _ = done(plugin(), hooks([ListedEntry { entry: hook("2") }]))?
+        assert text_at("/home/s.json") == "{\n  \"hooks\": {\n    \"Stop\": [\n      2\n    ]\n  }\n}\n"
+        let _ = undone(plugin(), Uninstall {})?
+        assert text_at("/home/s.json") == "{\n  \"hooks\": {\n    \"Stop\": []\n  }\n}\n"
+    }
+}
+
+test "a held and a released entry leave their file unread" {
+    provide { Memory } {
+        put("/home/s.json", ONE)?
+        let r = plugin()
+        let _ = done(r, hooks([ListedEntry { entry: hook("2") }]))?
+        put("/home/s.json", "not JSON")?
+        let kept = done(r, hooks([ListedEntry { entry: hook("3"), recorded: .Some(hook("2")), hold: true }]))?
+        assert kept.entries == [EntryOutcome { entry: hook("2"), change: .Held }]
+        assert found(r)?.entries == [hook("2")]
+        let gone = undone(r, Uninstall { release_entries: [hook("2")] })?
+        assert gone.entries[0].change == .Released
+        assert text_at("/home/s.json") == "not JSON"
+    }
+}
+
+priv fn sentence_of(r: Record, request: Install) -> str needs { std.sys.Fs, std.Log } {
+    match (try r.install(request)) {
+        .Ok(_) => "<installed>"
+        .Err(e) => e.failure().message
+    }
+}
+
+priv const CHANGED_JSON: str = "Cannot change /home/s.json because it changed while it was being read. Run the command again."
+
+test "a file saved during the write keeps the saved bytes and the next run finishes" {
+    for saved in ["{\"hooks\":{\"Stop\":[1]},\"model\":\"new\"}", "\u{feff}{\"hooks\":{\"Stop\":[1]}}"] {
+        provide { Memory } {
+            put("/home/s.json", ONE)?
+            let request = hooks([ListedEntry { entry: hook("2") }])
+            let said = provide { Meanwhile(.Staging { folder: "/home" }, .Save { path: "/home/s.json", text: saved.clone() }) } { sentence_of(plugin(), request) }
+            assert said == CHANGED_JSON
+            assert text_at("/home/s.json") == saved
+            assert entries_of("/home")? == ["s.json"]
+            assert plugin().has_pending()?
+            assert done(plugin(), request)?.entries[0].change == .Added
+        }
+    }
+}
+
+test "a new file another program saves first keeps its bytes" {
+    provide { Memory } {
+        std.sys.Fs.make_dir_all("/home")?
+        let said = provide { Meanwhile(.Staging { folder: "/home" }, .Save { path: "/home/s.json", text: "{}" }) } { sentence_of(plugin(), hooks([ListedEntry { entry: hook("2") }])) }
+        assert said == CHANGED_JSON
+        assert text_at("/home/s.json") == "{}" && entries_of("/home")? == ["s.json"]
+    }
+}
+
+test "a file that stopped being usable fails the run before anything changes" {
+    for saved in ["{", "{\"hooks\":[]}", "{\"hooks\":{\"Stop\":{}}}"] {
+        provide { Memory } {
+            put("/home/s.json", saved)?
+            assert sentence_of(plugin(), hooks([ListedEntry { entry: hook("2") }])) == CHANGED_JSON
+            assert text_at("/home/s.json") == saved && !exists("/state")?
+        }
+    }
+}
+
+priv fn pending_hook(prior: str, intended: str) -> str {
+    "{\"format\":1,\"state\":\"pending\",\"directories\":[],\"files\":[],\"entries\":[{\"path\":\"/home/s.json\",\"pointer\":[\"hooks\",\"Stop\"],\"prior\":$prior,\"intended\":$intended}]}"
+}
+
+test "a pending entry is resolved by what its file holds" {
+    // The prior value first, because a replacement leaves none of it.
+    for c in [("2", "3", "[2]", "2"), ("2", "3", "[3]", "3"), ("2", "3", "[3,2]", "2"), ("2", "3", "[1]", ""), ("null", "3", "[3]", "3"), ("2", "null", "[1]", "")] {
+        provide { Memory } {
+            put("/home/s.json", "{\"hooks\":{\"Stop\":${c.2}}}")?
+            put("/state/notes.json", pending_hook(c.0, c.1))?
+            let want: Vec<Entry> = if c.3.is_empty() { [] } else { [hook(c.3)] }
+            assert found(plugin())?.entries == want
+        }
+    }
+    provide { Memory } {
+        put("/home/s.json", "not JSON")?
+        put("/state/notes.json", pending_hook("2", "2.0"))?
+        assert found(plugin())?.entries == [hook("2")]
+        put("/state/notes.json", pending_hook("null", "3"))?
+        assert found(plugin())?.entries == [hook("3")]
+    }
+}
+
+test "a pending record stays pending while its file cannot be used" {
+    provide { Memory } {
+        put("/state/notes.json", pending_hook("2", "3"))?
+        put("/home/s.json", "{broken\n")?
+        let r = plugin()
+        assert sentence_of(r, hooks([ListedEntry { entry: hook("3"), recorded: .Some(hook("2")) }])) == CHANGED_JSON
+        assert (try r.uninstall(Uninstall {})) is .Err(_)
+        assert r.has_pending()?
+        // The operator corrects the file, and the value the stopped run wrote is still the library's.
+        put("/home/s.json", "{\"hooks\":{\"Stop\":[3]}}")?
+        let _ = undone(r, Uninstall {})?
+        assert text_at("/home/s.json") == "{\"hooks\":{\"Stop\":[]}}"
+    }
+}

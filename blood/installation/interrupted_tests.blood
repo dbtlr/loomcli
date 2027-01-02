@@ -1,0 +1,318 @@
+/// Runs stopped before and after each file system step, by a power cut and by a kill.
+///
+/// A power cut loses what was not flushed: [[std.sim.sim_fs_cut_sweep]] drops or keeps each unflushed
+/// name and tears each unflushed file, from 16 seeds at each step. A kill loses nothing that was
+/// done, so [[killed_everywhere]] leaves the disk as it stood.
+namespace loom.installation
+
+priv const SETTINGS: str = "/home/me/settings.json"
+priv const SETTINGS_BEFORE: str = "{\"hooks\":{\"Stop\":[1]}}"
+priv const STARTUP: str = "/home/me/.bashrc"
+priv const STARTUP_BEFORE: str = "alias ll='ls -l'\n"
+priv const SCRIPT: str = "/home/me/share/notes/notes.bash"
+priv const PAGE: str = "/home/me/share/man/old.1"
+priv const SKILL: str = "/home/me/skills/notes"
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "<none>" }
+
+priv fn notes() -> Record { Record { folder: "/home/me/state/notes/installation", plugin: "notes" } }
+
+priv fn stop_entry(value: u64) -> Entry { Entry { path: SETTINGS.clone(), pointer: ["hooks", "Stop"], value: std.json.Value.from_u64(value) } }
+
+/// What the plugin's file records, or a failure for one that refuses, which no stop may leave.
+priv fn recorded_now() -> Recorded needs { std.sys.Fs } fails { Error } {
+    match notes().read()? {
+        .Found(r) => r.clone()
+        .Refused(r) => fail .Defect { sentence: r.reason.text() }
+    }
+}
+
+/// Two files, a folder and a JSON entry, and a startup line when `lines`. Version 2 rewrites each,
+/// and no longer lists the page.
+priv fn whole(version: u64, lines: bool) -> Install needs { std.sys.Fs } fails { Error } {
+    let files: Vec<File> = [File { path: SCRIPT.clone(), content: bytes("script $version"), mode: .Some(0o644) }]
+    if version == 1 { files.push(File { path: PAGE.clone(), content: bytes("page") }) }
+    let skill: Vec<FolderFile> = [
+        FolderFile { path: "SKILL.md", content: bytes("skill $version"), generated: true },
+        FolderFile { path: "references/a.md", content: bytes("a $version"), generated: true },
+    ]
+    let listed = ListedEntry { entry: stop_entry(version + 1), recorded: recorded_now()?.entries.get_cloned(0) }
+    Install {
+        files
+        folders: [Folder { path: SKILL.clone(), files: skill }]
+        entries: [listed]
+        lines: if lines { [Line { path: STARTUP.clone(), line: "source notes $version" }] } else { [] }
+    }
+}
+
+priv fn host(e: Error) -> std.sys.IoError { if e is .Io { error } { error.clone() } else { std.sys.io(.Invalid, "$e") } }
+
+priv fn install(version: u64, lines: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    provide { std.Log.Null } {
+        let done = (try notes().install(whole(version, lines) catch { e => fail host(e) }))
+        match done {
+            .Ok(.Installed(_)) => ()
+            .Ok(.Refused(r)) => fail std.sys.io(.Exists, "$r")
+            .Err(e) => fail host(e)
+        }
+    }
+}
+
+priv fn uninstall() needs { std.sys.Fs } fails { std.sys.IoError } {
+    provide { std.Log.Null } {
+        match (try notes().uninstall(Uninstall {})) {
+            .Ok(.Uninstalled(done)) => if done.kept.len() > 0 { fail std.sys.io(.Exists, done.kept[0]) }
+            .Ok(.Refused(r)) => fail std.sys.io(.Exists, "$r")
+            .Err(e) => fail host(e)
+        }
+    }
+}
+
+priv fn prepare() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/home/me")?
+    std.sys.Fs.write(SETTINGS, bytes(SETTINGS_BEFORE))?
+    std.sys.Fs.write(STARTUP, bytes(STARTUP_BEFORE))?
+}
+
+/// Every path below the home, so a leftover of any kind shows.
+priv fn tree() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [e.path.clone() for e in std.fs_ops.walk_dir("/home/me")? if !e.is_dir]
+}
+
+/// Whether a target holds one of the whole contents it may hold, or nothing.
+priv fn whole_or_gone(path: str, name: str) -> bool needs { std.sys.Fs } {
+    let text = text_at(path)
+    text == "<none>" || text == "$name 1" || text == "$name 2"
+}
+
+/// What a stop may leave, before anything recovers it.
+priv fn nothing_torn() -> bool needs { std.sys.Fs } {
+    let settings = text_at(SETTINGS)
+    let skill = text_at("$SKILL/SKILL.md")
+    let reference = text_at("$SKILL/references/a.md")
+    let page = text_at(PAGE)
+    // The folder is published whole: both files are there, of one version, or neither is.
+    let one = (skill == "<none>" && reference == "<none>")
+        || (skill == "skill 1" && reference == "a 1") || (skill == "skill 2" && reference == "a 2")
+    whole_or_gone(SCRIPT, "script") && one && (page == "page" || page == "<none>")
+        && (settings == SETTINGS_BEFORE || (read_strict(settings) ?? .Null) is .Object { .. })
+        && text_at(STARTUP).starts_with(STARTUP_BEFORE)
+}
+
+priv fn installed(version: u64, lines: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let want: Vec<str> = [STARTUP.clone(), SETTINGS.clone()]
+    if version == 1 { want.push(PAGE.clone()) }
+    want.push(SCRIPT.clone())
+    want.push("$SKILL/SKILL.md")
+    want.push("$SKILL/references/a.md")
+    want.push(notes().path())
+    tree()? == want
+        && text_at(SCRIPT) == "script $version" && text_at("$SKILL/SKILL.md") == "skill $version" && text_at("$SKILL/references/a.md") == "a $version"
+        && text_at(SETTINGS) == "{\"hooks\":{\"Stop\":[1,\n      ${version + 1}]}}"
+        && text_at(notes().path()).contains("\"state\":\"committed\"")
+        && (!lines || holds_line(text_at(STARTUP), "source notes $version"))
+}
+
+/// Everything the library wrote is gone, the folders it created included, and the operator's files
+/// are as they were. The record's own folder is never removed.
+priv fn clean() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = [e.path.clone() for e in std.fs_ops.walk_dir("/home/me")?]
+    found == [STARTUP.clone(), SETTINGS.clone(), "/home/me/state", "/home/me/state/notes", "/home/me/state/notes/installation"]
+        && text_at(SETTINGS) == SETTINGS_BEFORE && text_at(STARTUP) == STARTUP_BEFORE
+}
+
+/// What a stopped uninstall may leave once it was run again: nothing but entries under a staging or
+/// retired name. An uninstall writes no pending record, so, as in the reference, no recovery knows
+/// to look for them.
+priv fn clean_but_for_leftovers() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in tree()? {
+        if path != STARTUP && path != SETTINGS && !path.contains(STAGING) && !path.contains(RETIRED) { return false }
+    }
+    !std.sys.Fs.exists(SKILL)? && text_at(SETTINGS) == SETTINGS_BEFORE && text_at(STARTUP) == STARTUP_BEFORE
+}
+
+layer FirstInstall: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { prepare()? }
+    fn run() fails { std.sys.IoError } { install(1, false)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() { return false }
+        install(1, false)?
+        installed(1, false)?
+    }
+}
+
+layer Update: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        prepare()?
+        install(1, false)?
+    }
+    fn run() fails { std.sys.IoError } { install(2, false)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() { return false }
+        install(2, false)?
+        installed(2, false)?
+    }
+}
+
+/// An update that stopped is undone as completely as one that finished.
+layer UpdateThenUninstall: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        prepare()?
+        install(1, false)?
+    }
+    fn run() fails { std.sys.IoError } { install(2, false)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        uninstall()?
+        clean()?
+    }
+}
+
+layer Removal: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        prepare()?
+        install(1, false)?
+    }
+    fn run() fails { std.sys.IoError } { uninstall()? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() { return false }
+        uninstall()?
+        clean_but_for_leftovers()?
+    }
+}
+
+test "a first install survives a power cut at every step" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, FirstInstall } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.first_bad() == (0, false)
+    assert sweep.edges() > 30
+}
+
+test "an update survives a power cut at every step" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, Update } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.first_bad() == (0, false)
+    assert sweep.edges() > 30
+}
+
+test "an update a power cut stopped can be uninstalled whole" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, UpdateThenUninstall } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.first_bad() == (0, false)
+}
+
+test "an uninstall survives a power cut at every step" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, Removal } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.first_bad() == (0, false)
+    assert sweep.edges() > 10
+}
+
+/// Stops `run` before and after each step with the disk as it stood, as a kill does, and answers how
+/// many steps there were and the first stop `verify` refused.
+priv fn killed_everywhere() -> (u64, Option<(u64, bool)>) needs { std.sim.Disk, std.sim.CutSweepTarget } fails { std.sys.IoError } {
+    let edges: u64 = 0
+    let bad: Option<(u64, bool)> = .None
+    loop (at: u64 = 0) {
+        if at > edges { break }
+        for before in [true, false] {
+            let _ = std.sim.Disk.run(.Reset)?
+            std.sim.CutSweepTarget.setup()?
+            let _ = std.sim.Disk.run(.Cut { at, before })?
+            let ran = try std.sim.CutSweepTarget.run()
+            if at == 0 {
+                if ran is .Err(e) { fail e.clone() }
+                if std.sim.Disk.run(.CutState)? is .Cut { edges: n, .. } { edges = n }
+            }
+            let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+            let held = (try std.sim.CutSweepTarget.verify()) is .Ok(ok) && ok
+            if !held && bad is .None { bad = .Some((at, before)) }
+        }
+        continue(at + 1)
+    }
+    (edges, bad)
+}
+
+/// A startup line is appended in one write, so a kill leaves it whole or absent.
+priv fn startup_whole() -> bool needs { std.sys.Fs } {
+    let text = text_at(STARTUP)
+    text == STARTUP_BEFORE || text == "${STARTUP_BEFORE}source notes 1\n" || text == "${STARTUP_BEFORE}source notes 2\n"
+}
+
+layer KilledInstall: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { prepare()? }
+    fn run() fails { std.sys.IoError } { install(1, true)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() || !startup_whole() { return false }
+        install(1, true)?
+        if !installed(1, true)? || !startup_whole() { return false }
+        uninstall()?
+        clean()?
+    }
+}
+
+layer KilledUpdate: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        prepare()?
+        install(1, true)?
+    }
+    fn run() fails { std.sys.IoError } { install(2, true)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() || !startup_whole() { return false }
+        install(2, true)?
+        if !installed(2, true)? || !startup_whole() { return false }
+        uninstall()?
+        clean()?
+    }
+}
+
+layer KilledRemoval: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        prepare()?
+        install(1, true)?
+    }
+    fn run() fails { std.sys.IoError } { uninstall()? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() || !startup_whole() { return false }
+        uninstall()?
+        clean_but_for_leftovers()?
+    }
+}
+
+test "an install killed at any step is finished by the next, and undone by an uninstall" {
+    let (edges, bad) = provide { std.sim.SimDisk, std.sys.SimFs, KilledInstall } { killed_everywhere()? }
+    assert bad is .None
+    assert edges > 30
+}
+
+test "an update killed at any step is finished by the next, and undone by an uninstall" {
+    let (edges, bad) = provide { std.sim.SimDisk, std.sys.SimFs, KilledUpdate } { killed_everywhere()? }
+    assert bad is .None
+    assert edges > 30
+}
+
+test "an uninstall killed at any step is finished by the next" {
+    let (edges, bad) = provide { std.sim.SimDisk, std.sys.SimFs, KilledRemoval } { killed_everywhere()? }
+    assert bad is .None
+    assert edges > 10
+}
+
+/// A line is added in place, so the file keeps its owner and its links, and two runs that append at
+/// once both land. A power cut can therefore tear the added line, as it can any append. What stays
+/// promised is that every byte of the operator's is there and that the next install adds the line.
+layer TornAppend: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { prepare()? }
+    fn run() fails { std.sys.IoError } { install(1, true)? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !nothing_torn() { return false }
+        install(1, true)?
+        nothing_torn() && installed(1, true)?
+    }
+}
+
+test "a power cut while a startup line is added keeps every byte of the operator's" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, TornAppend } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.first_bad() == (0, false)
+}

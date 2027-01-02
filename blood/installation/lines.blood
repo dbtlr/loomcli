@@ -1,0 +1,162 @@
+/// What a run does to each startup line, decided before anything is written.
+namespace loom.installation
+
+@derive(Copy, std.Eq)
+priv enum LineChange {
+    Add
+    /// The file holds the recorded line.
+    Hold
+    /// The file holds a line the record does not: the operator added it, so it is never recorded.
+    Present
+    Replace
+    Remove
+    /// The file no longer holds the recorded line.
+    NotHeld
+    /// Dropped from the record with its file unread.
+    Release
+}
+
+/// `line` is the text after the change, or the recorded one where the change leaves none.
+priv struct LineAction { change: LineChange, path: str, line: str, prior: Option<str>, found: Option<Text> }
+
+/// What happened to the startup lines.
+@derive(std.Eq, std.Show)
+pub struct LinesOutcome {
+    pub added: Vec<Line> = []
+    /// Lines the file already held, recorded or not.
+    pub held: Vec<Line> = []
+    /// Lines whose recorded text was replaced, by their new text.
+    pub replaced: Vec<Line> = []
+    pub removed: Vec<Line> = []
+    /// Recorded lines the file no longer holds.
+    pub no_longer_held: Vec<Line> = []
+    /// Recorded lines the plugin released.
+    pub released: Vec<Line> = []
+}
+
+/// The text of a startup file the library would change. A plugin judges the file first, so one it
+/// cannot read here is the plugin's defect.
+priv fn changeable(path: str) -> OwnedRead needs { std.sys.Fs } fails { Error } {
+    let read = read_owned(path)?
+    match read {
+        .Unreadable => fail .Defect { sentence: startup_unreadable(path) }
+        .UnknownEncoding => fail .Defect { sentence: startup_encoding(path) }
+        _ => ()
+    }
+    read
+}
+
+priv fn listed_line(listed: Line, prior: Option<str>, found: Option<Text>, update: bool) -> LineAction {
+    let change: LineChange = .Add
+    let holds = false
+    let holds_prior = false
+    if found is .Some(f) {
+        holds = holds_line(f.text, listed.line)
+        if prior is .Some(p) { holds_prior = holds_line(f.text, p) }
+    }
+    let same = prior is .Some(p) && p == listed.line
+    if prior is .Some(_) && !same && holds_prior { change = .Replace }
+        else if holds { change = if same { .Hold } else { .Present } }
+        else if prior is .Some(_) && update { change = .NotHeld }
+    let line = listed.line.clone()
+    if change == .NotHeld && prior is .Some(p) { line = p.clone() }
+    LineAction { change, path: listed.path.clone(), line, prior: prior.clone(), found: found.clone() }
+}
+
+/// What a run does to recorded lines it does not list, as an uninstall does to every one.
+priv fn unlisted_lines(recorded: Vec<Line>, release: Vec<str>, mut out: Vec<LineAction>) needs { std.sys.Fs } fails { Error } {
+    for r in recorded {
+        let act = LineAction { change: .NotHeld, path: r.path.clone(), line: r.line.clone(), prior: .Some(r.line.clone()), found: .None }
+        if release.contains(r.path) { act.change = .Release } else if changeable(r.path)? is .Found(found) {
+            if holds_line(found.text, r.line) {
+                act.change = .Remove
+                act.found = .Some(found.clone())
+            }
+        }
+        out.push(move act)
+    }
+}
+
+/// What an install does to every line it lists or the record holds. A listed startup file that is
+/// not a file or nothing is refused.
+priv fn plan_lines(request: Install, recorded: Vec<Line>, mut refused: Vec<Refusal>) -> Vec<LineAction> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<LineAction> = []
+    for listed in request.lines {
+        let prior: Option<str> = .None
+        for r in recorded { if r.path == listed.path { prior = .Some(r.line.clone()) } }
+        match changeable(listed.path)? {
+            .NotFile(reason) => refused.push(Refusal { path: listed.path.clone(), reason })
+            .Found(found) => out.push(listed_line(listed, prior, .Some(found.clone()), request.update))
+            _ => out.push(listed_line(listed, prior, .None, request.update))
+        }
+    }
+    let unlisted: Vec<Line> = [r.clone() for r in recorded if !request.lines.any({ l => l.path == r.path })]
+    unlisted_lines(unlisted, request.release, mut out)?
+    out
+}
+
+/// The pending form. A released line has none, so recovery never reads its file, and neither has one
+/// the operator added, so recovery never records it.
+priv fn pending_line(a: LineAction) -> Option<PendingLine> {
+    let intended: Option<str> = match a.change {
+        .Present | .Release => return .None
+        .Remove | .NotHeld => .None
+        .Add | .Hold | .Replace => .Some(a.line.clone())
+    }
+    .Some(PendingLine { path: a.path.clone(), prior: a.prior.clone(), intended })
+}
+
+priv fn committed_line(a: LineAction) -> Option<Line> {
+    if a.change == .Add || a.change == .Hold || a.change == .Replace { .Some(Line { path: a.path.clone(), line: a.line.clone() }) } else { .None }
+}
+
+/// Adds a line to the file the plan read, or creates the file when there was none. One another run
+/// created since is read again, and gets the line unless it already holds it.
+priv fn add_line(path: str, line: str, found: Option<Text>) needs { std.sys.Fs } fails { Error } {
+    if found is .Some(f) {
+        append(path, std.bytes.of_str(appendix(f.text, line)))?
+        return
+    }
+    if create_new(path, std.bytes.of_str("$line\n"), STARTUP_MODE)? { return }
+    let .Found(created) = changeable(path)? else { fail .Defect { sentence: startup_changed(path) } }
+    if !holds_line(created.text, line) { append(path, std.bytes.of_str(appendix(created.text, line)))? }
+}
+
+priv fn apply_line(a: LineAction) needs { std.sys.Fs, std.Log } fails { Error } {
+    match a.change {
+        .Add => add_line(a.path, a.line, a.found)?
+        .Replace | .Remove => {
+            let .Some(found) = a.found else { return }
+            rewrite_lines(a.path, found, a.prior ?? "", if a.change == .Replace { .Some(a.line.clone()) } else { .None })?
+        }
+        .Hold | .Present | .NotHeld | .Release => return
+    }
+    written(a.path)
+}
+
+priv fn lines_outcome(actions: Vec<LineAction>) -> Option<LinesOutcome> {
+    if actions.len() == 0 { return .None }
+    let out = LinesOutcome {}
+    for a in actions {
+        let line = Line { path: a.path.clone(), line: a.line.clone() }
+        match a.change {
+            .Add => out.added.push(move line)
+            .Hold | .Present => out.held.push(move line)
+            .Replace => out.replaced.push(move line)
+            .Remove => out.removed.push(move line)
+            .NotHeld => out.no_longer_held.push(move line)
+            .Release => out.released.push(move line)
+        }
+    }
+    .Some(out)
+}
+
+/// The line a pending one resolves to: the intended text when its file holds it, else the prior one
+/// when it holds that, else none.
+priv fn held_line(p: PendingLine) -> Option<Line> needs { std.sys.Fs } fails { Error } {
+    let .Found(found) = read_owned(p.path)? else { return .None }
+    for text in [p.intended.clone(), p.prior.clone()] {
+        if text is .Some(line) && holds_line(found.text, line) { return .Some(Line { path: p.path.clone(), line: line.clone() }) }
+    }
+    .None
+}
