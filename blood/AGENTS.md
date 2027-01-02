@@ -29,14 +29,16 @@ Never work around the language to copy a TypeScript or Rust shape. Find the Bloo
 
 Each phase runs through the same `loom.App` layers. Forward operations you do not implement with `..`. The last layer in `provide` wraps the earlier ones. That determines middleware precedence. Every layer can participate in a tool call on either side of `loom.mcp.Plugin`.
 
-1. In `declare`, add Commands and globals. Declare once per graph. In `attach`, contribute options and views across the complete tree with `g.attach_options<T>` or `c.attach`. Call the inner operation first in both phases.
-2. In `edit`, apply application changes after attachments, including `loom.Edits` and presentation order. Read your options by their original names with `loom.own_options<T>`, `inv.held` or `inv.option`.
-3. In `judge(g, mut faults)`, inspect the finished graph by borrow and append findings. Check configuration links, service routes and projection conflicts here. A graph with faults cannot dispatch.
-4. At run time, `claim` takes an unknown long option, `configure` fills options from a file, `prepare` settles the view, `answer` can respond ahead of an input fault, and `check` reports input issues. `loom.locate` places a half-typed word.
+1. In `declare`, call the inner operation first, then add Commands and globals with `g.add_commands` and `g.add_globals`. Declare once per graph.
+2. In `attach`, contribute options and views across the complete tree **before** calling the inner operation. `g.attach_options<T>` and `c.attach` append in this order. An inner formatter then sees views added by outer layers.
+3. In `edit`, call the inner operation first so the last layer has the final say. Apply changes such as `loom.Edits` and `g.order_commands` here. Read options by their original names with `loom.own_options<T>`, `inv.held` or `inv.option`.
+4. In `judge(g, mut faults)`, inspect the finished graph by borrow and append findings before calling the inner operation. Check configuration links, service routes and projection conflicts here. A faulty graph ends the run before environment preparation, parsing or early answers.
 
-Use `loom.App.dispatch(inv, invoke)?` to continue the current invocation. To start another Command, an action or middleware calls the scoped `invoke: loom.Call -> loom.Reply` it received at dispatch. This starts at the outermost layer with the assembled graph and prepared environment. The child has its own inputs, output capture and failure, and shares the enclosing cancellation scope. An embedding host calls `loom.call` with the complete application in scope. MCP uses the same named invocation path. Its option exposure applies to the tool call alone.
+At run time, `environment` prepares variables, `claim` takes an unknown long option, `configure` fills options from a file, `prepare` settles the view, `answer` can respond ahead of an input fault, and `check` reports input issues. `loom.locate` places a half-typed word.
 
-A plugin that holds per-call state can save and restore it in `begin_call` and `end_call`. These surround each named call from before configuration through failure reporting, including early answers. Enter outer layers first and leave them last. Calls nest synchronously. MCP continues to serve one tool call at a time.
+Use `loom.App.dispatch(inv, invoke)?` to continue the current invocation. To start another Command, an action or middleware calls the scoped `invoke: loom.Call -> loom.Reply` it received at dispatch. This starts at the outermost layer with the assembled graph and prepared environment. The child has its own inputs, output capture and failure, and shares the enclosing cancellation scope. MCP uses this same callback. `Call.caller_input` adjusts who can supply a missing option in this call's messages alone.
+
+An embedding host calls `loom.call` with the complete application in scope. It checks the assembled graph and prepares the environment as a command-line run does. Plugins save and restore per-run state in `begin_call` and `end_call`. These surround every command-line and named run after graph checks, before environment preparation and through failure reporting, including early answers and cancellation. Enter outer layers first and leave them last. Calls nest synchronously.
 
 ## Rules
 

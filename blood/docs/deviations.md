@@ -26,7 +26,9 @@ binds: blood
 | Installation | Every step is flushed to disk before the next relies on it, so a run survives a power cut as well as a kill. It costs several flushes per file. | The reference leaves flushing to the system. An operator's files are worth the wait. |
 | Installation | Checking that a folder can be written creates an empty file there and removes it. A kill between the two leaves the empty file. | Asking the system directly, with `access(2)`, needs native code in Blood. |
 | Installation | JSON nested more than 500 levels deep counts as broken. | Reading it deeper could overflow the stack. |
-| Localization | A phrasebook is data: a sentence's id and a text with named placeholders, such as `Unbekannte Option {spelling}.` A phrase has to use every placeholder of the sentence. | Stored functions in Blood cannot capture state, require services or declare failures. |
+| Invocation by name | A middleware also receives `invoke`. | A plugin implements its Commands and middleware in the same `dispatch` operation. |
+| Invocation by name | Nested calls run synchronously and share their enclosing cancellation scope. | The scoped callback borrows the application, whose layers can require services confined to the calling task. |
+| Localization | A phrasebook is data: a sentence's id and a text with named placeholders, such as `Unbekannte Option {spelling}.` A phrase has to use every placeholder of the sentence. | The graph can check the placeholders in each translation before dispatch. |
 | Localization | Where the reference's function chooses between wordings, each wording has an id of its own, such as `.one` or `.several`. | A text cannot choose. |
 | Localization | A mistake in any language's book ends every run. | It is found when the command graph is judged, whatever language the run is in. |
 | Logging | An application logs through `std.Log`. `loom.LogLines` shows its events at `-v`. | It is Blood's own logging service, so a program's other libraries reach the same lines. |
@@ -63,7 +65,6 @@ binds: blood
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
 | Signals | Under `nohup`, `loom.main_on_signals` does not listen for a closed terminal, so the work goes on. On macOS nothing says that the signal is ignored, and there it ends the run. | An operator who types `nohup` asks for exactly that. |
 | Skills | Files that are loaded rather than embedded come from one layer of `loom.skills.Loader`, asked by the skill's name. | Stored functions in Blood cannot capture state, require services or declare failures. |
-| Skills | An application cannot replace the text of a `status` view, here or under `hooks`. | These views currently have fixed layouts. |
 | Skills | An application calls `loom.skills.refresh` from its own `AfterReplace` layer after a self-update. | A ready-made layer would bring the network access of self-update into every application that has skills. |
 | Styles | One padded frame adds at most 1,048,576 columns to a line. | A mistaken width would otherwise use all memory, and an allocation failure in Blood ends the process. |
 | Validators | A validator is a type that implements `loom.Value`, or a function an author calls from one. There is no `pipe` or `createValidator`. | Blood libraries read values through a trait on the type. |
@@ -75,6 +76,7 @@ binds: blood
 
 Known differences that are not intended. Each leaves this list when it is fixed.
 
+- An application cannot replace the text of a `status` view in skills or agent hooks.
 - An issue an author words has no id, so a program can tell only Loom's own kinds of rejection apart.
 - A declaration mistake found while the layers declare prints one sentence. The reference prints a Developer Diagnostic with the declaration, the finding and a correction.
 - There is no time zone validator.
