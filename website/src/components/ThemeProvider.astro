@@ -37,6 +37,10 @@
     systemLight.addEventListener('change', () => apply(root.dataset.themeChoice));
     addEventListener('pageshow', (event) => {
       apply(event.persisted ? savedChoice() : root.dataset.themeChoice);
+      // HTML that was cut off can lack the script in ThemeSync.astro that shows a control.
+      for (const control of document.querySelectorAll('starlight-theme-select')) {
+        control.dataset.synced = '';
+      }
     });
     document.addEventListener('change', ({ target }) => {
       if (!target.matches('starlight-theme-select select')) return;

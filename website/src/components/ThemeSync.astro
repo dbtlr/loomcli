@@ -1,0 +1,22 @@
+---
+/**
+ * Goes directly after each `starlight-theme-select`. The browser can draw a control before this
+ * script arrives, while its select still says Auto, so the control stays hidden in its own space
+ * until it shows the page's choice. Nothing inside it may set `visibility: visible`, which would
+ * show through.
+ */
+---
+
+<script is:inline>
+  {
+    const control = document.currentScript.previousElementSibling;
+    control.querySelector('select').value = document.documentElement.dataset.themeChoice;
+    control.dataset.synced = '';
+  }
+</script>
+
+<style is:global>
+  starlight-theme-select:not([data-synced]) {
+    visibility: hidden;
+  }
+</style>

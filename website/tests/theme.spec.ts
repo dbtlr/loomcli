@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { themeControl } from './theme.ts';
+import { themeControl, useTheme } from './theme.ts';
 
 const sitePages = [
   '/',
@@ -14,6 +14,60 @@ const sitePages = [
 async function expectTheme(page: Page, theme: 'dark' | 'light', choice: string) {
   await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
   await expect(themeControl(page)).toHaveValue(choice);
+}
+
+/** Records each frame's page scheme, then the value of every theme control the reader can see. */
+async function recordFrames(page: Page) {
+  await page.addInitScript(() => {
+    const frames = new Set<string>();
+    Object.assign(window, { themeFrames: frames });
+    const record = () => {
+      const controls = [
+        ...document.querySelectorAll<HTMLSelectElement>('starlight-theme-select select'),
+      ].filter((select) => select.checkVisibility({ visibilityProperty: true }));
+      const { colorScheme } = getComputedStyle(document.documentElement);
+      frames.add([colorScheme, ...controls.map(({ value }) => value)].join(' '));
+      requestAnimationFrame(record);
+    };
+    requestAnimationFrame(record);
+  });
+}
+
+/** Waits for a frame with a visible control on Dark, then expects no frame to show another theme. */
+async function expectOnlyDarkFrames(page: Page) {
+  const frames = () =>
+    page.evaluate(() => [...(window as unknown as { themeFrames: Set<string> }).themeFrames]);
+  await expect.poll(frames).toContain('dark dark');
+  expect((await frames()).filter((frame) => !['dark', 'dark dark'].includes(frame))).toEqual([]);
+}
+
+/**
+ * Opens a page whose HTML stops arriving after `boundary` in one of its theme controls, until the
+ * returned function lets the rest through. A script the browser has to wait for holds the parser
+ * there, and the browser keeps drawing what it has.
+ */
+async function openPaused(page: Page, path: string, index: number, boundary: string) {
+  const { promise: resumed, resolve: resume } = Promise.withResolvers<void>();
+  await page.route('**/pause.js', async (route) => {
+    await resumed;
+    await route.fulfill({
+      body: 'document.currentScript.remove();',
+      contentType: 'text/javascript',
+    });
+  });
+  await page.route(`**${path}`, async (route) => {
+    const html = await (await route.fetch()).text();
+    const parts = html.split('<starlight-theme-select');
+    const control = parts[index + 1];
+    if (!control?.includes(boundary)) throw new Error(`Expected ${boundary} in control ${index}`);
+    parts[index + 1] = control.replace(boundary, `${boundary}<script src="/pause.js"></script>`);
+    await route.fulfill({
+      body: parts.join('<starlight-theme-select'),
+      contentType: 'text/html; charset=utf-8',
+    });
+  });
+  await page.goto(path, { waitUntil: 'commit' });
+  return resume;
 }
 
 test('one choice covers the homepage, both languages and the 404 page', async ({ page }) => {
@@ -67,24 +121,30 @@ for (const path of ['/', '/typescript/getting-started/']) {
 
   test(`no frame of ${path} shows another theme before the saved one`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.addInitScript(() => {
-      localStorage.setItem('starlight-theme', 'dark');
-      const frames = new Set<string>();
-      Object.assign(window, { themeFrames: frames });
-      const record = () => {
-        const controls = document.querySelectorAll<HTMLSelectElement>('label select');
-        const { colorScheme } = getComputedStyle(document.documentElement);
-        frames.add([colorScheme, ...Array.from(controls, ({ value }) => value)].join(' '));
-        requestAnimationFrame(record);
-      };
-      requestAnimationFrame(record);
+    await useTheme(page, 'dark');
+    await recordFrames(page);
+    await page.goto(path);
+    await expectTheme(page, 'dark', 'dark');
+    await expectOnlyDarkFrames(page);
+  });
+
+  test(`the control on ${path} still works when the HTML is cut off after it`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await useTheme(page, 'dark');
+    await recordFrames(page);
+    await page.route(`**${path}`, async (route) => {
+      const html = await (await route.fetch()).text();
+      const end = '</starlight-theme-select>';
+      await route.fulfill({
+        body: html.slice(0, html.indexOf(end) + end.length),
+        contentType: 'text/html; charset=utf-8',
+      });
     });
     await page.goto(path);
     await expectTheme(page, 'dark', 'dark');
-    const frames = await page.evaluate(() => [
-      ...(window as unknown as { themeFrames: Set<string> }).themeFrames,
-    ]);
-    expect(frames.filter((frame) => !/^dark( dark)*$/u.test(frame))).toEqual([]);
+    await expectOnlyDarkFrames(page);
+    await themeControl(page).selectOption('auto');
+    await expectTheme(page, 'light', 'auto');
   });
 
   test(`blocked storage leaves ${path} on Auto, and the control still works`, async ({ page }) => {
@@ -147,6 +207,60 @@ for (const path of ['/', '/typescript/getting-started/']) {
     });
     await expectTheme(page, 'light', 'light');
   });
+}
+
+for (const { index, name, path, width } of [
+  { index: 0, name: 'the homepage', path: '/', width: 1280 },
+  { index: 0, name: 'the phone homepage', path: '/', width: 390 },
+  { index: 0, name: 'the docs header', path: '/typescript/getting-started/', width: 1280 },
+  { index: 1, name: 'the docs phone menu', path: '/typescript/getting-started/', width: 390 },
+]) {
+  for (const boundary of ['</option>', '</starlight-theme-select>']) {
+    test(`the control in ${name} waits for its choice when HTML stops after ${boundary}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ height: 844, width });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await useTheme(page, 'dark');
+      await recordFrames(page);
+      const resume = await openPaused(page, path, index, boundary);
+      const control = page.locator('starlight-theme-select').nth(index);
+      await expect(control.locator('option')).toHaveCount(boundary === '</option>' ? 1 : 3);
+      if (index === 1) await page.getByRole('button', { name: 'Menu' }).click();
+
+      // The browser has drawn the page so far. The control has its space, and nothing in it shows
+      // or takes focus or a click.
+      const pending = await control.evaluate(async (element) => {
+        await new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        });
+        const { height, left, top, width: across } = element.getBoundingClientRect();
+        const select = element.querySelector('select');
+        select?.focus();
+        return {
+          clickable: element.contains(
+            document.elementFromPoint(left + across / 2, top + height / 2),
+          ),
+          focused: document.activeElement === select,
+          visible: [element, ...element.querySelectorAll('*')].filter((part) =>
+            part.checkVisibility({ visibilityProperty: true }),
+          ).length,
+        };
+      });
+      expect(pending).toEqual({ clickable: false, focused: false, visible: 0 });
+      await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+      await page.evaluate(() => document.fonts.load('560 15px "Onest Variable"'));
+      const reserved = await control.locator('label').boundingBox();
+      expect(reserved?.width).toBeGreaterThanOrEqual(44);
+
+      resume();
+      await expectTheme(page, 'dark', 'dark');
+      await expectOnlyDarkFrames(page);
+      expect(await control.locator('label').boundingBox()).toEqual(reserved);
+      await themeControl(page).selectOption('auto');
+      await expectTheme(page, 'light', 'auto');
+    });
+  }
 }
 
 test('the phone menu holds the same control, and switching language keeps the theme', async ({

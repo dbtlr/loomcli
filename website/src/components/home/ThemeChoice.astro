@@ -1,4 +1,6 @@
 ---
+import ThemeSync from '../ThemeSync.astro';
+
 /** The homepage's theme control. An invisible native select covers the drawn one. */
 const choices = [
   {
@@ -40,10 +42,7 @@ const choices = [
     </select>
   </label>
 </starlight-theme-select>
-<script is:inline>
-  document.currentScript.previousElementSibling.querySelector('select').value =
-    document.documentElement.dataset.themeChoice;
-</script>
+<ThemeSync />
 
 <style>
   starlight-theme-select {
@@ -100,7 +99,7 @@ const choices = [
   :global([data-theme-choice='dark']) .names > [data-choice='dark'],
   :global([data-theme-choice='light']) .names > [data-choice='light'],
   :global([data-theme-choice='auto']) .names > [data-choice='auto'] {
-    visibility: visible;
+    visibility: inherit;
   }
 
   :global(:not([data-theme-choice='dark'])) > body svg[data-choice='dark'],
