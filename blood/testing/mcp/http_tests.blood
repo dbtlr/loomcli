@@ -155,3 +155,39 @@ test "a server that cannot listen says why" {
         assert loom.run(words("mcp --http :80")) == 2 && Wire.errors().ends_with("desk: Option \"--http\": Supply a port, such as 8080, or host:port, such as 127.0.0.1:8080 or [::1]:8080.\n")
     }
 }
+
+/// The client lives outside the server's scope so a failed connection really is a refusal.
+test "HTTP stops listening before joining a worker that is still cleaning up" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings {}) } {
+        let code: u8 = 0
+        scope {
+            let client = fork {
+                let request = alone("tools/call", "wait", calls(1, "wait", "cleanup"))
+                let _ = exchange(request, "0\r\n\r\n")
+                assert await_note("cleaning")
+                let refused = match try dial() {
+                    .Ok(fd) => {
+                        std.sys.Net.close_quiet(move fd)
+                        false
+                    }
+                    .Err(e) => e.kind == std.sys.io_of(std.os.ECONNREFUSED, "").kind
+                }
+                Wire.note("release")
+                refused
+            }
+            scope {
+                let token = std.tasks.scope_token()
+                scope {
+                    let stop = fork {
+                        assert await_note("waiting cleanup")
+                        token.cancel()
+                    }
+                    code = serve("mcp --http 0")
+                    stop.join_ok()
+                }
+            }
+            assert client.join_ok()
+        }
+        assert code == 130 && Wire.notes().contains("stopped cleanup")
+    }
+}

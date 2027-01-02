@@ -46,7 +46,16 @@ The MCP plugin runs tool calls concurrently by default over stdio and HTTP. Supp
 
 See [the agents application](conformance/apps/agents/main.blood) for the wiring. Its `Tools` layer provides `loom.mcp.Local` and `loom.mcp.Snapshot(entry)` before calling the same `application(entry)` as `loom.mcp.main_with_args`. The compiler requires a worker or an explicit `Serial` wherever the plugin is installed. `Local` supplies `Serial` inside an individual tool. For the logging plugin, provide `loom.logging.Live` on the server, wrap its `Records` with `loom.logging.PerCall` inside the worker and install `loom.logging.Log` and `loom.logging.Plugin` in the common function.
 
-A concurrent worker gets the assembled graph, prepared environment and outer log destination and verbosity. Supply `std.sys.Env` from a read-only snapshot of the server environment. A named call has no terminal. Create fresh invocation layers for output capture, configuration and the call's own log scope. Share the outer run's file plan, fallback, one-time announcements and warnings, and last write error. The worker skips graph assembly and environment preparation. Nested Commands use the worker's full stack. Each tool owns its progress token, captured streams and cancellation scope. A client may reuse an id after cancellation. A late event or result from the earlier call cannot reach the new one.
+To keep graceful signal handling, give `application` a second parameter, `unwind: bool = false`. In `main`, use `loom.mcp.main_with_args({ e => application(e, true) })`. The worker still calls `application(entry)`. Inside the shared `provide` block, select the signal-aware entry only for the host process.
+
+```blood
+if unwind {
+    return loom.Reply { exit: loom.main_on_signals(), out: "", err: "", failure: .None }
+}
+entry.run()
+```
+
+A concurrent worker gets the assembled graph, prepared environment and outer log destination and verbosity. `Snapshot` supplies `std.sys.Env` from a read-only copy of the prepared environment, including variables a plugin imported. Read `inv.env` for the same values in CLI, serial and concurrent calls. A named call has no terminal. Create fresh invocation layers for output capture, configuration and the call's own log scope. Share the outer run's file plan, fallback, one-time announcements and warnings, and last write error. The worker skips graph assembly and environment preparation. Nested Commands use the worker's full stack. Each tool owns its progress token, captured streams and cancellation scope. A client may reuse an id after cancellation. A late event or result from the earlier call cannot reach the new one.
 
 Answer calls as they finish. Loom imposes no concurrency limit or action deadline. Cancellation follows the [MCP transport rules](../docs/plugins/mcp.md) for each revision. The cancelled call sends no further progress or reply. Cancellation wakes cooperative waits and leaves other calls running. A serial call cancelled before it starts never dispatches. Over stdio, cancel unfinished calls immediately on EOF, join them, close subscriptions and exit 0. HTTP ignores stdin. On server shutdown, cancel all calls, tear down open subscriptions on both transports and join work within the existing process shutdown policy.
 

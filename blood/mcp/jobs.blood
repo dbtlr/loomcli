@@ -40,8 +40,8 @@ priv fn complete(d: Desk, number: u64, answer: Answer) {
     }
 }
 
-/// Retain only live tasks between requests. Joining an unfinished task here would block the
-/// dispatcher, including calls from other HTTP sessions.
+/// Join finished tasks before dispatching the next request. Join the rest at shutdown so a
+/// pending call cannot block a new request from this or another session.
 priv fn reap(move tasks: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
     let live = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
     for t in move tasks {

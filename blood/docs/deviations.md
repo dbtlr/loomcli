@@ -37,6 +37,7 @@ binds: blood
 | Logging | A record names a plugin by the event's `target`. | That is `std.Log`'s own field for who speaks. |
 | Markdown | Lists, quotes and emphasis nest at most 64 deep, and a marker past that is text. | Reading deeper could overflow the stack. |
 | MCP | Concurrent serving uses a worker layer to supply fresh invocation state. An application may select `loom.mcp.Serial` to serve one call at a time. | Blood permits only shareable services to cross task boundaries. A scoped action callback borrows the layers on its own task. |
+| MCP | A new call may wait for a running call to finish when the runtime exhausts its thread pool. | Blood limits the number of threads available to tasks. A waiting call holds threads for its action and cancellation watcher, and progress reporting uses additional threads. |
 | MCP | A call sent just before stdin closes may be cancelled without a reply even if its action never waits. Keep stdin open until the reply arrives. | Rust polls a call up to its first wait. Blood schedules it on a task that may still be starting when the input ends. |
 | MCP | An application lists `loom.mcp.Authorize.Anyone`, or its own layer of `loom.mcp.Authorize`. | Who may call is then written where the application is put together. |
 | MCP | Blood's own `mcp` package is not used. | It matched none of the 13 shared cases it was tried on: it orders the fields of a reply in its own way and has its own error sentences. |

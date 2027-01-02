@@ -125,9 +125,35 @@ priv fn serve_http(inv: loom.Invocation, a: Address, s: Settings, invoke: loom.C
     let listener = std.sys.Net.listen(target, std.sys.ListenOptions {}) catch {
         std.sys.IoError { kind, .. } => fail loom.Failure.fatal(bind_failed(app, a.written, code_name(kind)))
     }
-    let served = try serve_on(inv, a, s, target, listener, invoke)
-    std.sys.Net.close_quiet(move listener)
-    served?
+    let setup = try prepare_listener(app, a, target, listener)
+    match move setup {
+        .Err(f) => {
+            std.sys.Net.close_quiet(move listener)
+            fail f
+        }
+        .Ok((poller, waker)) => serve_on(inv, s, Listening { listener, poller }, move waker, invoke)?
+    }
+}
+
+priv linear struct Listening { listener: std.os.Fd, poller: std.sys.Poller }
+
+priv fn prepare_listener(app: str, a: Address, target: std.sys.SocketAddr, listener: std.os.Fd) -> (std.sys.Poller, std.sys.Waker)
+    needs { loom.Out, Authorize, std.sys.Net, std.sys.Poll } fails { loom.Failure }
+{
+    let unready = loom.Failure.fatal(bind_failed(app, a.written, "unknown"))
+    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => fail unready }
+    std.sys.Net.set_nonblocking(listener, true) catch { std.sys.IoError { .. } => fail unready }
+    if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() }
+    if !is_loopback(target) { loom.warn(if Authorize.judges() { cleartext(a.written) } else { open_network(a.written) })? }
+    loom.Out.write(.Out, loom.style.escape("${endpoint(target, port, a)}\n"))?
+    let poller = std.sys.Poll.open() catch { std.sys.IoError { .. } => fail unready }
+    let waker = poller.waker(std.sys.WAKE_TOKEN) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Poll.close(mut poller) ?? ()
+            fail unready
+        }
+    }
+    (poller, move waker)
 }
 
 priv struct Unbound { code: str }
@@ -155,17 +181,9 @@ priv fn code_name(kind: std.sys.IoKind) -> str {
     }
 }
 
-priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.SocketAddr, listener: std.os.Fd, invoke: loom.Call -> loom.Reply)
+priv fn serve_on(inv: loom.Invocation, s: Settings, move listening: Listening, move waker: std.sys.Waker, invoke: loom.Call -> loom.Reply)
     needs { Worker, loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
 {
-    let unready = loom.Failure.fatal(bind_failed(inv.graph.name, a.written, "unknown"))
-    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => fail unready }
-    std.sys.Net.set_nonblocking(listener, true) catch { std.sys.IoError { .. } => fail unready }
-    if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() }
-    if !is_loopback(target) { loom.warn(if Authorize.judges() { cleartext(a.written) } else { open_network(a.written) })? }
-    loom.Out.write(.Out, loom.style.escape("${endpoint(target, port, a)}\n"))?
-    let poller = std.sys.Poll.open() catch { std.sys.IoError { .. } => fail unready }
-    let waker = poller.waker(std.sys.WAKE_TOKEN) catch { std.sys.IoError { .. } => fail unready }
     let d = open_desk(hub_of(inv.graph), .Some(move waker))
     let idle: u64 = if s.session_idle.ns > 0 { s.session_idle.ns.to_u64() } else { 0 }
     let ended = Ended {}
@@ -183,17 +201,22 @@ priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.
         } else { close_watcher(move w) }
     }
     // A task cannot take a value from the one that starts it, except through a channel.
-    let handed: std.sync.Channel<std.sys.Poller> = std.sync.Channel.new(1)
-    let _ = handed.try_send(move poller)
+    let handed = std.sync.Channel.new<Listening>(1)
+    match handed.try_send(move listening) {
+        .Ok => ()
+        .Err(e) => match move e {
+            .Full { item } | .Closed { item } => close_listening(move item)
+        }
+    }
     scope {
-        let sockets = fork { serve_sockets(d, listener, handed, endings, Server { limit: s.max_body_bytes, idle }) }
+        let sockets = fork { serve_sockets(d, handed, endings, Server { limit: s.max_body_bytes, idle }) }
         run_jobs(d, inv, invoke)
         change_hub(d) { mut h => end_all(mut h) }
         d.jobs.close()
         if d.waker is .Some(w) { w.wake() }
         ended = sockets.join_ok()
     }
-    handed.release()
+    handed.close_drain { move unused => close_listening(move unused) }
     close_desk(move d)
     for w in move watchers { close_watcher(move w) }
     let exit = if ended.exit != 0 { ended.exit } else if std.tasks.scope_cancelled() { 130 } else { 0 }
@@ -209,12 +232,20 @@ priv fn close_watcher(move w: std.sys.SignalWatcher) needs { std.sys.Signals } {
 priv fn token(raw: u64) -> std.sys.Token { std.sys.Token { raw } }
 priv fn reading() -> std.sys.Interest { std.sys.Interest.of(.Readable) }
 
+/// Release both handles if cancellation prevented the socket task from starting.
+priv fn close_listening(move pair: Listening) needs { std.sys.Net, std.sys.Poll } {
+    let Listening { listener, poller } = move pair
+    std.sys.Net.close_quiet(move listener)
+    std.sys.Poll.close(mut poller) ?? ()
+}
+
 /// Serves sockets until the desk's jobs close or a signal ends the server.
-priv fn serve_sockets(d: Desk, listener: std.os.Fd, handed: std.sync.Channel<std.sys.Poller>, endings: Vec<Ending>, move server: Server) -> Ended
+priv fn serve_sockets(d: Desk, handed: std.sync.Channel<Listening>, endings: Vec<Ending>, move server: Server) -> Ended
     needs { Authorize, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random }
 {
     let s = move server
-    let .Ok(p) = handed.try_recv() else { d.jobs.close(); return Ended {} }
+    let .Ok(pair) = handed.try_recv() else { d.jobs.close(); return Ended {} }
+    let Listening { listener, poller: p } = move pair
     let fds: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
     let events: Vec<std.sys.PollEvent> = []
     let keys = FIRST_CONN
@@ -245,7 +276,8 @@ priv fn serve_sockets(d: Desk, listener: std.os.Fd, handed: std.sync.Channel<std
         check_deadlines(d, mut s, now)
         flush_all(d, mut p, mut s, mut fds, now)
     }
-    // Without a listener there is nothing to serve, so the run ends too.
+    // Refuse new connections while cancelled workers are still unwinding.
+    std.sys.Net.close_quiet(move listener)
     change_hub(d) { mut h => silence(mut h); end_all(mut h) }
     d.jobs.close()
     let stopped = std.sys.Clock.now()

@@ -127,6 +127,10 @@ layer DeskApp: loom.App needs { loom.Out, Wire, std.tasks.Tasks, std.sys.Clock, 
                 Wire.note("waiting ${a.word}")
                 let _ = try std.tasks.sleep(std.time.seconds(15))
                 assert std.tasks.scope_cancelled()
+                if a.word == "cleanup" {
+                    Wire.note("cleaning")
+                    assert await_note("release")
+                }
                 Wire.note("stopped ${a.word}")
                 // Too late for its client, who must not see it.
                 loom.Out.progress(loom.Progress { label: "late" })
