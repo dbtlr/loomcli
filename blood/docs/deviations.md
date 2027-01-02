@@ -65,6 +65,7 @@ binds: blood
 | Skills | Files that are loaded rather than embedded come from one layer of `loom.skills.Loader`, asked by the skill's name. | Blood does not store functions. |
 | Skills | An application cannot replace the text of a `status` view, here or under `hooks`. | A view is data, so it holds no function. |
 | Skills | An application calls `loom.skills.refresh` from its own `AfterReplace` layer after a self-update. | A ready-made layer would bring the network access of self-update into every application that has skills. |
+| Signals | Under `nohup`, `loom.main_on_signals` does not listen for a closed terminal, so the work goes on. On macOS nothing says that the signal is ignored, and there it ends the run. | An operator who types `nohup` asks for exactly that. |
 | Styles | One padded frame adds at most 1,048,576 columns to a line. | A mistaken width would otherwise use all memory, and an allocation failure in Blood ends the process. |
 | Validators | A validator is a type that implements `loom.Value`, or a function an author calls from one. There is no `pipe` or `createValidator`. | Blood does not store functions, and its own libraries read values through a trait on the type. |
 | Validators | A wrong setting, such as a minimum above its maximum, traps with `assert` when the value is read. The reference raises a Developer Diagnostic at the declaration. | A plain function has no declaration to report on. The `_valid` and `_fault` functions let the derive check settings first. |

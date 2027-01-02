@@ -13,6 +13,26 @@ pub struct Unwind { pub timeout_ms: u64 = 500 }
 /// The signals that end a run.
 priv const ENDING: [std.sys.Signal; 4] = [std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit]
 
+/// The signals to listen for. A process `nohup` started ignores a closed terminal, and listening for that
+/// signal would undo it. Linux says so in the process's own status; where nothing does, it is heard.
+priv fn heard() -> Vec<std.sys.Signal> needs { std.sys.Fs } {
+    let status: Option<str> = try std.sys.Fs.read_text("/proc/self/status")
+    let ignores = if status is .Some(text) { ignores_hangup(text) } else { false }
+    [s for s in ENDING if !(ignores && s == .Hup)]
+}
+
+/// Whether `SIGHUP`, which is signal 1, is in the mask of ignored signals.
+priv fn ignores_hangup(status: str) -> bool {
+    for line in status.lines() {
+        if !line.starts_with("SigIgn:") { continue }
+        let digits = line.trim()
+        let last = digits.byte(digits.len() - 1)
+        let value = if last >= 'a' && last <= 'f' { last - 'a' + 10 } else if last >= '0' && last <= '9' { last - '0' } else { 0 }
+        return value & 1 == 1
+    }
+    false
+}
+
 /// What the run and its watcher tell each other.
 priv struct Ending {
     /// The signal that ended the run, or 0.
@@ -32,7 +52,8 @@ pub fn Failure.cancelled() -> Failure { Failure { code: "cancelled", message: ""
 pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, System, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let words = [std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()]
     // Opened ahead of every thread, which then leave these signals to the watcher.
-    let opened = try std.sys.Signals.open(ENDING[..].to_vec())
+    let signals = heard()
+    let opened = try std.sys.Signals.open(signals)
     match move opened {
         .Err(_) => run(words)
         .Ok(held) => {
@@ -40,7 +61,7 @@ pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, System, std.sys
             let exit: u8 = 0
             scope {
                 let inside = [std.tasks.scope_token()]
-                exit = watched(words, inside[0], e, u)
+                exit = watched(words, inside[0], e, u, signals)
             }
             if (try std.sys.Signals.close(move held)).is_err() { return exit }
             let came = e.came.load(.Acquire)
@@ -50,12 +71,12 @@ pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, System, std.sys
 }
 
 /// Runs the words beside a thread that waits for a signal, and cancels `run` when one comes.
-priv fn watched(words: Vec<Vec<u8>>, token: std.tasks.CancelToken, e: Ending, u: Unwind) -> u8
+priv fn watched(words: Vec<Vec<u8>>, token: std.tasks.CancelToken, e: Ending, u: Unwind, signals: Vec<std.sys.Signal>) -> u8
     needs { App, System, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
 {
     let exit: u8 = 0
     scope {
-        let watcher = fork { watch(token, e, u.timeout_ms) }
+        let watcher = fork { watch(token, e, u.timeout_ms, signals) }
         exit = run_as(words, true)
         e.over.store(true, .Release)
         watcher.cancel()
@@ -63,8 +84,8 @@ priv fn watched(words: Vec<Vec<u8>>, token: std.tasks.CancelToken, e: Ending, u:
     exit
 }
 
-priv fn watch(token: std.tasks.CancelToken, e: Ending, timeout_ms: u64) needs { std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let opened = try std.sys.Signals.open(ENDING[..].to_vec())
+priv fn watch(token: std.tasks.CancelToken, e: Ending, timeout_ms: u64, signals: Vec<std.sys.Signal>) needs { std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let opened = try std.sys.Signals.open(signals)
     match move opened {
         .Err(_) => ()
         .Ok(w) => {

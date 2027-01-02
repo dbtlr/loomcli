@@ -217,6 +217,22 @@ case_unwinds_hangup() {
     see unwinds-hangup "ℹ tidied"
 }
 
+case_unwinds_nohup() {
+    # `nohup` asks the program to outlive its terminal. Another signal still ends it in time.
+    start unwinds-nohup nohup "$work/unwinds-nohup.app" tidy "> '$work/nohup.txt' 2>&1"
+    tries=0
+    until grep -q "Tidying" "$work/nohup.txt" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 100 ] || fail unwinds-nohup "never began"
+        sleep 0.05
+    done
+    pkill -HUP -f "^$work/unwinds-nohup.app" || fail unwinds-nohup "was not running"
+    sleep 0.7
+    pkill -TERM -f "^$work/unwinds-nohup.app" || fail unwinds-nohup "did not outlive its terminal"
+    ended unwinds-nohup 143
+    grep -q "tidied" "$work/nohup.txt" || fail unwinds-nohup "did not put things back"
+}
+
 case_unwinds_asks() {
     start unwinds-asks "$work/unwinds-asks.app" all
     see unwinds-asks "? Name ›"
@@ -254,7 +270,7 @@ case_unwinds_loop() {
     echo "ok unwinds-loop"
 }
 
-cases="asks interrupt terminated plain spinner stopped piped both hanging edits stops unwinds-tidy unwinds-hangup unwinds-asks unwinds-both unwinds-deaf unwinds-loop"
+cases="asks interrupt terminated plain spinner stopped piped both hanging edits stops unwinds-tidy unwinds-hangup unwinds-nohup unwinds-asks unwinds-both unwinds-deaf unwinds-loop"
 # One case by name, or every case, four at a time. tmux starts with the first session, so one that
 # only waits comes before them all.
 tm new-session -d -s idle "sleep 120"
