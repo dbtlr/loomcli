@@ -174,6 +174,8 @@ pub enum Arrived {
     Nothing
     /// The terminal is gone.
     End
+    /// The run around the question is over.
+    Cancelled
     Signal(std.sys.Signal)
 }
 
@@ -184,8 +186,9 @@ pub service Keyboard {
     fn is_terminal(fd: i32) -> bool
     /// The size of the terminal stderr is on.
     fn size() -> Size
-    /// Enters raw mode, and takes the signals that would end the process before it left that mode.
-    fn open() -> Hold fails { loom.Failure }
+    /// Enters raw mode. With `signals` it first takes those that would end the process in that mode,
+    /// and without it core has them already.
+    fn open(signals: bool) -> Hold fails { loom.Failure }
     /// Waits for one read, for a signal or for the time to pass.
     fn wait(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) -> Arrived fails { loom.Failure }
     /// Leaves raw mode, and keeps the hold.
@@ -221,8 +224,8 @@ pub layer Keyboard.Live: Keyboard needs { std.sys.Stdio, std.sys.Fs, std.sys.Tty
             rows: if w.rows > 0 { .Some(w.rows.to_u64()) } else { .None }
         }
     }
-    fn open() -> Hold fails { loom.Failure } {
-        hold_terminal() catch { std.sys.IoError { .. } => fail loom.Failure.fatal("Interactive stdin has no setRawMode method.") }
+    fn open(signals: bool) -> Hold fails { loom.Failure } {
+        hold_terminal(signals) catch { std.sys.IoError { .. } => fail loom.Failure.fatal("Interactive stdin has no setRawMode method.") }
     }
     fn wait(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) -> Arrived fails { loom.Failure } {
         arrived(mut h, mut into, timeout) catch { std.sys.IoError { kind, .. } => fail loom.Failure.fatal(kind.message()) }
@@ -289,11 +292,11 @@ priv fn watch_one(mut w: Watch, signal: std.sys.Signal) needs { std.sys.Signals 
 
 priv fn restore(fd: std.os.Fd, mode: std.sys.TtyMode) needs { std.sys.Tty } { if (try std.sys.Tty.restore(fd, mode)).is_err() { return } }
 
-priv fn hold_terminal() -> Hold needs { std.sys.Fs, std.sys.Tty, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+priv fn hold_terminal(watches: bool) -> Hold needs { std.sys.Fs, std.sys.Tty, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
     let fd = open_terminal("/dev/stdin")?
     errdefer shut(move fd)
     // The signals are taken first, so none can end the process while the terminal is raw.
-    let signals = std.sys.Signals.open(WATCHED[..].to_vec())?
+    let signals = std.sys.Signals.open(if watches { WATCHED[..].to_vec() } else { [] })?
     errdefer unwatch_one(move signals)
     let poller = std.sys.Poll.open()?
     std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: KEYS }, std.sys.Interest.of(.Readable))?
@@ -315,6 +318,7 @@ priv fn arrived(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) ->
             if h.signals is .Some(w) { if std.sys.Signals.try_recv(w)? is .Some(s) { return .Signal(s) } }
         }
         if keys { return if std.sys.Stdio.read_in(mut into)? == 0 { .End } else { .Read } }
+        if n == 0 && std.tasks.scope_cancelled() { return .Cancelled }
         if n == 0 && timeout.is_some() { return .Nothing }
     }
     .End

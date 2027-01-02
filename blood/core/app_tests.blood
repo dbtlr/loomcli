@@ -150,3 +150,20 @@ test "an action's failure keeps its own sentence and code" {
         assert r.err == "No note has that name. Run notes tag to list them.\nSee notes --version.\n"
     }
 }
+
+test "a cancelled run starts nothing and says nothing" {
+    provide { std.tasks.Tasks.Deterministic, World } {
+        let ran: Ran = Ran { exit: 0, out: "", err: "" }
+        scope {
+            std.tasks.scope_token().cancel()
+            ran = run("show a")
+        }
+        assert (ran.exit, ran.out, ran.err) == (130, "", "")
+        // What the words alone decide is still answered.
+        scope {
+            std.tasks.scope_token().cancel()
+            ran = run("--version")
+        }
+        assert ran.out == "notes 1\n"
+    }
+}

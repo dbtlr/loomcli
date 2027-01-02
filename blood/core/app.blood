@@ -22,6 +22,8 @@ pub struct Invocation {
     pub by_name: bool = false
     /// Why the configuration could not be read, held like any other fault.
     pub unconfigured: Option<Failure> = .None
+    /// Whether a signal cancels this run's scope, rather than ending the process where it stands.
+    pub unwinds: bool = false
 }
 
 /// How the selected view lays the result out.
@@ -163,7 +165,9 @@ pub fn main_with_args() -> u8 needs { App, Host } {
 }
 
 /// Runs one command line and answers its exit code.
-pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
+pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } { run_as(words, false) }
+
+priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, Host } {
     let g = graph()
     if g.faults.len() > 0 {
         for f in g.faults { Out.write(.Err, loom.style.escape("${escape_controls(g.name)}: $f\n")) catch { Failure { .. } => return 1 } }
@@ -174,7 +178,7 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
     Out.settle(screens(g, words, env))
     let parsed = parse(grammar, words)
     let path = grammar.commands[parsed.command].path.clone()
-    let inv = Invocation { graph: g, path, parsed }
+    let inv = Invocation { graph: g, path, parsed, unwinds }
     let prepared = try App.environment(mut env)
     inv.env = env
     if move prepared is .Err(f) { return report(inv, f) }
@@ -275,6 +279,8 @@ priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outco
     App.check(inv, mut issues)
     check_groups(inv, withdrawn, mut issues)
     if issues.len() > 0 { fail Failure.invalid(issues) }
+    // Nothing new starts once the run is over.
+    if std.tasks.scope_cancelled() { fail Failure.cancelled() }
     App.dispatch(inv)?
 }
 
@@ -292,6 +298,8 @@ priv fn report(inv: Invocation, f: Failure) -> u8 needs { App, Out } {
     let message = App.explain(f, inv) ?? f.message.clone()
     let hints = App.hints(f, inv)
     let held = Out.take_held()
+    // A closed pipe and an operator's own Ctrl-C have nobody left to tell.
+    if f.message.is_empty() { return f.exit }
     let text = if App.encode(if inv.by_name { "" } else { inv.encoding }, form_of(inv, f)) is .Some(line) { line.clone() } else {
         let out = held
         // What an operator typed is data. An author's sentence may carry style.

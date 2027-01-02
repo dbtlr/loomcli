@@ -16,6 +16,8 @@ priv struct Run {
     interactive: bool
     /// Whether a question redraws its frame, or asks line by line.
     redraws: bool
+    /// Whether core listens for signals and cancels the run, so nothing here has to.
+    unwinds: bool
     surface: Surface
 }
 
@@ -53,6 +55,7 @@ priv fn look(inv: loom.Invocation) -> Run needs { Keyboard, Stage, loom.Out } {
     Run {
         interactive: terminal && Keyboard.is_terminal(0) && !under_ci && marked_flag(inv, .Interaction) != .Some(false)
         redraws: moves
+        unwinds: inv.unwinds
         surface: Surface { context, columns: size.columns, rows: size.rows, redraws: terminal && moves && !under_ci && screens.verbosity >= 0 }
     }
 }
@@ -87,7 +90,7 @@ priv linear struct Asking {
 }
 
 priv fn begin(run: Run, kind: Kind, message: str) -> Asking needs { Terminal } fails { loom.Failure } {
-    let hold = Keyboard.open()?
+    let hold = Keyboard.open(!run.unwinds)?
     let place: Option<u64> = .None
     quietly() { mut s, _ =>
         fit(mut s, run.surface)
@@ -201,7 +204,7 @@ priv fn fill(mut a: Asking, limit: Option<u64>) -> bool needs { Terminal } fails
         arrived = Keyboard.wait(mut a.hold, mut bytes, wait)?
     }
     match arrived {
-        .End => fail ended_by(mut a, 130)
+        .End | .Cancelled => fail ended_by(mut a, 130)
         .Signal(s) => fail ended_by(mut a, 128 + s.number().to_u8())
         .Nothing => {
             let past = if escape is .Some(e) && limit is .Some(l) { e <= l } else { escape.is_some() }

@@ -31,8 +31,11 @@ binds: blood
 | Self-update | The application's `main` supplies the HTTPS client and a TLS backend. The package itself lists the host access that Blood's `http` package asks for, which is the one exception to `caps: []`. | Blood refuses a dependency whose access exceeds the package's own, and its libraries never choose a TLS backend. |
 | Self-update | A page of text may hold 16 MiB and a program 1 GiB. More reads as no response. | A response without end would use all memory, and an allocation failure in Blood ends the process. |
 | Self-update | Checking that a folder can be written creates an empty file there and removes it, under `--check` too. | Asking the system directly, with `access(2)`, needs native code in Blood. |
+| Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
+| Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
+| Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
 | Prompts | Progress shows while a closure runs: `loom.prompts.progress(..) { line => .. }`. The reference returns a line the author ends. | A line nobody ends cannot exist, and the closure gives the spinner the thread it turns on. |
-| Prompts | Ctrl-C during progress ends the process at once, so a cleanup in the author's own code does not run. | Blood cannot stop code that is running on another thread, and the operator should not wait for it. |
+| Prompts | Under `main_with_args`, Ctrl-C during progress closes the lines and ends the process. Under `main_on_signals` the work unwinds first. | The same choice as for any other work. |
 | Prompts | Ctrl-\ at a question also turns bracketed paste off before the process ends. | The reference leaves it on, and the shell then shows stray characters around pasted text. |
 
 ## Gaps
@@ -49,3 +52,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - While an external editor is open, a signal sent to the application waits until the editor exits.
 - A progress line keeps the width the terminal had when it opened.
 - Prompts have no view overrides and no translations, progress sends no events to an MCP client, and a child program's output cannot stream into a progress log.
+- There is no `onSuspend` or `onResume`. Questions handle Ctrl-Z themselves.
+- Reading piped input does not end when the run is cancelled, so Ctrl-C there waits out the 500 ms.

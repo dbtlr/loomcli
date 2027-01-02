@@ -42,7 +42,7 @@ pub layer Keyboard.Scripted: Keyboard, ScriptControl needs { std.sys.Fs } {
         std.sync.Shared.new_mutex<Script>(Script { steps: [], size: Size { columns: .Some(80), rows: .Some(24) }, terminal: true, modes: [], saves: [], ran: [], stops: 0 })
     fn is_terminal(fd: i32) -> bool { std.sync.Shared.with_mutex(state) { mut s => s.terminal } }
     fn size() -> Size { std.sync.Shared.with_mutex(state) { mut s => s.size } }
-    fn open() -> Hold fails { loom.Failure } {
+    fn open(signals: bool) -> Hold fails { loom.Failure } {
         std.sync.Shared.with_mutex(state) { mut s => s.modes.push(true) }
         Hold { fd: .None, mode: std.sys.TtyMode { words: [0; 9] }, poller: [], signals: .None }
     }

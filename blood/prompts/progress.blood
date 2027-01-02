@@ -57,13 +57,19 @@ pub fn progress<T>(inv: loom.Invocation, p: Progress, work: (Line) -> T fails E)
     // Without threads beside this one, a ticker would never let the work start. And a signal is only
     // held back where the ticker is there to act on it.
     let beside = run.surface.redraws && std.tasks.Tasks.width() > 1
-    let watch = Keyboard.watch(beside)
+    let watch = Keyboard.watch(beside && !run.unwinds)
     defer Keyboard.unwatch(move watch)
     let signals = watch.fds.clone()
+    let over = std.sync.Atomic.new<bool>(false)
     let interval = std.num.max((p.spinner.clone() ?? style.spinner).interval_ms, 1)
     let out = scope {
-        let ticker = fork { if beside { spin_on(line, interval, signals) } }
-        defer ticker.cancel()
+        let ticker = fork { if beside { spin_on(line, interval, signals, over) } }
+        defer {
+            over.store(true, .Release)
+            ticker.cancel()
+        }
+        let here = std.tasks.scope_token()
+        errdefer if here.is_cancelled() { mark_cancelled() }
         work(line)?
     }
     line.end()?
@@ -82,6 +88,14 @@ priv fn open_progress(run: Run, p: Progress, style: Style) -> Line needs { Stage
     Line { tree, line: 0 }
 }
 
+/// The run is over, so lines that close from here on close as cancelled.
+priv fn mark_cancelled() -> () needs { Stage } {
+    quietly() { mut s, _ =>
+        s.cancelled = true
+        ""
+    }
+}
+
 /// The line that stands for a start where nothing redraws. An end that cannot be written says so.
 priv fn say_start(text: str) -> () needs { loom.Out } { if (try loom.info(text)).is_err() { return } }
 
@@ -97,11 +111,15 @@ priv fn abandon(l: Line) -> () needs { Stage, loom.Out } {
 
 /// Turns the spinner until the work is over. A signal meanwhile closes every line and ends the
 /// process, because the work itself cannot be told. An open question hears the same signal, and only
-/// it can give the terminal back, so the signal is left to it.
-priv fn spin_on(l: Line, interval_ms: u64, signals: Vec<(i32, u8)>) -> () needs { Stage } {
+/// it can give the terminal back, so the signal is left to it. Where core listens instead, it cancels
+/// the run, and the lines close while the work unwinds.
+priv fn spin_on(l: Line, interval_ms: u64, signals: Vec<(i32, u8)>, over: std.sync.Atomic<bool>) -> () needs { Stage } {
     while true {
         match Stage.rest(signals, interval_ms * 1_000_000) {
-            .Cancelled => return
+            .Cancelled => {
+                if !over.load(.Acquire) { quietly() { mut s, now => if s.asking { "" } else { cancel_all(mut s, now) } } }
+                return
+            }
             .Signal(number) => {
                 let asking = false
                 quietly() { mut s, now =>

@@ -16,6 +16,10 @@ enum Ask {
     Hang
     /// Text written in an editor.
     Edit
+    /// Work that puts something back when it is told to stop.
+    Tidy
+    /// Work that never listens.
+    Deaf
 }
 
 priv fn asked(inv: loom.Invocation) -> () needs { loom.Out, loom.prompts.Terminal } fails { loom.Failure } {
@@ -24,6 +28,8 @@ priv fn asked(inv: loom.Invocation) -> () needs { loom.Out, loom.prompts.Termina
     let token = loom.prompts.secret<str>(inv, loom.prompts.Secret { message: "Token" })?
     loom.print("$name/$area/${token.len()}")?
 }
+
+priv fn tidied() needs { loom.Out } { if (try loom.info("tidied")).is_err() { return } }
 
 layer Live: loom.App needs { loom.Out, loom.prompts.Terminal, std.sys.Clock, std.sys.Fs } {
     fn declare(mut g: loom.Graph) -> () {
@@ -47,6 +53,16 @@ layer Live: loom.App needs { loom.Out, loom.prompts.Terminal, std.sys.Clock, std
                     .Ok([])
                 }?
             }
+            .Tidy => {
+                defer tidied()
+                loom.prompts.progress<()>(inv, loom.prompts.Progress { label: "Tidying" }) { _ =>
+                    std.tasks.sleep(std.time.seconds(30)) catch { std.tasks.Cancelled {} => fail loom.Failure.cancelled() }
+                }?
+            }
+            .Deaf => {
+                loom.info("busy")?
+                std.sys.Clock.sleep(std.time.seconds(30))
+            }
             .Edit => loom.print(loom.prompts.editor<str>(inv, loom.prompts.Editor { message: "Notes" })?)?
         }
         .Done
@@ -54,5 +70,7 @@ layer Live: loom.App needs { loom.Out, loom.prompts.Terminal, std.sys.Clock, std
 }
 
 pub fn main() -> u8 {
-    provide { loom.Host, loom.prompts.Host, Live } { loom.main_with_args() }
+    provide { loom.Host, loom.prompts.Host, Live } {
+        if (try std.os.env("UNWINDS")).is_ok() { loom.main_on_signals() } else { loom.main_with_args() }
+    }
 }
