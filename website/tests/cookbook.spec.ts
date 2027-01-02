@@ -210,6 +210,43 @@ test('recovering a rule restores its section and only a recognized recipe return
   }
 });
 
+test('switching language before recovery keeps only a shared heading', async ({ page }) => {
+  const path = '/plugins/format/?from=stream-json-lines';
+  const edition = '&edition=0.22.0';
+  const shared = '#what-if-the-stream-stops-early';
+  for (const hash of [shared, '#unknown']) {
+    await page.goto('/rust' + path + edition + hash);
+    await page.locator('details[data-project-language]:visible summary').click();
+    await page.getByRole('link', { name: 'TypeScript', exact: true }).click();
+    const section = hash === shared ? shared : '';
+    await expect(page).toHaveURL('/typescript' + path + edition + section);
+    await page.getByRole('link', { name: /Read the TypeScript page/ }).click();
+    await expect(page).toHaveURL('/typescript' + path + section);
+    if (section) await expect(page.locator(section)).toBeInViewport();
+  }
+});
+
+test('search carries a matching edition only to Cookbook pages and their rules', async ({
+  page,
+}) => {
+  for (const edition of ['0.23.0', '0.22.0']) {
+    await page.goto('/rust/plugins/format/?from=select-fields&edition=' + edition);
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const results = page.getByRole('dialog');
+    const query = edition === '0.23.0' ? '?edition=' + edition : '';
+    await expect(results.getByRole('link', { name: 'Getting started' })).toHaveJSProperty(
+      'search',
+      '',
+    );
+    await expect(results.getByRole('link', { name: 'Formatter', exact: true })).toHaveJSProperty(
+      'search',
+      query,
+    );
+    await results.getByRole('link', { name: 'Select fields', exact: true }).click();
+    await expect(page).toHaveURL('/rust/cookbook/select-fields/' + query);
+  }
+});
+
 test('the unavailable view keeps the phone selector and a working route back in the other language', async ({
   page,
 }) => {

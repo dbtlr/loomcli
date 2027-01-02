@@ -99,9 +99,9 @@ const icons = { rust: 'seti:rust', typescript: 'seti:typescript' } as const;
       const linked = document.getElementById(location.hash.slice(1));
       const box = linked instanceof HTMLHeadingElement ? linked.getBoundingClientRect() : undefined;
       const inView = box && box.top >= 0 && box.top < window.innerHeight;
-      const hash = document.documentElement.hasAttribute('data-missing-edition')
-        ? ''
-        : inView
+      // On the unavailable page only the URL knows which section the reader requested.
+      const hash =
+        inView || document.documentElement.hasAttribute('data-missing-edition')
           ? location.hash
           : (active?.hash ?? location.hash);
       for (const option of options) {

@@ -4,6 +4,26 @@ import { tasks } from './tasks.ts';
 const related =
   /^\/(?:typescript|rust)\/(?:cookbook\/|plugins\/format\/|reference\/command-routing\/)/u;
 
+function isCookbookLink(link: HTMLAnchorElement) {
+  return (
+    link.origin === location.origin && related.test(link.pathname) && !link.pathname.endsWith('.md')
+  );
+}
+
+/** Search links arrive after setup. They can carry the tested edition but never a recipe return. */
+export function applySearchEdition(results: HTMLElement) {
+  const edition = new URLSearchParams(location.search).get('edition');
+  const tested =
+    document.querySelector<HTMLTemplateElement>('template[data-tested]')?.dataset.tested;
+  if (!edition || edition !== tested) return;
+  for (const link of results.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (!isCookbookLink(link)) continue;
+    const target = new URL(link.href);
+    target.searchParams.set('edition', edition);
+    link.href = target.href;
+  }
+}
+
 /** A shared rule may be opened from a Guide or a bookmark. Only a known recipe can supply a return. */
 export function setupCookbook() {
   const available = document.querySelector<HTMLTemplateElement>('template[data-tested]');
@@ -57,12 +77,7 @@ export function setupCookbook() {
     back.hidden = false;
   }
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    if (
-      link.origin !== location.origin ||
-      !related.test(link.pathname) ||
-      link.pathname.endsWith('.md')
-    )
-      continue;
+    if (!isCookbookLink(link)) continue;
     const selector = link.matches('[data-project-language] a');
     const target = new URL(link.href);
     const samePageSection = target.pathname === location.pathname && target.hash;
