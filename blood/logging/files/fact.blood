@@ -1,0 +1,118 @@
+/// The log files an application declares, as plain data on its root Command, and the one place that
+/// decides where each of them is.
+///
+/// The logging plugin publishes [[Facts]] and writes to what [[resolve]] answers. Any other plugin
+/// that names those files reads the fact with [[facts_of]] and asks [[resolve]] the same.
+namespace loom.logging.files
+
+pub const IDENTITY: str = "@loomcli/plugins/logging/files"
+
+/// The variable an operator sets to override a choice.
+pub enum Binding {
+    /// Named after the application: `my-tool` reads `MY_TOOL_LOG_LEVEL` and `MY_TOOL_LOG_FILE`.
+    Application
+    Named { name: str }
+    Off
+}
+
+/// One file as its author declared it. An empty `file` is the default name.
+pub struct Declared {
+    pub file: str = ""
+    pub level: std.log.Level = .Info
+    pub mode: Option<u32> = .None
+    /// What replaces `file` and `mode` in a system service, where an empty name and an absent mode
+    /// keep them.
+    pub service_file: str = ""
+    pub service_mode: Option<u32> = .None
+}
+
+/// What the author declared, with nothing of the host in it.
+pub struct Facts {
+    pub files: Vec<Declared>
+    pub level_env: Binding = .Application
+    pub file_env: Binding = .Application
+}
+
+// ── Written ─────────────────────────────────────────────────────────────────────────────────
+
+pub fn Facts.extension(f: Facts) -> loom.Extension {
+    let files = std.buf.new<std.json.Value>()
+    for d in f.files {
+        let o = std.json.object()
+        if !d.file.is_empty() { o.push("file", .Str(d.file.clone())) }
+        o.push("level", .Str(level_name(d.level)))
+        push_mode(mut o, d.mode)
+        if !d.service_file.is_empty() || d.service_mode.is_some() {
+            let s = std.json.object()
+            if !d.service_file.is_empty() { s.push("file", .Str(d.service_file.clone())) }
+            push_mode(mut s, d.service_mode)
+            o.push("service", std.json.ObjectBuilder.finish(move s))
+        }
+        files.push(std.json.ObjectBuilder.finish(move o))
+    }
+    let out = std.json.object()
+    push_binding(mut out, "fileEnv", f.file_env)
+    out.push("files", .List(files))
+    push_binding(mut out, "levelEnv", f.level_env)
+    loom.Extension { identity: IDENTITY.clone(), value: std.json.ObjectBuilder.finish(move out) }
+}
+
+priv fn push_mode(mut out: std.json.ObjectBuilder, mode: Option<u32>) { if mode is .Some(m) { out.push("mode", std.json.Value.from_u64(m.to_u64())) } }
+
+priv fn push_binding(mut out: std.json.ObjectBuilder, key: str, b: Binding) {
+    match b { .Application => (), .Named { name } => out.push(key, .Str(name.clone())), .Off => out.push(key, .Bool { value: false }) }
+}
+
+/// A level as the fact and a record spell it.
+pub fn level_name(level: std.log.Level) -> str {
+    match level { .Trace => "trace", .Debug => "debug", .Info => "info", .Warn => "warn", .Error => "error" }
+}
+
+// ── Read ────────────────────────────────────────────────────────────────────────────────────
+
+/// The fact on the root Command, or `.None` for an application that keeps no log. A value of another
+/// shape is none.
+pub fn facts_of(g: loom.Graph) -> Option<Facts> {
+    for e in g.root.extensions { if e.identity == IDENTITY { return read_facts(e.value) } }
+    .None
+}
+
+priv fn read_facts(v: std.json.Value) -> Option<Facts> {
+    let .Some(list) = v.get_view("files") else { return .None }
+    let .List(items) = list else { return .None }
+    let files: Vec<Declared> = []
+    for i in 0..items.len() {
+        let .Some(d) = read_declared(items[i]) else { return .None }
+        files.push(d)
+    }
+    let .Some(level_env) = read_binding(v, "levelEnv") else { return .None }
+    let .Some(file_env) = read_binding(v, "fileEnv") else { return .None }
+    .Some(Facts { files, level_env, file_env })
+}
+
+priv fn read_declared(v: std.json.Value) -> Option<Declared> {
+    let .Some(level) = level_of(text_at(v, "level")) else { return .None }
+    let out = Declared { file: text_at(v, "file"), level, mode: mode_at(v) }
+    if v.get_view("service") is .Some(s) {
+        out.service_file = text_at(s, "file")
+        out.service_mode = mode_at(s)
+    }
+    .Some(out)
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn mode_at(v: std.json.Value) -> Option<u32> {
+    let .Some(m) = v.get_view("mode") else { return .None }
+    let .Some(n) = m.as_u64() else { return .None }
+    if n > 0o7777 { .None } else { .Some(n.to_u32()) }
+}
+
+priv fn read_binding(v: std.json.Value, key: str) -> Option<Binding> {
+    let .Some(b) = v.get_view(key) else { return .Some(.Application) }
+    match b {
+        .Str { value } => .Some(.Named { name: value.clone() })
+        .Bool { value } => if value { .None } else { .Some(.Off) }
+        _ => .None
+    }
+}

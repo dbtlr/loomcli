@@ -101,7 +101,8 @@ priv fn holds_control(text: str, breaks: bool) -> bool {
 }
 
 /// The variables the unit sets, sorted by name: the login ones launchd leaves to a daemon, the copied
-/// ones, and the author's, each winning over those before it.
+/// ones, the author's, and the one that tells a system service where it logs, each winning over those
+/// before it.
 priv fn environment_of(t: Target, plan: Plan, inv: loom.Invocation, s: Settings) -> Vec<(str, str)> needs { Author, std.sys.Env } fails { loom.Failure } {
     let account: Option<Account> = if plan.found is .Some(f) { .Some(f.account.clone()) } else { .None }
     let own = Author.environment(inv, account)?
@@ -115,26 +116,28 @@ priv fn environment_of(t: Target, plan: Plan, inv: loom.Invocation, s: Settings)
         out = with_value(out, name, value)
     }
     for (name, value) in own { out = with_value(out, name, value) }
+    if plan.found is .Some(f) && service_entry(t, f, loom.logging.files.facts_of(inv.graph)) is .Some((name, value)) { out = with_value(out, name, value) }
     for (name, value) in out { if holds_control(name, true) || holds_control(value, true) { fail fatal(control_character(t.name, t.command(.Install))) } }
     out.sort_by { a, b => std.text.cmp(a.0, b.0) }
     out
 }
 
-/// The unit's text. GUARANTEE: a control character in any value but a variable's line break or tab is
+/// The unit's text, and the variables it sets. GUARANTEE: a control character in any value but a variable's line break or tab is
 /// refused, so no value starts a line of its own.
-priv fn unit_text(t: Target, plan: Plan, inv: loom.Invocation, s: Settings) -> str needs { Author, std.sys.Env } fails { loom.Failure } {
+priv fn unit_text(t: Target, plan: Plan, inv: loom.Invocation, s: Settings) -> (str, Vec<(str, str)>) needs { Author, std.sys.Env } fails { loom.Failure } {
     let described = inv.graph.root.description.clone()
     let description = if described.is_empty() { t.name.clone() } else { single_line(described) }
     let words: Vec<str> = joined(plan.program, s.run)
     for text in joined([description.clone(), plan.working_directory.clone(), plan.output.clone() ?? ""], words) {
         if holds_control(text, false) { fail fatal(control_character(t.name, t.command(.Install))) }
     }
+    let environment = environment_of(t, plan, inv, s)?
     let values = UnitValues {
         label: t.label.clone(), words, working_directory: plan.working_directory.clone(), description
         account: if plan.found is .Some(f) { .Some(f.account.name.clone()) } else { .None }
-        environment: environment_of(t, plan, inv, s)?, output: plan.output.clone(), stop_timeout: s.stop_timeout
+        environment: environment.clone(), output: plan.output.clone(), stop_timeout: s.stop_timeout
     }
-    match t.manager { .Systemd => systemd_unit(values), .Launchd => launchd_plist(values) }
+    (match t.manager { .Systemd => systemd_unit(values), .Launchd => launchd_plist(values) }, environment)
 }
 
 // ── The record ──────────────────────────────────────────────────────────────────────────────
@@ -218,7 +221,8 @@ priv fn install(mut t: Target, inv: loom.Invocation, s: Settings) -> Installed
     needs { Author, Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
     require_distributed(t, s.build)?
     let plan = if t.system { plan_system(mut t, inv, s)? } else { plan_user(t, s)? }
-    let text = unit_text(t, plan, inv, s)?
+    let (text, variables) = unit_text(t, plan, inv, s)?
+    let logs = if t.system { system_logs(t, loom.logging.files.facts_of(inv.graph), variables) } else { [] }
     let files = recorded_units(t, .Install)?
     refuse_first(t, loom.installation.target_refusals([t.path.clone()], files) catch { e => fail e.failure() })?
     // A pending record takes the path of a changed unit, so that it is committed and the manager reloads.
@@ -229,6 +233,8 @@ priv fn install(mut t: Target, inv: loom.Invocation, s: Settings) -> Installed
         directory_mode: if t.system { .Some(FOLDER_MODE) } else { .None }
     }
     if !same { t.record.check_install(request) catch { e => fail e.failure() } }
+    // The log's folders come first, because creating the output is recorded in one of them.
+    let log_notes: Vec<str> = if plan.found is .Some(f) { prepare_logs(t, f, logs, plan.output)? } else { [] }
     if plan.output is .Some(path) { if plan.found is .Some(f) { create_output(t, path, f)? } else { create_output_folder(t, path)? } }
     if same { loom.info(unchanged(t.path))? } else { write_unit(t, files, request)? }
     give_mode(t)?
@@ -247,8 +253,9 @@ priv fn install(mut t: Target, inv: loom.Invocation, s: Settings) -> Installed
         label: t.label.clone(), unit: t.path.clone(), account: t.account.clone(), manager: t.manager, written: !same
         start: if reading.is_some() { .Now } else { .AtLogin }
         running: reading is .Some(r) && r.running, pid: if reading is .Some(r) { r.pid } else { .None }
-        session: session.session, notes: joined(session.notes, plan.notes)
+        session: session.session, notes: joined(joined(session.notes, plan.notes), log_notes)
         output: if plan.output is .Some(path) { .Some(output_at(path)) } else { .None }
+        logs: if t.system { system_logs_of(t, inv, logs, true, plan.output.is_some()) } else { user_logs_of(t, inv, plan.output.is_some()) }
         status_command: if hidden { report_of(t) } else { t.command(.Status) }
     }
 }

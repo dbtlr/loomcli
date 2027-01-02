@@ -79,6 +79,43 @@ test "a system service's files have their modes whatever the umask, and the log 
     }
 }
 
+test "a log's folder and file have the modes its author asked for, whatever the umask" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-logs")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        lay_out(root)?
+        std.sys.Fs.create_dir_mode("$root/kept", 0o750)?
+        provide { OnDisk } {
+            let (own, other) = ("$root/var/log/notes/svc", "$root/srv/new/notes.jsonl")
+            let open = loom.logging.files.Declared { service_file: other.clone(), mode: .Some(0o644) }
+            let s = under(root, logs_to([file(""), open, in_service("$root/kept/notes.jsonl")]))
+            assert provide { Plugin(stage(s)) } { play()? }.exit == 0
+            assert mode_at(own) == 0o711 && mode_at(folder_of(own)) == 0o755 && names_in(folder_of(own)) == ["svc"]
+            assert mode_at(folder_of(other)) == 0o755 && mode_at(other) == 0o644 && names_in("$root/srv") == ["new"]
+            assert mode_at("$root/kept") == 0o750 && mode_at("$root/kept/notes.jsonl") == 0o600
+            // A release that lets others read its log changes the folder at the next install.
+            let next = loom.logging.files.Declared { mode: .Some(0o640) }
+            assert provide { Plugin(stage(Scene { logs: facts([next]), ..s.clone() })) } { play()? }.exit == 0 && mode_at(own) == 0o751
+        }
+    }
+}
+
+test "the account's own shell makes a log with its mode, and never over a file or through a link" {
+    provide { Disk, RealMachine } {
+        let dir = std.r#test.TempDir.with_prefix("loom-made")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        for (name, mode) in [("-a b$$(id).jsonl", 0o600u32), ("';exit 9;'", 0o644), ("c", 0o640)] {
+            assert Machine.run(shell(CREATE, ["$root/$name", octal(mode)])) == exits(0, "") && mode_at("$root/$name") == mode
+        }
+        put("$root/full", "kept")?
+        std.sys.Fs.symlink("$root/target", "$root/link")?
+        for name in ["full", "link"] { assert Machine.run(shell(CREATE, ["$root/$name", "0600"])) != exits(0, "") }
+        assert text_at("$root/full") == "kept" && !is_there("$root/target")
+    }
+}
+
 test "a folder that cannot be searched, or is a link to nothing, names the unit in every Command" {
     provide { Disk } {
         let dir = std.r#test.TempDir.with_prefix("loom-locked")?

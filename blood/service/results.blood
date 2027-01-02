@@ -5,6 +5,23 @@ namespace loom.service
 @derive(std.Eq, std.Show)
 pub struct OutputFile { pub path: str, pub exists: bool }
 
+/// A file the application logs to. It is missing until the first record.
+@derive(std.Eq, std.Show)
+pub struct LogFile { pub path: str, pub exists: bool }
+
+/// Where the manager sends what the service prints when it has no output file.
+@derive(Copy, std.Eq, std.Show)
+pub enum Capture { Journald, Discarded }
+
+/// Where the service's log goes.
+@derive(std.Eq, std.Show)
+pub enum Logs {
+    /// The files the logging plugin writes, in the order the application declares them.
+    Files { files: Vec<LogFile> }
+    /// The application logs to no file and the service has no output.
+    Manager { capture: Capture }
+}
+
 /// When the service starts: it has, or it waits for the user's next login.
 @derive(Copy, std.Eq, std.Show)
 pub enum Start { Now, AtLogin }
@@ -27,6 +44,8 @@ pub struct Installed {
     pub session: Option<Session> = .None
     pub notes: Vec<str> = []
     pub output: Option<OutputFile> = .None
+    /// `.None` for an application without the logging plugin.
+    pub logs: Option<Logs> = .None
     /// The command that reports on the service.
     pub status_command: str
 }
@@ -51,6 +70,8 @@ pub struct Status {
     pub session: Option<Session> = .None
     pub notes: Vec<str> = []
     pub output: Option<OutputFile> = .None
+    /// `.None` for an application without the logging plugin.
+    pub logs: Option<Logs> = .None
 }
 
 /// Whether the output is there, which a folder in its place does not count as.
@@ -89,6 +110,29 @@ priv fn push_output(mut out: std.json.ObjectBuilder, output: Option<OutputFile>)
     out.push("output", std.json.ObjectBuilder.finish(move inner))
 }
 
+priv fn push_logs(mut out: std.json.ObjectBuilder, logs: Option<Logs>) {
+    let .Some(l) = logs else { return }
+    let inner = std.json.object()
+    match l {
+        .Files { files } => {
+            let items = std.buf.new<std.json.Value>()
+            for f in files {
+                let item = std.json.object()
+                item.push("path", str_value(f.path))
+                item.push("exists", .Bool(f.exists))
+                std.buf.push(mut items, std.json.ObjectBuilder.finish(move item))
+            }
+            inner.push("kind", str_value("files"))
+            inner.push("files", .List(items))
+        }
+        .Manager { capture } => {
+            inner.push("kind", str_value("manager"))
+            inner.push("capture", str_value(if capture == .Journald { "journald" } else { "none" }))
+        }
+    }
+    out.push("logs", std.json.ObjectBuilder.finish(move inner))
+}
+
 priv fn push_members(mut out: std.json.ObjectBuilder, members: Vec<Member>) { for m in members { out.push(m.name, m.value) } }
 
 priv fn installed_value(r: Installed, members: Vec<Member>) -> std.json.Value {
@@ -104,6 +148,7 @@ priv fn installed_value(r: Installed, members: Vec<Member>) -> std.json.Value {
     push_session(mut out, r.session)
     push_notes(mut out, r.notes)
     push_output(mut out, r.output)
+    push_logs(mut out, r.logs)
     out.push("statusCommand", str_value(r.status_command))
     push_members(mut out, members)
     std.json.ObjectBuilder.finish(move out)
@@ -123,12 +168,12 @@ priv fn status_value(r: Status, members: Vec<Member>) -> std.json.Value {
     push_session(mut out, r.session)
     push_notes(mut out, r.notes)
     push_output(mut out, r.output)
+    push_logs(mut out, r.logs)
     push_members(mut out, members)
     std.json.ObjectBuilder.finish(move out)
 }
 
-/// Every name Loom gives a member, present or not, `logs` included, which the reference has for an
-/// application that keeps log files.
+/// Every name Loom gives a member, present or not.
 priv const INSTALLED_NAMES: Vec<str> = ["label", "unit", "account", "manager", "written", "start", "running", "pid", "session", "notes", "output", "logs", "statusCommand"]
 priv const STATUS_NAMES: Vec<str> = ["label", "unit", "account", "installed", "running", "state", "pid", "restarts", "lastExitCode", "session", "notes", "output", "logs"]
 
@@ -165,9 +210,15 @@ priv fn send(inv: loom.Invocation, text: str, value: std.json.Value) needs { loo
 // ── Text ────────────────────────────────────────────────────────────────────────────────────
 
 /// The rows both texts share, in order, and then the author's. Those print as the author gives them.
-priv fn push_rows(mut rows: Vec<(str, str)>, account: Option<str>, output: Option<OutputFile>, notes: Vec<str>, members: Vec<Member>) {
+priv fn push_rows(mut rows: Vec<(str, str)>, account: Option<str>, output: Option<OutputFile>, logs: Option<Logs>, notes: Vec<str>, members: Vec<Member>) {
     if account is .Some(a) { rows.push(("account", loom.shown(a))) }
     if output is .Some(o) { rows.push(("output", loom.shown_whole(if o.exists { o.path.clone() } else { "${o.path} (file missing)" }))) }
+    if logs is .Some(l) {
+        match l {
+            .Files { files } => for f in files { rows.push(("log", loom.shown_whole(if f.exists { f.path.clone() } else { "${f.path} (no records yet)" }))) }
+            .Manager { capture } => rows.push(("log", if capture == .Journald { "Service console output goes to journald." } else { "Service console output goes nowhere: launchd discards it." }))
+        }
+    }
     for n in notes { rows.push(("note", loom.shown(n))) }
     for m in members {
         match m.value {
@@ -183,7 +234,7 @@ priv fn installed_rows(r: Installed, members: Vec<Member>) -> str {
     let label = loom.shown(r.label)
     let headline = if waits { "Installed $label. It starts at the next login." } else { "Installed $label and started it${in_process(r.pid)}." }
     let rows: Vec<(str, str)> = [("unit", loom.shown_whole("${r.unit} ${if r.written { "(written)" } else { "(unchanged)" }}"))]
-    push_rows(mut rows, r.account, r.output, r.notes, members)
+    push_rows(mut rows, r.account, r.output, r.logs, r.notes, members)
     rows.push(("next", "Run ${loom.shown(r.status_command)}${if waits { " after logging in" } else { "" }} to check on it."))
     "$headline\n${loom.views.aligned_rows(rows)}"
 }
@@ -202,6 +253,6 @@ priv fn summary_of(r: Status) -> str {
 
 priv fn status_rows(r: Status, members: Vec<Member>) -> str {
     let rows: Vec<(str, str)> = [("unit", loom.shown_whole(r.unit))]
-    push_rows(mut rows, r.account, r.output, r.notes, members)
+    push_rows(mut rows, r.account, r.output, r.logs, r.notes, members)
     "${loom.shown(r.label)}: ${loom.shown(summary_of(r))}\n${loom.views.aligned_rows(rows)}"
 }

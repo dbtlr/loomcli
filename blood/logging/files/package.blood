@@ -1,0 +1,11 @@
+/// `loom.logging.files`: which files an application's log goes to. The logging plugin writes there and
+/// the service plugin reports it, so neither needs the other.
+Package {
+    name: "loom.logging.files"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Random, .Stdio, .Tty]
+    // The two plugins that share this package, which its tests run together.
+    test_deps: [Dep { name: "loom.logging", caps: [] }, Dep { name: "loom.service", caps: [] }, Dep { name: "loom.testing", caps: [] }]
+    deps: [Dep { name: "loom", caps: [] }]
+}

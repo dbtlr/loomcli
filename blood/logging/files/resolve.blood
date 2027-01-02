@@ -1,0 +1,196 @@
+/// Where each file is: the platform's folder for logs, the author's file, and the operator's variables
+/// over both.
+namespace loom.logging.files
+
+/// The run the files are for.
+pub struct Place {
+    pub application: str
+    pub env: loom.Environment
+    pub mac: bool
+    /// The platform's log folder, or empty for the system's own.
+    pub logs: str = ""
+}
+
+/// One file of the log, in declaration order.
+pub struct File {
+    pub level: std.log.Level
+    /// Its absolute path, or the variable that is missing to tell it.
+    pub path: Result<str, str>
+    /// The author's own file, which `path` is unless the operator named another.
+    pub own: Result<str, str>
+    /// The permission bits of a new file, always there for a system service.
+    pub mode: Option<u32>
+}
+
+/// A variable and its value as a message shows it.
+pub struct Given { pub name: str, pub value: str }
+
+pub struct Resolved {
+    pub files: Vec<File> = []
+    /// Whether the environment says the run is the application's system service.
+    pub system: bool = false
+    /// The variable that names the first file, in a run that is no system service.
+    pub file: Option<Given> = .None
+    /// The variables that could not take effect.
+    pub bad_level: Option<Given> = .None
+    pub bad_file: Option<Given> = .None
+}
+
+/// The account of a system service. The unit that starts one says it in [[service_variable]].
+pub struct Service { pub account: str, pub home: str, pub user: u32 }
+
+/// Only the account may read a service's log, unless its author says otherwise.
+pub const SERVICE_MODE: u32 = 0o600
+
+/// The application's name in capitals, with `_` for anything but a letter or a digit.
+priv fn variable_prefix(application: str) -> str {
+    let out = ""
+    for c in application.chars() {
+        let u: u32 = c
+        let b: u8 = if u < 128 { u.to_u8() } else { '_' }
+        if b >= 'a' && b <= 'z' { b -= 32 }
+        if !((b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) { b = '_' }
+        out.push(std.text.from_utf8_slice([b]) ?? "_")
+    }
+    out
+}
+
+pub fn service_variable(application: str) -> str { "${variable_prefix(application)}_SYSTEM_SERVICE" }
+
+/// The variable's value, which [[resolve]] reads back.
+pub fn Service.value(s: Service) -> str {
+    let out = std.json.object()
+    out.push("account", .Str(s.account.clone()))
+    out.push("home", .Str(s.home.clone()))
+    out.push("uid", std.json.Value.from_u64(s.user.to_u64()))
+    std.json.encode<std.json.Value>(std.json.ObjectBuilder.finish(move out))
+}
+
+/// The folder a system service's log is in unless its author chose another. `logs` is the platform's.
+pub fn service_folder(logs: str, application: str, account: str) -> str { std.path.normalize("$logs/$application/$account") }
+
+/// GUARANTEE: the account is one part of a path, so its folder is never the application's own or one
+/// above it.
+priv fn service_of(application: str, env: loom.Environment) -> Option<Service> {
+    let .Some(text) = env.text(service_variable(application)) else { return .None }
+    let facts: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(f) = facts else { return .None }
+    let account = text_at(f, "account")
+    let home = text_at(f, "home")
+    let .Some(uid) = f.get_view("uid") else { return .None }
+    let .Some(user) = uid.as_u64() else { return .None }
+    if account.is_empty() || account == "." || account == ".." || account.contains("/") { return .None }
+    if user > 0xffff_ffff || !std.path.is_abs(home) { return .None }
+    .Some(Service { account, home, user: user.to_u32() })
+}
+
+priv fn absolute(env: loom.Environment, name: str) -> Option<str> {
+    if env.text(name) is .Some(p) && std.path.is_abs(p) { .Some(std.path.normalize(p)) } else { .None }
+}
+
+/// The folder a bare file name belongs in.
+priv fn default_folder(p: Place, service: Option<Service>) -> Result<str, str> {
+    if service is .Some(s) {
+        let logs = if !p.logs.is_empty() { p.logs.clone() } else if p.mac { "/Library/Logs" } else { "/var/log" }
+        return .Ok(service_folder(logs, p.application, s.account))
+    }
+    if !p.mac && absolute(p.env, "XDG_STATE_HOME") is .Some(state) { return .Ok(std.path.normalize("$state/${p.application}")) }
+    let .Some(home) = absolute(p.env, "HOME") else { return .Err("HOME") }
+    .Ok(std.path.normalize(if p.mac { "$home/Library/Logs/${p.application}" } else { "$home/.local/state/${p.application}" }))
+}
+
+/// A path never starts from the working folder, which changes from run to run.
+priv fn resolve_file(file: str, p: Place, service: Option<Service>) -> Result<str, str> {
+    if file.starts_with("~/") {
+        let home: Option<str> = if service is .Some(s) { .Some(s.home.clone()) } else { absolute(p.env, "HOME") }
+        let .Some(h) = home else { return .Err("HOME") }
+        return .Ok(std.path.normalize("$h/${file[2..file.len()]}"))
+    }
+    if std.path.is_abs(file) { return .Ok(file.clone()) }
+    match default_folder(p, service) {
+        .Ok(folder) => .Ok(std.path.normalize("$folder/${if file.is_empty() { "${p.application}.jsonl" } else { file.clone() }}"))
+        .Err(variable) => .Err(variable.clone())
+    }
+}
+
+/// The value of an operator's variable. One that holds only whitespace is unset.
+priv fn given(b: Binding, p: Place, suffix: str) -> Option<(str, Vec<u8>)> {
+    let name = match b { .Application => "${variable_prefix(p.application)}_$suffix", .Named { name } => name.clone(), .Off => return .None }
+    let .Some(value) = p.env.get(name) else { return .None }
+    if (std.text.from_utf8_slice(value) ?? "x").trim().is_empty() { return .None }
+    .Some((name, value.to_vec()))
+}
+
+priv fn level_of(text: str) -> Option<std.log.Level> {
+    match std.text.lower(text.trim()) {
+        "trace" => .Some(.Trace), "debug" => .Some(.Debug), "info" => .Some(.Info)
+        "warn" => .Some(.Warn), "error" => .Some(.Error), _ => .None
+    }
+}
+
+/// The files a run writes, decided without creating anything. An application that declares none has
+/// no service's log either.
+pub fn resolve(f: Facts, p: Place) -> Resolved needs { std.sys.Fs } {
+    let out = Resolved {}
+    if f.files.len() == 0 { return out }
+    let service = service_of(p.application, p.env)
+    out.system = service.is_some()
+    let level: Option<std.log.Level> = .None
+    let named: Option<str> = .None
+    if given(f.level_env, p, "LOG_LEVEL") is .Some((name, value)) {
+        level = level_of(std.text.from_utf8_slice(value) ?? "")
+        if level.is_none() { out.bad_level = .Some(Given { name, value: loom.display_word(value) }) }
+    }
+    if given(f.file_env, p, "LOG_FILE") is .Some((name, value)) {
+        // A path that is not UTF-8 has no form here that could be opened.
+        let text = std.text.from_utf8_slice(value) ?? ""
+        let usable = !text.is_empty() && !text.ends_with("/") && !text.contains("\0")
+        let shown = Given { name, value: loom.display_word(value) }
+        // A service's file is taken as written, because whoever asks may be another user.
+        if usable && resolve_file(text, p, service) is .Ok(path) && (service.is_some() || takes_records(path)) {
+            named = .Some(path.clone())
+            if service.is_none() { out.file = .Some(shown) }
+        } else {
+            out.bad_file = .Some(shown)
+        }
+    }
+    for i in 0..f.files.len() {
+        let d = f.files[i]
+        let (file, mode) = (d.file.clone(), d.mode)
+        if service.is_some() {
+            if !d.service_file.is_empty() { file = d.service_file.clone() }
+            if d.service_mode.is_some() { mode = d.service_mode }
+            if mode.is_none() { mode = .Some(SERVICE_MODE) }
+        }
+        let own = resolve_file(file, p, service)
+        // The first file alone takes the operator's path.
+        let path: Result<str, str> = if i == 0 && named is .Some(n) { .Ok(n.clone()) } else { own.clone() }
+        out.files.push(File { level: level ?? d.level, path, own, mode })
+    }
+    out
+}
+
+/// Whether a path could take a record, judged without creating anything. A missing file in a folder
+/// that refuses one is only found out by the first append, because std cannot ask for access.
+pub fn takes_records(path: str) -> bool needs { std.sys.Fs } {
+    let at = path.clone()
+    let itself = true
+    loop {
+        match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))) {
+            .Ok(st) => {
+                if !itself { return st.kind is .Dir }
+                if st.kind is .Dir { return false }
+                // Opening a pipe could wait for its reader.
+                if !(st.kind is .File) { return true }
+                let fd = std.sys.Fs.open(at, .WriteOnly) catch { std.sys.IoError { .. } => return false }
+                std.sys.Fs.close_quiet(move fd)
+                return true
+            }
+            .Err(e) => if !(e.kind is .NotFound) { return false }
+        }
+        itself = false
+        let up = std.path.parent(at) ?? at.clone()
+        if up == at { return false }
+        at = up
+    }
+}

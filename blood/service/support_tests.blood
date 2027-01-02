@@ -61,6 +61,8 @@ priv struct Scene {
     variables: Vec<(str, str)> = []
     choices: Choices = no_choices()
     root: str = ""
+    /// What the application's logging plugin declares, or `.None` when it has none.
+    logs: Option<loom.logging.files.Facts> = .None
     /// When the run is cancelled while it waits, in milliseconds from its start.
     cancelled_at: Option<u64> = .None
 }
@@ -130,7 +132,7 @@ layer Waiting: std.sys.Clock needs { std.sys.Clock, Stage } {
     ..
 }
 
-layer Scripted: Machine needs { Stage, std.sys.Clock } {
+layer Scripted: Machine needs { Stage, std.sys.Clock, std.sys.Fs } {
     fn cancelled() -> bool { Stage.played().cancelled }
     fn platform() -> str { Stage.scene().platform }
     fn root() -> str { Stage.scene().root }
@@ -153,16 +155,30 @@ layer Scripted: Machine needs { Stage, std.sys.Clock } {
             std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
             return .TimedOut
         }
+        if r.code == 0 && call.args.contains(CREATE) { create_as_told(call) }
         if r.takes > 0 { std.sys.Clock.sleep(std.time.millis(r.takes.to_i64())) }
         .Exited { code: r.code, stdout: std.bytes.of_str(r.stdout) }
     }
+}
+
+/// The file [[CREATE]] makes, which here belongs to whoever runs the test.
+priv fn create_as_told(call: Call) needs { std.sys.Fs } {
+    let mode: u32 = 0
+    for c in call.args[call.args.len() - 1].chars() {
+        let u: u32 = c
+        mode = mode * 8 + (u - 0x30)
+    }
+    let _ = loom.installation.create_new(call.args[call.args.len() - 2], [], mode) ?? false
 }
 
 /// `stat` and `chown` on a disk that holds no owner.
 priv fn helped(call: Call) -> Ended needs { Stage } {
     let s = Stage.scene()
     let text = std.text.join(call.args, " ")
-    for r in s.rules { if r.call == "${call.program} $text" { return .Exited { code: r.replies[0].code, stdout: std.bytes.of_str(r.replies[0].stdout) } } }
+    for r in s.rules { if r.call == "${call.program} $text" {
+        if r.replies[0].cancels { Stage.cancel() }
+        return .Exited { code: r.replies[0].code, stdout: std.bytes.of_str(r.replies[0].stdout) }
+    } }
     if call.program == "chown" { return .Exited { code: 0, stdout: [] } }
     let out = ""
     let paths = false
@@ -228,6 +244,7 @@ layer Notes: loom.App needs { loom.Out, Stage } {
     fn declare(mut g: loom.Graph) -> () {
         g.name = "notes"
         g.root.description = Stage.scene().description
+        if Stage.scene().logs is .Some(f) { g.root.extensions.push(f.extension()) }
         let port = loom.OptionNode { name: "port", declared: "port", kind: .Text { words: 1 } }
         g.root.children = [loom.CommandNode { name: "serve", action: true, options: [port] }, loom.CommandNode { name: "notes", children: [loom.CommandNode { name: "add", action: true }] }]
     }

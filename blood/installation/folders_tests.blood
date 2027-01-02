@@ -198,6 +198,19 @@ test "a removal reports the folder gone though a late write keeps its retired na
     }
 }
 
+test "a folder built under a staging path is published once, and a stopped one is a leftover" {
+    provide { Memory } {
+        std.sys.Fs.make_dir_all("/s")?
+        for _ in 0..2 { create_directory(staging_path("/s/a")?)? }
+        assert remove_folder_leftovers("/s/b")? == [] && remove_folder_leftovers("/s/a")?.len() == 2
+        for first in [true, false] {
+            let staging = staging_path("/s/a")?
+            create_directory(staging)?
+            assert (try publish_folder(staging, "/s/a")).is_ok() == first && !exists(staging)? && exists("/s/a")?
+        }
+    }
+}
+
 test "stale files are named once in order" {
     provide { Memory } {
         put("/s/notes/a.md", "one")?

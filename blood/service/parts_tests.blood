@@ -1,17 +1,33 @@
 /// The readers of what a manager, a user database or an installed unit says, given anything at all.
 namespace loom.service
 
+/// A directive as an editor may lay it out, with its value as it was.
+priv fn spaced(line: str) -> str {
+    let at = line.find("=") ?? return line.clone()
+    "  ${line[..at]} = ${line[at + 1..]} "
+}
+
 test "a property list and a unit name their account and their output, however they are laid out" {
     let v = UnitValues {
         label: LABEL.clone(), words: ["/bin/notes"], working_directory: "/", account: .Some("100% & \"svc\""), description: "d"
-        environment: [("UserName", "other"), ("StandardOutPath", "/srv/other.log"), ("X", "</dict>")], output: .Some("/var/log/a % <b>.log"), stop_timeout: .None
+        environment: [("UserName", "other"), ("StandardOutPath", "/srv/other.log"), ("X", "</dict>"), ("ODD", "a \"b\" \\ %h %% $$x \u{e9}\t\n&<>\r'\\"), ("EMPTY", "")], output: .Some("/var/log/a % <b>.log"), stop_timeout: .None
     }
-    let named = UnitNames { account: v.account.clone(), output: v.output.clone() }
+    let named = UnitNames { account: v.account.clone(), output: v.output.clone(), environment: v.environment.clone() }
     let (unit, plist) = (systemd_unit(v), launchd_plist(v))
     assert named_in_unit(unit) == named && named_in_plist(plist) == named
-    let loose = std.text.join([if l.contains("=") { "  ${l.replace("=", " = ")} " } else { l.clone() } for l in unit.lines() if !l.starts_with("Exec")], "\n")
+    let loose = std.text.join([spaced(l) for l in unit.lines() if !l.starts_with("Exec")], "\n")
     assert named_in_unit(loose) == named && named_in_unit(unit.replace("\n", "\r\n")) == named
     assert named_in_plist(plist.replace("\n  ", "\n\t\t")) == named && named_in_plist(plist.replace("</key>\n  ", "</key>")) == named
+}
+
+priv fn read(text: str) -> Vec<(str, str)> { named_in_unit("[Service]\n$text\n").environment }
+
+test "a unit's variables are read however its author quoted them" {
+    assert read("Environment=A=1 \"B=two words\" 'C=it\\'s'  D=x=y") == [("A", "1"), ("B", "two words"), ("C", "it's"), ("D", "x=y")]
+    assert read("Environment=A=1\nEnvironment=\nEnvironment=B=2\nEnvironment=B=3") == [("B", "3")]
+    for odd in ["Environment=\"", "Environment='A", "Environment=\"\\", "Environment==x", "Environment=A", "Environment=\"\" ''"] { assert read(odd) == [] }
+    assert named_in_unit("[Unit]\nEnvironment=A=1\n").environment == []
+    assert named_in_plist("<key>EnvironmentVariables</key><dict><key>A</key><string>1</string><key>B</key><true/><key>C</key></dict>").environment == [("A", "1")]
 }
 
 test "the last assignment in a Service section counts, and one in another section does not" {
@@ -42,8 +58,8 @@ priv fn hostile() -> Vec<str> {
         "\tstate = spawn scheduled\n\tlast terminating signal = 18446744073709551615", "\tstate = spawn scheduled\n\tlast terminating signal = \u{e9}9\u{e9}"
         "ActiveState=", "ActiveState=\u{1b}[2J", "ActiveState=active\nMainPID=-1\nNRestarts=+1\nExecMainStatus= 1\nExecMainCode=1"
         "ActiveState=active\nMainPID=18446744073709551616\nNRestarts=18446744073709551616\nExecMainCode=2\nExecMainStatus=18446744073709551615"
-        "ActiveState=activating\nSubState=\u{e9}", "[Service]", "[Service]\n=", "[Service]\nUser", "[", "]", "[]\nUser=a", "<key>UserName</key>", "<key>UserName</key><string>"
-        "<key>EnvironmentVariables</key><dict>", "<key>EnvironmentVariables</key>", "<key>UserName</key>\u{e9}<string>a</string>"
+        "ActiveState=activating\nSubState=\u{e9}", "[Service]", "[Service]\n=", "[Service]\nUser", "[Service]\nEnvironment=\"\u{e9}\\", "[Service]\nEnvironment='=\u{e9}=' \\", "[", "]", "[]\nUser=a", "<key>UserName</key>", "<key>UserName</key><string>"
+        "<key>EnvironmentVariables</key><dict>", "<key>EnvironmentVariables</key>", "<key>EnvironmentVariables</key><dict><key></key><string></string><key>\u{e9}", "<key>UserName</key>\u{e9}<string>a</string>"
     ]
     let all = std.text.join(out, "\n")
     for s in out.clone() { out.push("\u{e9}$s\u{1f600}") }

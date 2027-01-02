@@ -1,0 +1,275 @@
+/// The service's logs: what the results say, and the folders and files a system install prepares.
+namespace loom.service
+
+priv const OWN: str = "/var/log/notes/svc"
+priv const OWN_LOG: str = "/var/log/notes/svc/notes.jsonl"
+
+priv fn file(path: str) -> loom.logging.files.Declared { loom.logging.files.Declared { file: path.clone() } }
+
+/// A file that is at `path` in the system service alone.
+priv fn in_service(path: str) -> loom.logging.files.Declared { loom.logging.files.Declared { service_file: path.clone() } }
+
+priv fn facts(files: Vec<loom.logging.files.Declared>) -> Option<loom.logging.files.Facts> { .Some(loom.logging.files.Facts { files: files.clone() }) }
+
+priv fn logs_to(files: Vec<loom.logging.files.Declared>) -> Scene { Scene { logs: facts(files), ..sys_install() } }
+
+priv fn with_output(path: str, s: Scene) -> Scene { Scene { settings: Settings { output: path.clone(), ..allowed() }, ..s.clone() } }
+
+priv fn says_no(flag: str, path: str) -> Rule { on(asks("linux", flag, path), [code(1)]) }
+
+priv fn unwritable(path: str) -> str {
+    "  note     svc cannot write to $path, so com.acme.notes keeps no log there. Create the folder ${folder_of(path)} if it is missing, give svc write access to it, and move away any file already at that path.\n"
+}
+
+/// The `chown` of the folder at `path`, which happens beside it.
+priv fn gave(seen: Seen, path: str) -> bool {
+    seen.helpers.any({ h => h.starts_with("chown -h 999:986 -- ${folder_of(path)}/.${file_name(path)}.") && h.ends_with(".loom-staging") })
+}
+
+priv fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in std.sys.Fs.list(folder) ?? []] }
+
+// ── A system service ────────────────────────────────────────────────────────────────────────
+
+test "a system install gives the account a folder for its log, and install and status name the file" {
+    for (platform, logs, unit) in [("linux", "/var/log", SYS_UNIT.clone()), ("darwin", "/Library/Logs", SYS_PLIST.clone())] {
+        provide { Theatre } {
+            let (own, log) = ("$logs/notes/svc", "$logs/notes/svc/notes.jsonl")
+            let s = with_output("notes.log", Scene { platform: platform.clone(), ..logs_to([file("")]) })
+            let seen = provide { Plugin(stage(s)) } { play()? }
+            assert seen.exit == 0 && seen.out.contains("\n  output   $logs/notes/notes.log\n  log      $log (no records yet)\n  next ") && !seen.out.contains("  note ")
+            assert gave(seen, own) && names_in(own) == [] && names_in("$logs/notes") == ["svc", "notes.log"]
+            assert seen.calls.contains(asks(platform, "-w", own)) && seen.calls.contains(asks(platform, "-x", own))
+            let variable = "{\"account\":\"svc\",\"home\":\"/var/lib/svc\",\"uid\":999}"
+            assert text_at(unit).contains(if platform == "linux" { "Environment=\"NOTES_SYSTEM_SERVICE=${variable.replace("\"", "\\\"")}\"\n" } else { "<key>NOTES_SYSTEM_SERVICE</key>\n    <string>${variable.replace("\"", "&quot;")}</string>\n" })
+            put(log, "")?
+            let report = Scene { line: "service status --system --format jsonl", platform: platform.clone(), user: 501, settings: allowed(), logs: s.logs.clone() }
+            let status = provide { Plugin(stage(report)), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert status.exit == 0 && status.out.ends_with("\"output\":{\"path\":\"$logs/notes/notes.log\",\"exists\":true},\"logs\":{\"kind\":\"files\",\"files\":[{\"path\":\"$log\",\"exists\":true}]}}\n")
+            // A second install keeps the folder the account has, and gives it again.
+            let again = provide { Plugin(stage(Scene { owners: [(own.clone(), 999), ("$logs/notes/notes.log", 999)], ..s.clone() })) } { play()? }
+            assert again.exit == 0 && again.out.contains("  log      $log\n") && again.helpers.contains("chown -h 999:986 -- $own") && names_in(own) == ["notes.jsonl"]
+        }
+    }
+}
+
+test "several files are named in order, and each folder is prepared once" {
+    provide { Theatre } {
+        let s = logs_to([file(""), file("sub/audit.jsonl"), in_service("/srv/notes/all.jsonl"), in_service("/srv/notes/errors.jsonl")])
+        let seen = provide { Plugin(stage(s)) } { play()? }
+        assert seen.exit == 0
+        assert seen.out.contains("  log      $OWN_LOG (no records yet)\n  log      $OWN/sub/audit.jsonl (no records yet)\n  log      /srv/notes/all.jsonl\n  log      /srv/notes/errors.jsonl\n")
+        // The account makes what is below its own folder, and the rest is made for it.
+        assert names_in(OWN) == [] && names_in("/srv/notes") == ["all.jsonl", "errors.jsonl"] && names_in("/srv") == ["notes"]
+        assert [h.clone() for h in seen.helpers if h.starts_with("chown")].len() == 2 && gave(seen, OWN) && gave(seen, "/srv/notes")
+        assert seen.calls.contains("runuser -u svc -- /bin/sh -c $CREATE sh /srv/notes/all.jsonl 0600")
+        // No call of root's own names the files.
+        assert !seen.helpers.any({ h => h.contains(".jsonl") })
+    }
+}
+
+test "the unit's own variables decide, whatever the author calls them and however the unit is laid out" {
+    for (platform, logs, unit) in [("linux", "/var/log", SYS_UNIT.clone()), ("darwin", "/Library/Logs", SYS_PLIST.clone())] {
+        provide { Theatre } {
+            let s = Scene { platform: platform.clone(), variables: [("NOTES_LOG_FILE", "moved.jsonl"), ("NOTES_SYSTEM_SERVICE", "mine")], ..logs_to([file(""), file("~/b.jsonl")]) }
+            assert provide { Plugin(stage(s)) } { play()? }.exit == 0
+            let text = text_at(unit)
+            put(unit, if platform == "linux" { std.text.join([if l.contains("=") { "  ${l.replace("Environment=", "Environment = ")} " } else { l.clone() } for l in text.lines()], "\n") } else { text.replace("\n  ", "\n\t\t") })?
+            // The variable of the run that asks says nothing of the service.
+            let status = provide { Plugin(stage(Scene { platform: platform.clone(), env: [("NOTES_LOG_FILE", "/h/mine.jsonl")], logs: s.logs.clone(), ..root("service status --system") })) } { play()? }
+            assert status.out.contains("  log      $logs/notes/svc/moved.jsonl (no records yet)\n  log      /var/lib/svc/b.jsonl (no records yet)\n")
+        }
+    }
+}
+
+test "an application without files sets no variable, makes no folder and names the console" {
+    for (platform, row, unit, logs) in [
+        ("linux", "Service console output goes to journald.", SYS_UNIT.clone(), "/var/log")
+        ("darwin", "Service console output goes nowhere: launchd discards it.", SYS_PLIST.clone(), "/Library/Logs")
+    ] {
+        provide { Theatre } {
+            let quiet = Scene { platform: platform.clone(), ..logs_to([]) }
+            let seen = provide { Plugin(stage(quiet)) } { play()? }
+            assert seen.exit == 0 && seen.out.contains("  log      $row\n") && !text_at(unit).contains("SYSTEM_SERVICE") && names_in(logs) == []
+            // The unit says whether there is an output, and not the setting.
+            let status = Scene { line: "service status --system", ..with_output("notes.log", quiet) }
+            assert provide { Plugin(stage(status)) } { play()? }.out.contains("  log      $row\n")
+            assert provide { Plugin(stage(with_output("notes.log", quiet))) } { play()? }.exit == 0
+            assert !provide { Plugin(stage(status)) } { play()? }.out.contains("  log ")
+            assert provide { Plugin(stage(Scene { platform: platform.clone(), ..root("service uninstall --system") })) } { play()? }.exit == 0
+            assert !provide { Plugin(stage(status)) } { play()? }.out.contains("  log ")
+        }
+    }
+}
+
+test "without the logging plugin nothing is said, set or made" {
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(sys_install())) } { play()? }
+        assert seen.exit == 0 && !seen.out.contains("  log ") && !text_at(SYS_UNIT).contains("Environment") && names_in("/var/log") == [] && seen.helpers.all({ h => h.starts_with("stat ") })
+        for line in ["service install", "service status", "service status --system"] {
+            let other = provide { Plugin(stage(Scene { line: line.clone(), settings: allowed() })) } { play()? }
+            assert other.exit == 0 && !other.out.contains("  log ")
+        }
+        // A unit from before the application kept a log names no account for one.
+        assert !provide { Plugin(stage(Scene { logs: facts([file("")]), ..root("service status --system") })) } { play()? }.out.contains("  log ")
+    }
+}
+
+// ── Folders that stay as they are ───────────────────────────────────────────────────────────
+
+test "the folder of the output stays root's, before it is there and after" {
+    provide { Theatre } {
+        let s = with_output("notes.log", Scene { rules: [says_no("-w", "/var/log/notes")], ..logs_to([in_service("/var/log/notes/notes.jsonl")]) })
+        for owner in [0u32, 999] {
+            let seen = provide { Plugin(stage(Scene { owners: [(SYS_LOG.clone(), owner)], ..s.clone() })) } { play()? }
+            assert seen.exit == 0 && !seen.helpers.any({ h => h.starts_with("chown") && !h.ends_with(SYS_LOG) }) && names_in("/var/log/notes") == ["notes.log"]
+            assert seen.out.contains("  note     com.acme.notes keeps no log at /var/log/notes/notes.jsonl, because only root can change /var/log/notes, which holds its output, $SYS_LOG. Give the log a folder that does not hold the output.\n")
+        }
+    }
+    provide { Theatre } {
+        let above = provide { Plugin(stage(with_output("/var/log/notes/out/notes.log", logs_to([in_service("/var/log/notes/notes.jsonl")])))) } { play()? }
+        assert above.exit == 0 && above.out.contains("which holds its output, /var/log/notes/out/notes.log. Give the log")
+    }
+}
+
+test "a folder that holds another log's stays root's in either order, and through a link" {
+    let note = "  note     com.acme.notes keeps no log at /srv/n/notes.jsonl, because only root can change /srv/n, which holds the folder of another log, /srv/n/audit/audit.jsonl. Give each log a folder that does not hold another's.\n"
+    for files in [["/srv/n/notes.jsonl", "/srv/n/audit/audit.jsonl"], ["/srv/n/audit/audit.jsonl", "/srv/n/notes.jsonl"]] {
+        provide { Theatre } {
+            let seen = provide { Plugin(stage(Scene { rules: [says_no("-w", "/srv/n")], ..logs_to([in_service(f) for f in files]) })) } { play()? }
+            assert seen.exit == 0 && seen.out.contains(note) && gave(seen, "/srv/n/audit") && !gave(seen, "/srv/n") && !seen.helpers.contains("chown -h 999:986 -- /srv/n")
+            assert names_in("/srv/n") == ["audit"] && names_in("/srv/n/audit") == ["audit.jsonl"]
+        }
+    }
+    provide { Theatre } {
+        std.sys.Fs.make_dir_all("/srv/real")?
+        std.sys.Fs.symlink("/srv/real", "/srv/alias")?
+        let s = Scene { rules: [says_no("-w", "/srv/real/n")], ..logs_to([in_service("/srv/real/n/notes.jsonl"), in_service("/srv/alias/n/audit/audit.jsonl")]) }
+        let linked = provide { Plugin(stage(s)) } { play()? }
+        assert linked.out.contains("which holds the folder of another log, /srv/alias/n/audit/audit.jsonl.") && !gave(linked, "/srv/real/n")
+        // One folder spelled two ways is one folder.
+        let both = provide { Plugin(stage(logs_to([in_service("/srv/real/b/one.jsonl"), in_service("/srv/alias/b/two.jsonl")]))) } { play()? }
+        assert both.exit == 0 && !both.out.contains("  note ") && names_in("/srv/real/b") == ["one.jsonl", "two.jsonl"]
+    }
+}
+
+test "nothing is made in the account's home, or where another account can change the way" {
+    provide { Theatre } {
+        for folder in ["/var/lib/svc", "/shared"] { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.Fs.symlink("/var/lib/svc", "/alias")?
+        let s = logs_to([file("~/logs/a.jsonl"), in_service("/alias/b.jsonl"), in_service("/alias/below/c.jsonl"), in_service("/shared/app/d.jsonl")])
+        let seen = provide { Plugin(stage(Scene { owners: [("/shared", 1000), ("/var/lib/svc", 999)], rules: [on("getent passwd svc", [says("svc:x:999:986::/var/lib/svc/:/bin/sh\n")])], ..s.clone() })) } { play()? }
+        assert seen.exit == 0 && names_in("/var/lib/svc") == [] && names_in("/shared") == [] && !seen.helpers.any({ h => h.starts_with("chown") })
+        assert seen.calls.contains(asks("linux", "-w", "/var/lib/svc")) && seen.calls.contains(asks("linux", "-w", "/shared"))
+        // A home that is `/` is no home of its own.
+        let rootless = provide { Plugin(stage(Scene { rules: [on("getent passwd svc", [says("svc:x:999:986::/:/bin/sh\n")])], ..logs_to([in_service("/srv/new/notes.jsonl")]) })) } { play()? }
+        assert rootless.exit == 0 && gave(rootless, "/srv/new") && names_in("/srv/new") == ["notes.jsonl"]
+    }
+}
+
+test "a log the account cannot write is a note, and the install goes ahead" {
+    provide { Theatre } {
+        put("/srv/a/notes.jsonl", "kept")?
+        for blocked in ["/srv/file", "/srv/other"] { put(blocked, "mine")? }
+        std.sys.Fs.make_dir_all("/srv/shut")?
+        std.sys.Fs.make_dir_all("/srv/dir/notes.jsonl")?
+        let paths = ["/srv/a/notes.jsonl", "/srv/file/notes.jsonl", "/srv/other/below/notes.jsonl", "/srv/shut/notes.jsonl", "/srv/dir/notes.jsonl"]
+        let seen = provide { Plugin(stage(Scene { rules: [says_no("-w", "/srv/a/notes.jsonl"), says_no("-x", "/srv/shut")], ..logs_to([in_service(p) for p in paths]) })) } { play()? }
+        assert seen.exit == 0 && is_there(SYS_UNIT) && text_at("/srv/a/notes.jsonl") == "kept" && text_at("/srv/file") == "mine" && text_at("/srv/other") == "mine" && names_in("/srv/shut") == []
+        for p in paths { assert seen.out.contains(unwritable(p)) }
+        // A folder that was there stays as it was.
+        assert !seen.helpers.any({ h => h.starts_with("chown") })
+    }
+}
+
+test "a file or a link in the place of Loom's own folder is a note, and nothing is followed" {
+    provide { Theatre } {
+        put(OWN, "mine")?
+        let seen = provide { Plugin(stage(logs_to([file("")]))) } { play()? }
+        assert seen.exit == 0 && seen.out.contains(unwritable(OWN_LOG)) && text_at(OWN) == "mine"
+        for target in ["/elsewhere", "/nowhere"] {
+            std.sys.Fs.remove(OWN)?
+            std.sys.Fs.make_dir_all("/elsewhere")?
+            std.sys.Fs.symlink(target, OWN)?
+            let linked = provide { Plugin(stage(logs_to([file("")]))) } { play()? }
+            assert linked.exit == 0 && !linked.helpers.any({ h => h.starts_with("chown") }) && names_in("/elsewhere") == [] && !is_there("/nowhere")
+        }
+        // So is one in the place of a file.
+        std.sys.Fs.symlink("/etc/made", "/elsewhere/a.jsonl")?
+        assert provide { Plugin(stage(logs_to([in_service("/elsewhere/a.jsonl")]))) } { play()? }.exit == 0 && !is_there("/etc/made")
+    }
+}
+
+test "a path that climbs out of a missing folder, and an account named like one, move no folder" {
+    provide { Theatre } {
+        std.sys.Fs.make_dir_all("/srv")?
+        let seen = provide { Plugin(stage(logs_to([in_service("/srv/missing/../notes.jsonl")]))) } { play()? }
+        assert seen.exit == 0 && names_in("/srv") == [] && !seen.helpers.any({ h => h.starts_with("chown") })
+        for name in ["..", "."] {
+            let rules = [on("getent passwd $name", [says("$name:x:999:986::/var/lib/svc:/bin/sh\n")])]
+            let odd = provide { Plugin(stage(Scene { rules: rules.to_vec(), logs: facts([file("")]), ..root("service install --system --account $name") })) } { play()? }
+            assert !odd.out.contains("  log ") && !odd.helpers.any({ h => h.starts_with("chown") }) && names_in("/var/log") == []
+        }
+    }
+}
+
+// ── An install that stops ───────────────────────────────────────────────────────────────────
+
+/// Answers the `chown` of every folder built beside its path.
+layer Chowning(how: Reply): Machine needs { Machine, Stage } {
+    fn run(call: Call) -> Ended {
+        if call.program != "chown" || !call.args[call.args.len() - 1].ends_with(".loom-staging") { return Machine.run(call) }
+        if how.cancels { Stage.cancel() }
+        .Exited { code: how.code, stdout: [] }
+    }
+    ..
+}
+
+test "a folder that cannot be given to the account is not left behind" {
+    for (how, exit) in [(code(1), 0u8), (Reply { cancels: true }, 130u8)] {
+        provide { Theatre } {
+            std.sys.Fs.make_dir_all("/srv")?
+            let s = Scene { rules: [says_no("-w", "/srv"), says_no("-w", "/var/log/notes")], ..logs_to([file(""), in_service("/srv/notes/notes.jsonl")]) }
+            let seen = provide { Chowning(how), Plugin(stage(s)) } { play()? }
+            assert seen.exit == exit && names_in("/srv") == [] && names_in("/var/log/notes") == [] && is_there(SYS_UNIT) == (exit == 0)
+            assert exit != 0 || (seen.out.contains(unwritable(OWN_LOG)) && seen.out.contains(unwritable("/srv/notes/notes.jsonl")))
+            // What a killed run left beside a folder goes, and nothing else there does.
+            for name in ["/srv/.notes.0123456789abcdef.loom-staging", "/srv/.other.0123456789abcdef.loom-staging"] { std.sys.Fs.make_dir_all(name)? }
+            let again = provide { Plugin(stage(Scene { rules: [], ..s.clone() })) } { play()? }
+            assert again.exit == 0 && !again.out.contains("  note ") && names_in("/srv") == [".other.0123456789abcdef.loom-staging", "notes"]
+        }
+    }
+}
+
+// ── A user service ──────────────────────────────────────────────────────────────────────────
+
+test "a user's install and status name each file as this run's environment gives it, and make none" {
+    for (platform, folder) in [("linux", "/home/me/.local/state/notes"), ("darwin", "/home/me/Library/Logs/notes")] {
+        provide { Theatre } {
+            let one = Scene { line: "service install", platform: platform.clone(), logs: facts([file("")]) }
+            let seen = provide { Plugin(stage(one)) } { play()? }
+            assert seen.exit == 0 && seen.out.contains("  log   $folder/notes.jsonl (no records yet)\n") && !seen.helpers.any({ h => h.starts_with("chown") })
+            assert !is_there("$folder/notes.jsonl") && !text_at(if platform == "linux" { UNIT } else { PLIST }).contains("SYSTEM_SERVICE")
+            put("/h/first.jsonl", "a record\n")?
+            let several = Scene { line: "service status", env: [("NOTES_LOG_FILE", "/h/first.jsonl")], logs: facts([file("declared.jsonl"), file("~/other.jsonl")]), ..one.clone() }
+            let status = provide { Plugin(stage(several)) } { play()? }
+            assert status.exit == 0 && status.out.contains("  log   /h/first.jsonl\n  log   /home/me/other.jsonl (no records yet)\n")
+            let json = provide { Plugin(stage(Scene { line: "service status --format jsonl", ..several.clone() })), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert json.out.ends_with("\"logs\":{\"kind\":\"files\",\"files\":[{\"path\":\"/h/first.jsonl\",\"exists\":true},{\"path\":\"/home/me/other.jsonl\",\"exists\":false}]}}\n")
+        }
+    }
+}
+
+test "a user's console is named only without files and without an output" {
+    for (platform, row, capture) in [("linux", "Service console output goes to journald.", "journald"), ("darwin", "Service console output goes nowhere: launchd discards it.", "none")] {
+        provide { Theatre } {
+            let s = Scene { line: "service status", platform: platform.clone(), logs: facts([]) }
+            assert provide { Plugin(stage(s)) } { play()? }.out.contains("  log   $row\n")
+            let json = provide { Plugin(stage(Scene { line: "service status --format jsonl", ..s.clone() })), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert json.out.ends_with("\"logs\":{\"kind\":\"manager\",\"capture\":\"$capture\"}}\n")
+            let out = Settings { output: "console.log", ..settings() }
+            assert !provide { Plugin(stage(Scene { settings: out.clone(), ..s.clone() })) } { play()? }.out.contains("  log ")
+            let both = provide { Plugin(stage(Scene { settings: out, logs: facts([file("/h/a\nb.jsonl")]), ..s.clone() })) } { play()? }
+            assert both.out.contains("  output  /home/me/console.log (file missing)\n  log     /h/a\\u000ab.jsonl (no records yet)\n")
+        }
+    }
+}

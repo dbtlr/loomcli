@@ -1,0 +1,114 @@
+/// The fact as it is written and read, and the two plugins that share it in one application.
+namespace loom.logging.files
+
+priv fn graph_with(value: str) -> loom.Graph {
+    let root = loom.CommandNode { name: "" }
+    root.extensions.push(loom.Extension { identity: IDENTITY.clone(), value: std.json.Value.parse(value) ?? .Null })
+    loom.Graph { name: "notes", root }
+}
+
+test "a fact reads back as it was written, and one of another shape is none" {
+    let text = "{\"fileEnv\":false,\"files\":[{\"file\":\"a\",\"level\":\"debug\",\"mode\":416,\"service\":{\"file\":\"/srv/a\",\"mode\":384}},{\"level\":\"warn\",\"service\":{\"mode\":420}},{\"level\":\"info\"}],\"levelEnv\":\"DETAIL\"}"
+    let .Some(f) = facts_of(graph_with(text)) else { assert false; return }
+    assert std.json.encode<std.json.Value>(f.extension().value) == text
+    assert facts_of(loom.Graph { name: "notes", root: loom.CommandNode { name: "" } }).is_none()
+    for odd in ["null", "[]", "{}", "{\"files\":{}}", "{\"files\":[1]}", "{\"files\":[{}]}", "{\"files\":[{\"level\":\"loud\"}]}", "{\"files\":[],\"levelEnv\":true}", "{\"files\":[],\"fileEnv\":7}"] {
+        assert facts_of(graph_with(odd)).is_none()
+    }
+}
+
+priv fn paths(f: Facts, env: Vec<(str, str)>) -> str needs { std.sys.Fs } {
+    let e = loom.Environment.new()
+    for (name, value) in env { let _ = e.add(name, std.bytes.of_str(value)) }
+    let r = resolve(f, Place { application: "my-tool", env: e, mac: false })
+    "${r.system}: ${std.text.join([match file.path { .Ok(p) => p.clone(), .Err(variable) => "no $variable" } for file in r.files], " ")}"
+}
+
+priv fn said(account: str) -> str { "{\"account\":\"$account\",\"home\":\"/srv/web\",\"uid\":7}" }
+
+test "a system service is one its variable names whole, by an account that is one part of a path" {
+    provide { std.sys.MemFs } {
+        let f = Facts { files: [Declared {}, Declared { file: "~/b", service_file: "~/c" }] }
+        assert paths(f, [("HOME", "/h"), ("MY_TOOL_SYSTEM_SERVICE", said("web"))]) == "true: /var/log/my-tool/web/my-tool.jsonl /srv/web/c"
+        for odd in [said(""), said("."), said(".."), said("../.."), said("a/b"), "mine", "{}", "{\"account\":\"web\",\"home\":\"srv\",\"uid\":7}", "{\"account\":\"web\",\"home\":\"/srv\",\"uid\":-7}", "{\"account\":\"web\",\"home\":\"/srv\",\"uid\":4294967296}"] {
+            assert paths(f, [("HOME", "/h"), ("MY_TOOL_SYSTEM_SERVICE", odd.clone())]) == "false: /h/.local/state/my-tool/my-tool.jsonl /h/b"
+        }
+        assert paths(f, []) == "false: no HOME no HOME" && paths(Facts { files: [] }, [("MY_TOOL_SYSTEM_SERVICE", said("web"))]) == "false: "
+        let odd = Service { account: "a \"b\" \u{e9}", home: "/h\\\n", user: 4294967295 }
+        let env = loom.Environment.new()
+        let _ = env.add("N_SYSTEM_SERVICE", std.bytes.of_str(odd.value()))
+        assert !odd.value().contains("\n") && service_of("n", env) is .Some(s) && s.account == odd.account && s.home == odd.home && s.user == odd.user
+    }
+}
+
+// ── Both plugins ────────────────────────────────────────────────────────────────────────────
+
+/// A Linux machine whose programs all succeed, run as root.
+layer Scripted: loom.service.Machine needs { std.sys.Fs } {
+    fn platform() -> str { "linux" }
+    fn program() -> Vec<Vec<u8>> fails { std.sys.IoError } { [std.bytes.of_str("/opt/notes")] }
+    fn run(call: loom.service.Call) -> loom.service.Ended {
+        // The shell that makes a log names the file second to last.
+        if call.args.contains("/bin/sh") { std.sys.Fs.write(call.args[call.args.len() - 2], []) ?? () }
+        let said = match call.program {
+            "id" => "0\n"
+            "stat" => std.text.repeat("0\n", call.args.len())
+            "getent" => "svc:x:999:986::/var/lib/svc:/bin/sh\n"
+            "systemctl" => "ActiveState=active\nMainPID=7\n"
+            _ => ""
+        }
+        .Exited { code: 0, stdout: std.bytes.of_str(said) }
+    }
+}
+
+layer Live: loom.App needs { loom.Out, std.Log } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        g.root.children = [loom.CommandNode { name: "serve", action: true }]
+    }
+    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        std.Log.info("Serving.")
+        .Done
+    }
+}
+
+layer Around = { loom.testing.World, std.sys.Clock.Test, std.sys.Random.Fixed, Scripted, loom.service.Author.Nothing }
+
+layer Logged = { loom.logging.Log, Live, loom.logging.Plugin }
+
+priv fn service() -> loom.service.Settings { loom.service.Settings { label: "com.acme.notes", run: ["serve"], build: .Distributed, system: true } }
+
+priv fn run(line: str, env: [(str, str)] = []) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    std.sys.Env.Test.set("HOME", "/h")
+    for (name, value) in env { std.sys.Env.Test.set(name, value) }
+    let ran = loom.testing.run(line)
+    for (name, _) in env { std.sys.Env.Test.unset(name) }
+    ran
+}
+
+test "the service writes where its install and its status say, and root's own runs write elsewhere" {
+    let moved = loom.logging.LogFile { service: .Some(loom.logging.ServiceFile { file: "/srv/notes/all.jsonl" }) }
+    provide { Around, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile {}), .File(moved), .File(loom.logging.LogFile { file: "/srv/fixed/all.jsonl" })] }), Logged, loom.service.Plugin(service()) } {
+        for folder in ["/etc/systemd/system", "/var/log", "/srv"] { std.sys.Fs.make_dir_all(folder)? }
+        let logs = ["/var/log/notes/svc/notes.jsonl", "/srv/notes/all.jsonl", "/srv/fixed/all.jsonl"]
+        let installed = run("service install --system --account svc")
+        assert installed.exit == 0 && installed.out.contains("  log      ${logs[0]} (no records yet)\n  log      ${logs[1]}\n  log      ${logs[2]}\n")
+        // A fixed file is there for the account before the install's own first record reaches it.
+        assert std.sys.Fs.read_text(logs[2])?.contains("File written.") && !std.sys.Fs.read_text(logs[2])?.contains("Ran ")
+        assert std.sys.Fs.read(logs[1])?.len() == 0 && std.sys.Fs.read_text("/h/.local/state/notes/notes.jsonl")?.contains("File written.")
+        let unit = std.sys.Fs.read_text("/etc/systemd/system/com.acme.notes.service")?
+        let value = Service { account: "svc", home: "/var/lib/svc", user: 999 }.value()
+        assert unit.contains("Environment=\"NOTES_SYSTEM_SERVICE=${value.replace("\"", "\\\"")}\"\n")
+        assert run("serve", [("NOTES_SYSTEM_SERVICE", value)]).exit == 0
+        for path in logs { assert std.sys.Fs.read_text(path)?.contains("Serving.") }
+        assert run("service status --system").out.contains("  log      ${logs[0]}\n  log      ${logs[1]}\n")
+    }
+}
+
+test "status looks for a log before its own records reach it" {
+    provide { Around, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { level: .Debug })] }), Logged, loom.service.Plugin(service()) } {
+        let file = "/h/.local/state/notes/notes.jsonl"
+        assert run("service status").out.contains("  log   $file (no records yet)\n") && std.sys.Fs.read_text(file)?.contains("Ran {call}.")
+        assert run("service status").out.contains("  log   $file\n")
+    }
+}

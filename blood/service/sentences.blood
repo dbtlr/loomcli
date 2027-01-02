@@ -212,6 +212,20 @@ priv fn root_program_note(t: Target, path: str) -> str {
     "An account other than root can change ${plain(path)}, so it can run a program of its own as root through ${plain(t.label)}. Install ${plain(t.name)} in a folder that root alone can change, such as /usr/local/bin, then run ${plain(t.command(.Install))} again."
 }
 
+/// The notes about a log name its folder, and `output` or `below` is the file that keeps it root's.
+priv fn log_unwritable_note(t: Target, account: str, path: str) -> str {
+    let a = plain(account)
+    "$a cannot write to ${plain(path)}, so ${plain(t.label)} keeps no log there. Create the folder ${plain(folder_of(path))} if it is missing, give $a write access to it, and move away any file already at that path."
+}
+
+priv fn log_beside_output_note(t: Target, path: str, output: str) -> str {
+    "${plain(t.label)} keeps no log at ${plain(path)}, because only root can change ${plain(folder_of(path))}, which holds its output, ${plain(output)}. Give the log a folder that does not hold the output."
+}
+
+priv fn log_above_log_note(t: Target, path: str, below: str) -> str {
+    "${plain(t.label)} keeps no log at ${plain(path)}, because only root can change ${plain(folder_of(path))}, which holds the folder of another log, ${plain(below)}. Give each log a folder that does not hold another's."
+}
+
 priv fn unreadable_note(manager: str, target: str, report: str, code: u64) -> str {
     "${plain(manager)} could not report ${plain(target)} (exit $code). Run ${plain(report)} to see why."
 }

@@ -147,6 +147,24 @@ priv fn dropped(staging: str, e: Error) -> Error needs { std.sys.Fs } {
     e.clone()
 }
 
+/// A fresh name beside the folder at `path` to build that folder under. [[remove_folder_leftovers]]
+/// removes what a stopped run left there.
+pub fn staging_path(path: str) -> str needs { std.sys.Fs } fails { Error } { marked_path(path, STAGING)? }
+
+/// Moves a folder built under [[staging_path]] to `path`, which holds nothing. A failure removes it.
+pub fn publish_folder(staging: str, path: str) needs { std.sys.Fs } fails { Error } {
+    let moved = try {
+        if exists(path)? { fail .Io { error: std.sys.io(.Exists, path) } }
+        std.sys.Fs.rename(staging, path) catch { e => fail io(e) }
+    }
+    if moved is .Err(e) {
+        // The move's own failure is the one to report.
+        std.sys.Fs.remove_tree(staging) ?? ()
+        fail e.clone()
+    }
+    flush_names(parent_of(path))?
+}
+
 /// Moves a staged file into place.
 priv fn publish(staging: str, path: str) needs { std.sys.Fs } fails { Error } {
     std.sys.Fs.rename(staging, path) catch { e => fail dropped(staging, io(e)) }

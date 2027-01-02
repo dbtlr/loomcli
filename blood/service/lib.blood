@@ -161,9 +161,14 @@ priv fn run_install(mut t: Target, inv: loom.Invocation, s: Settings)
 /// Reports on the service. With `--check` the report comes first, and then why the check failed.
 priv fn run_status(t: Target, inv: loom.Invocation, s: Settings)
     needs { Author, Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
-    let names = t.installed_names() ?? UnitNames {}
+    let read = t.installed_names()
+    let names = read.clone() ?? UnitNames {}
     let path = if t.system { names.output.clone() } else { chosen_output(t, s) }
     let output: Option<OutputFile> = if path is .Some(p) { .Some(output_at(p)) } else { .None }
+    // Before the manager is asked, because that call can itself be recorded in one of the files.
+    let logs = if t.system {
+        system_logs_of(t, inv, system_logs(t, loom.logging.files.facts_of(inv.graph), names.environment), read.is_some(), path.is_some())
+    } else { user_logs_of(t, inv, path.is_some()) }
     let elsewhere: Option<str> = .None
     if t.is_system_instead()? {
         elsewhere = .Some(if t.spelled.system_of(.Status).is_some() { installed_as_system_note(t.label, t.system_command(.Status)) } else { system_service_only_note(t.label) })
@@ -185,7 +190,7 @@ priv fn run_status(t: Target, inv: loom.Invocation, s: Settings)
     let result = Status {
         label: t.label.clone(), unit: t.path.clone(), account: names.account.clone(), installed, running: reading.running
         state: reading.state.clone(), pid: reading.pid, restarts: reading.restarts, last_exit_code: reading.last_exit
-        session: session.session, notes, output
+        session: session.session, notes, output, logs
     }
     let members = own_members(if installed { Author.status(inv, result)? } else { [] }, STATUS_NAMES)
     send(inv, Author.status_text(result, members, loom.Out.screens().out) ?? status_rows(result, members), status_value(result, members))?

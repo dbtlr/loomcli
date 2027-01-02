@@ -73,52 +73,21 @@ priv fn is_redacted(s: Settings, name: str) -> bool {
     false
 }
 
-/// The application's name in capitals, with `_` for anything but a letter or a digit.
-priv fn variable_prefix(application: str) -> str {
-    let out = ""
-    for c in application.chars() {
-        let u: u32 = c
-        let b: u8 = if u < 128 { u.to_u8() } else { '_' }
-        if b >= 'a' && b <= 'z' { b -= 32 }
-        if !((b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) { b = '_' }
-        out.push(std.text.from_utf8_slice([b]) ?? "_")
-    }
-    out
-}
-
-priv fn variable_name(v: Variable, application: str, suffix: str) -> Option<str> {
-    match v {
-        .Application => .Some("${variable_prefix(application)}_$suffix")
-        .Named { name } => .Some(name.clone())
-        .Off => .None
-    }
-}
-
 /// The fact other plugins read on the root Command: each file as its author declared it.
-pub const FILES: str = "@loomcli/plugins/logging/files"
+pub const FILES: str = loom.logging.files.IDENTITY
 
-priv fn files_fact(s: Settings) -> loom.Extension {
-    let files = std.buf.new<std.json.Value>()
+/// What `loom.logging.files` resolves, for this plugin and for any other that names the files.
+fn Settings.facts(s: Settings) -> loom.logging.files.Facts {
+    let files: Vec<loom.logging.files.Declared> = []
     for d in s.destinations {
         if d is .File { file } {
-            let o = std.json.object()
-            if !file.file.is_empty() { o.push("file", .Str(file.file.clone())) }
-            o.push("level", .Str(level_name(file.level)))
-            if file.mode is .Some(m) { o.push("mode", std.json.Value.from_u64(m.to_u64())) }
-            files.push(std.json.ObjectBuilder.finish(move o))
+            let own = file.service.clone() ?? ServiceFile {}
+            files.push(loom.logging.files.Declared { file: file.file.clone(), level: file.level, mode: file.mode, service_file: own.file.clone(), service_mode: own.mode })
         }
     }
-    let out = std.json.object()
-    push_variable(mut out, "fileEnv", s.file_env)
-    out.push("files", .List(files))
-    push_variable(mut out, "levelEnv", s.level_env)
-    loom.Extension { identity: FILES.clone(), value: std.json.ObjectBuilder.finish(move out) }
+    loom.logging.files.Facts { files, level_env: bound(s.level_env), file_env: bound(s.file_env) }
 }
 
-priv fn push_variable(mut out: std.json.ObjectBuilder, key: str, v: Variable) {
-    match v { .Application => (), .Named { name } => out.push(key, .Str(name.clone())), .Off => out.push(key, .Bool { value: false }) }
-}
-
-priv fn level_name(level: std.log.Level) -> str {
-    match level { .Trace => "trace", .Debug => "debug", .Info => "info", .Warn => "warn", .Error => "error" }
+priv fn bound(v: Variable) -> loom.logging.files.Binding {
+    match v { .Application => .Application, .Named { name } => .Named { name: name.clone() }, .Off => .Off }
 }
