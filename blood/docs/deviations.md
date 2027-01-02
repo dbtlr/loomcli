@@ -36,9 +36,8 @@ binds: blood
 | Logging | There is no OpenTelemetry destination. An application adds its own layer of `std.Log`. | Any layer of `std.Log` already sees every event. |
 | Logging | A record names a plugin by the event's `target`. | That is `std.Log`'s own field for who speaks. |
 | Markdown | Lists, quotes and emphasis nest at most 64 deep, and a marker past that is text. | Reading deeper could overflow the stack. |
-| MCP | A client's calls run one at a time, in the order they came. Listing, `ping`, cancelling and progress still answer while one runs, and a queued call that is cancelled never starts. | An application's layers use services that Blood keeps on one thread, such as the environment and the terminal. |
+| MCP | Concurrent serving uses a worker layer to supply fresh invocation state. An application may select `loom.mcp.Serial` to serve one call at a time. | Blood permits only shareable services to cross task boundaries. A scoped action callback borrows the layers on its own task. |
 | MCP | An application lists `loom.mcp.Authorize.Anyone`, or its own layer of `loom.mcp.Authorize`. | Who may call is then written where the application is put together. |
-| MCP | When stdin ends, the calls already received get 200 ms and then stop unanswered. | Rust runs each call up to its first wait, which a Blood task cannot see. |
 | MCP | Blood's own `mcp` package is not used. | It matched none of the 13 shared cases it was tried on: it orders the fields of a reply in its own way and has its own error sentences. |
 | Plugins | The last plugin listed in `provide { .. }` is the outermost; the reference runs the first one outermost. | The compiler stacks layers of one service left to right, and Blood authors read every layer list that way. |
 | Plugins | An application edits a plugin's options with the layer `loom.Edits`, listed last, rather than on the plugin's value. | A plugin is a layer, so it has no value to call a method on. |
