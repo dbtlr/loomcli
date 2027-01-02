@@ -33,7 +33,7 @@ layer Live: loom.App needs { loom.Out, std.sys.Fs } {
         loom.Command.declare<App>(mut g.root)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Show(a) => provide { Notes.File("notes.txt") } { show(a)? }
             .Count => loom.print("none counted")?

@@ -67,10 +67,11 @@ test "only the very first word, spelled as a name, runs a program" {
 
 /// Calls `foo` by name in place of running the words.
 layer ByName: loom.App needs { loom.App, loom.System } {
-    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
-        let reply = loom.call(inv.graph, inv.env, loom.Call { path: ["foo"] })
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.by_name { return loom.App.dispatch(inv, invoke)? }
+        let reply = invoke(loom.Call { path: ["foo"] })
         loom.print("${reply.exit} ${reply.err}")?
-        .Some(.Done)
+        .Done
     }
     ..
 }

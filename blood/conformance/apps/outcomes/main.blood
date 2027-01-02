@@ -191,7 +191,7 @@ layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
         }) }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Names(a) => names(inv, a, true)?
             .Show(a) => show(a)?

@@ -1,8 +1,8 @@
 /// Serves an application's Commands as tools to an MCP client.
 ///
 /// A Command is a tool when it carries [[CommandFacts]]. A call runs it by name through the plugins
-/// inside this one, so list [[Plugin]] after every other plugin; `loom.Edits` may follow it. The
-/// protocol runs on tasks of its own. The Commands run one at a time, in the order they were called.
+/// of the assembled application, including those outside this layer. The protocol runs on tasks of
+/// its own. The Commands run one at a time, in the order they were called.
 namespace loom.mcp
 
 pub const IDENTITY: str = "@loomcli/plugins/mcp"
@@ -57,12 +57,9 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.System, Au
         loom.App.declare(mut g)
         g.add_commands([command()])
     }
-    fn judge(mut g: loom.Graph) -> () {
-        loom.App.judge(mut g)
-        let inner = loom.Graph { name: "", root: loom.CommandNode { name: "" } }
-        loom.App.declare(mut inner)
-        let why = order_fault(g, inner) ?? tool_fault(g) ?? ""
-        if !why.is_empty() { g.faults.push(why) }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if tool_fault(g) is .Some(why) { faults.push(why.clone()) }
+        loom.App.judge(g, mut faults)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         loom.App.check(inv, mut issues)
@@ -70,8 +67,8 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.System, Au
         let _ = read_option<Address>(inv, "http", mut issues)
         let _ = read_option<Agent>(inv, "agent", mut issues)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !is_own(inv) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !is_own(inv) { return loom.App.dispatch(inv, invoke)? }
         let none: Vec<loom.Issue> = []
         match if inv.path.len() > 1 { inv.path[1].clone() } else { "" } {
             "install" => install(inv, Asked {
@@ -80,7 +77,7 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.System, Au
             })?
             "uninstall" => uninstall(inv, read_option<Agent>(inv, "agent", mut none))?
             "config" => loom.Out.write(.Out, loom.style.escape(client_configuration(inv.graph.name)?))?
-            _ => if read_option<Address>(inv, "http", mut none) is .Some(a) { serve_http(inv, a, settings)? } else { serve_stdio(inv)? }
+            _ => if read_option<Address>(inv, "http", mut none) is .Some(a) { serve_http(inv, a, settings, invoke)? } else { serve_stdio(inv, invoke)? }
         }
         .Done
     }

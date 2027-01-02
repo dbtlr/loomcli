@@ -12,9 +12,9 @@ pub struct Settings {
 }
 
 pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
-    fn declare(mut g: loom.Graph) -> () {
-        loom.App.declare(mut g)
-        g.each_command { mut c => attach(mut c, settings.short) }
+    fn attach(mut g: loom.Graph) -> () {
+        g.each_command { mut c => attach_format(mut c, settings.short) }
+        loom.App.attach(mut g)
     }
     fn prepare(mut inv: loom.Invocation) -> () {
         loom.App.prepare(mut inv)
@@ -24,9 +24,9 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
         loom.App.check(inv, mut issues)
         check_options(inv, mut issues)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         if inv.selection is .Some(s) { refuse_fields(inv, s)? }
-        loom.App.dispatch(inv)?
+        loom.App.dispatch(inv, invoke)?
     }
     fn encode(media_type: str, form: loom.FailureForm) -> Option<str> {
         if media_type == loom.JSON || media_type == loom.JSON_LINES { return .Some(failure_line(form)) }
@@ -38,7 +38,7 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
 /// The views the formatter adds, which are the ones `--fields` can select from.
 priv const PROVIDED: str = "@loomcli/plugins/format/provided-views"
 
-priv fn attach(mut c: loom.CommandNode, short: str) {
+priv fn attach_format(mut c: loom.CommandNode, short: str) {
     let .Some(result) = c.result.clone() else {
         // A group hides both, so an option given before its Command's name still finds its way.
         if !c.action {

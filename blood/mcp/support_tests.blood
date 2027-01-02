@@ -98,7 +98,7 @@ layer DeskApp: loom.App needs { loom.Out, Wire, std.sys.Clock } {
         for c in mut g.root.children { c.extensions.push(CommandFacts {}.extension()) }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Desktop>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<Desktop>(inv)? {
             .Say(a) => {
                 Wire.note("said ${a.word}")

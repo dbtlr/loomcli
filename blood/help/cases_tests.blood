@@ -12,7 +12,7 @@ layer Live(graph: loom.Graph): loom.App {
             }
         }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 layer World = { loom.testing.World }

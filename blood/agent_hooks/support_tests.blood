@@ -44,7 +44,7 @@ layer Program: std.sys.Process needs { std.sys.Process, Stage } {
 
 layer Notes: loom.App {
     fn declare(mut g: loom.Graph) -> () { g.name = "notes" }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 /// [[Plugin]] with the settings of the version that runs.
@@ -54,7 +54,7 @@ layer Staged: loom.App needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.s
         add_commands(mut g)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check_options<Root>(inv, IDENTITY, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         let v = Stage.version()
         act(inv, Settings { hooks: v.hooks.clone(), build: v.build })?
         .Done

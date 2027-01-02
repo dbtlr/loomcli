@@ -12,6 +12,7 @@ priv struct Tool {
     listed: Vec<str>
     arguments: Vec<str>
     exclude: Vec<str>
+    caller_input: Vec<(str, bool)>
     view: str
     /// Whether the view a call shows promises JSON.
     structured: bool
@@ -69,10 +70,17 @@ priv fn tool_of(g: loom.Graph, e: Entry) -> Tool {
     if !about.is_empty() { listing.push("description", .Str(about)) }
     listing.push("inputSchema", input_schema(properties, c))
     if annotations(e.facts.annotations) is .Some(hints) { listing.push("annotations", hints) }
-    let excluded = [o.name.clone() for o in c.options if policy_of(o).excluded]
-    for o in g.globals { if policy_of(o).excluded { excluded.push(o.name.clone()) } }
+    let excluded: Vec<str> = []
+    let caller_input: Vec<(str, bool)> = []
+    for options in [c.options.clone(), g.globals.clone()] {
+        for o in options {
+            let p = policy_of(o)
+            if p.excluded { excluded.push(o.name.clone()) }
+                else if p.listed != o.cli { caller_input.push((o.name.clone(), p.listed)) }
+        }
+    }
     Tool {
-        name, path: e.path.clone(), listing: listing.finish(), exclude: excluded
+        name, path: e.path.clone(), listing: listing.finish(), exclude: excluded, caller_input
         listed: [p.name() for p in properties], arguments: [a.name.clone() for a in c.arguments]
         view: e.facts.view.clone(), structured: shows_json(c, e.facts.view)
     }
@@ -82,20 +90,6 @@ priv fn shows_json(c: loom.CommandNode, view: str) -> bool {
     let .Some(r) = c.result else { return false }
     let shown = if view.is_empty() { r.piped.clone() } else { view.clone() }
     r.views.any({ v => v.name == shown && v.layout.media_type() == loom.JSON })
-}
-
-/// The graph as a call of `t` sees it: an option the command line can spell is one this caller can
-/// supply. A sentence about a missing value then says what the caller can do about it.
-priv fn graph_for(g: loom.Graph, t: Tool) -> loom.Graph {
-    let out = g.clone()
-    for o in mut out.globals { set_caller(mut o) }
-    let _ = out.command_mut(t.path) { mut c => for o in mut c.options { set_caller(mut o) } }
-    out
-}
-
-priv fn set_caller(mut o: loom.OptionNode) {
-    let p = policy_of(o)
-    if !p.excluded { o.cli = p.listed }
 }
 
 priv fn annotations(a: Annotations) -> Option<std.json.Value> {

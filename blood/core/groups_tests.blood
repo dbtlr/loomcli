@@ -34,7 +34,7 @@ layer Live: loom.App needs { loom.Out } {
         loom.Command.declare<App>(mut g.root)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Show(a) => loom.print("${a.layout.compact} ${a.layout.indent ?? "-"} ${a.level} ${a.loud}")?
             .Group(_) => loom.print("inner")?

@@ -163,7 +163,7 @@ layer Notes: loom.App needs { loom.Out } {
         g.name = "notes"
         g.root.children = [loom.CommandNode { name: "add", action: true }, loom.CommandNode { name: "fail", action: true }]
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         if inv.path == ["fail"] { fail loom.Failure.fatal("The note could not be added.") }
         loom.success("Added note 12.")?
         .Done

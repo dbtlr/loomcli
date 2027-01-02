@@ -62,10 +62,10 @@ pub fn Edit.removed(move e: Edit) -> Edit {
     e
 }
 
-/// Applies an application's edits. List it last, so every plugin has declared its options.
+/// Applies an application's edits. List it last to override earlier edits.
 pub layer Edits(edits: Vec<Edit>): App needs { App } {
-    fn declare(mut g: Graph) -> () {
-        App.declare(mut g)
+    fn edit(mut g: Graph) -> () {
+        App.edit(mut g)
         // What goes, goes first. Then every rename happens at once, so two options can swap names.
         for e in edits { if e.gone { apply_edit(mut g, e) } }
         for e in edits { if !e.gone { apply_edit(mut g, e) } }
@@ -219,13 +219,9 @@ pub fn Graph.attach_options<T: Command>(mut g: Graph, plugin: str) {
     }
 }
 
-/// Adds a plugin's options to one Command: after the Command's own, and ahead of those of the plugins
-/// inside this one.
+/// Attachments run outermost first, after the Command has declared all its own options.
 pub fn CommandNode.attach(mut c: CommandNode, options: Vec<OptionNode>) {
-    let out: Vec<OptionNode> = [o.clone() for o in c.options if o.plugin == c.plugin && !o.attached]
-    for o in options { out.push(OptionNode { attached: true, ..o.clone() }) }
-    for o in c.options { if o.attached || o.plugin != c.plugin { out.push(o.clone()) } }
-    c.options = out
+    for o in options { c.options.push(OptionNode { attached: true, ..o.clone() }) }
 }
 
 /// What was supplied for the options `plugin` declared through `T`, under the names it gave them.

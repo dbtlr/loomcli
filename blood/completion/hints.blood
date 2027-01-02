@@ -100,11 +100,9 @@ priv fn is_extension(name: str) -> bool {
 
 /// Reports each hint of the graph that cannot be used, so its author meets it on the first run and
 /// not as a Tab key that does nothing.
-priv fn judge_hints(mut g: loom.Graph) {
-    let faults: Vec<str> = []
+priv fn judge_hints(g: loom.Graph, mut faults: Vec<str>) {
     for o in g.globals { judge_hint(o.extensions, INPUT, "global option ${loom.quoted(o.name)}", mut faults) }
     judge_command(g.root, [], mut faults)
-    g.faults.append_move(move faults)
 }
 
 priv fn judge_command(c: loom.CommandNode, path: Vec<str>, mut faults: Vec<str>) {

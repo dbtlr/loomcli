@@ -121,17 +121,16 @@ layer App: loom.App {
         g.name = "desk"
         g.root.children = [leaf("go", [])]
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 layer Outside = { App, Authorize.Anyone, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Net }
 
-test "a plugin listed after this one is reported, and an edit is not" {
+test "MCP composes with both an outer plugin and an edit" {
     provide { Outside, loom.format.Plugin(loom.format.Settings {}), Plugin(Settings {}), loom.Edits([loom.edit(IDENTITY, "http").on(["mcp"]).renamed("mcp-http")]) } {
         assert loom.graph().faults.len() == 0
     }
     provide { Outside, Plugin(Settings {}), loom.display.Color } {
-        assert loom.graph().faults == ["Plugin \"@loomcli/plugins/color\" is listed after loom.mcp.Plugin, so no tool call would run through it. List loom.mcp.Plugin after every other plugin."]
-        assert loom.run([]) == 1
+        assert loom.graph().faults == []
     }
 }

@@ -26,7 +26,7 @@ layer Live: loom.App needs { loom.Out, std.Log } {
         loom.Command.declare<App>(mut g.root)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Log(_) => {
                 std.Log.trace("One.")
@@ -195,11 +195,11 @@ test "a system service logs in its account's folder" {
 }
 
 /// An action that runs another Command by name between two events of its own.
-layer Nesting: loom.App needs { loom.App, loom.System, std.Log } {
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if inv.by_name || inv.path != ["quiet"] { return loom.App.dispatch(inv)? }
+layer Nesting: loom.App needs { loom.App, std.Log } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["quiet"] { return loom.App.dispatch(inv, invoke)? }
         std.Log.info("Before.")
-        for path in ["log", "fail"] { let _ = loom.call(inv.graph, inv.env, loom.Call { path: [path.clone()] }) }
+        for path in ["log", "fail"] { let _ = invoke(loom.Call { path: [path.clone()] }) }
         std.Log.info("After.")
         .Done
     }
@@ -243,5 +243,17 @@ test "the root Command says which files it writes" {
     provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { redact: [".password"] }), Installed } {
         let r = run("log")
         assert r.exit == 1 && r.err == "my-tool: The Application redacts \".password\", which is not a dotted path of nonempty keys.\n"
+    }
+}
+
+test "an embedded parent keeps its log after a successful and a failed child" {
+    provide {
+        loom.testing.World, std.sys.Clock.Fixed, Counting, loom.logging.Live(loom.logging.Settings {}), loom.logging.Log, Live, Nesting, loom.logging.Plugin
+    } {
+        std.sys.Env.Test.set("HOME", "/h")
+        let reply = loom.call(loom.Call { path: ["quiet"] })
+        assert reply.exit == 0
+        let seen = ["${text(r, "run")[0..2]} ${text(r, "message")}" for r in records(FILE)]
+        assert seen == ["01 Before.", "02 Three {n}.", "02 Four.", "02 Five.", "03 The run failed.", "01 After."]
     }
 }

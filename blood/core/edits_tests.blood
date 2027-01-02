@@ -27,9 +27,11 @@ layer Live: loom.App {
         loom.Command.declare<App>(mut g.root)
         g.add_plugin_commands<Tools>(TOOL)
         g.add_global_options<Everywhere>(TOOL)
+    }
+    fn attach(mut g: loom.Graph) -> () {
         g.attach_options<Attached>(TOOL)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 fn names(options: Vec<loom.OptionNode>) -> Vec<str> { [o.name.clone() for o in options] }
@@ -86,13 +88,13 @@ layer Mover: loom.App {
         g.name = "app"
         loom.Command.declare<Moves>(mut g.root)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 layer Stamper: loom.App needs { loom.App } {
-    fn declare(mut g: loom.Graph) -> () {
-        loom.App.declare(mut g)
+    fn attach(mut g: loom.Graph) -> () {
         g.attach_options<Needed>(TOOL)
+        loom.App.attach(mut g)
     }
     ..
 }

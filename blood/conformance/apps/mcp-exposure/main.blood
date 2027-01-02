@@ -97,7 +97,7 @@ layer Live: loom.App needs { loom.Out } {
         }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         let zone: Option<str> = if inv.held(REGION, "region") is .Some(h) { h.text() } else { .None }
         match loom.read<App>(inv)? {
             .Inherit(s) | .Deny(s) | .Back(s) | .Local(s) => loom.print("connection=${s.connection}\nworkspace=${s.workspace ?? "none"}\ntoken=${s.token ?? "none"}\nzone=${zone ?? "none"}")?

@@ -62,7 +62,7 @@ layer Live: loom.App needs { loom.Out } {
         let _ = g.command_mut(["export"]) { mut c => let _ = c.edit(loom.edit("", "yaml").removed()) }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .List(a) => {
                 let mode = loom.own_options<Globals>(inv, "")?.mode ?? "none"

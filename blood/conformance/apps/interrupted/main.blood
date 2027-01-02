@@ -29,7 +29,7 @@ layer Live: loom.App needs { loom.Out } {
         loom.Command.declare<App>(mut g.root)
         let _ = g.command_mut(["read"]) { mut c => c.result = .Some(views()) }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Read => loom.rows<Item>(inv) { mut out =>
                 out.push(Item { name: "first" })?

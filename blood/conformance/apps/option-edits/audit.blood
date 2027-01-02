@@ -90,8 +90,8 @@ layer Audit: loom.App needs { loom.App, loom.Out } {
         }
         loom.App.answer(inv)?
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !inv.is_command_of(AUDIT) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(AUDIT) { return loom.App.dispatch(inv, invoke)? }
         match loom.own_options<AuditCommands>(inv, AUDIT)? {
             .Report(.Print(a)) => loom.print("report: config=${a.config ?? "none"} force=${a.force}")?
             .Report(.Send(a)) => loom.print("send: config=${if a.config is .Some(f) { f.name.clone() } else { "none" }}")?

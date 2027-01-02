@@ -63,7 +63,7 @@ layer Live(values: Vec<(str, str)>): loom.App needs { loom.Out, std.sys.Fs, std.
         out
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Mix(a) => loom.print("${a.width ?? 0} ${a.shared.depth ?? 0} ${a.height ?? 0} ${a.json} ${std.text.join(a.tag, ",")}")?
             .Hook(a) => loom.print("${a.skip_verify}")?
@@ -143,22 +143,20 @@ test "a line held for the end of a run is written by that run alone" {
     provide { World, Live([]) } {
         let held = "Output is incomplete: Command \"part\" stopped after 1 rows, 1 written."
         assert run("part") == "0 one\n$held\n"
-        let called = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["part"] })
+        let called = loom.call(loom.Call { path: ["part"] })
         assert called.exit == 0 && called.err == "$held\n"
         assert run("boom") == "1 It broke.\n"
     }
 }
 
-fn named(options: str) -> loom.Reply needs { loom.App, loom.System } {
-    let env = loom.Environment.new()
-    let _ = env.add("WHO", std.bytes.of_str("env"))
-    loom.call(loom.graph(), env, loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null })
+fn named(options: str) -> loom.Reply needs { loom.App, loom.System, std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("WHO", "env")
+    loom.call(loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null })
 }
 
 test "a call by name counts as the command line does, and a wrong value is one problem" {
     provide { World, Live([]) } {
-        let g = loom.graph()
-        for n in 0..3 { assert loom.call(g, loom.Environment.new(), loom.Call { path: ["count"], options: std.json.Value.parse("{\"verbose\":$n}") ?? .Null }).out == "$n\n" }
+        for n in 0..3 { assert loom.call(loom.Call { path: ["count"], options: std.json.Value.parse("{\"verbose\":$n}") ?? .Null }).out == "$n\n" }
         let wrong = named("{\"name\":null}")
         assert wrong.exit == 2 && wrong.err == "app: Option \"name\": Use a string or a number.\n"
     }
@@ -167,7 +165,7 @@ test "a call by name counts as the command line does, and a wrong value is one p
 test "a view nobody declared is no empty success" {
     provide { World, Live([]) } {
         // The action goes on after the failure, so what it must not do is print a result.
-        let r = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["part"], view: "nope" })
+        let r = loom.call(loom.Call { path: ["part"], view: "nope" })
         assert r.out == ""
         let inv = loom.Invocation { graph: loom.graph(), path: ["part"], parsed: loom.Parsed { command: 0 }, view: "nope" }
         let .Err(f) = (try stops(inv)) else { assert false; return }

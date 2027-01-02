@@ -125,7 +125,7 @@ layer Agents: loom.App needs { loom.Out } {
         g.root = agents()
         g.globals.push(loom.OptionNode { short: "h", control: true, ..switch("help", "Show this help.", .Positive) })
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("ran")?
         .Done
     }

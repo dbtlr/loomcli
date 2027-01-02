@@ -35,7 +35,7 @@ layer Live: loom.App needs { loom.Out } {
         out
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Draw(a) => {
                 loom.info("drawing")?
@@ -53,7 +53,7 @@ layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoT
 fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
 
 fn called(path: Vec<str>, arguments: str, options: str, exclude: Vec<str> = []) -> loom.Reply needs { loom.App, loom.System } {
-    loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: path.clone(), arguments: json(arguments), options: json(options), exclude: exclude.clone() })
+    loom.call(loom.Call { path: path.clone(), arguments: json(arguments), options: json(options), exclude: exclude.clone() })
 }
 
 test "a call by name runs the action and keeps what it wrote" {
@@ -69,9 +69,8 @@ test "configuration fills what nothing else did, and nothing excluded" {
     provide { World } {
         assert called(["draw"], r#"{"name":"a"}"#, "{}").out == "a 0 9 0 false 2\n"
         assert called(["draw"], r#"{"name":"a"}"#, "{}", ["limit"]).out == "a 0 0 0 false 2\n"
-        let env = loom.Environment.new()
-        let _ = env.add("APP_LIMIT", std.bytes.of_str("7"))
-        let r = loom.call(loom.graph(), env, loom.Call { path: ["draw"], arguments: json(r#"{"name":"a"}"#) })
+        std.sys.Env.Test.set("APP_LIMIT", "7")
+        let r = loom.call(loom.Call { path: ["draw"], arguments: json(r#"{"name":"a"}"#) })
         assert r.out == "a 0 7 0 false 2\n"
     }
 }
@@ -130,5 +129,33 @@ test "an unfinished word is placed by the parser's own rules" {
         assert place("tail --", "x") == "passthrough: x"
         assert place("gone", "x") == "nowhere: x" && place("draw --nope", "x") == "nowhere: x"
         assert place("draw --loud", "--loud=x") == "nowhere: --loud=x"
+    }
+}
+
+/// Only an outer run prepares the environment. Both nested calls must use the same preparation.
+layer Parent: loom.App needs { loom.App, loom.Out } {
+    fn environment(mut env: loom.Environment) -> () fails { loom.Failure } {
+        loom.App.environment(mut env)?
+        loom.print("prepared")?
+        let _ = env.add("APP_LIMIT", std.bytes.of_str("17"))
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["tail"] { return loom.App.dispatch(inv, invoke)? }
+        let failed = invoke(loom.Call { path: ["draw"] })
+        let ok = invoke(loom.Call { path: ["draw"], arguments: json(r#"{"name":"a"}"#) })
+        loom.print("${failed.exit} ${ok.exit} ${ok.out.trim()}")?
+        .Done
+    }
+    ..
+}
+
+test "nested calls inherit preparation and isolate failure and captured streams" {
+    provide { World, Parent } {
+        let r = loom.call(loom.Call { path: ["tail"] })
+        assert r.exit == 0 && r.failure.is_none() && r.err == ""
+        assert r.out == "prepared\n2 0 a 0 17 0 false 2\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && std.sys.Stdio.Capture.stderr_text()? == ""
+        assert loom.run([std.bytes.of_str("tail")]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == r.out
     }
 }

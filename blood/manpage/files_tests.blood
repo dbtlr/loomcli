@@ -4,7 +4,7 @@ namespace loom.manpage
 
 layer Live(g: loom.Graph): loom.App {
     fn declare(mut out: loom.Graph) -> () { out = g.clone() }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 layer Memory = { loom.testing.World, std.sys.Clock.Test }

@@ -248,7 +248,7 @@ layer Notes: loom.App needs { loom.Out, Stage } {
         let port = loom.OptionNode { name: "port", declared: "port", kind: .Text { words: 1 } }
         g.root.children = [loom.CommandNode { name: "serve", action: true, options: [port] }, loom.CommandNode { name: "notes", children: [loom.CommandNode { name: "add", action: true }] }]
     }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("serving")?
         .Done
     }

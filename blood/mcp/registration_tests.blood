@@ -34,7 +34,7 @@ layer FakeAgents: std.sys.Process, Agents {
 
 layer Registrar: loom.App {
     fn declare(mut g: loom.Graph) -> () { g.name = "desk.app" }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 layer Machine = {

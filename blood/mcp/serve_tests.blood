@@ -135,3 +135,29 @@ test "input split anywhere reads as the same lines" {
         assert out == ["{\"a\":1}\r", "{\"b\":\"é\"}", "last"]
     }
 }
+
+/// Declares nothing. Each tool, including the second on the same connection, must reach it.
+layer Observe: loom.App needs { loom.App, Wire } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.by_name { Wire.note("observed") }
+        loom.App.dispatch(inv, invoke)?
+    }
+    ..
+}
+
+test "middleware outside MCP sees every tool call" {
+    provide { Served, Plugin(Settings {}), Observe } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "say", "first"))
+                Wire.send(calls(2, "say", "second"))
+                let got = lines(2)
+                Wire.hang_up()
+                assert answered(got) == ["1", "2"]
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["observed", "said first", "observed", "said second"]
+    }
+}

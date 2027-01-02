@@ -54,7 +54,6 @@ pub layer Plugin: loom.App
     needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, Completer } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        judge_hints(mut g)
         g.add_plugin_commands<Root>(IDENTITY)
         // The words come after a bare `--`, so none of them is read as an option of this run.
         let _ = g.command_mut(["completion", "__complete"]) { mut c =>
@@ -62,12 +61,16 @@ pub layer Plugin: loom.App
             c.native = true
         }
     }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        judge_hints(g, mut faults)
+        loom.App.judge(g, mut faults)
+    }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         loom.App.check(inv, mut issues)
         if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv, invoke)? }
         let .Completion(child) = loom.own_options<Root>(inv, IDENTITY)?
         let name = inv.graph.name.clone()
         let site = this_site(name)

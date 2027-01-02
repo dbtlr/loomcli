@@ -41,7 +41,7 @@ layer Notes: loom.App needs { loom.Out } {
         g.name = "notes"
         g.root.children = [loom.CommandNode { name: "ping", action: true, description: "Answer." }]
     }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("pong")?
         .Done
     }
@@ -53,16 +53,15 @@ layer Staged: loom.App needs { loom.App, loom.Out, Loader, std.Log, std.sys.Cloc
         loom.App.declare(mut g)
         add_commands(mut g, Stage.version().settings)
     }
-    fn judge(mut g: loom.Graph) -> () {
-        let faults: Vec<str> = []
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
         judge_selections(g, Stage.version().settings, mut faults)
-        g.faults.append_move(move faults)
+        loom.App.judge(g, mut faults)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv, invoke)? }
         act(inv, Stage.version().settings)?
         .Done
     }

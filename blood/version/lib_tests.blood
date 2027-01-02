@@ -13,7 +13,7 @@ layer Live(version: str): loom.App needs { loom.Out } {
             kind: .Rows, views: [loom.ViewNode { name: "text" }], default: "text", piped: "text"
         }) })
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("ran")?
         .Done
     }

@@ -73,24 +73,28 @@ pub struct Loaded {
 /// needs it.
 pub shareable service File {
     fn settings() -> Settings
-    /// Forgets the last run's file. A run starts where it first asks for values.
-    fn begin(configuring: bool) -> ()
+    /// Start with an unread file and restore the enclosing file on return.
+    fn begin() -> ()
+    fn end() -> ()
     fn load(inv: loom.Invocation) -> Loaded fails { loom.Failure }
 }
 
 priv enum Kept { Nothing, Read { file: Loaded }, Failed { failure: loom.Failure } }
 
-priv struct Memory { begun: bool, kept: Kept }
+priv struct Memory { parents: Vec<Kept>, kept: Kept }
 
 /// The reader, and the settings [[Plugin]] works by.
 pub layer Live(settings: Settings): File needs { Schema, loom.Out, std.Log, std.sys.Fs } {
-    let memory: std.sync.Shared<std.sync.Mutex<Memory>> = std.sync.Shared.new_mutex<Memory>(Memory { begun: false, kept: .Nothing })
+    let memory: std.sync.Shared<std.sync.Mutex<Memory>> = std.sync.Shared.new_mutex<Memory>(Memory { parents: [], kept: .Nothing })
     fn settings() -> Settings { settings.clone() }
-    fn begin(configuring: bool) -> () {
+    fn begin() -> () {
         std.sync.Shared.with_mutex(memory) { mut m =>
-            if configuring || !m.begun { m.kept = .Nothing }
-            m.begun = configuring
+            let parent = std.mem.replace(mut m.kept, .Nothing)
+            m.parents.push(move parent)
         }
+    }
+    fn end() -> () {
+        std.sync.Shared.with_mutex(memory) { mut m => m.kept = m.parents.pop() ?? .Nothing }
     }
     fn load(inv: loom.Invocation) -> Loaded fails { loom.Failure } {
         let kept = std.sync.Shared.with_mutex(memory) { mut m => m.kept.clone() }
@@ -123,23 +127,29 @@ pub layer Plugin: loom.App needs { loom.App, File, Schema, std.Log } {
         let s = File.settings()
         let schema = Schema.schema()
         if s.fault() is .Some(f) { g.faults.push(f.clone()) }
-            else if first_link_fault(g, schema) is .Some(f) { g.faults.push(f.clone()) }
             else if strict_fault(s.strict, schema) is .Some(f) { g.faults.push(f.clone()) }
         g.add_globals(own_options(s))
         let published: Option<std.json.Value> = if schema is .Some(x) { .Some(loom.formats.with_pointer(x)) } else { .None }
         g.configuration = .Some(loom.ConfigurationNode { schema: published })
     }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if first_link_fault(g, Schema.schema()) is .Some(f) { faults.push(f.clone()) }
+        loom.App.judge(g, mut faults)
+    }
     fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
-        File.begin(true)
         let out = loom.App.configure(inv, wanted)?
         let asked = [o.clone() for o in wanted if linked_path(o).is_some() && in_scope(inv, o)]
         if asked.len() == 0 { return out }
         out.append_move(answers(inv, asked, File.load(inv)?, File.settings().strict)?)
         out
     }
-    fn prepare(mut inv: loom.Invocation) -> () {
-        File.begin(false)
-        loom.App.prepare(mut inv)
+    fn begin_call() -> () {
+        File.begin()
+        loom.App.begin_call()
+    }
+    fn end_call() -> () {
+        loom.App.end_call()
+        File.end()
     }
     ..
 }

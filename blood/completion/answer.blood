@@ -172,7 +172,7 @@ priv fn asked(l: loom.Located, input: Input) -> Option<Offers> needs { Completer
     }
 }
 
-/// A wrong hint was reported as the graph was built, unless a plugin outside this one brought it.
+/// A caller can also ask for offers on a graph assembled without the completion plugin.
 priv fn usable(found: Result<Option<Hint>, WrongHint>) -> Option<Hint> fails { loom.Failure } {
     match found { .Ok(h) => h.clone(), .Err(wrong) => fail loom.Failure.new("internal", wrong.fix.clone()) }
 }

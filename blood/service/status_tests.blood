@@ -226,7 +226,7 @@ test "at -v each call is named, and the changes are recorded" {
 
 // ── What the author declares ────────────────────────────────────────────────────────────────
 
-test "a wrong setting ends every run, and words that reach no Command end each that gets to run one" {
+test "a wrong setting or words that reach no Command fail graph assembly" {
     provide { Theatre } {
         for label in ["notes", "", "com..notes", "-com.notes", "com.acme.", "com/acme.notes", "com.acme notes", "a.${std.text.repeat("b", 246)}"] {
             let seen = provide { Plugin(stage(Scene { line: "serve", settings: Settings { label: label.clone(), ..settings() } })) } { play()? }
@@ -238,7 +238,7 @@ test "a wrong setting ends every run, and words that reach no Command end each t
         for run in [["sync"].to_vec(), ["notes"].to_vec(), ["serve", "--prot", "1"].to_vec(), ["serve", "--port"].to_vec(), ["serve", "extra"].to_vec(), ["serve", "--", "extra"].to_vec()] {
             let seen = provide { Plugin(stage(Scene { line: "serve", settings: Settings { run: run.clone(), ..settings() } })) } { play()? }
             assert seen.exit == 1 && seen.out == ""
-            assert seen.lines == ["Plugin \"@loomcli/plugins/service\" setting \"run\" does not route to a Command with an action: ${std.text.join(run, " ")}. Name the words of a Command that has an action, as the application's command line takes them."]
+            assert seen.lines == ["notes: Plugin \"@loomcli/plugins/service\" setting \"run\" does not route to a Command with an action: ${std.text.join(run, " ")}. Name the words of a Command that has an action, as the application's command line takes them."]
         }
         for run in [["serve"].to_vec(), ["notes", "add"].to_vec(), ["serve", "--port=1"].to_vec(), ["serve", "-v"].to_vec()] {
             assert provide { Plugin(stage(Scene { line: "serve", settings: Settings { run: run.clone(), ..settings() } })) } { play()? }.out == "serving\n"

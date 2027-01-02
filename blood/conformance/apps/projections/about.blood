@@ -36,8 +36,8 @@ layer About: loom.App needs { loom.App, loom.Out } {
         for e in c.extensions { if e.identity == ABOUT_COMMAND { loom.print(e.value.as_str() ?? "")? } }
         .Some(.Answered { exit: 0 })
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !inv.is_command_of(ABOUT) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(ABOUT) { return loom.App.dispatch(inv, invoke)? }
         ping()?
         .Done
     }

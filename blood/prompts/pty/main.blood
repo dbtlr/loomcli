@@ -36,7 +36,7 @@ layer Live: loom.App needs { loom.Out, loom.prompts.Terminal, std.sys.Clock, std
         g.name = "pty"
         loom.Command.declare<Ask>(mut g.root)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<Ask>(inv)? {
             .All => asked(inv)?
             .Spin => loom.prompts.progress<()>(inv, loom.prompts.Progress { label: "Working" }) { line =>

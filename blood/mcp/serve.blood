@@ -55,25 +55,32 @@ priv fn change_hub(d: Desk, change: (mut Hub) -> ()) {
 }
 
 /// Runs calls until their channel closes, or the run around them is cancelled.
-priv fn run_jobs(d: Desk, inv: loom.Invocation) needs { loom.App, loom.System, std.tasks.Tasks } {
-    loop {
-        let job = d.jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
-        let wanted = d.hub.with { mut h => is_wanted(h, job.number) }
-        let answer = if wanted { run_job(d, inv, job) } else { Answer {} }
+priv fn run_jobs(d: Desk, invoke: loom.Call -> loom.Reply) needs { loom.System, std.tasks.Tasks } {
+    drain(d) { job =>
+        let answer = run_job(d, job, invoke)
         let stopping = std.tasks.scope_cancelled()
         change_hub(d) { mut h =>
             if stopping { silence(mut h) }
             finish_job(mut h, job.number, answer)
         }
         let _ = d.settled.try_send(job.number)
-        continue()
+    }
+}
+
+/// Keep the loop on the serving task. Only the watcher and progress relay cross into workers.
+priv fn drain(d: Desk, run: Job -> ()) {
+    let next: Option<Job> = try d.jobs.recv()
+    while next is .Some(job) {
+        run(job)
+        next = try d.jobs.recv()
     }
 }
 
 /// Runs one call in a scope of its own, which its client's cancellation ends: an action that waits with
 /// `std.tasks.sleep`, a channel or a socket wakes, and any other can ask `std.tasks.scope_cancelled`.
-priv fn run_job(d: Desk, inv: loom.Invocation, job: Job) -> Answer needs { loom.App, loom.System, std.tasks.Tasks } {
-    let g = graph_for(inv.graph, job.tool)
+priv fn run_job(d: Desk, job: Job, invoke: loom.Call -> loom.Reply) -> Answer needs { loom.System, std.tasks.Tasks } {
+    let wanted = d.hub.with { mut h => is_wanted(h, job.number) }
+    if !wanted { return Answer {} }
     let c = call_of(job)
     let reply: Option<loom.Reply> = .None
     if job.watched { loom.Out.watch(true) }
@@ -82,7 +89,7 @@ priv fn run_job(d: Desk, inv: loom.Invocation, job: Job) -> Answer needs { loom.
         scope {
             let watcher = fork { stop_on(d, job.number, token) }
             let relay = fork { if job.watched { pass_progress(d, job.number) } }
-            reply = .Some(loom.call(g, inv.env, c))
+            reply = .Some(invoke(c))
             if job.watched { loom.Out.watch(false) }
             let _ = d.stops.try_send(.Done { job: job.number })
             relay.join_ok()
@@ -134,7 +141,7 @@ priv fn call_of(job: Job) -> loom.Call {
     }
     loom.Call {
         path: job.tool.path.clone(), arguments: arguments.finish(), options: options.finish()
-        exclude: job.tool.exclude.clone(), view: job.tool.view.clone(), outer_logs: true
+        exclude: job.tool.exclude.clone(), caller_input: job.tool.caller_input.clone(), view: job.tool.view.clone()
     }
 }
 
@@ -163,14 +170,14 @@ priv fn answer_of(t: Tool, r: loom.Reply) -> Answer {
 priv const LAST_CALLS_NS: u64 = 200_000_000
 
 /// Serves one client until stdin ends. The calls still running then stop and answer nothing.
-priv fn serve_stdio(inv: loom.Invocation) needs { loom.App, loom.System, std.tasks.Tasks } fails { loom.Failure } {
+priv fn serve_stdio(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { loom.System, std.tasks.Tasks } fails { loom.Failure } {
     let hub = hub_of(inv.graph)
     let link = add_link(mut hub)
     let d = open_desk(move hub, .None)
     scope {
         let writer = fork { write_lines(d) }
         let reader = fork { read_lines(d, link) }
-        run_jobs(d, inv)
+        run_jobs(d, invoke)
         change_hub(d) { mut h => end_all(mut h) }
         d.parcels.close()
         writer.join_ok()

@@ -20,9 +20,9 @@ layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
         g.name = "app"
         loom.Command.declare<App>(mut g.root)
     }
-    fn judge(mut g: loom.Graph) -> () { if g.globals.any({ o => o.name == "wrong" }) { g.faults.push("The option \"wrong\" is wrong.") } }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () { if g.globals.any({ o => o.name == "wrong" }) { faults.push("The option \"wrong\" is wrong.") } }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Read(a) => loom.print(a.file.text()?)?
             .Ask(a) => {
@@ -45,18 +45,14 @@ layer Wrong: loom.App needs { loom.App } {
 
 layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
 
-fn ask(g: loom.Graph, options: str, outer_logs: bool = false) -> loom.Reply needs { loom.App, loom.System } {
-    loom.call(g, loom.Environment.new(), loom.Call { path: ["ask"], options: std.json.Value.parse(options) ?? .Null, outer_logs })
+fn ask(options: str, outer_logs: bool = false) -> loom.Reply needs { loom.App, loom.System } {
+    loom.call(loom.Call { path: ["ask"], options: std.json.Value.parse(options) ?? .Null, outer_logs })
 }
 
 test "a sentence about a call by name uses names, and says who can supply a value" {
     provide { World } {
-        let g = loom.graph()
         let all = "app: Option \"account\" is required. Supply a value.\napp: One of options \"fast\" and \"slow\" is required. Supply at least one of them.\n"
-        assert ask(g, "{}").err == all
-        // A host that keeps the option to itself says so in the graph it calls with.
-        let _ = g.command_mut(["ask"]) { mut c => let _ = c.edit(loom.edit("", "account").host_only()) }
-        assert ask(g, "{\"fast\":true}").err == "app: Option \"account\" is required. Set \"APP_ACCOUNT\" in the environment.\n"
+        assert ask("{}").err == all
     }
 }
 
@@ -69,26 +65,30 @@ test "a call by name has no stdin, whatever the host's own holds" {
 }
 
 fn read_by_name(options: str) -> str needs { loom.App, loom.System } {
-    loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null }).err
+    loom.call(loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null }).err
 }
 
-test "a call's log lines stay in the call, or follow the run around it" {
+test "an embedding host opts in to its log screen" {
     provide { World } {
         let options = r#"{"account":"a","fast":true}"#
-        assert ask(loom.graph(), options).err == ""
+        assert ask(options).err == ""
         let verbose = loom.Screens.plain()
         verbose.verbosity = 1
         loom.Out.settle(verbose)
-        assert ask(loom.graph(), options).err == ""
+        assert ask(options).err == ""
         assert std.sys.Stdio.Capture.stderr_text()? == ""
-        let r = ask(loom.graph(), options, true)
+        let r = ask(options, true)
         assert r.out == "a\n" && r.err == ""
         assert std.sys.Stdio.Capture.stderr_text()?.ends_with(" Asking a.\n")
     }
 }
 
 test "the finished graph is judged, with what the outer layers declared" {
-    provide { World, Wrong } { assert loom.graph().faults == ["The option \"wrong\" is wrong."] }
+    provide { World, Wrong } {
+        assert loom.graph().faults == ["The option \"wrong\" is wrong."]
+        let r = ask("{}")
+        assert r.exit == 1 && r.err == "app: The option \"wrong\" is wrong.\n" && r.failure.is_some()
+    }
     provide { World } { assert loom.graph().faults.len() == 0 }
 }
 
@@ -109,5 +109,40 @@ test "progress reaches only a host that watches, and ends with its call" {
         loom.Out.progress(loom.Progress { label: "late" })
         assert loom.Out.next_progress() is .Some(p) && p.label == "a"
         assert loom.Out.next_progress().is_none()
+    }
+}
+
+test "the host names who can supply an option for one call without editing the graph" {
+    provide { World } {
+        let c = loom.Call { path: ["ask"], options: std.json.Value.parse(r#"{"fast":true}"#)? }
+        let held = loom.call(loom.Call { caller_input: [("account", false)], ..c.clone() })
+        assert held.err == "app: Option \"account\" is required. Set \"APP_ACCOUNT\" in the environment.\n"
+        assert loom.call(c).err == "app: Option \"account\" is required. Supply a value.\n"
+    }
+}
+
+layer Delegate: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode { name: "verbose", declared: "verbose", kind: .Count, mark: .Verbose }])
+        g.add_commands([loom.CommandNode { name: "delegate", action: true, plugin: "delegate" }])
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["delegate"] { return loom.App.dispatch(inv, invoke)? }
+        let options = std.json.Value.parse(r#"{"account":"a","fast":true}"#) ?? .Null
+        let r = invoke(loom.Call { path: ["ask"], options })
+        loom.print(r.out.trim())?
+        .Done
+    }
+    ..
+}
+
+test "a verbose embedded parent never sends a nested log to process stderr" {
+    provide { World, Delegate } {
+        let r = loom.call(loom.Call { path: ["delegate"], options: std.json.Value.parse(r#"{"verbose":1}"#)? })
+        assert r.exit == 0 && r.out == "a\n" && r.err == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert loom.run([std.bytes.of_str("--verbose"), std.bytes.of_str("delegate")]) == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.ends_with(" Asking a.\n")
     }
 }

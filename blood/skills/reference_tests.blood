@@ -38,7 +38,7 @@ layer Example: loom.App {
         g.globals = [loom.OptionNode { short: "h", ..flag("help", "Show this help.") }]
         g.root.children = [loom.CommandNode { name: "note", description: "Write and list notes.", children: [add(), list()] }]
     }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 const INDEX_PAGE: str = "---\napplication: \"notes\"\nversion: \"1.4.0\"\n---\n\n# notes commands\n\n- [notes note](notes-note.md): Write and list notes.\n- [notes note add](notes-note-add.md): Add a note.\n- [notes note list](notes-note-list.md): List the notes, newest first. (alias: ls)\n\n## Global options\n\n- `--help`: Show this help.\n"

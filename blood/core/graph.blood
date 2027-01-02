@@ -217,7 +217,7 @@ pub fn Graph.add_globals(mut g: Graph, options: Vec<OptionNode>) {
 
 /// Puts the root's Commands named here in this order, in the places they hold together. Plugins are
 /// listed in the order they wrap each other, which is not always the one a help page should follow.
-/// Call it from the application's own `judge`, where every Command is there.
+/// Call it from the application's own `edit`, where every Command is there.
 pub fn Graph.order_commands(mut g: Graph, names: [str]) {
     let places: Vec<u64> = []
     let moved: Vec<CommandNode> = []

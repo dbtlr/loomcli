@@ -36,15 +36,17 @@ pub layer Plugin: loom.App needs { loom.App, loom.Out, std.Log, std.sys.Clock, s
         let _ = g.command_mut(["manpage", "generate"]) { mut c =>
             let _ = loom.help.describe_option(mut c, "out", loom.help.InputFacts { placeholder: "folder" })
         }
-        // A plugin outside this one may still add a Command that takes a name, which the writing meets.
-        if taken_name(g) is .Some(fault) { g.faults.push(fault) }
+    }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if taken_name(g) is .Some(fault) { faults.push(fault) }
+        loom.App.judge(g, mut faults)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         loom.App.check(inv, mut issues)
         if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv, invoke)? }
         let .Manpage(child) = loom.own_options<Root>(inv, IDENTITY)?
         try {
             match child {

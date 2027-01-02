@@ -8,7 +8,7 @@ layer Live: loom.App needs { loom.Out } {
         g.name = "app"
         loom.Command.declare<App>(mut g.root)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.info("one\n\ntwo")?
         loom.warn("careful")?
         loom.print(loom.style.new().highlight().apply("done"))?
@@ -46,7 +46,7 @@ test "every core token has a color" {
 
 /// Says what the run's switches came to.
 layer Switches: loom.App needs { loom.App, loom.Out } {
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("${inv.marked(.Interaction) ?? true} ${loom.Out.screens().background}")?
         .Done
     }

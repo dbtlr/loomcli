@@ -174,7 +174,7 @@ layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
         let _ = g.command_mut(["team", "role", "count"]) { mut c => c.extensions = [reads()] }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Names(_) => {
                 loom.print(std.text.join([a.name.clone() for a in roster()], "\n"))?

@@ -35,14 +35,12 @@ pub layer Plugin(languages: Vec<Language>): loom.App needs { loom.App, std.sys.E
         wordings.append_move(std.mem.take(mut g.book.wordings))
         g.book.wordings = wordings
     }
-    fn judge(mut g: loom.Graph) -> () {
-        loom.App.judge(mut g)
-        let faults: Vec<str> = []
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
         for l in languages {
             if tag_fault(l.tag) is .Some(f) { faults.push(f.clone()) }
             for b in l.books { b.judge(l.tag, mut faults) }
         }
-        g.faults.append_move(move faults)
+        loom.App.judge(g, mut faults)
     }
     ..
 }

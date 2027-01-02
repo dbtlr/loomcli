@@ -44,7 +44,7 @@ layer Live: loom.App needs { loom.Out } {
         }.extension())
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Inputs>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("${loom.read<Inputs>(inv)?.sources.len()} sources")?
         .Done
     }

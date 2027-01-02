@@ -49,7 +49,7 @@ layer Live: loom.App needs { loom.Out } {
         loom.Command.declare<Notes>(mut g.root)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Notes>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<Notes>(inv)? {
             .Show(args) => show(args)?
             .Tag(.All(args)) => loom.print("tags ${args.from ?? "everywhere"}")?
@@ -181,9 +181,9 @@ test "print closes a color an operator's word left open before it ends the line"
 
 /// Needs a Command that a layer outside it may add.
 layer Judging: loom.App needs { loom.App } {
-    fn judge(mut g: loom.Graph) -> () {
-        loom.App.judge(mut g)
-        if g.at(["extra"]) is .None { g.faults.push("No Command is named extra.") }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if g.at(["extra"]) is .None { faults.push("No Command is named extra.") }
+        loom.App.judge(g, mut faults)
     }
     ..
 }

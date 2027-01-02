@@ -312,7 +312,7 @@ pub fn read_contents(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) ->
 
 /// Reports an input nobody named a source for.
 priv fn no_sources(inv: loom.Invocation, f: Facts, least: u64, mut issues: loom.Issues) {
-    if !f.attrs.positional && inv.option(inv.reader, f.name) is .Some(o) && !o.cli {
+    if !f.attrs.positional && inv.option(inv.reader, f.name) is .Some(o) && !inv.caller_can_supply(o) {
         missing(inv, f, mut issues)
         return
     }
@@ -355,7 +355,7 @@ priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues, words: 
         issues.all.push(loom.Issue.of(sentence.say().with("name", loom.escape_controls(f.name))))
         return
     }
-    let sentence = if inv.option(inv.reader, f.name) is .Some(o) && !o.cli {
+    let sentence = if inv.option(inv.reader, f.name) is .Some(o) && !inv.caller_can_supply(o) {
         o.host_fix()
     } else if words > 1 {
         (if a.required { loom.REQUIRED_OPTION_SETS } else { loom.REQUIRED_OPTION_WORDS }).say().with("arity", "$words")

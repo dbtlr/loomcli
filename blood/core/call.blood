@@ -12,11 +12,12 @@ pub struct Call {
     pub options: std.json.Value = .Null
     /// Options the call leaves out of its run. No source fills them, and naming one is an error.
     pub exclude: Vec<str> = []
+    /// Overrides the CLI input policy for missing-value messages. The host enforces its own keys.
+    pub caller_input: Vec<(str, bool)> = []
     pub passthrough: Vec<str> = []
     /// The view the result shows in, in place of the piped one.
     pub view: str = ""
-    /// Whether log lines go where the run that makes the call sends them, as verbose as that run is.
-    /// Otherwise the call's own verbosity decides, and they land in its `err`.
+    /// An embedding host can opt in to its existing log screen. Nested calls always inherit it.
     pub outer_logs: bool = false
 }
 
@@ -29,32 +30,46 @@ pub struct Reply {
     pub failure: Option<FailureForm>
 }
 
-/// Runs one call through the plugins inside the layer that makes it. `env` is the run's environment.
-pub fn call(g: Graph, env: Environment, c: Call) -> Reply needs { App, System } {
+/// Starts an embedded run in the application provided by the host. A dispatch layer uses its
+/// `invoke` callback instead, so it inherits the graph, environment and outer layers.
+pub fn call(c: Call) -> Reply needs { App, System } {
+    let g = graph()
+    if g.faults.len() > 0 {
+        let message = std.text.join(g.faults, "\n")
+        let err = std.text.join(["${escape_controls(g.name)}: $f\n" for f in g.faults], "")
+        return Reply { exit: 1, out: "", err, failure: .Some(FailureForm { code: "internal", exit: 1, message, hints: [] }) }
+    }
+    call_in(g, read_environment(), c, false)
+}
+
+priv fn call_in(g: Graph, env: Environment, c: Call, nested: bool) -> Reply needs { App, System } {
     let grammar = Grammar.of(g)
     let parsed = lower(g, grammar, c)
-    let inv = Invocation { graph: g.clone(), path: grammar.commands[parsed.command].path.clone(), parsed, env: env.clone(), by_name: true }
+    let inv = Invocation { graph: g.clone(), path: grammar.commands[parsed.command].path.clone(), parsed, env: env.clone(), by_name: true, caller_input: c.caller_input.clone() }
     let before = Out.screens()
     let quiet = Screens.plain()
     quiet.book = g.book.clone()
     quiet.verbosity = marked_count(g, inv.parsed, .Verbose, 2) - marked_count(g, inv.parsed, .Quiet, 1)
-    if c.outer_logs { quiet.logs = .Some(before.log_screen()) }
+    // An embedded call has no process log destination by default. Its children inherit that
+    // decision even when the caller selected verbose output for the Command itself.
+    quiet.logs = .Some(if nested || c.outer_logs { before.log_screen() } else { Screens.plain().log_screen() })
     Out.settle(quiet)
     Out.capture()
-    let withdrawn = settle(mut inv, false)
-    if !c.view.is_empty() && inv.view == piped_view(inv) { inv.view = c.view.clone() }
+    App.begin_call()
+    let done = try run_named(grammar, mut inv, c, nested)
     let failure: Option<FailureForm> = .None
-    let done = try execute(grammar, mut inv, withdrawn)
     if done is .Err(f) { failure = .Some(form_of(inv, f)) }
     let exit = settled_exit(inv, done)
+    App.end_call()
     let wrote = Out.release()
     Out.settle(before)
     Reply { exit, out: wrote.out, err: wrote.err, failure }
 }
 
-priv fn piped_view(inv: Invocation) -> str {
-    if inv.graph.at(inv.path) is .Some(c) { if c.result is .Some(r) { return r.piped.clone() } }
-    ""
+priv fn run_named(grammar: Grammar, mut inv: Invocation, c: Call, nested: bool) -> Outcome needs { App, System } fails { Failure } {
+    if !nested { App.environment(mut inv.env)? }
+    let withdrawn = settle(mut inv, false, c.view)
+    execute(grammar, mut inv, withdrawn)?
 }
 
 /// Reads named values into what the parser reads from words.

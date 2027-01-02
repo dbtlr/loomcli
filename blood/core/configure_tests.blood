@@ -37,7 +37,7 @@ layer Live(values: Vec<(str, str)>): loom.App needs { loom.Out, std.sys.Fs, std.
         out
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Read(a) => loom.print("${a.limit} ${a.size}")?
             .Sum(a) => {

@@ -58,7 +58,7 @@ fn notes() -> loom.Graph {
 
 layer Notes(g: loom.Graph): loom.App needs { loom.Out } {
     fn declare(mut into: loom.Graph) -> () { into = g.clone() }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         loom.print("declared ${std.text.join(inv.path, " ")}")?
         .Done
     }

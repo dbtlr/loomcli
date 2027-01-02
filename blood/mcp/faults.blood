@@ -16,35 +16,6 @@ priv fn tool_fault(g: loom.Graph) -> Option<str> {
     .None
 }
 
-/// A plugin this one does not wrap. A tool call runs through the plugins inside this one alone, so one
-/// listed after it would take no part in any call.
-///
-/// Only a plugin that added an option or a Command can be told apart here.
-priv fn order_fault(g: loom.Graph, inner: loom.Graph) -> Option<str> {
-    let known = plugins_in(inner)
-    for p in plugins_in(g) {
-        if p != IDENTITY && !known.contains(p) {
-            return .Some("Plugin ${loom.quoted(p)} is listed after loom.mcp.Plugin, so no tool call would run through it. List loom.mcp.Plugin after every other plugin.")
-        }
-    }
-    .None
-}
-
-priv fn plugins_in(g: loom.Graph) -> Vec<str> {
-    let out: Vec<str> = []
-    for o in g.globals { note_plugin(mut out, o.plugin) }
-    note_plugins_below(mut out, g.root)
-    out
-}
-
-priv fn note_plugins_below(mut out: Vec<str>, c: loom.CommandNode) {
-    note_plugin(mut out, c.plugin)
-    for o in c.options { note_plugin(mut out, o.plugin) }
-    for child in c.children { note_plugins_below(mut out, child) }
-}
-
-priv fn note_plugin(mut out: Vec<str>, p: str) { if !p.is_empty() && !out.contains(p) { out.push(p.clone()) } }
-
 /// A Command as a sentence opens with it.
 priv fn opening(path: Vec<str>) -> str {
     if path.len() == 0 { "The root Command" } else { "Command ${loom.quoted(std.text.join(path, " "))}" }

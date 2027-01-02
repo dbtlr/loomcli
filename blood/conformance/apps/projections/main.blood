@@ -169,9 +169,9 @@ layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
             ]
         }) }
     }
-    fn judge(mut g: loom.Graph) -> () { g.order_commands(["help", "ping", "completion", "mcp", "manpage"]) }
+    fn edit(mut g: loom.Graph) -> () { g.order_commands(["help", "ping", "completion", "mcp", "manpage"]) }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Entries(a) => {
                 let text = a.source.text()?

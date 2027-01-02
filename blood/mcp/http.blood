@@ -117,15 +117,15 @@ priv struct Server {
 }
 
 /// Listens, says where, and serves until the run is cancelled.
-priv fn serve_http(inv: loom.Invocation, a: Address, s: Settings)
-    needs { loom.App, loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
+priv fn serve_http(inv: loom.Invocation, a: Address, s: Settings, invoke: loom.Call -> loom.Reply)
+    needs { loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
 {
     let app = inv.graph.name.clone()
     let target = resolve(a) catch { Unbound { code } => fail loom.Failure.fatal(bind_failed(app, a.written, code)) }
     let listener = std.sys.Net.listen(target, std.sys.ListenOptions {}) catch {
         std.sys.IoError { kind, .. } => fail loom.Failure.fatal(bind_failed(app, a.written, code_name(kind)))
     }
-    let served = try serve_on(inv, a, s, target, listener)
+    let served = try serve_on(inv, a, s, target, listener, invoke)
     std.sys.Net.close_quiet(move listener)
     served?
 }
@@ -155,8 +155,8 @@ priv fn code_name(kind: std.sys.IoKind) -> str {
     }
 }
 
-priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.SocketAddr, listener: std.os.Fd)
-    needs { loom.App, loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
+priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.SocketAddr, listener: std.os.Fd, invoke: loom.Call -> loom.Reply)
+    needs { loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
 {
     let unready = loom.Failure.fatal(bind_failed(inv.graph.name, a.written, "unknown"))
     let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => fail unready }
@@ -187,7 +187,7 @@ priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.
     let _ = handed.try_send(move poller)
     scope {
         let sockets = fork { serve_sockets(d, listener, handed, endings, Server { limit: s.max_body_bytes, idle }) }
-        run_jobs(d, inv)
+        run_jobs(d, invoke)
         change_hub(d) { mut h => end_all(mut h) }
         d.jobs.close()
         if d.waker is .Some(w) { w.wake() }

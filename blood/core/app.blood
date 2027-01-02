@@ -20,6 +20,8 @@ pub struct Invocation {
     pub reader: str = ""
     /// Whether a host called the Command by name, so a hint about typing one does not apply.
     pub by_name: bool = false
+    /// Which missing inputs a caller can supply, for this invocation's diagnostics alone.
+    pub caller_input: Vec<(str, bool)> = []
     /// Whether stdin and stderr are a terminal and the run is not under CI.
     pub at_terminal: bool = false
     /// Whether the run may ask its operator for what is missing: it is at a terminal, and no option with
@@ -73,6 +75,12 @@ pub fn Graph.option(g: Graph, path: [str], plugin: str, declared: str) -> Option
 /// Command by name or no command line can spell it.
 pub fn Invocation.name_of(inv: Invocation, o: OptionNode) -> str {
     if inv.by_name || !o.cli { o.name.clone() } else { o.spelling() }
+}
+
+/// Whether a missing option should prompt the caller or point to a host source.
+pub fn Invocation.caller_can_supply(inv: Invocation, o: OptionNode) -> bool {
+    for (name, allowed) in inv.caller_input { if name == o.name { return allowed } }
+    o.cli
 }
 
 /// The last word of text an option holds.
@@ -153,10 +161,16 @@ pub fn Fault.code(f: Fault) -> str {
 pub service App {
     /// Adds what this layer contributes to the graph. A plugin calls the layers inside it first.
     fn declare(mut g: Graph) -> ()
-    /// Looks at the graph once every layer and every edit has declared, and adds what it finds wrong to
-    /// `g.faults`. A plugin whose settings name Commands judges them here, because a layer outside it
-    /// may add one.
-    fn judge(mut g: Graph) -> () { () }
+    /// Contributes options and views to the complete tree, then forwards to the next layer.
+    fn attach(mut g: Graph) -> () { () }
+    /// Changes the assembled declarations. The outermost layer has the final say.
+    fn edit(mut g: Graph) -> () { () }
+    /// Appends findings without changing what the other layers inspect, then forwards.
+    fn judge(g: Graph, mut faults: Vec<str>) -> () { () }
+    /// Save per-run state before preparation. Enter outer layers first.
+    fn begin_call() -> () { () }
+    /// Restore the enclosing run after reporting, including early answers and cancellation.
+    fn end_call() -> () { () }
     /// Claims a long option nothing declares, on the Command at `path`. `value` is what is attached to
     /// it, or else the next word. The first layer that answers decides, so a plugin that declines asks
     /// the layers inside it. A failure is held like any fault of the command line.
@@ -171,7 +185,8 @@ pub service App {
     /// Reports every input that does not read, before any plugin or action runs.
     fn check(inv: Invocation, mut issues: Vec<Issue>) -> () { () }
     /// Runs the routed Command, or answers in its place. Core calls it only when nothing is wrong.
-    fn dispatch(inv: Invocation) -> Outcome fails { Failure }
+    /// Pass `invoke` through when forwarding. Calling it starts a child at the full stack.
+    fn dispatch(inv: Invocation, invoke: Call -> Reply) -> Outcome fails { Failure }
     /// Answers before dispatch even when the command line has a fault, as help does. A plugin that can
     /// answer does so before it asks the layers inside it, so the outermost one wins.
     fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
@@ -191,8 +206,14 @@ pub struct FailureForm { pub code: str, pub exit: u8, pub message: str, pub hint
 pub fn graph() -> Graph needs { App } {
     let g = Graph { name: "", root: CommandNode { name: "" } }
     App.declare(mut g)
-    App.judge(mut g)
+    App.attach(mut g)
+    App.edit(mut g)
     judge_graph(mut g)
+    if g.faults.len() == 0 {
+        let faults: Vec<str> = []
+        App.judge(g, mut faults)
+        g.faults = faults
+    }
     g
 }
 
@@ -231,6 +252,8 @@ priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, System } {
         for f in g.faults { Out.write(.Err, loom.style.escape("${escape_controls(g.name)}: $f\n")) catch { Failure { .. } => return 1 } }
         return 1
     }
+    App.begin_call()
+    defer App.end_call()
     let grammar = Grammar.of(g)
     let env = read_environment()
     Out.settle(screens(g, words, env))
@@ -256,10 +279,11 @@ priv fn settled_exit(inv: Invocation, done: Result<Outcome, Failure>) -> u8 need
 
 /// Fills the inputs from every source and settles the view. Answers the options a higher source beat.
 /// A configuration file that fails is kept, so help can still answer before it is reported.
-priv fn settle(mut inv: Invocation, terminal: bool) -> Vec<str> needs { App, System } {
+priv fn settle(mut inv: Invocation, terminal: bool, view: str = "") -> Vec<str> needs { App, System } {
     if inv.graph.at(inv.path) is .Some(c) {
         if c.result is .Some(r) { inv.view = if terminal { r.default.clone() } else { r.piped.clone() } }
     }
+    if !view.is_empty() { inv.view = view.clone() }
     let first = inv.view.clone()
     fill_from_environment(mut inv, inv.env.clone())
     let configured = try fill_from_configuration(mut inv)
@@ -402,7 +426,7 @@ priv fn marked_count(g: Graph, p: Parsed, mark: Mark, most: i64) -> i64 {
     0
 }
 
-priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, std.Log, std.sys.Fs } fails { Failure } {
+priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, System } fails { Failure } {
     if App.answer(inv)? is .Some(out) { return out }
     if inv.unclaimed is .Some(f) { fail f.clone() }
     if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
@@ -425,7 +449,12 @@ priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> O
     if issues.len() > 0 { fail Failure.invalid(issues) }
     // Nothing new starts once the run is over.
     if std.tasks.scope_cancelled() { fail Failure.cancelled() }
-    App.dispatch(inv)?
+    dispatch(inv)?
+}
+
+/// Capture the completed invocation by borrow, outside any one layer's forwarding chain.
+priv fn dispatch(inv: Invocation) -> Outcome needs { App, System } fails { Failure } {
+    App.dispatch(inv, { c => call_in(inv.graph, inv.env, c, true) })?
 }
 
 /// Every input that does not read, in the order they print.

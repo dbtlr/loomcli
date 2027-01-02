@@ -3,7 +3,7 @@ namespace loom.completion
 
 layer Live(g: loom.Graph): loom.App {
     fn declare(mut out: loom.Graph) -> () { out = g.clone() }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 /// A run in memory, and one on the real disk. Neither starts a program.

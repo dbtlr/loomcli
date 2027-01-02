@@ -19,7 +19,7 @@ layer Live: loom.App needs { loom.Out, std.Log } {
     }
     fn environment(mut env: loom.Environment) -> () fails { loom.Failure } { let _ = env.add("SOURCES_MARK", std.bytes.of_str("no")) }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Read(a) => {
                 std.Log.debug("Reading {file}.", [.Str("file", "a b"), .Uint("size", 3)])

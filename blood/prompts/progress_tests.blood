@@ -193,7 +193,7 @@ test "a line closes however its work ends" {
 /// An application that adds nothing.
 priv layer Bare: loom.App {
     fn declare(mut g: loom.Graph) -> () {}
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
 }
 
 test "the application's style reaches every line" {

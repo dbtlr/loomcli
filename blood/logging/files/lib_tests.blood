@@ -66,7 +66,7 @@ layer Live: loom.App needs { loom.Out, std.Log } {
         g.name = "notes"
         g.root.children = [loom.CommandNode { name: "serve", action: true }]
     }
-    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         std.Log.info("Serving.")
         .Done
     }

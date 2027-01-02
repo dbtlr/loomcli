@@ -24,14 +24,16 @@ pub layer Plugin(settings: Settings): loom.App
         g.add_commands([commands(settings.system)])
         for f in setting_faults(settings) { g.faults.push(f.clone()) }
     }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if !routes(g, settings.run) { faults.push(unrouted(settings.run)) }
+        loom.App.judge(g, mut faults)
+    }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         loom.App.check(inv, mut issues)
         if child_of(inv) == .Some(.Install) { check_account(inv, mut issues) }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        // The graph is whole only once the run has begun, so the words are judged here.
-        if !routes(inv.graph, settings.run) { fail loom.Failure.new("internal", unrouted(settings.run)) }
-        let .Some(child) = child_of(inv) else { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let .Some(child) = child_of(inv) else { return loom.App.dispatch(inv, invoke)? }
         let t = prepare(inv, settings, child)?
         match child {
             .Install => run_install(mut t, inv, settings)?
@@ -83,7 +85,7 @@ priv fn routes(g: loom.Graph, run: Vec<str>) -> bool {
 }
 
 priv fn unrouted(run: Vec<str>) -> str {
-    let words = std.text.join([loom.shown(w) for w in run], " ")
+    let words = std.text.join([loom.escape_controls(w) for w in run], " ")
     "Plugin \"$IDENTITY\" setting \"run\" does not route to a Command with an action: $words. Name the words of a Command that has an action, as the application's command line takes them."
 }
 

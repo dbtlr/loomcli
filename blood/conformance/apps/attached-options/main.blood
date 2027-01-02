@@ -24,16 +24,16 @@ impl loom.Value for LogGroup {
 
 /// Adds its options to every Command, and says what it read under its own names.
 layer Stamp: loom.App needs { loom.App, loom.Out } {
-    fn declare(mut g: loom.Graph) -> () {
-        loom.App.declare(mut g)
+    fn attach(mut g: loom.Graph) -> () {
         g.attach_options<StampOptions>(STAMP)
+        loom.App.attach(mut g)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         loom.App.check(inv, mut issues)
         loom.check_options<StampOptions>(inv, STAMP, mut issues)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        let done = loom.App.dispatch(inv)?
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let done = loom.App.dispatch(inv, invoke)?
         if loom.own_options<StampOptions>(inv, STAMP)?.stamp.is_some() { loom.info("Stamped this run.")? }
         done
     }
@@ -52,8 +52,8 @@ layer Doctor: loom.App needs { loom.App, loom.Out } {
         loom.App.declare(mut g)
         g.add_plugin_commands<DoctorCommand>(DOCTOR)
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !inv.is_command_of(DOCTOR) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(DOCTOR) { return loom.App.dispatch(inv, invoke)? }
         loom.print("ready")?
         .Done
     }
@@ -111,7 +111,7 @@ layer Live: loom.App needs { loom.Out } {
         let _ = g.command_mut(["halls"]) { mut c => c.result = result(.Value, "text") }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Shows(a) => loom.rows<Screening>(inv) { mut out =>
                 for (film, screen, start) in PROGRAMME {

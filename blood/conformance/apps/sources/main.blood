@@ -118,7 +118,7 @@ layer Live: loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
         })
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Inputs>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         echo(inv, loom.read<Inputs>(inv)?)?
         .Done
     }

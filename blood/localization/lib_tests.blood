@@ -40,7 +40,7 @@ layer Live: loom.App needs { loom.Out } {
         }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .List(_) => loom.rows<Note>(inv) { mut out =>
                 out.push(Note { title: "a" })?
@@ -228,7 +228,7 @@ test "a configuration file that cannot be used is reported in the language of th
 test "a call by name answers a program in English and a person in the language of the run" {
     provide { loom.testing.World, Live, loom.localization.Plugin(german()) } {
         std.sys.Env.Test.set("LANG", "de")
-        let r = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["show"] })
+        let r = loom.call(loom.Call { path: ["show"] })
         assert r.err == "notes: Für „name“ fehlt ein Wert.\n"
         assert r.failure is .Some(f) && f.message == "Argument \"name\" requires a value. Supply a value for \"name\"."
     }

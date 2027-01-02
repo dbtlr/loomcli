@@ -127,7 +127,7 @@ priv fn suppliers(inv: Invocation, c: CommandNode, names: Vec<str>) -> Members {
     for name in names {
         for o in c.options {
             if o.name != name { continue }
-            if o.cli {
+            if inv.caller_can_supply(o) {
                 out.caller.push(spelled(inv, c, name))
                 continue
             }

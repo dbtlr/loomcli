@@ -26,8 +26,8 @@ pub shareable service Records {
     fn begin() -> ()
     /// Says which run and Command the events that follow belong to, and writes the ones that waited.
     fn enter(inv: loom.Invocation) -> Vec<Note>
-    /// Ends a call by name, so that later events belong to the run around it again.
-    fn leave(inv: loom.Invocation) -> ()
+    /// Restores the run around this one after its last report.
+    fn leave() -> ()
     fn wants(level: std.log.Level) -> bool
     fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note>
     /// Records a failure once, and answers the files that hold it and the run's name.
@@ -44,16 +44,14 @@ priv struct State {
     waiting: Option<Vec<Event>>
     env: loom.Environment
     plan: Option<Plan>
-    outer: Option<Scope>
-    /// A call by name inside that run, and whether it still goes on.
-    inner: Option<Scope>
-    inside: bool
+    current: Option<Scope>
+    parents: Vec<Option<Scope>>
     trouble: Option<Trouble>
 }
 
 /// Built here because the compiler refuses this literal inside the layer.
 priv fn fresh() -> State {
-    State { waiting: .None, env: loom.Environment.new(), plan: .None, outer: .None, inner: .None, inside: false, trouble: .None }
+    State { waiting: .None, env: loom.Environment.new(), plan: .None, current: .None, parents: [], trouble: .None }
 }
 
 pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
@@ -61,26 +59,20 @@ pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std
     fn settings() -> Settings { settings.clone() }
     fn begin() -> () {
         std.sync.Shared.with_mutex(state) { mut s =>
+            if s.parents.len() == 0 { s.plan = .None }
+            let parent = std.mem.replace(mut s.current, .None)
+            s.parents.push(move parent)
             s.waiting = .Some([])
-            s.plan = .None
-            s.outer = .None
-            s.inner = .None
-            s.inside = false
         }
     }
     fn enter(inv: loom.Invocation) -> Vec<Note> {
         // A run says where it stands twice, before and after its files fill it.
-        let known = std.sync.Shared.with_mutex(state) { mut s => if inv.by_name { s.inside } else { s.outer.is_some() } }
+        let known = std.sync.Shared.with_mutex(state) { mut s => s.current.is_some() }
         if known { return [] }
         let fresh = Scope { run: run_of(inv), reported: .None }
         let waited: Vec<Event> = std.sync.Shared.with_mutex(state) { mut s =>
-            if inv.by_name {
-                s.inner = .Some(fresh.clone())
-                s.inside = true
-            } else {
-                s.outer = .Some(fresh.clone())
-                s.env = inv.env.clone()
-            }
+            s.current = .Some(fresh.clone())
+            if s.parents.len() == 1 { s.env = inv.env.clone() }
             let held: Vec<Event> = s.waiting.clone() ?? []
             s.waiting = .None
             held
@@ -92,11 +84,14 @@ pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std
         }
         notes
     }
-    fn leave(inv: loom.Invocation) -> () {
-        if inv.by_name { std.sync.Shared.with_mutex(state) { mut s => s.inside = false } }
+    fn leave() -> () {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            s.current = s.parents.pop() ?? .None
+            s.waiting = .None
+        }
     }
     fn wants(level: std.log.Level) -> bool {
-        let (waiting, ready, lowest) = std.sync.Shared.with_mutex(state) { mut s => (s.waiting.is_some(), s.outer.is_some(), lowest_of(s.plan)) }
+        let (waiting, ready, lowest) = std.sync.Shared.with_mutex(state) { mut s => (s.waiting.is_some(), s.current.is_some(), lowest_of(s.plan)) }
         // The first event settles the files, and says so when a variable is wrong.
         waiting || (ready && (lowest is .None || lowest is .Some(l) && level >= l))
     }
@@ -113,7 +108,7 @@ pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std
         if waits { [] } else { deliver(settings, state, e).0 }
     }
     fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str) {
-        let held = std.sync.Shared.with_mutex(state) { mut s => if inv.by_name { s.inner.clone() } else { s.outer.clone() } }
+        let held = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
         let .Some(scope) = held else { return ([], [], "") }
         if scope.reported is .Some(files) { return ([], files.clone(), scope.run.id.clone()) }
         let message = loom.Out.screens().err.renderer.plain(f.message)
@@ -131,13 +126,7 @@ pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std
             files = taken
         }
         std.sync.Shared.with_mutex(state) { mut s =>
-            let done: Option<Scope> = .Some(Scope { run: scope.run.clone(), reported: .Some(files.clone()) })
-            if inv.by_name {
-                s.inner = done
-                s.inside = false
-            } else {
-                s.outer = done
-            }
+            s.current = .Some(Scope { run: scope.run.clone(), reported: .Some(files.clone()) })
         }
         (notes, files, scope.run.id.clone())
     }
@@ -161,7 +150,7 @@ priv fn lowest_of(p: Option<Plan>) -> Option<std.log.Level> {
 }
 
 priv fn deliver(settings: Settings, state: view std.sync.Shared<std.sync.Mutex<State>>, e: Event) -> (Vec<Note>, Vec<str>) needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
-    let at = std.sync.Shared.with_mutex(state) { mut s => if s.inside { s.inner.clone() } else { s.outer.clone() } }
+    let at = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
     if at is .Some(scope) { deliver_to(settings, state, e, scope.run) } else { ([], []) }
 }
 
@@ -248,9 +237,13 @@ pub layer Plugin: loom.App needs { loom.App, Records, std.Log } {
         if s.fault() is .Some(f) { g.faults.push(f.clone()) }
         g.root.extensions.push(s.facts().extension())
     }
-    fn environment(mut env: loom.Environment) -> () fails { loom.Failure } {
+    fn begin_call() -> () {
         Records.begin()
-        loom.App.environment(mut env)?
+        loom.App.begin_call()
+    }
+    fn end_call() -> () {
+        loom.App.end_call()
+        Records.leave()
     }
     fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
         for n in Records.enter(inv) { tell(n) }
@@ -260,18 +253,9 @@ pub layer Plugin: loom.App needs { loom.App, Records, std.Log } {
         for n in Records.enter(inv) { tell(n) }
         loom.App.prepare(mut inv)
     }
-    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
-        let out = loom.App.answer(inv)?
-        if out.is_some() { Records.leave(inv) }
-        out
-    }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        defer Records.leave(inv)
-        loom.App.dispatch(inv)?
-    }
     fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
         // A run that failed while its environment was prepared has not said where it stands yet.
-        if !inv.by_name { for n in Records.enter(inv) { tell(n) } }
+        for n in Records.enter(inv) { tell(n) }
         let (notes, files, run) = Records.failed(f, inv)
         for n in notes { tell(n) }
         let out = loom.App.hints(f, inv)

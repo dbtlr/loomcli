@@ -37,8 +37,8 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
             if (try std.text.from_utf8_slice(w)).is_err() { issues.push(loom.Issue.of(loom.UTF8_TEXT.say()).on(loom.ARGUMENT_SUBJECT.say().with("name", "command"))) }
         } }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if !is_own_command(inv) { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !is_own_command(inv) { return loom.App.dispatch(inv, invoke)? }
         loom.Out.write(.Out, page(inv.graph, named_path(inv)?, .Extended, loom.Out.screens().out)?)?
         .Done
     }

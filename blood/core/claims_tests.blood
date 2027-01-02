@@ -20,7 +20,7 @@ layer Live: loom.App needs { loom.Out } {
         g.globals.push(loom.OptionNode { name: "verbose", short: "v", kind: .Count, mark: .Verbose })
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Find(a) => loom.print("${std.text.join(a.eq, ",")} ${a.limit ?? 0} ${std.text.join(a.words, ",")} ${inv.parsed.claimed.len()}")?
             .List => loom.print("listed")?

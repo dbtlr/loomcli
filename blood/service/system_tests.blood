@@ -355,10 +355,10 @@ test "a suggested Command types the options as the application renamed them" {
 
 /// Makes one call of `install` by name, as an embedding host does.
 layer ByName: loom.App needs { loom.App, loom.System } {
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
-        if inv.path != ["serve"] { return loom.App.dispatch(inv)? }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["serve"] { return loom.App.dispatch(inv, invoke)? }
         let options = std.json.Value.parse("{\"system\":true,\"account\":\"svc\"}") ?? .Null
-        let r = loom.call(inv.graph, inv.env, loom.Call { path: ["service", "install"], options, view: "json" })
+        let r = invoke(loom.Call { path: ["service", "install"], options, view: "json" })
         loom.print(r.out)?
         .Answered { exit: r.exit }
     }

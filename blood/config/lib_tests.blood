@@ -58,7 +58,7 @@ layer Live: loom.App needs { loom.Out, loom.config.File } {
         }
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Show(a) => loom.print("${a.min_bytes} ${a.wide} [${std.text.join(a.tag, ",")}] ${a.level} ${a.hook ?? "-"}")?
             .Rest(_) => loom.print(loom.style.escape(std.json.encode<Collector>(loom.config.read<Collector>(inv)?)))?
@@ -230,7 +230,7 @@ test "a mistake in the settings or a link ends every run" {
 layer Linked(path: str): loom.App needs { loom.App } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        g.globals.push(loom.OptionNode { name: "extra", kind: .Text { words: 1 }, extensions: [loom.config.link(path)] })
+        g.globals.push(loom.OptionNode { name: "extra", declared: "extra", kind: .Text { words: 1 }, extensions: [loom.config.link(path)] })
     }
     ..
 }
@@ -286,5 +286,14 @@ test "a type that rejects an empty file is its author's mistake" {
         assert r.exit == 1 && r.out == ""
         assert r.err == "The configuration schema rejects an empty file: Missing key: \"url\". Make every key optional, and keep every refinement true for an empty file.\n"
         assert loom.testing.run("show --no-config").exit == 1
+    }
+}
+
+test "configuration judges links declared outside its layer after edits" {
+    provide { loom.testing.World, Holds, loom.config.Live(loom.config.Settings {}), Live, loom.config.Plugin, Linked("minBites") } {
+        assert loom.graph().faults == ["Global option \"extra\" links to minBites, which the configuration schema does not hold."]
+        provide { loom.Edits([loom.edit("", "extra").removed()]) } {
+            assert loom.graph().faults == []
+        }
     }
 }

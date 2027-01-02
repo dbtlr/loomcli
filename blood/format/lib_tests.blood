@@ -27,7 +27,7 @@ layer Live: loom.App needs { loom.Out } {
         let _ = g.command_mut(["list"]) { mut c => c.result = result(.Rows, "list") }
         let _ = g.command_mut(["count"]) { mut c => c.result = result(.Value, "list") }
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
             .Read => loom.rows<Item>(inv) { mut out =>
                 out.push(Item { name: "first", size: 1 })?
@@ -81,5 +81,31 @@ test "a format or field list that cannot apply is refused before the action" {
     provide { World, loom.format.Plugin(loom.format.Settings { short: "o" }) } {
         assert loom.testing.run("list -o xml").err == "interrupted: Option \"--format\": Supply one of list, json, jsonl.\n"
         assert loom.testing.run("list --fields name").err == "interrupted: Option \"--fields\" applies only to the json and jsonl output the formatter provides. Remove the option, or select json or jsonl with \"--format\".\n"
+    }
+}
+
+layer Summary: loom.App needs { loom.App } {
+    fn attach(mut g: loom.Graph) -> () {
+        let _ = g.command_mut(["count"]) { mut c =>
+            c.attach([loom.OptionNode { name: "detail", declared: "detail", plugin: "summary", kind: .Count }])
+            if c.result is .Some(current) {
+                let r = current.clone()
+                r.views.push(loom.ViewNode { name: "summary" })
+                c.result = .Some(r)
+            }
+        }
+        loom.App.attach(mut g)
+    }
+    ..
+}
+
+test "format sees views attached before it and edits see both contributions" {
+    provide { World, loom.Edits([loom.edit(loom.format.IDENTITY, "format").renamed("as")]), loom.format.Plugin(loom.format.Settings {}), Summary } {
+        let g = loom.graph()
+        assert g.faults == []
+        let .Some(c) = g.at(["count"]) else { assert false; return }
+        assert [o.name.clone() for o in c.options] == ["detail", "as", "fields"]
+        let .Some(schema) = c.options[1].schema else { assert false; return }
+        assert std.json.encode<std.json.Value>(schema.get("enum")?) == r#"["list","summary","json","jsonl"]"#
     }
 }

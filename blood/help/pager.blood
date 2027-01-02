@@ -10,9 +10,9 @@ pub layer Paging: loom.App needs { loom.App, loom.Out, std.sys.Fs, std.sys.Proce
         if asked(inv) is .Some(variant) { if paged(inv, inv.path, variant)? is .Some(done) { return .Some(done) } }
         loom.App.answer(inv)?
     }
-    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         if is_own_command(inv) { if paged(inv, named_path(inv)?, .Extended)? is .Some(done) { return done } }
-        loom.App.dispatch(inv)?
+        loom.App.dispatch(inv, invoke)?
     }
     ..
 }

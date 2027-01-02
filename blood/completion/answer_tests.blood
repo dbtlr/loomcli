@@ -214,3 +214,18 @@ test "no typed line traps, and no offered word holds a control character" (seed:
         for l in lines { for c: u32 in l.chars() { assert c == '\t' || !is_control(c) } }
     }
 }
+
+layer OuterHint: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode { extensions: [wrong(r#"{"commands":true}"#, INPUT)], ..option("late", "") }])
+    }
+    ..
+}
+
+test "completion checks hints on an outer plugin before any Command runs" {
+    provide { Memory, Live(hinted_app()), Plugin, OuterHint } {
+        let r = loom.testing.run("go")
+        assert r.exit == 1 && r.err.contains("on global option \"late\" is no completion hint.")
+    }
+}
