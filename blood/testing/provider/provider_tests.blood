@@ -1,0 +1,86 @@
+/// A provider is a service, opened inside the `match` arm of the Command that needs it.
+namespace loom.provider_tests
+
+@derive(loom.Command)
+enum App { Show(ShowArgs), Count }
+
+@derive(loom.Command)
+struct ShowArgs { @loom.Command(positional: true) name: str }
+
+shareable service Notes { fn find(name: str) -> str fails { loom.Failure } }
+
+/// Holds the file for as long as the arm runs, and says when it lets go.
+layer Notes.File(path: str): Notes needs { std.sys.Fs, loom.Out } fails { loom.Failure } {
+    let text: str = open_notes(path)?
+    defer closed(path)
+    fn find(name: str) -> str fails { loom.Failure } {
+        for line in text.lines() { if line.starts_with("$name:") { return line[name.len() + 1..line.len()].clone() } }
+        fail loom.Failure.new("no-such-note", "No note is named ${loom.quoted(name)}.")
+    }
+}
+
+fn open_notes(path: str) -> str needs { std.sys.Fs, loom.Out } fails { loom.Failure } {
+    loom.info("open")?
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text ?? fail loom.Failure { code: "no-notes", message: "Cannot open the notes. Create ${loom.quoted(path)} first.", exit: 69 }
+}
+
+fn closed(path: str) needs { loom.Out } { loom.info("closed") ?? () }
+
+layer Live: loom.App needs { loom.Out, std.sys.Fs } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Show(a) => provide { Notes.File("notes.txt") } { show(a)? }
+            .Count => loom.print("none counted")?
+        }
+        .Done
+    }
+}
+
+/// An action names what it uses, so a test can answer in place of the file.
+fn show(a: ShowArgs) -> () needs { Notes, loom.Out } fails { loom.Failure } { loom.print(Notes.find(a.name)?)? }
+
+layer World = { loom.testing.World, Live }
+
+test "a Command opens what it needs and closes it, however it ends" {
+    provide { World } {
+        std.sys.write_text("notes.txt", "a:first\n")?
+        assert loom.testing.run("show a") == loom.testing.Ran { exit: 0, out: "first\n", err: "ℹ open\nℹ closed\n" }
+        let missing = loom.testing.run("show b")
+        assert missing.exit == 1 && missing.err == "ℹ open\nℹ closed\nNo note is named \"b\".\n"
+    }
+}
+
+test "a Command that does not need it never opens it, and neither does a wrong command line" {
+    provide { World } {
+        assert loom.testing.run("count") == loom.testing.Ran { exit: 0, out: "none counted\n", err: "" }
+        let wrong = loom.testing.run("show")
+        assert wrong.exit == 2 && !wrong.err.contains("open")
+    }
+}
+
+test "a provider that cannot open fails the run with its own code and exit" {
+    provide { World } {
+        assert loom.testing.run("show a") == loom.testing.Ran { exit: 69, out: "", err: "ℹ open\nCannot open the notes. Create \"notes.txt\" first.\n" }
+    }
+}
+
+/// Notes that are not in a file.
+layer Notes.Of(all: Vec<(str, str)>): Notes {
+    fn find(name: str) -> str fails { loom.Failure } {
+        for (n, text) in all { if n == name { return text.clone() } }
+        fail loom.Failure.new("no-such-note", "gone")
+    }
+}
+
+test "an action runs over a stand-in with no application around it" {
+    provide { std.sys.Stdio.Capture, loom.Out.Live, Notes.Of([("a", "stub")]) } {
+        show(ShowArgs { name: "a" })?
+        assert std.sys.Stdio.Capture.stdout_text()? == "stub\n"
+    }
+}

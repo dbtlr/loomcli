@@ -258,21 +258,12 @@ layer OnlyOut: std.sys.Stdio needs { std.sys.Stdio } {
     ..
 }
 
-/// The quiet option, which no plugin of this port declares yet.
-layer Quiet: loom.App needs { loom.App } {
-    fn declare(mut g: loom.Graph) -> () {
-        loom.App.declare(mut g)
-        g.add_globals([loom.OptionNode { name: "quiet", short: "q", kind: .Count, mark: .Quiet }])
-    }
-    ..
-}
-
 test "a run whose stderr is no terminal shows nothing, and -q hides the line but not the refresh" {
     provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let old = cached(48, "\"1.5.1\"")
         let half = provide { Plugin(stage(Scene { line: "add -vv", ..added(old) })), OnlyOut } { play()? }
         assert half.lines[1] == "Skipped the update check: stderr is not a terminal." && half.started.len() == 0 && half.cache == old
-        let quiet = provide { Plugin(stage(Scene { line: "add -q", ..added(old) })), Quiet } { play()? }
+        let quiet = provide { Plugin(stage(Scene { line: "add -q", ..added(old) })) } { play()? }
         assert quiet.exit == 0 && quiet.err == "" && one_refresh(quiet)
     }
 }

@@ -165,6 +165,8 @@ pub struct CommandNode {
     pub needs_terminal: bool = false
     pub extensions: Vec<Extension> = []
     pub plugin: str = ""
+    /// What its own types got wrong, each as the rest of a sentence that opens with the Command.
+    pub faults: Vec<str> = []
     pub children: Vec<CommandNode> = []
 }
 

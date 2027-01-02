@@ -51,14 +51,18 @@ test "an edit reaches an option wherever its plugin put it, and nothing of the s
     }
 }
 
+/// An edit beside the two that keep the plugin's `stamp` and `tone` apart from options of those names.
+fn apart(e: loom.Edit) -> Vec<loom.Edit> { [loom.edit(TOOL, "stamp").renamed("label"), loom.edit(TOOL, "tone").renamed("voice"), e.clone()] }
+
 test "removing an option drops the rules it ends and refuses the ones it breaks" {
-    provide { Live, loom.Edits([loom.edit(TOOL, "group").removed()]) } {
+    provide { Live, loom.Edits(apart(loom.edit(TOOL, "group").removed())) } {
         let g = loom.graph()
         let .Some(list) = g.at(["list"]) else { assert false; return }
-        assert g.faults == [] && list.groups.len() == 1
+        assert g.faults == []
+        assert list.groups.len() == 1
     }
-    provide { Live, loom.Edits([loom.edit(TOOL, "token").removed()]) } { assert loom.graph().faults.len() > 0 }
-    provide { Live, loom.Edits([loom.edit(TOOL, "nope").removed()]) } {
+    provide { Live, loom.Edits(apart(loom.edit(TOOL, "token").removed())) } { assert loom.graph().faults.len() > 0 }
+    provide { Live, loom.Edits(apart(loom.edit(TOOL, "nope").removed())) } {
         assert loom.graph().faults == ["Plugin \"@acme/tool\" declares no option \"nope\" to edit."]
     }
 }

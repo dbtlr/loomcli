@@ -3,7 +3,7 @@
 Workspace {
     members: [
         "core", "agent_hooks", "completion", "config", "display", "dotenv", "external_commands", "format", "formats", "help", "installation", "localization", "logging", "manifest", "manpage", "markdown", "mcp", "prompts",
-        "prompts/pty", "self_update", "service", "skills", "style", "suggestions", "testing", "validators", "version", "views", "conformance/apps/*"
+        "prompts/pty", "self_update", "service", "skills", "style", "suggestions", "testing", "testing/provider", "validators", "version", "views", "conformance/apps/*"
     ]
     // What the `http` package behind `loom.self_update` asks for its own dependencies.
     grants: [

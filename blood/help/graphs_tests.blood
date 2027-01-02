@@ -192,7 +192,7 @@ fn flat() -> loom.Graph {
 layer FlatRest: loom.App needs { loom.App } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
-        install_options(mut g, [run_wide("version", "V", "Print the version."), run_wide("manifest", "M", "Print this command's manifest as JSON."), loom.OptionNode { short: "c", ..option("config", "Read configuration from this file alone.") }, loom.OptionNode { kind: .Boolean { polarity: .Negative }, ..switch("config", "Read no configuration file.") }])
+        install_options(mut g, [run_wide("version", "V", "Print the version."), run_wide("manifest", "M", "Print this command's manifest as JSON."), loom.OptionNode { short: "c", ..option("config", "Read configuration from this file alone.") }, loom.OptionNode { kind: .Boolean { polarity: .Positive }, ..switch("no-config", "Read no configuration file.") }])
         install(mut g, [completion()])
     }
     ..

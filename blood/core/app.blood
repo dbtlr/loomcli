@@ -192,6 +192,7 @@ pub fn graph() -> Graph needs { App } {
     let g = Graph { name: "", root: CommandNode { name: "" } }
     App.declare(mut g)
     App.judge(mut g)
+    judge_graph(mut g)
     g
 }
 

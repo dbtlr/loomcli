@@ -1,0 +1,75 @@
+/// What layers can get wrong together, and what one type can only get wrong at run time.
+namespace loom
+
+priv fn ruled(name: str, plugin: str = "") -> OptionNode { OptionNode { name: name.clone(), kind: .Text { words: 1 }, declared: name.clone(), plugin: plugin.clone() } }
+
+priv fn runs(name: str) -> CommandNode { CommandNode { name: name.clone(), action: true } }
+
+/// The faults of an application with the Command `show` and these globals.
+priv fn faults_of(show: CommandNode, globals: Vec<OptionNode> = [], root: CommandNode = CommandNode { name: "" }) -> Vec<str> {
+    let g = Graph { name: "app", root: CommandNode { children: [show.clone()], ..root.clone() }, globals: globals.clone() }
+    judge_graph(mut g)
+    g.faults.clone()
+}
+
+test "a clash between two layers names both and says what to do" {
+    let output = ruled("output", "@acme/out")
+    assert faults_of(CommandNode { options: [ruled("output")], ..runs("show") }, [output.clone()]) == [
+        "Option \"output\" of Command \"show\" is declared by plugin \"@acme/out\" and the application. Rename one, or edit the plugin's with \"loom.Edits\"."
+    ]
+    let short = OptionNode { short: "o", ..ruled("only") }
+    assert faults_of(CommandNode { options: [short], ..runs("show") }, [OptionNode { short: "o", ..output.clone() }]) == [
+        "Spelling \"-o\" of Command \"show\" belongs to options \"output\" and \"only\", declared by plugin \"@acme/out\" and the application. Rename one, or edit the plugin's with \"loom.Edits\"."
+    ]
+    // A negative form is a spelling as well.
+    let color = OptionNode { kind: .Boolean { polarity: .Both }, ..ruled("color") }
+    assert faults_of(runs("show"), [color, ruled("no-color")])[0].starts_with("Spelling \"--no-color\" of every Command belongs to options \"color\" and \"no-color\"")
+    let bound = OptionNode { env: ["APP_X"], ..ruled("x") }
+    assert faults_of(runs("show"), [bound, OptionNode { env: ["APP_X"], ..ruled("y") }]) == ["Variable \"APP_X\" fills both option \"x\" and option \"y\" of every Command. Bind it to one of them."]
+    // What no command line spells clashes with nothing there.
+    assert faults_of(CommandNode { options: [OptionNode { cli: false, env: ["A"], short: "o", ..ruled("only") }], ..runs("show") }, [OptionNode { short: "o", ..output }]) == []
+}
+
+test "a name routes to one Command, and a group has something to hold" {
+    let root = CommandNode { name: "" }
+    let g = Graph { name: "app", root: CommandNode { children: [runs("list"), CommandNode { aliases: ["list"], ..runs("ls") }, CommandNode { name: "empty" }, runs("a b")], ..root } }
+    judge_graph(mut g)
+    assert g.faults == [
+        "The root Command holds two Commands that answer to \"list\". Rename one, or take the alias away."
+        "Command \"empty\" runs nothing and holds no Command. Give it an action, or a Command below it."
+        "A Command below the root Command is named \"a b\", which a shell does not take as it is. Use letters, digits, \".\", \"_\" and \"-\", and start with a letter or a digit."
+    ]
+}
+
+test "arguments can only stand in an order the parser can read" {
+    let all = ArgumentNode { name: "files", variadic: true }
+    let maybe = ArgumentNode { name: "to", need: .Optional }
+    let show = runs("show")
+    assert faults_of(CommandNode { arguments: [all.clone(), ArgumentNode { name: "to" }], ..show.clone() }) == []
+    assert faults_of(CommandNode { arguments: [all, maybe.clone()], ..show.clone() }) == ["Command \"show\" declares argument \"to\" after \"files\", which takes every word that is left. Only an argument that always takes one word can follow it."]
+    assert faults_of(CommandNode { arguments: [maybe, ArgumentNode { name: "from" }], ..show.clone() }) == ["Command \"show\" declares required argument \"from\" after optional \"to\". Put the required ones first."]
+    let both = CommandNode { arguments: [ArgumentNode { name: "in", content: true, stdin: true }], stdin: .Some(StdinNode {}), ..show }
+    assert faults_of(both) == ["Command \"show\" reads piped input into argument \"in\" and its own stdin, and there is one stream. Leave it to one of them."]
+}
+
+test "a mark is one option's, and a rule names options that are there" {
+    let quiet = OptionNode { mark: .Plain, ..ruled("plain") }
+    assert faults_of(runs("show"), [quiet, OptionNode { mark: .Plain, short: "c", ..ruled("calm") }]) == [
+        "Options \"plain\" and \"calm\" both decide the same thing for the whole run. Keep one of them."
+        "Option \"calm\" is read before the command line is, so it takes no letter. Take \"c\" away."
+    ]
+    let ruleful = CommandNode { options: [ruled("a")], groups: [OptionGroup { kind: .Exclusive, members: ["a", "b"] }], ..runs("show") }
+    assert faults_of(ruleful) == ["Command \"show\" has a rule over option \"b\", which it does not declare. Name one of its own options."]
+}
+
+@derive(Command, Copy)
+priv struct Late { @loom.Command(default: "many") limit: u64, @loom.Command(implied: "x") depth: Option<u64> }
+
+test "a default is read by its own type before anything runs" {
+    let show = runs("show")
+    Command.declare<Late>(mut show)
+    assert faults_of(show) == [
+        "Command \"show\" gives \"limit\" a default that its own type does not read. Correct one of the two."
+        "Command \"show\" gives \"depth\" an implied value that its own type does not read. Correct one of the two."
+    ]
+}

@@ -41,6 +41,9 @@ pub fn rule(mut c: loom.CommandNode, kind: str, names: str) {
 priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need, several: bool) {
     let schema = loom.with_dialect(loom.Value.schema<T>())
     let path_checks = checks_of([loom.Value.path_check<T>()])
+    for (word, what) in [(f.attrs.default.clone(), "a default"), (f.attrs.implied.clone(), "an implied value")] {
+        if !word.is_empty() && (try loom.Value.read<T>(word)).is_err() { c.faults.push("gives ${loom.quoted(f.name)} $what that its own type does not read. Correct one of the two.") }
+    }
     if f.attrs.positional {
         c.arguments.push(loom.ArgumentNode {
             name: f.name.clone(), description: f.doc.clone(), need, variadic: several, schema, path_checks
