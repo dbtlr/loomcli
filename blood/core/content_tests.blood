@@ -1,0 +1,80 @@
+namespace loom.content_tests
+
+@derive(loom.Command)
+enum App { One(OneArgs), Many(ManyArgs), Files(FileArgs) }
+
+@derive(loom.Command)
+struct OneArgs {
+    /// The names to read.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+}
+
+@derive(loom.Command)
+struct ManyArgs { @loom.Command(positional: true, stdin: true, max: 3) files: Vec<loom.Content> }
+
+@derive(loom.Command)
+struct FileArgs { @loom.Command(positional: true) file: Option<loom.Content> }
+
+layer Live: loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .One(a) => loom.print("${a.file.name}=${a.file.text()?}")?
+            .Many(a) => { for f in a.files { loom.print("${f.name}=${f.text()?}")? } }
+            .Files(a) => loom.print(if a.file is .Some(f) { f.name.clone() } else { "none" })?
+        }
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
+
+fn run(line: str) -> (u8, str) needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+    let exit = loom.run(words)
+    (exit, "${std.sys.Stdio.Capture.stdout_text() ?? ""}${std.sys.Stdio.Capture.stderr_text() ?? ""}")
+}
+
+test "a source is a named file, or piped input when nothing is named" {
+    provide { World } {
+        std.sys.write_text("a.txt", "A")?
+        std.sys.Stdio.Capture.feed_text("piped")
+        assert run("one -f a.txt") == (0, "a.txt=A\n")
+        assert run("one") == (0, "stdin=piped\n")
+        std.sys.Stdio.Capture.feed_text("more")
+        assert run("many a.txt") == (0, "a.txt=A\nstdin=more\n")
+        assert run("files") == (0, "none\n")
+    }
+}
+
+/// The sentences are the shared `sources-file-*` cases.
+test "a source that cannot be read says which one and why" {
+    provide { World } {
+        std.sys.write_text("a.txt", "A")?
+        let (code, said) = run("many a.txt gone")
+        assert code == 2 && said == "app: Argument \"files\" at 1: Expected a readable file that exists.\n"
+        assert run("files -").1 == "app: Argument \"file\": This input accepts file paths only. Use ./- for a file named -.\n"
+        std.sys.Stdio.Capture.set_tty(true)
+        assert run("one").1 == "app: Option \"--file\" is required. Supply a value.\n"
+        assert run("one -f -").1 == "app: Option \"-f\": Expected piped or redirected stdin.\n"
+    }
+}
+
+test "every failure code is the reference's" {
+    let pairs: [(loom.Fault, str); 7] = [
+        (.UnknownCommand { word: "", candidates: [] }, "unknown-command")
+        (.MissingSubcommand { path: [], candidates: [] }, "missing-subcommand")
+        (.Misplaced { spelling: "", commands: [] }, "misplaced-option")
+        (.MissingValue { spelling: "", stopped: false }, "missing-value")
+        (.Repeated { spelling: "" }, "repeated-option")
+        (.ExtraArguments { path: [], accepted: 0 }, "unexpected-argument")
+        (.NotText, "invalid-input")
+    ]
+    for (fault, code) in pairs { assert fault.code() == code }
+}

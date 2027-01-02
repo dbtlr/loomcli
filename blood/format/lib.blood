@@ -158,7 +158,7 @@ priv fn refuse_fields(inv: loom.Invocation, s: loom.Selection) -> () fails { loo
         .Some(o) => if o.cli { "$lead, or select ${std.text.join(names, " or ")} with ${loom.quoted("--${o.name}")}." } else { "$lead." }
         .None => "$lead."
     }
-    fail loom.Failure { code: "input", message, exit: 2, usage: true }
+    fail loom.Failure { code: "invalid-input", message, exit: 2, usage: true }
 }
 
 @derive(std.Json)

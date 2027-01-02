@@ -27,6 +27,10 @@ pub struct CommandAttrs {
     pub env: str = ""
     /// The words an option reads when nothing supplies it.
     pub default: str = ""
+    /// On a `loom.Content` field: whether piped input is a source, and how many sources it takes.
+    pub stdin: bool = false
+    pub min: i64 = 0
+    pub max: i64 = 0
     /// On a `u64` field: how many times the option was given.
     pub count: bool = false
     /// On a `bool` field: `both` adds `--no-name`, and `negative` takes that spelling alone.
@@ -45,7 +49,8 @@ pub struct CommandAttrs {
     uses: [
         loom.internal.flag, loom.internal.required, loom.internal.optional, loom.internal.many
         loom.internal.child, loom.internal.runs, loom.internal.holds, loom.internal.adopt
-        loom.internal.count, loom.internal.read_count, loom.internal.rule
+        loom.internal.count, loom.internal.read_count, loom.internal.content
+        loom.internal.read_content, loom.internal.read_contents, loom.internal.need_content, loom.internal.rule
         loom.internal.read_flag, loom.internal.read_required, loom.internal.read_optional, loom.internal.read_many
         loom.internal.settle, loom.internal.take, loom.internal.routes, loom.internal.lost, loom.internal.next
         loom.Issues, loom.CommandNode, std.Option
@@ -69,7 +74,7 @@ pub fn check<T: Command>(inv: Invocation, mut issues: Vec<Issue>) {
 pub fn read<T: Command>(inv: Invocation) -> T fails { Failure } {
     Command.read<T>(inv, 0) catch {
         Issues { all } => fail Failure {
-            code: "input", exit: 2, usage: true
+            code: "invalid-input", exit: 2, usage: true
             message: std.text.join([i.message.clone() for i in all], "\n")
         }
     }

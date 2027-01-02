@@ -43,11 +43,11 @@ layer Live: loom.App needs { loom.Out } {
     }
 }
 
-layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, loom.Out.Live, Live }
+layer World = { std.sys.Stdio.Capture, std.sys.MemFs, std.Log.Null, std.sys.Env.Test, loom.Out.Live, Live }
 
 struct Ran { out: str, err: str }
 
-fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]

@@ -43,45 +43,35 @@ layer Live: loom.App needs { loom.Out } {
     }
 }
 
-layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, loom.Out.Live, Live }
-
-struct Ran { exit: u8, out: str, err: str }
-
-fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
-    std.sys.Stdio.Capture.clear_stdout()
-    std.sys.Stdio.Capture.clear_stderr()
-    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
-    let exit = loom.run(words)
-    Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
-}
+layer World = { loom.testing.World, Live }
 
 const STOPPED: str = "{\"error\":{\"code\":\"fatal\",\"exitCode\":1,\"message\":\"Cannot read the next row. Try again.\",\"hints\":[]}}\n"
 
 /// The expected bytes are the shared `interrupted` cases.
 test "a source that fails partway says what was written" {
     provide { World, loom.format.Plugin(loom.format.Settings { short: "o" }) } {
-        let piped = run("read")
+        let piped = loom.testing.run("read")
         assert piped.exit == 1 && piped.out == "{\"name\":\"first\",\"size\":1}\n"
         assert piped.err == "Output is incomplete: Command \"read\" stopped after 1 rows, 1 written.\nCannot read the next row. Try again.\n"
-        let lines = run("read --format jsonl")
+        let lines = loom.testing.run("read --format jsonl")
         assert lines.out == "{\"name\":\"first\",\"size\":1}\n" && lines.err == STOPPED
-        let whole = run("read -o json")
+        let whole = loom.testing.run("read -o json")
         assert whole.out == "" && whole.err == STOPPED
     }
 }
 
 test "each view writes the same rows its own way" {
     provide { World, loom.format.Plugin(loom.format.Settings { short: "o" }) } {
-        assert run("list").out == "a\\u009b is 1\nb is 2\n"
-        assert run("list -o ndjson").out == "{\"name\":\"a\\u009b\",\"size\":1}\n{\"name\":\"b\",\"size\":2}\n"
-        assert run("count -o json").out == "{\n  \"name\": \"all\",\n  \"size\": 2\n}\n"
-        assert run("count").out == "all is 2\n"
+        assert loom.testing.run("list").out == "a\\u009b is 1\nb is 2\n"
+        assert loom.testing.run("list -o ndjson").out == "{\"name\":\"a\\u009b\",\"size\":1}\n{\"name\":\"b\",\"size\":2}\n"
+        assert loom.testing.run("count -o json").out == "{\n  \"name\": \"all\",\n  \"size\": 2\n}\n"
+        assert loom.testing.run("count").out == "all is 2\n"
     }
 }
 
 test "fields keeps what was named and warns about what nothing holds" {
     provide { World, loom.format.Plugin(loom.format.Settings { short: "o" }) } {
-        let r = run("list -o jsonl --fields size,nope")
+        let r = loom.testing.run("list -o jsonl --fields size,nope")
         assert r.out == "{\"size\":1}\n{\"size\":2}\n"
         assert r.err.ends_with(" Option \"--fields\" names \"nope\", which the first row does not hold. The first row holds name, size.\n")
     }
@@ -89,7 +79,7 @@ test "fields keeps what was named and warns about what nothing holds" {
 
 test "a format or field list that cannot apply is refused before the action" {
     provide { World, loom.format.Plugin(loom.format.Settings { short: "o" }) } {
-        assert run("list -o xml").err == "interrupted: Option \"-o\": Supply one of list, json, jsonl.\n"
-        assert run("list --fields name").err == "interrupted: Option \"--fields\" applies only to the json and jsonl output the formatter provides. Remove the option, or select json or jsonl with \"--format\".\n"
+        assert loom.testing.run("list -o xml").err == "interrupted: Option \"-o\": Supply one of list, json, jsonl.\n"
+        assert loom.testing.run("list --fields name").err == "interrupted: Option \"--fields\" applies only to the json and jsonl output the formatter provides. Remove the option, or select json or jsonl with \"--format\".\n"
     }
 }

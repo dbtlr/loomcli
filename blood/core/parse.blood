@@ -29,9 +29,13 @@ pub struct Held {
     pub configured: bool = false
     /// Why a source's value cannot be read; empty when it can.
     pub refused: str = ""
+    pub problems: Vec<Problem> = []
 }
 
-pub struct Bound { pub name: str, pub words: Vec<Vec<u8>> }
+/// What is wrong with a prepared source, and which one when the input takes several.
+pub struct Problem { pub message: str, pub at: Option<u64> = .None }
+
+pub struct Bound { pub name: str, pub words: Vec<Vec<u8>>, pub problems: Vec<Problem> = [] }
 
 /// A complete reading. `fault` waits for the dispatch boundary, so a plugin can answer first.
 pub struct Parsed {

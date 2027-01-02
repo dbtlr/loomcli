@@ -72,6 +72,9 @@ pub struct Failure {
 /// A failure an action raises. `message` is a whole sentence that says what to do next.
 pub fn Failure.new(move code: str, move message: str) -> Failure { Failure { code, message } }
 
+/// A failure with no code of its own, which reads `fatal`.
+pub fn Failure.fatal(move message: str) -> Failure { Failure { code: "fatal", message } }
+
 pub fn Failure.usage(move f: Fault) -> Failure {
     Failure { code: f.code(), message: f.message(), exit: 2, usage: true, fault: .Some(f) }
 }
@@ -79,14 +82,14 @@ pub fn Failure.usage(move f: Fault) -> Failure {
 pub fn Fault.code(f: Fault) -> str {
     match f {
         .UnknownCommand { .. } => "unknown-command"
-        .MissingSubcommand { .. } => "non-callable-command"
+        .MissingSubcommand { .. } => "missing-subcommand"
         .UnknownOption { .. } => "unknown-option"
         .Misplaced { .. } | .NotTaken { .. } => "misplaced-option"
         .MissingValue { .. } | .MissingGroup { .. } => "missing-value"
         .UnexpectedValue { .. } => "unexpected-value"
         .Repeated { .. } => "repeated-option"
         .ExtraArguments { .. } => "unexpected-argument"
-        .NotText => "input"
+        .NotText => "invalid-input"
     }
 }
 
@@ -122,8 +125,17 @@ pub fn graph() -> Graph needs { App } {
     g
 }
 
+/// What a run uses of the system. An application's `main` provides it, and so does nothing else, so
+/// its `needs` states everything the program may touch.
+pub layer Host = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.Log.Null, Out.Live, LogLines }
+
+/// Runs the program's own arguments and answers its exit code.
+pub fn main_with_args() -> u8 needs { App, Host } {
+    run([std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()])
+}
+
 /// Runs one command line and answers its exit code.
-pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out, std.sys.Env, std.sys.Stdio } {
+pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
     let g = graph()
     let grammar = Grammar.of(g)
     let env = read_environment()
@@ -140,6 +152,7 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out, std.sys.Env, std.sys.Stdio 
     fill_from_environment(mut inv, env)
     inv.env = env
     let withdrawn = withdraw(mut inv)
+    prepare_contents(mut inv)
     App.prepare(mut inv)
     // A failure keeps the encoding an operator asked for, and not one a pipe merely implied.
     if inv.encoding.is_empty() && inv.view != piped { inv.encoding = inv.media_type() }
@@ -212,7 +225,7 @@ priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outco
     check_groups(inv, withdrawn, mut issues)
     if issues.len() > 0 {
         let lines = std.text.join([i.message.clone() for i in issues], "\n")
-        fail Failure { code: "input", message: lines, exit: 2, usage: true }
+        fail Failure { code: "invalid-input", message: lines, exit: 2, usage: true }
     }
     App.dispatch(inv)?
 }

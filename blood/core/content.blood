@@ -1,0 +1,128 @@
+/// Files and piped input an action reads.
+///
+/// Reading a value is pure, so the run prepares every source before any input is read: it decides
+/// whether stdin is one, and asks the file system whether each file can be read. Nothing is read
+/// until the action asks, so a run that fails early consumes no input.
+namespace loom
+
+/// A source an action may read. `name` is what an operator called it, or `stdin`.
+@derive(std.Eq, std.Show)
+pub struct Content { pub name: str, pub path: Option<str> = .None }
+
+pub fn Content.is_stdin(c: Content) -> bool { c.path.is_none() }
+
+/// The whole source. A file opens afresh at each call; stdin reads on from where it stands.
+pub fn Content.bytes(c: Content) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if c.path is .Some(path) {
+        return std.sys.Fs.read(path) catch {
+            std.sys.IoError { .. } => fail Failure.fatal("Cannot read ${shown(c.name)}. Check that the file still exists and can be read.")
+        }
+    }
+    let piped = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch {
+        std.sys.IoError { .. } => fail Failure.fatal("Cannot read stdin. Run the command again.")
+    }
+    piped.view_of().to_vec()
+}
+
+/// The source as text. Bytes that are not UTF-8 read as U+FFFD.
+pub fn Content.text(c: Content) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    std.text.from_utf8_lossy(c.bytes()?)
+}
+
+pub const UNREADABLE: str = "Expected a readable file that exists."
+
+/// What one content input takes, whether it is an argument or an option.
+@derive(Copy)
+priv struct Wanted { stdin: bool, several: bool, min: u64, max: Option<u64> }
+
+/// Prepares every content input of the routed Command. What is wrong with one is kept beside its
+/// words, to be reported with the other inputs in their declared order.
+priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(c) = inv.graph.at(inv.path) else { return }
+    let node = c.clone()
+    for a in node.arguments {
+        if !a.content { continue }
+        let words: Vec<Vec<u8>> = []
+        for b in inv.parsed.arguments { if b.name == a.name { words = b.words.clone() } }
+        let least = if a.need == .Required { std.num.max(a.min, 1) } else { a.min }
+        let problems = sources(mut words, Wanted { stdin: a.stdin, several: a.variadic, min: least, max: a.max })
+        let bound = Bound { name: a.name.clone(), words, problems }
+        let kept: Vec<Bound> = [b.clone() for b in inv.parsed.arguments if b.name != a.name]
+        if bound.words.len() > 0 || bound.problems.len() > 0 { kept.push(bound) }
+        inv.parsed.arguments = kept
+    }
+    for o in node.options {
+        let .Content { stdin } = o.kind else { continue }
+        if inv.parsed.faulted.contains(o.name) { continue }
+        let words: Vec<Vec<u8>> = []
+        let at: Option<u64> = .None
+        for i in 0..inv.parsed.options.len() {
+            let h = inv.parsed.options[i]
+            if h.name != o.name || h.global { continue }
+            at = .Some(i)
+            for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
+        }
+        let least = if o.need == .Required { std.num.max(o.min, 1) } else { o.min }
+        let problems = sources(mut words, Wanted { stdin, several: o.multiple, min: least, max: o.max })
+        if words.len() == 0 && problems.len() == 0 { continue }
+        let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]
+        if at is .Some(i) {
+            inv.parsed.options[i].values = values
+            inv.parsed.options[i].problems = problems
+        } else {
+            inv.parsed.options.push(Held { name: o.name.clone(), global: false, spelling: o.spelling(), values, implied: [], problems })
+        }
+    }
+}
+
+/// Adds stdin where the input takes it and nobody named it, then says what is wrong with the sources.
+priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted) -> Vec<Problem> needs { std.sys.Fs, std.sys.Stdio } {
+    let piped = !std.sys.Stdio.is_tty(0)
+    let named = words.any({ x => is_stdin_word(x) })
+    if w.stdin && piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
+    let out: Vec<Problem> = []
+    let n = words.len()
+    if n < w.min { out.push(Problem { message: "Expected at least ${w.min} readable ${if w.min == 1 { "source" } else { "sources" }}." }) }
+    if w.max is .Some(most) && n > most { out.push(Problem { message: "Expected at most $most readable ${if most == 1 { "source" } else { "sources" }}." }) }
+    // An omission is the input's own sentence, not a count.
+    if n == 0 { return [] }
+    for i in 0..n {
+        let at: Option<u64> = if w.several { .Some(i) } else { .None }
+        if is_stdin_word(words[i]) {
+            if !w.stdin { out.push(Problem { at, message: "This input accepts file paths only. Use ./- for a file named -." }) }
+                else if !piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
+        } else if !readable(words[i]) {
+            out.push(Problem { at, message: UNREADABLE.clone() })
+        }
+    }
+    out
+}
+
+priv fn is_stdin_word(word: [u8]) -> bool { word.len == 1 && word[0] == DASH }
+
+/// Whether a path names something an action can read. A pipe or a device is taken at its word,
+/// because opening one could wait for a writer or consume what it holds.
+priv fn readable(word: [u8]) -> bool needs { std.sys.Fs } {
+    if word.len == 0 { return false }
+    for b in word { if b == 0 { return false } }
+    let text: Option<str> = try std.text.from_utf8_slice(word)
+    let .Some(path) = text else { return false }
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    let .Ok(st) = found else { return false }
+    match st.kind {
+        .File => {
+            let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return false }
+            std.sys.Fs.close_quiet(move fd)
+            true
+        }
+        .Other => true
+        _ => false
+    }
+}
+
+/// The source a prepared word names.
+pub fn Content.of_word(word: [u8]) -> Content {
+    if is_stdin_word(word) { return Content { name: "stdin" } }
+    let name = display_word(word)
+    Content { path: .Some(name.clone()), name }
+}

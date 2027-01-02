@@ -1,0 +1,8 @@
+/// `loom.testing`: runs an application in memory and shows what an operator would see.
+Package {
+    name: "loom.testing"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [Dep { name: "loom", caps: [] }]
+}

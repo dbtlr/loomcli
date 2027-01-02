@@ -44,6 +44,23 @@ priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need,
     }
 }
 
+/// Files or piped input. `amount` is `one`, `maybe` or `many`, as the field's type says.
+pub fn content(mut c: loom.CommandNode, f: Facts, amount: str) {
+    let several = amount == "many"
+    let a = f.attrs
+    let needed: loom.Need = if amount == "one" { .Required } else { .Optional }
+    let most: Option<u64> = if a.max > 0 { .Some(a.max.to_u64()) } else { .None }
+    let least = if a.min > 0 { a.min.to_u64() } else { 0 }
+    if a.positional {
+        c.arguments.push(loom.ArgumentNode {
+            name: f.name.clone(), description: f.doc.clone(), need: needed, variadic: several
+            content: true, stdin: a.stdin, min: least, max: most
+        })
+    } else {
+        c.options.push(loom.OptionNode { need: needed, multiple: several, min: least, max: most, ..option(f, .Content { stdin: a.stdin }) })
+    }
+}
+
 /// A field that always holds a value. One with a default is optional to an operator.
 pub fn required<T: loom.Value>(mut c: loom.CommandNode, f: Facts) {
     input<T>(mut c, f, if f.attrs.default.is_empty() { .Required } else { .Optional }, false)
@@ -104,14 +121,14 @@ priv fn called(inv: loom.Invocation, f: Facts) -> str {
     "Option ${loom.quoted("--${f.name}")}"
 }
 
-priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], mut issues: loom.Issues) -> Option<T> {
+priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], mut issues: loom.Issues, place: str = "") -> Option<T> {
     let text = std.text.from_utf8_slice(word) catch {
-        std.Malformed { .. } => { issues.all.push(loom.Issue { message: "${called(inv, f)}: Supply valid UTF-8 text." }); return .None }
+        std.Malformed { .. } => { issues.all.push(loom.Issue { message: "${called(inv, f)}$place: Supply valid UTF-8 text." }); return .None }
     }
     match move (try loom.Value.read<T>(text)) {
         .Ok(v) => .Some(move v)
         .Err(found) => {
-            for i in found.all { issues.all.push(loom.Issue { message: "${called(inv, f)}: ${i.message}" }) }
+            for i in found.all { issues.all.push(loom.Issue { message: "${called(inv, f)}$place: ${i.message}" }) }
             .None
         }
     }
@@ -131,18 +148,46 @@ pub fn read_flag(inv: loom.Invocation, f: Facts) -> bool {
     false
 }
 
+/// The sources the run prepared, or what it found wrong with them.
+pub fn read_contents(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<loom.Content> {
+    let problems: Vec<loom.Problem> = []
+    if f.attrs.positional {
+        for b in inv.parsed.arguments { if b.name == f.name { problems = b.problems.clone() } }
+    } else if held(inv, f.name) is .Some(i) { problems = inv.parsed.options[i].problems.clone() }
+    for p in problems {
+        let place = if p.at is .Some(n) { " at $n" } else { "" }
+        issues.all.push(loom.Issue { message: "${called(inv, f)}$place: ${p.message}" })
+    }
+    [loom.Content.of_word(w) for w in words_of(inv, f)]
+}
+
+pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
+    let all = read_contents(inv, f, mut issues)
+    if all.len() > 0 { .Some(all[0].clone()) } else { .None }
+}
+
+pub fn need_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
+    let found = read_content(inv, f, mut issues)
+    if found.is_none() { missing(f, mut issues) }
+    found
+}
+
 pub fn read_required<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
     let words = words_of(inv, f)
     if words.len() > 0 { return one<T>(inv, f, words[0], mut issues) }
     // A variable that held an unreadable value is already reported.
     if held(inv, f.name) is .Some(i) && !f.attrs.positional && !inv.parsed.options[i].refused.is_empty() { return .None }
+    missing(f, mut issues)
+    .None
+}
+
+priv fn missing(f: Facts, mut issues: loom.Issues) {
     let name = loom.quoted(f.name)
     issues.all.push(loom.Issue { message: if f.attrs.positional {
         "Argument $name requires a value. Supply a value for $name."
     } else {
         "Option ${loom.quoted("--${f.name}")} is required. Supply a value."
     } })
-    .None
 }
 
 pub fn read_optional<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
@@ -152,8 +197,9 @@ pub fn read_optional<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: 
 
 pub fn read_many<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<T> {
     let out: Vec<T> = []
-    for w in words_of(inv, f) {
-        match move one<T>(inv, f, w, mut issues) { .Some(v) => out.push(move v), .None => () }
+    let words = words_of(inv, f)
+    for i in 0..words.len() {
+        match move one<T>(inv, f, words[i], mut issues, " at $i") { .Some(v) => out.push(move v), .None => () }
     }
     out
 }

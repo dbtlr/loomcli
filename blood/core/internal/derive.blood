@@ -2,7 +2,7 @@
 namespace loom.internal
 
 @derive(Copy)
-priv enum Shape { Flag, Count, Required, Optional, Many, Set, Commands }
+priv enum Shape { Flag, Count, Required, Optional, Many, Set, Commands, Content, MaybeContent, Contents }
 
 priv fn refuse(field: str, move reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason } }
 
@@ -50,10 +50,16 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
     let default = std.meta.attr_str(attrs, "default", "")?
     let polarity = std.meta.attr_str(attrs, "polarity", "")?
     if !(polarity.is_empty() || polarity == "both" || polarity == "negative") { fail refuse(name, "`polarity` is `both` or `negative`") }
+    let stdin = std.meta.attr_bool(attrs, "stdin")?
+    let least = std.meta.attr_int(attrs, "min", 0)?
+    let most = std.meta.attr_int(attrs, "max", 0)?
+    let min = std.meta.push_expr(mut b, .LitI64 { value: least })
+    let max = std.meta.push_expr(mut b, .LitI64 { value: most })
     quote {
         loom.internal.Facts { name: $spelled, doc: $about, attrs: loom.CommandAttrs {
             short: $short, alias: $alias, visible_alias: $visible, positional: $positional
             hidden: $hidden, deprecated: $deprecated, env: $env, default: $default, polarity: $polarity
+            stdin: $stdin, min: $min, max: $max
         } }
     }
 }
@@ -66,14 +72,19 @@ priv fn shape_of(s: std.meta.Schema, f: std.meta.Field) -> (Shape, std.meta.Ty) 
         }
         return (if several { .Commands } else { .Set }, f.ty)
     }
+    if is_content(s, f.ty) { return (.Content, f.ty) }
     if std.meta.ty_node(s, f.ty) is .Bool { return (.Flag, f.ty) }
     if std.meta.attr_bool(f.attrs, "count")? {
         if !std.meta.is_u64(s, f.ty) { fail refuse(f.name, "`count` reads into a `u64`") }
         return (.Count, f.ty)
     }
-    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) { return (.Optional, t) }
-    if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) { return (.Many, t) }
+    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) { return (if is_content(s, t) { .MaybeContent } else { .Optional }, t) }
+    if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) { return (if is_content(s, t) { .Contents } else { .Many }, t) }
     (.Required, f.ty)
+}
+
+priv fn is_content(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    match std.meta.ty_node(s, ty) { .Named { def, .. } => std.meta.def_info(s, def).path == "loom.Content", _ => false }
 }
 
 priv const RULES: [str; 4] = ["exclusive", "one_required", "together", "require"]
@@ -144,6 +155,11 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
         stmts.push(match shape {
             .Flag => call(mut b, s, "flag", .None, args)?
             .Count => call(mut b, s, "count", .None, args)?
+            .Content | .MaybeContent | .Contents => {
+                let amount = std.meta.str_lit(mut b, match shape { .Contents => "many", .Content => "one", _ => "maybe" })
+                args.push(std.meta.read_arg(amount))
+                call(mut b, s, "content", .None, args)?
+            }
             .Optional => call(mut b, s, "optional", .Some(ty), args)?
             .Many => call(mut b, s, "many", .Some(ty), args)?
             _ => call(mut b, s, "required", .Some(ty), args)?
@@ -151,7 +167,7 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
     }
     if group {
         for f in fields {
-            if shape_of(s, f)?.0 is .Required {
+            if shape_of(s, f)?.0 is .Required | .Content {
                 fail refuse(f.name, "a group's own input is optional, because the Command below may not take it; use `Option`")
             }
         }
@@ -186,6 +202,9 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
         let (value, held): (std.meta.Expr, std.meta.Ty) = match shape {
             .Flag => (call(mut b, s, "read_flag", .None, [std.meta.read_arg(inv), std.meta.read_arg(what)])?, f.ty)
             .Count => (call(mut b, s, "read_count", .None, [std.meta.read_arg(inv), std.meta.read_arg(what)])?, f.ty)
+            .MaybeContent => (call(mut b, s, "read_content", .None, args)?, f.ty)
+            .Contents => (call(mut b, s, "read_contents", .None, args)?, f.ty)
+            .Content => (call(mut b, s, "need_content", .None, args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
             .Optional => (call(mut b, s, "read_optional", .Some(ty), args)?, f.ty)
             .Many => (call(mut b, s, "read_many", .Some(ty), args)?, f.ty)
             _ => (call(mut b, s, "read_required", .Some(ty), args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
@@ -199,7 +218,7 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
         let f = fields[i]
         let (shape, ty) = shape_of(s, f)?
         let value = std.meta.local(mut b, std.meta.numbered("l_f", i))
-        if shape is .Required {
+        if shape is .Required | .Content {
             let name = std.meta.numbered("l_v", i)
             let got = call(mut b, s, "take", .Some(ty), [moved(value)])?
             steps.push(.Let { name: name.clone(), ty: f.ty, value: propagate(mut b, got) })

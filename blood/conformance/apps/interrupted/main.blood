@@ -40,11 +40,11 @@ layer Live: loom.App needs { loom.Out } {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+pub fn main() -> u8 {
     provide {
-        loom.Out.Live, Live
+        loom.Host, Live
         loom.format.Plugin(loom.format.Settings {}), loom.display.Theme(loom.style.Theme.new()), loom.display.Color
     } {
-        loom.run([std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()])
+        loom.main_with_args()
     }
 }

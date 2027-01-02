@@ -118,8 +118,8 @@ layer Live: loom.App needs { loom.Out } {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
-    provide { loom.Out.Live, Live, loom.suggestions.Plugin } {
-        loom.run([std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()])
+pub fn main() -> u8 {
+    provide { loom.Host, Live, loom.suggestions.Plugin } {
+        loom.main_with_args()
     }
 }

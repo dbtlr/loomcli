@@ -1,0 +1,21 @@
+/// Runs an application in memory: a captured terminal, an empty environment and a virtual file
+/// system. Provide [[World]] and the application's layers in a test, then call [[run]].
+namespace loom.testing
+
+pub layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.Log.Null, loom.Out.Live, loom.LogLines }
+
+/// What one run wrote, and its exit code.
+@derive(std.Eq, std.Show)
+pub struct Ran { pub exit: u8, pub out: str, pub err: str }
+
+/// Runs the words of `line`, which spaces separate. Use [[run_words]] for a word that holds one.
+pub fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+    run_words([w.clone() for w in line.split(" ") if !w.is_empty()])
+}
+
+pub fn run_words(words: Vec<str>) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let exit = loom.run([std.bytes.of_str(w) for w in words])
+    Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
