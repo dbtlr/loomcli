@@ -59,6 +59,9 @@ binds: blood
 | Service | `Settings.copy_env` names the variables to copy from the operator's environment, and refuses a value that is not valid UTF-8. | A list of names is data, where the reference takes a function. |
 | Service | The words a service runs with are checked when a Command of the plugin runs, so help still answers when they are wrong. | A plugin sees only the Commands of the layers inside it while the graph is built. |
 | Service | A record that lists a file the plugin could not have written is refused. | Each name in it becomes a word of a service manager's command line. |
+| Service | A folder for a system service's logs is built beside its path, given to the account and then renamed into place. | A run that stops partway then leaves no folder or a finished one, and never one that belongs to the wrong user. |
+| Service | The account itself creates its log files, through `runuser` or `sudo -u`. | Blood can only name a file to `chown` by its path, and in a folder the account owns, the account could swap the file first. |
+| Service | A missing log folder whose path holds `..` is not created, and `install` notes it. | Who could change such a path cannot be told before it is there. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -94,7 +97,7 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - `pwsh` counts as installed when any execute bit is set on it, whoever it is for.
 - `hooks install` refuses a program whose own path is not valid UTF-8 without naming it, and `hooks status` shows its word empty.
 - A mistake in the declaration of hooks or skills prints its sentence in a distributed build too, where Rust hides it from operators.
-- A service's results have no `logs` member, and a system install prepares no folder for the files the logging plugin writes.
+- `service install` has no note about the group of a log file, because logging has no `group` setting.
 - A kill between creating a system service's output file and giving it to the account leaves a file that the next install refuses by name. The reference does the same.
 - The service plugin has never run on macOS or with a real service manager.
 - A layer that decides `loom.mcp.Authorize` runs on the task that serves every connection, so a slow one delays every client.

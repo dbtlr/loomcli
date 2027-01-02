@@ -9,6 +9,7 @@ Package {
     deps: [
         Dep { name: "loom", caps: [] }
         Dep { name: "loom.installation", caps: [] }
+        Dep { name: "loom.logging.files", caps: [] }
         Dep { name: "loom.style", caps: [] }
         Dep { name: "loom.version", caps: [] }
         Dep { name: "loom.views", caps: [] }

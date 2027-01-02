@@ -5,5 +5,5 @@ Package {
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Random, .Stdio, .Tty]
     test_deps: [Dep { name: "loom.testing", caps: [] }, Dep { name: "loom.display", caps: [] }, Dep { name: "loom.dotenv", caps: [] }]
-    deps: [Dep { name: "loom", caps: [] }, Dep { name: "loom.views", caps: [] }]
+    deps: [Dep { name: "loom", caps: [] }, Dep { name: "loom.logging.files", caps: [] }, Dep { name: "loom.views", caps: [] }]
 }

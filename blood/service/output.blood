@@ -33,15 +33,21 @@ priv fn create_output_folder(t: Target, output: str) needs { std.sys.Fs } fails 
 
 priv fn real_of(path: str) -> str needs { std.sys.Fs } { loom.installation.real_path(path) ?? path.clone() }
 
-/// Judges where a system service's output goes, changing nothing: its folders, which only root may
-/// change, and then what is at its path, which is a file the account owns or nothing. The platform's log
-/// folder passes above the output's own, because the system decides its mode.
-priv fn check_output(t: Target, output: str, found: Found) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
-    let folder = folder_of(output)
+/// The first folder on the way to `folder` that an account other than root can change. The platform's
+/// log folder passes above it, because the system decides its mode.
+priv fn changeable_folder(t: Target, folder: str, steps: Vec<Step>) -> Option<str> needs { std.sys.Fs } {
     let logs = real_of(t.places.logs)
     let in_logs = real_of(folder) == logs
+    for s in steps { if s.folder && s.open && (in_logs || s.path != logs) { return .Some(s.path.clone()) } }
+    .None
+}
+
+/// Judges where a system service's output goes, changing nothing: its folders, which only root may
+/// change, and then what is at its path, which is a file the account owns or nothing.
+priv fn check_output(t: Target, output: str, found: Found) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let folder = folder_of(output)
     let steps = walk(t, folder)?
-    for s in steps { if s.folder && s.open && (in_logs || s.path != logs) { fail fatal(output_folder_changeable(t.name, s.path)) } }
+    if changeable_folder(t, folder, steps) is .Some(path) { fail fatal(output_folder_changeable(t.name, path)) }
     if steps.len() == 0 || !steps[steps.len() - 1].folder { fail fatal(output_folder_blocked(folder, t.command(.Install))) }
     if !there(output)? { return }
     let .Some(st) = lstat(output)? else { return }
@@ -59,8 +65,7 @@ priv fn create_output(t: Target, output: str, found: Found) needs { Machine, std
     if lstat(output)?.is_some() { return }
     let made = loom.installation.create_new(output, [], OUTPUT_MODE) catch { e => fail loom.installation.write_failure(output, e).failure() }
     if !made { return }
-    let owner = Asked { program: "chown", args: ["-h", "${found.user}:${found.group}", "--", output.clone()] }
-    let _ = expect(t.name, owner, system_environment(), [0]) catch {
+    give(t, found, output) catch {
         e => {
             // The first failure is the one to report.
             std.sys.Fs.remove(output) ?? ()

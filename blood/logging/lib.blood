@@ -246,7 +246,7 @@ pub layer Plugin: loom.App needs { loom.App, Records, std.Log } {
         loom.App.declare(mut g)
         let s = Records.settings()
         if s.fault() is .Some(f) { g.faults.push(f.clone()) }
-        g.root.extensions.push(files_fact(s))
+        g.root.extensions.push(s.facts().extension())
     }
     fn environment(mut env: loom.Environment) -> () fails { loom.Failure } {
         Records.begin()

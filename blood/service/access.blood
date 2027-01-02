@@ -7,7 +7,7 @@ namespace loom.service
 /// The user this process runs as. Every decision about root rests on it, so an answer that is no number
 /// fails the run.
 priv fn current_user(name: str) -> u32 needs { Machine, std.Log, std.sys.Env } fails { loom.Failure } {
-    let asked = Asked { program: "id", args: ["-u"] }
+    let asked = Asked { program: "id", args: ["-u"], quiet: true }
     let (code, stdout) = expect(name, asked, system_environment(), [0])?
     id_of(std.text.from_utf8_lossy(stdout).trim()) ?? fail fatal(program_exited(asked.text(), code))
 }
@@ -18,7 +18,7 @@ priv fn owners_of(name: str, paths: Vec<str>, followed: bool = false) -> Vec<Opt
     if paths.len() == 0 { return [] }
     let format = if Machine.platform() == "darwin" { "-f" } else { "-c" }
     let args: Vec<str> = joined(if followed { ["-L", format, "%u", "--"] } else { [format, "%u", "--"] }, paths)
-    let (code, stdout) = expect(name, Asked { program: "stat", args }, system_environment(), if followed { [0, 1] } else { [0] })?
+    let (code, stdout) = expect(name, Asked { program: "stat", args, quiet: true }, system_environment(), if followed { [0, 1] } else { [0] })?
     let lines = if code == 0 { std.text.from_utf8_lossy(stdout).lines() } else { [] }
     [if i < lines.len() { id_of(lines[i]) } else { .None } for i in 0..paths.len()]
 }
@@ -32,6 +32,12 @@ priv fn home_owner(name: str, home: str) -> u32 needs { Machine, std.Log, std.sy
 priv fn id_of(text: str) -> Option<u32> {
     let n = std.num.parse_i64(text) ?? return .None
     if n >= 0 && n <= 0xffff_ffff { .Some(n.to_u32()) } else if n < 0 && n >= -0x8000_0000 { .Some((n + 0x1_0000_0000).to_u32()) } else { .None }
+}
+
+/// Gives a file or a folder to the account, and a link at the path rather than what it leads to.
+priv fn give(t: Target, found: Found, path: str) needs { Machine, std.Log, std.sys.Env } fails { loom.Failure } {
+    let asked = Asked { program: "chown", args: ["-h", "${found.user}:${found.group}", "--", path.clone()], quiet: true }
+    let _ = expect(t.name, asked, system_environment(), [0])?
 }
 
 // ── The way to a path ───────────────────────────────────────────────────────────────────────
@@ -180,14 +186,20 @@ priv fn look_up(t: Target, named: str) -> Found needs { Machine, std.Log } fails
     Found { account: Account { name: e.name.clone(), home: loom.installation.required_text(t.name, e.home)? }, user: e.user, group: e.group }
 }
 
+/// A program the account itself runs.
+priv fn as_account(t: Target, account: str, words: Vec<str>) -> Asked {
+    if t.manager == .Systemd { return Asked { program: "runuser", args: joined(["-u", account.clone(), "--"], words) } }
+    Asked { program: "sudo", args: joined(["-n", "-u", account.clone(), "--"], words) }
+}
+
+/// The account can read its own processes' environment, so they get `PATH` and nothing else of root's.
+priv fn account_environment(t: Target) -> Vec<(str, str)> { [("PATH", value_of(t.env, "PATH") ?? SYSTEM_PATH.clone())] }
+
 /// Whether the account can use a path, as `test` answers when the account runs it: `-x` to run a file or
-/// open a folder, `-r` to read. The account can read its own processes' environment, so this one gets
-/// `PATH` and nothing else of root's.
+/// open a folder, `-r` to read, `-w` to write.
 priv fn can_use(t: Target, account: str, flag: str, path: str) -> bool needs { Machine, std.Log } fails { loom.Failure } {
-    let asked = if t.manager == .Systemd { Asked { program: "runuser", args: ["-u", account.clone(), "--", "/usr/bin/test", flag.clone(), path.clone()] } } else {
-        Asked { program: "sudo", args: ["-n", "-u", account.clone(), "--", "/bin/test", flag.clone(), path.clone()] }
-    }
-    expect(t.name, asked, [("PATH", value_of(t.env, "PATH") ?? SYSTEM_PATH.clone())], [0, 1])?.0 == 0
+    let asked = as_account(t, account, [if t.manager == .Systemd { "/usr/bin/test" } else { "/bin/test" }, flag.clone(), path.clone()])
+    expect(t.name, asked, account_environment(t), [0, 1])?.0 == 0
 }
 
 /// Whether the database could hold a name, and no lookup would read it as an option or a path.

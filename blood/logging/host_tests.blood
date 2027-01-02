@@ -20,17 +20,12 @@ test "a new file takes its mode and a link keeps leading to it" {
     }
 }
 
-test "a path that cannot take a record is refused before one is lost" {
+test "a path behind a file takes no record and says why" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let t = std.r#test.TempDir.with_prefix("loom-log")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = t.path()
         std.sys.write_text(std.path.join(root, "file"), "x")?
-        assert takes_records(std.path.join(root, "a/b/new.jsonl")) && takes_records(std.path.join(root, "file"))
-        assert !takes_records(root.clone()) && !takes_records(std.path.join(root, "file/new.jsonl"))
-        assert takes_records("/dev/null")
-        // The judgement creates nothing.
-        assert !std.sys.Fs.exists(std.path.join(root, "a"))?
         let refused = write_record(std.path.join(root, "file/new.jsonl"), LogFile {}, .None, "x\n")
         assert !refused.appended && refused.trouble == .Some(.Append { path: std.path.join(root, "file/new.jsonl") })
     }

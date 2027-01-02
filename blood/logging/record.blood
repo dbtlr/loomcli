@@ -49,7 +49,7 @@ priv fn time_text(t: std.time.Timestamp) -> str {
 priv fn record_of(e: Event, run: Run) -> str {
     let o = std.json.object()
     o.push("time", .Str(time_text(e.time)))
-    o.push("level", .Str(if e.level is .Some(l) { level_name(l) } else { "fatal" }))
+    o.push("level", .Str(if e.level is .Some(l) { loom.logging.files.level_name(l) } else { "fatal" }))
     o.push("message", .Str(e.message.clone()))
     let fields = std.json.object()
     for f in e.fields { fields.push(f.key, value_of(f.value)) }

@@ -1,0 +1,274 @@
+/// The log files of the service: which ones it writes, the folders a system install prepares for the
+/// account, and the notes about a log the account cannot write.
+///
+/// Where a file goes is `loom.logging.files`' answer, which the logging plugin writes to. A system
+/// service's depends on the variables its unit sets, so `install` and `status` both ask with those.
+namespace loom.service
+
+/// One file a system service writes, with the permission bits a new one gets.
+@derive(std.Eq, std.Show)
+priv struct SystemLog { path: str, mode: u32 }
+
+priv fn resolve_logs(t: Target, f: loom.logging.files.Facts, env: loom.Environment) -> loom.logging.files.Resolved needs { std.sys.Fs } {
+    loom.logging.files.resolve(f, loom.logging.files.Place { application: t.name.clone(), env: env.clone(), mac: t.manager == .Launchd, logs: t.places.logs.clone() })
+}
+
+/// The variable that tells a system service where its log goes, for an application that keeps one.
+priv fn service_entry(t: Target, found: Found, facts: Option<loom.logging.files.Facts>) -> Option<(str, str)> {
+    let .Some(f) = facts else { return .None }
+    if f.files.len() == 0 { return .None }
+    let service = loom.logging.files.Service { account: found.account.name.clone(), home: found.account.home.clone(), user: found.user }
+    .Some((loom.logging.files.service_variable(t.name), service.value()))
+}
+
+/// The files a system service writes under the variables its unit sets, and none when they name no
+/// system service.
+priv fn system_logs(t: Target, facts: Option<loom.logging.files.Facts>, variables: Vec<(str, str)>) -> Vec<SystemLog> needs { std.sys.Fs } {
+    let .Some(f) = facts else { return [] }
+    let env = loom.Environment.new()
+    for (name, value) in variables { let _ = env.add(name, std.bytes.of_str(value)) }
+    let r = resolve_logs(t, f, env)
+    if !r.system { return [] }
+    let out: Vec<SystemLog> = []
+    // The account's home is absolute, so every path resolves.
+    for file in r.files { if file.path is .Ok(path) { out.push(SystemLog { path: path.clone(), mode: file.mode ?? loom.logging.files.SERVICE_MODE }) } }
+    out
+}
+
+// ── What the results say ────────────────────────────────────────────────────────────────────
+
+/// Where a unit that names no output sends what the service prints.
+priv fn captured(t: Target) -> Logs { .Manager { capture: if t.manager == .Systemd { .Journald } else { .Discarded } } }
+
+priv fn files_at(paths: Vec<str>) -> Logs needs { std.sys.Fs } { .Files { files: [LogFile { path: p.clone(), exists: leads_somewhere(p) } for p in paths] } }
+
+/// Whether anything is where a path leads through its links.
+priv fn leads_somewhere(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }
+
+/// The logs of a user service, as this run's own environment gives them.
+priv fn user_logs_of(t: Target, inv: loom.Invocation, has_output: bool) -> Option<Logs> needs { std.sys.Fs } {
+    let .Some(f) = loom.logging.files.facts_of(inv.graph) else { return .None }
+    if f.files.len() == 0 { return if has_output { .None } else { .Some(captured(t)) } }
+    let paths: Vec<str> = []
+    // Every path resolves once the home is absolute, which every Command checks first.
+    for file in resolve_logs(t, f, inv.env).files { if file.path is .Ok(path) { paths.push(path.clone()) } }
+    .Some(files_at(paths))
+}
+
+/// The logs of a system service: the files its unit's variables give, or where a unit that names no
+/// output sends it. A unit that could not be read says neither.
+priv fn system_logs_of(t: Target, inv: loom.Invocation, logs: Vec<SystemLog>, is_read: bool, has_output: bool) -> Option<Logs> needs { std.sys.Fs } {
+    if logs.len() > 0 { return .Some(files_at([l.path.clone() for l in logs])) }
+    let .Some(f) = loom.logging.files.facts_of(inv.graph) else { return .None }
+    if is_read && !has_output && f.files.len() == 0 { .Some(captured(t)) } else { .None }
+}
+
+// ── Folders ─────────────────────────────────────────────────────────────────────────────────
+
+/// The account writes in a folder of its log, and every account can pass through it.
+priv const PASS_MODE: u32 = 0o711
+priv const READ_BITS: u32 = 0o044
+
+/// What the folders are prepared for.
+priv struct Preparing {
+    found: Found
+    logs: Vec<SystemLog>
+    /// The service's output, whose folder stays root's.
+    output: Option<str>
+    /// Loom's own folder for this account.
+    own: str
+}
+
+/// A folder to prepare, the bits its files need on it, and the files themselves.
+priv struct LogFolder { path: str, mode: u32, files: Vec<SystemLog> }
+
+/// The folders the files go in, each once. The account creates what is below Loom's own folder, so a
+/// file there counts for that one.
+priv fn folders_of(p: Preparing) -> Vec<LogFolder> {
+    let out: Vec<LogFolder> = []
+    for file in p.logs {
+        let folder = folder_of(file.path)
+        if is_within(folder, p.own) { folder = p.own.clone() }
+        let bits = file.mode & READ_BITS
+        let known = false
+        for f in mut out {
+            if f.path == folder {
+                f.mode = f.mode | bits
+                f.files.push(file.clone())
+                known = true
+            }
+        }
+        if !known { out.push(LogFolder { path: folder, mode: PASS_MODE | bits, files: [file.clone()] }) }
+    }
+    out
+}
+
+/// Whether a path is a folder or below it, as both are written or where their links lead. Nothing but
+/// `/` itself counts as below `/`, the home of many a system account.
+priv fn leads_below(path: str, folder: str) -> bool needs { std.sys.Fs } { is_under(path, folder) || is_under(real_of(path), real_of(folder)) }
+
+priv fn is_under(path: str, folder: str) -> bool { path == folder || (folder != "/" && path.starts_with("$folder/")) }
+
+/// Whether the service's output is in the folder or below it. Only root may change that one, because a
+/// later install refuses an output in a folder the account can change.
+fn Preparing.holds_output(p: Preparing, folder: str) -> bool needs { std.sys.Fs } {
+    p.found.user != ROOT && p.output is .Some(o) && leads_below(folder_of(o), folder)
+}
+
+/// Another log whose folder is below this one. The account could put a link in place of a folder below
+/// one it has, and a run as root would create its log where the link leads.
+fn Preparing.log_below(p: Preparing, folder: str) -> Option<str> needs { std.sys.Fs } {
+    if p.found.user == ROOT { return .None }
+    for l in p.logs {
+        let other = folder_of(l.path)
+        if real_of(other) != real_of(folder) && leads_below(other, folder) { return .Some(l.path.clone()) }
+    }
+    .None
+}
+
+/// Whether a folder is the account's home or below it, by its text or where its links lead. A home
+/// that is `/` is no home of its own.
+priv fn is_in_home(t: Target, folder: str, home: str) -> bool needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let written = std.path.normalize(home)
+    if written == "/" { return false }
+    if is_under(folder, written) { return true }
+    if !leads_somewhere(written) { return false }
+    let real = loom.installation.real_path(written) catch { e => fail e.failure() }
+    let steps = walk(t, folder)?
+    real != "/" && steps.len() > 0 && is_under(steps[steps.len() - 1].path, real)
+}
+
+/// Whether only root can change the way to a folder: every folder above one that is there, and every
+/// one there is for a missing one.
+priv fn is_roots_way(t: Target, folder: str) -> bool needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let steps = walk(t, folder)?
+    if steps.len() > 0 && leads_somewhere(folder) { steps = steps.slice(0, steps.len() - 1) }
+    changeable_folder(t, folder, steps).is_none()
+}
+
+/// Whether a missing folder's path leaves a folder again. A walk stops at the first part that is missing,
+/// so it has not judged where the rest of such a path leads.
+priv fn climbs(path: str) -> bool needs { std.sys.Fs } { !leads_somewhere(path) && path.split("/").contains("..") }
+
+/// Whether `install` may work in a folder, judged before it changes any.
+fn Preparing.may_work_in(p: Preparing, t: Target, folder: str) -> bool needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    if climbs(folder) || p.holds_output(folder) { return false }
+    if folder != p.own && (p.log_below(folder).is_some() || is_in_home(t, folder, p.found.account.home)?) { return false }
+    is_roots_way(t, folder)?
+}
+
+/// Passes a failure on only when it ended the run. Any other leaves the log to its note.
+priv fn unless_cancelled(done: Result<bool, loom.Failure>) -> bool fails { loom.Failure } {
+    match done { .Ok(answer) => answer, .Err(f) => if f.code == cancelled().code { fail f.clone() } else { false } }
+}
+
+priv fn give_folder(t: Target, found: Found, path: str, mode: u32) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    give(t, found, path)?
+    // The change of owner can clear bits, so the mode comes after it.
+    set_mode(path, mode) catch { e => fail loom.installation.write_failure(path, .Io { error: e.clone() }).failure() }
+}
+
+/// Creates a folder that is the account's from the moment it is at its path. GUARANTEE: an install
+/// stopped here leaves no folder at the path, or the whole one. What it leaves beside the path, the
+/// next install removes.
+priv fn create_folder(t: Target, found: Found, f: LogFolder) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    for missing in loom.installation.missing_parents(f.path) catch { e => fail e.failure() } {
+        loom.installation.create_directory(missing, .Some(FOLDER_MODE)) catch { e => fail e.failure() }
+    }
+    let _ = loom.installation.remove_folder_leftovers(f.path) catch { e => fail e.failure() }
+    let staging = loom.installation.staging_path(f.path) catch { e => fail e.failure() }
+    loom.installation.create_directory(staging, .Some(FOLDER_MODE)) catch { e => fail e.failure() }
+    give_folder(t, found, staging, f.mode) catch {
+        e => {
+            // The first failure is the one that counts.
+            std.sys.Fs.remove_tree(staging) ?? ()
+            fail e.clone()
+        }
+    }
+    loom.installation.publish_folder(staging, f.path) catch { e => fail e.failure() }
+}
+
+/// Gives a folder to the account, first creating it when it is missing.
+priv fn prepare_folder(t: Target, found: Found, f: LogFolder) -> bool needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    if lstat(f.path)?.is_none() { create_folder(t, found, f)? } else { give_folder(t, found, f.path, f.mode)? }
+    true
+}
+
+// ── Files ───────────────────────────────────────────────────────────────────────────────────
+
+/// Creates `$1` with the mode `$2` and never through a link or over a file. Nobody else can read it
+/// before it has that mode.
+priv const CREATE: str = "umask 077 && set -C && : > \"$$1\" && chmod \"$$2\" \"$$1\""
+
+priv fn octal(mode: u32) -> str { std.text.join(["${(mode >> shift) & 7}" for shift in [9u32, 6, 3, 0]], "") }
+
+/// Creates a log file as the account itself, which so can reach nothing it could not reach anyway. The
+/// folder can be the account's already, where root would follow whatever the account put at the path.
+/// A failure leaves the file to the service.
+priv fn create_log(t: Target, found: Found, file: SystemLog) needs { Machine } fails { loom.Failure } {
+    let asked = as_account(t, found.account.name, ["/bin/sh", "-c", CREATE.clone(), "sh", file.path.clone(), octal(file.mode & 0o777)])
+    let _ = run_call(asked, account_environment(t), .None)?
+}
+
+/// Whether the account can append to a file, or create it.
+priv fn can_write(t: Target, found: Found, path: str) -> bool needs { Machine, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let present = leads_somewhere(path)
+    let asked = if present { path.clone() } else { nearest(folder_of(path)) }
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(asked)) ?? return false
+    if (st.kind is .Dir) == present { return false }
+    // Creating a file in a folder takes the right to open the folder too.
+    can_use(t, found.account.name, "-w", asked)? && (present || can_use(t, found.account.name, "-x", asked)?)
+}
+
+/// The nearest thing at or above a path that is there.
+priv fn nearest(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    while !leads_somewhere(at) && folder_of(at) != at { at = folder_of(at) }
+    at
+}
+
+/// The note about a file, or none for one the account can write.
+fn Preparing.note_of(p: Preparing, t: Target, file: SystemLog) -> Option<str> needs { Machine, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let folder = folder_of(file.path)
+    let beside = p.holds_output(folder)
+    // A missing folder of the output is made after this, so the folders above it say nothing.
+    if !(beside && !leads_somewhere(folder)) && can_write(t, p.found, file.path)? { return .None }
+    if beside && p.output is .Some(output) { return .Some(log_beside_output_note(t, file.path, output)) }
+    if p.log_below(folder) is .Some(below) { return .Some(log_above_log_note(t, file.path, below)) }
+    .Some(log_unwritable_note(t, p.found.account.name, file.path))
+}
+
+/// Prepares the folders and the files of a system service's log, and answers the notes about them. A
+/// log never stops an install.
+priv fn prepare_logs(t: Target, found: Found, logs: Vec<SystemLog>, output: Option<str>) -> Vec<str>
+    needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    if logs.len() == 0 { return [] }
+    let p = Preparing { found: found.clone(), logs: logs.clone(), output: output.clone(), own: loom.logging.files.service_folder(t.places.logs, t.name, found.account.name) }
+    let folders: Vec<LogFolder> = []
+    let given: Vec<LogFolder> = []
+    // Every folder is judged as it is before any changes.
+    for f in folders_of(p) {
+        if !unless_cancelled(try p.may_work_in(t, f.path))? { continue }
+        folders.push(f.clone())
+        match (try lstat(f.path)) {
+            .Ok(.None) => ()
+            .Ok(.Some(st)) => if !(f.path == p.own && st.kind is .Dir) { continue }
+            .Err(_) => continue
+        }
+        given.push(f.clone())
+    }
+    // The deepest first, so none is made inside a folder the account already has.
+    given.sort_by { a, b => b.path.split("/").len().cmp(a.path.split("/").len()) }
+    for f in given { let _ = unless_cancelled(try prepare_folder(t, found, f))? }
+    // A run as root logs to a file the author fixed as well, and would create it as root's own.
+    for f in folders {
+        if f.path == p.own { continue }
+        for file in f.files {
+            let missing = (try lstat(file.path)) is .Ok(.None)
+            if missing && leads_somewhere(f.path) && can_write(t, found, file.path)? { create_log(t, found, file)? }
+        }
+    }
+    let notes: Vec<str> = []
+    for file in logs { if p.note_of(t, file)? is .Some(n) { notes.push(n.clone()) } }
+    notes
+}

@@ -6,8 +6,9 @@ namespace loom.service
 priv const READ_LIMIT: u64 = 5000
 
 /// A program and its words. `report` is the command that explains a failure, which a program that is no
-/// service manager has none of.
-priv struct Asked { program: str, args: Vec<str>, report: Option<str> = .None }
+/// service manager has none of. A `quiet` one stands in for what the reference asks the system itself,
+/// so no log line names it.
+priv struct Asked { program: str, args: Vec<str>, report: Option<str> = .None, quiet: bool = false }
 
 /// One list after another.
 priv fn joined(first: Vec<str>, second: Vec<str>) -> Vec<str> {
@@ -43,7 +44,7 @@ priv fn run_call(a: Asked, env: Vec<(str, str)>, limit: Option<u64>) -> Ended ne
     ended
 }
 
-priv fn note_call(a: Asked) needs { std.Log } { std.Log.log(.Debug, IDENTITY, "Ran {call}.", [.Str("call", a.text())]) }
+priv fn note_call(a: Asked) needs { std.Log } { if !a.quiet { std.Log.log(.Debug, IDENTITY, "Ran {call}.", [.Str("call", a.text())]) } }
 
 /// Reads a state, which an answer of any kind may leave unknown.
 priv fn read_call(t: Target, a: Asked) -> Ended needs { Machine, std.Log } fails { loom.Failure } {
