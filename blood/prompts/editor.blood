@@ -1,0 +1,231 @@
+/// A question answered in the operator's own editor: Enter opens a private file in it, and what the
+/// file holds once the editor exits is the answer.
+namespace loom.prompts
+
+/// A question an editor answers. `message` is marked text of one line.
+pub struct Editor {
+    pub message: str
+    /// What the file starts with.
+    pub default: Option<str> = .None
+    /// The file's extension, such as `md`, so the editor knows its syntax.
+    pub extension: str = ""
+    pub link: Link = Link {}
+}
+
+priv fn editor_failed(message: str) -> loom.Failure { loom.Failure { code: "editor-failed", message: message.clone() } }
+
+/// The system's own name for what went wrong with a file.
+priv fn code_of(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "ENOENT"
+        .Denied => "EACCES"
+        .NotPermitted => "EPERM"
+        .Exists => "EEXIST"
+        .NotDir => "ENOTDIR"
+        .IsDir => "EISDIR"
+        .Other { code } => if code == std.os.EMFILE { "EMFILE" } else if code == std.os.ENOSPC { "ENOSPC" } else if code == std.os.EROFS { "EROFS" } else if code == std.os.ENAMETOOLONG { "ENAMETOOLONG" } else if code == std.os.ELOOP { "ELOOP" } else { "unknown" }
+        _ => "unknown"
+    }
+}
+
+/// The command line the operator edits with, and whether it can be run as text.
+priv fn chosen_editor(inv: loom.Invocation) -> (str, bool) {
+    for name in ["VISUAL", "EDITOR"] {
+        let .Some(bytes) = inv.env.get(name) else { continue }
+        let word: Option<str> = try std.text.from_utf8_slice(bytes)
+        let .Some(text) = word else { return (loom.display_word(bytes), false) }
+        if !text.trim().is_empty() { return (text.clone(), true) }
+    }
+    ("vi", true)
+}
+
+/// Where temporary files go. A folder whose name is not text cannot be passed to an editor.
+priv fn temporary_folder(inv: loom.Invocation) -> (str, bool) {
+    let .Some(bytes) = inv.env.get("TMPDIR") else { return ("/tmp", true) }
+    if bytes.len() == 0 || bytes[0] != '/' { return ("/tmp", true) }
+    let word: Option<str> = try std.text.from_utf8_slice(bytes)
+    let .Some(text) = word else { return (loom.display_word(bytes), false) }
+    (if text.len() > 1 && text.ends_with("/") { text[0..text.len() - 1].clone() } else { text.clone() }, true)
+}
+
+/// The answer's file, and what it last held.
+priv struct Draft { folder: str = "", file: str = "", held: Vec<u8>, lost: bool = false }
+
+priv const LETTERS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+/// Creates a folder only the operator can read, under a name nothing else has.
+priv fn private_folder(parent: str, prefix: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for _ in 0..1000 {
+        let (pid, nonce) = std.sys.Fs.temp_seed(prefix)
+        // `mkdir` refuses a name that exists, so this only has to be unlikely to repeat.
+        let bits = (nonce ^ (pid.to_u64() << 40)) % 1_000_000_007 * 6_700_417 + nonce % 4_093
+        let name = "$parent/$prefix-"
+        for _ in 0..6 {
+            let at = bits % LETTERS.len()
+            name.push(LETTERS[at..at + 1])
+            bits = bits / LETTERS.len()
+        }
+        match try std.sys.Fs.create_dir_mode(name, 0o700) {
+            .Ok(_) => return name
+            .Err(e) => if !(e.kind is .Exists) { fail e.clone() }
+        }
+    }
+    fail std.sys.io(.Exists, parent)
+}
+
+priv fn write_new(path: str, bytes: Vec<u8>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    defer shut(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+/// Makes sure the file is there to open, with what it last held.
+priv fn prepare(mut d: Draft, parent: str, app: str, extension: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    if d.folder.is_empty() {
+        d.folder = private_folder(parent, app)?
+        let suffix = if extension.is_empty() || extension.starts_with(".") { extension.clone() } else { ".$extension" }
+        d.file = "${d.folder}/answer$suffix"
+        write_new(d.file, d.held)?
+    } else if d.lost {
+        // An editor may leave a folder there, or nothing at all.
+        if std.sys.Fs.exists(d.file)? && (try std.sys.Fs.remove(d.file)).is_err() { std.sys.Fs.remove_tree(d.file)? }
+        write_new(d.file, d.held)?
+        d.lost = false
+    }
+}
+
+priv fn throw_away(d: Draft) -> () needs { std.sys.Fs } { if !d.folder.is_empty() { if (try std.sys.Fs.remove_tree(d.folder)).is_err() { return } } }
+
+/// Hands the terminal to the editor and takes it back. The editor's output goes to the terminal even
+/// when stdout does not, as a question draws on stderr.
+priv fn lend(mut a: Asking, command: str, file: str) -> std.sys.Exit needs { Terminal } fails { loom.Failure, std.sys.IoError } {
+    let live = a.place.is_some()
+    Stage.change() { mut s, _ =>
+        s.keys.flush()
+        let out = if live { s.screen.above("$PASTE_OFF$SHOW_CURSOR") } else { "" }
+        out.push(s.screen.lend())
+        out
+    }?
+    Keyboard.cook(a.hold)
+    let exit = try Keyboard.run(["/bin/sh", "-c", "exec 1>&2; exec $command \"$$@\"", command.clone(), file.clone()])
+    Stage.change() { mut s, _ =>
+        s.raw = false
+        s.screen.reclaim()
+    }?
+    match exit { .Ok(e) => e, .Err(e) => fail e.clone() }
+}
+
+/// Takes the terminal back for the next key.
+priv fn retake(mut a: Asking) -> () needs { Terminal } fails { loom.Failure } {
+    Keyboard.raw(a.hold)
+    let live = a.place.is_some()
+    Stage.change() { mut s, _ =>
+        s.raw = true
+        if live { s.screen.above("$HIDE_CURSOR$PASTE_ON") } else { "" }
+    }?
+}
+
+/// An answer's lines. A final line break ends the last one and starts none.
+priv fn lines_of(saved: str) -> Vec<str> {
+    if saved.is_empty() { return [] }
+    let lines = saved.split("\n")
+    if lines[lines.len() - 1].is_empty() { let _ = lines.try_pop() }
+    [if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() } for line in lines]
+}
+
+priv fn saved_answer(saved: str) -> Shown {
+    let lines = lines_of(saved)
+    for line in lines {
+        if !line.replace("\u{feff}", "").trim().is_empty() { return .Saved { first: line.clone(), lines: lines.len() } }
+    }
+    .Saved { first: "", lines: lines.len() }
+}
+
+/// Asks for text written in the operator's editor, and reads it as a `T`. The file is private, and it
+/// is gone once the question is over.
+pub fn editor<T: loom.Value>(inv: loom.Invocation, q: Editor) -> T needs { Terminal, std.sys.Fs } fails { loom.Failure } {
+    let run = look(inv)
+    let linked = resolve(inv, run, .Editor, q.message, q.link)?
+    if linked.settled { return accepted<T>(linked.words[linked.words.len() - 1])? }
+    let (command, runs) = chosen_editor(inv)
+    let (parent, writes) = temporary_folder(inv)
+    let a = begin(run, .Editor, q.message)?
+    defer finish(move a)
+    let d = Draft { held: std.bytes.of_str(first_hint(linked, q.default)) }
+    defer throw_away(d)
+    let issue = ""
+    show_editor(mut a, false, issue)?
+    // Keys left from an earlier question's read were not meant for this one.
+    quietly() { mut s, _ =>
+        s.keys.discard_taken()
+        ""
+    }
+    while true {
+        await_enter(mut a)?
+        issue = ""
+        if !runs { fail editor_failed(editor_not_started(command)) }
+        if !writes { fail editor_failed(editor_file_unwritable(parent, "EILSEQ")) }
+        prepare(mut d, parent, inv.graph.name, q.extension) catch {
+            std.sys.IoError { kind, .. } => fail editor_failed(editor_file_unwritable(parent, code_of(kind)))
+        }
+        show_editor(mut a, true, "")?
+        let exit = try { lend(mut a, command, d.file)? } catch {
+            std.sys.IoError { .. } => fail editor_failed(editor_not_started(command))
+            _ => ?
+        }
+        // A signal that came while the editor ran waited for it.
+        let _ = fill(mut a, .Some(0))?
+        match exit {
+            .Code { code } => if code == 126 || code == 127 {
+                fail editor_failed(editor_not_started(command))
+            } else if code != 0 {
+                fail editor_failed(editor_exited(command, code))
+            }
+            _ => fail editor_failed(editor_not_started(command))
+        }
+        let saved = ""
+        match move (try std.sys.Fs.read(d.file)) {
+            .Err(e) => {
+                d.lost = true
+                issue = if e.kind is .NotFound { ANSWER_FILE_REMOVED.clone() } else { answer_file_unreadable(code_of(e.kind)) }
+            }
+            .Ok(bytes) => {
+                d.held = bytes.clone()
+                let text: Option<str> = try std.text.from_utf8_slice(bytes)
+                if text is .Some(t) { saved = t.clone() } else { issue = ANSWER_NOT_UTF8.clone() }
+            }
+        }
+        if issue.is_empty() {
+            match move judged<T>(saved) {
+                .Ok(value) => {
+                    answer(mut a, saved_answer(saved))?
+                    return move value
+                }
+                .Err(sentence) => issue = sentence
+            }
+        }
+        retake(mut a)?
+        measure(mut a)
+        if a.place.is_none() { say_line(mut a, line_issue(issue), false)? }
+        show_editor(mut a, false, issue)?
+    }
+    fail ended_by(mut a, 130)
+}
+
+priv fn show_editor(mut a: Asking, editing: bool, issue: str) -> () needs { Stage } fails { loom.Failure } {
+    if a.place.is_some() { return show(mut a, editor_frame(a.message, editing, issue, a.surface.context))? }
+    say_line(mut a, editor_frame(a.message, editing, "", a.surface.context), !editing)?
+    if editing { say_line(mut a, "\n", false)? }
+}
+
+priv fn await_enter(mut a: Asking) -> () needs { Terminal } fails { loom.Failure } {
+    if a.place.is_none() {
+        let _ = read_line(mut a, false)?
+        return
+    }
+    while true {
+        let key = next_key(mut a)?
+        if key == .Enter { return }
+        if key == .Eof { fail ended_by(mut a, 130) }
+    }
+}

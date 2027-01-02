@@ -1,0 +1,92 @@
+/// The editor question: its file, the program it runs, what it reads back, and how it fails.
+namespace loom.prompts
+
+priv fn notes(p: Place, steps: Vec<Step>, saves: [str]) -> str needs { Bench } {
+    let inv = at(p)
+    let _ = try std.sys.Fs.make_dir_all("/tmp")
+    for s in saves { ScriptControl.save(s) }
+    ScriptControl.play(steps)
+    recorded(match try editor<str>(inv, Editor { message: "Notes", default: .Some("seed"), extension: "md" }) { .Ok(v) => .Ok(v.replace("\n", "/")), .Err(f) => .Err(f) })
+}
+
+test "an editor question draws the recorded frames" {
+    provide { Bench } {
+        let wide = Place { columns: 80 }
+        // The recorded stdout dropped its own last line break, which shows here as the last slash.
+        assert notes(wide, keys(["x\r"]), ["First\nSecond\n"]) == golden("editor")
+        assert notes(Place { color: true, ..wide.clone() }, keys(["\r"]), ["First\nSecond\n"]) == golden("editor color")
+        assert notes(wide, keys(["\u{3}"]), []) == cancelled("editor ctrl-c")
+        assert notes(Place { env: [("ACCESSIBLE", "1")], ..wide }, keys(["ab\r"]), ["First\nSecond\n"]) == golden("editor line")
+    }
+}
+
+test "the editor opens a file named for the application, which is gone afterwards" {
+    provide { Bench } {
+        let inv = at(Place { env: [("VISUAL", " "), ("EDITOR", "code --wait"), ("TMPDIR", "/work/")] })
+        std.sys.Fs.make_dir_all("/work")?
+        ScriptControl.save("\nFirst\r\nSecond\r\n")
+        ScriptControl.play(keys(["\r"]))
+        assert editor<str>(inv, Editor { message: "Notes", extension: ".md" })? == "\nFirst\r\nSecond\r\n"
+        let ran = ScriptControl.programs()
+        assert ran.len() == 1 && ran[0].slice(0, 4) == ["/bin/sh", "-c", "exec 1>&2; exec code --wait \"$$@\"", "code --wait"]
+        assert ran[0][4].starts_with("/work/ask-") && ran[0][4].ends_with("/answer.md") && ran[0][4].len() == "/work/ask-abcdef/answer.md".len()
+        assert std.sys.Fs.list("/work")?.is_empty()
+        assert shown().ends_with("? Notes · First (+2 lines)\n\u{1b}[?25h\u{1b}[?2004l")
+    }
+}
+
+test "a refused answer opens the editor again on what was saved" {
+    provide { Bench } {
+        let inv = at(Place { columns: 80 })
+        std.sys.Fs.make_dir_all("/tmp")?
+        ScriptControl.save(b"\xff")
+        ScriptControl.save("x")
+        ScriptControl.save("80")
+        ScriptControl.play(keys(["\r", "\r", "\r"]))
+        assert editor<Port>(inv, Editor { message: "Port" })?.n == 80
+        let written = shown()
+        assert written.contains("✘ The saved answer is not UTF-8 text. Save it as UTF-8.") && written.contains("✘ Expected a port number.")
+    }
+}
+
+test "a file the editor lost comes back with what it last held" {
+    provide { Bench } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        let d = Draft { held: std.bytes.of_str("kept") }
+        prepare(mut d, "/tmp", "ask", "md")?
+        for take in ["nothing", "a folder"] {
+            std.sys.Fs.remove(d.file)?
+            if take == "a folder" { std.sys.Fs.make_dir_all("${d.file}/inside")? }
+            d.lost = true
+            prepare(mut d, "/tmp", "ask", "md")?
+            assert std.sys.Fs.read_text(d.file)? == "kept" && !d.lost
+        }
+        throw_away(d)
+        assert std.sys.Fs.list("/tmp")?.is_empty()
+    }
+}
+
+test "a folder that cannot be written is named" {
+    provide { Bench } {
+        let inv = at(Place { columns: 80, env: [("TMPDIR", "/loom-missing\u{1b}[31m")] })
+        ScriptControl.play(keys(["\r"]))
+        let failed = try editor<str>(inv, Editor { message: "Notes" })
+        assert failed is .Err(f) && f.code == "editor-failed" && f.message == "Cannot write the editor's file in \"/loom-missing\\u001b[31m\" (ENOENT). Set TMPDIR to a folder you can write to, then run the command again."
+    }
+}
+
+test "an editor question fits its columns" {
+    provide { Bench } {
+        for columns in [1u64, 2u64, 3u64, 5u64, 6u64, 12u64, 14u64, 24u64, 80u64] {
+            let _ = at(Place { columns, color: true })
+            let c = loom.Out.screens().err
+            for answer in ["", "abcdefghijklmnop"] {
+                assert "0||${c.renderer.resolve(answered_line(.Editor, "Notes", .Saved { first: answer.clone(), lines: 2 }, c))}" == golden("editor answer $columns $answer")
+            }
+            let _ = at(Place { columns })
+            let plain = loom.Out.screens().err
+            assert "0||${plain.renderer.resolve(editor_frame("Notes", true, "Write it.", plain))}" == golden("editor frame $columns")
+        }
+        assert lines_of("Fix the parser.\n") == ["Fix the parser."] && lines_of("## Changes\r\n\r\n- Fix.\r\n") == ["## Changes", "", "- Fix."] && lines_of("").is_empty()
+    }
+}

@@ -1,0 +1,58 @@
+/// Asks each kind of question at the terminal it runs on, so the parts a test in memory replaces are
+/// run too: raw mode, polling, signals, threads and the editor's own process.
+namespace loom.prompts.pty
+
+@derive(loom.Command, Copy)
+enum Ask {
+    /// Text, a choice and a secret, one after another.
+    All
+    /// A spinner around work that takes a second.
+    Spin
+    /// Work that never ends.
+    Wait
+    /// A question asked while a line shows.
+    Both
+    /// Choices from a source that is busy for longer than anyone waits.
+    Hang
+    /// Text written in an editor.
+    Edit
+}
+
+priv fn asked(inv: loom.Invocation) -> () needs { loom.Out, loom.prompts.Terminal } fails { loom.Failure } {
+    let name = loom.prompts.text<str>(inv, loom.prompts.Text { message: "Name", default: .Some("localhost") })?
+    let area = loom.prompts.select<str>(inv, loom.prompts.Select { message: "Region", choices: [loom.prompts.choice("north"), loom.prompts.choice("south")] })?
+    let token = loom.prompts.secret<str>(inv, loom.prompts.Secret { message: "Token" })?
+    loom.print("$name/$area/${token.len()}")?
+}
+
+layer Live: loom.App needs { loom.Out, loom.prompts.Terminal, std.sys.Clock, std.sys.Fs } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "pty"
+        loom.Command.declare<Ask>(mut g.root)
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<Ask>(inv)? {
+            .All => asked(inv)?
+            .Spin => loom.prompts.progress<()>(inv, loom.prompts.Progress { label: "Working" }) { line =>
+                std.sys.Clock.sleep(std.time.millis(500))
+                loom.info("halfway")?
+                std.sys.Clock.sleep(std.time.millis(500))
+                line.end(.Some("Worked"))?
+            }?
+            .Wait => loom.prompts.progress<()>(inv, loom.prompts.Progress { label: "Waiting" }) { _ => std.sys.Clock.sleep(std.time.seconds(30)) }?
+            .Both => loom.prompts.progress<()>(inv, loom.prompts.Progress { label: "Setting up" }) { _ => asked(inv)? }?
+            .Hang => {
+                let _ = loom.prompts.select_from<str>(inv, loom.prompts.Search { message: "Country" }) { _ =>
+                    std.sys.Clock.sleep(std.time.seconds(30))
+                    .Ok([])
+                }?
+            }
+            .Edit => loom.print(loom.prompts.editor<str>(inv, loom.prompts.Editor { message: "Notes" })?)?
+        }
+        .Done
+    }
+}
+
+pub fn main() -> u8 {
+    provide { loom.Host, loom.prompts.Host, Live } { loom.main_with_args() }
+}

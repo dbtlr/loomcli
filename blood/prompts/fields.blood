@@ -1,0 +1,145 @@
+/// Fitting text to a row: the editable field, clipping, and parts that share one row.
+namespace loom.prompts
+
+priv fn st() -> loom.style.Style { loom.style.new() }
+priv fn dim(text: str) -> str { st().dim().apply(text) }
+
+priv fn cross() -> str { loom.style.Glyph.Cross.marked() }
+priv fn ellipsis() -> str { loom.style.Glyph.Ellipsis.marked() }
+
+/// The columns a frame lays out for.
+priv fn columns_of(c: loom.views.Context) -> u64 { std.num.clamp(c.columns ?? 80, 1, 65535) }
+
+priv fn spaces(count: u64) -> str { std.text.repeat(" ", count) }
+
+priv fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+priv fn both<T: std.Clone>(a: Vec<T>, b: Vec<T>) -> Vec<T> {
+    let out = a.clone()
+    for x in b { out.push(x.clone()) }
+    out
+}
+
+/// The leading graphemes of plain text that fit `columns`, as the destination shows them literally.
+priv fn leading(text: str, columns: u64, c: loom.views.Context) -> str {
+    let out = ""
+    for part in loom.style.graphemes(text) {
+        let next = "$out$part"
+        if c.renderer.width(loom.shown(next)) > columns { break }
+        out = next
+    }
+    out
+}
+
+/// Plain text clipped to `columns` in its middle, in the escaped form it is drawn in.
+priv fn clipped(text: str, columns: u64, c: loom.views.Context) -> str {
+    let plain = c.renderer.plain(text)
+    let whole = loom.shown(plain)
+    if c.renderer.width(whole) <= columns { return whole }
+    let gap = c.renderer.plain(ellipsis())
+    let budget = less(columns, c.renderer.width(loom.shown(gap)))
+    let prefix = leading(plain, budget / 2, c)
+    let room = less(budget, c.renderer.width(loom.shown(prefix)))
+    let parts = loom.style.graphemes(plain)
+    let suffix = ""
+    let i = parts.len()
+    while i > 0 {
+        let next = "${parts[i - 1]}$suffix"
+        if c.renderer.width(loom.shown(next)) > room { break }
+        suffix = next
+        i -= 1
+    }
+    loom.shown("$prefix$gap$suffix")
+}
+
+/// The columns each part gets from `budget`: a narrow part keeps its own, and the rest share evenly.
+priv fn shares(widths: [u64], budget: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(widths.len(), 0)
+    let open: Vec<u64> = [i for i in 0..widths.len()]
+    let left = budget
+    while !open.is_empty() {
+        let even = left / open.len()
+        let wide: Vec<u64> = [i for i in open if widths[i] > even]
+        if wide.len() == open.len() {
+            let extra = left - even * open.len()
+            for i in open {
+                out[i] = even + (if extra > 0 { 1 } else { 0 })
+                extra = less(extra, 1)
+            }
+            break
+        }
+        for i in open {
+            if widths[i] > even { continue }
+            out[i] = widths[i]
+            left -= widths[i]
+        }
+        open = wide
+    }
+    out
+}
+
+/// One drawn cell of a typed line.
+priv struct Cell { drawn: str, width: u64, start: u64, cursor: bool }
+
+/// What a field shows: the text, where the cursor is, and whether the text is only a suggestion.
+priv struct Field { text: str, cursor: u64, hint: bool = false, editor: bool = false }
+
+priv fn paint(f: Field, cell: Cell) -> str {
+    let value = if f.hint { dim(cell.drawn) } else { cell.drawn.clone() }
+    if cell.cursor && !f.editor { st().inverse().apply(value) } else { value }
+}
+
+priv fn cells_of(f: Field, c: loom.views.Context) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let at: u64 = 0
+    for part in loom.style.graphemes(f.text) {
+        let drawn = loom.shown(part)
+        let width = c.renderer.width(drawn)
+        if width == 0 { drawn.push(" ") }
+        out.push(Cell { drawn, width: std.num.max(width, 1), start: at, cursor: out.len() == f.cursor })
+        at += std.num.max(width, 1)
+    }
+    if (!f.hint && f.cursor == out.len()) || out.is_empty() { out.push(Cell { drawn: " ", width: 1, start: at, cursor: out.len() == f.cursor }) }
+    out
+}
+
+/// One editable field in `columns`, with a window around the cursor when the text is wider.
+priv fn field(f: Field, columns: u64, c: loom.views.Context) -> str {
+    let cells = cells_of(f, c)
+    let last = cells[cells.len() - 1]
+    let total = last.start + last.width
+    if total <= columns { return std.text.join([paint(f, cell) for cell in cells], "") }
+    let gap = dim(ellipsis())
+    if f.hint {
+        let out = ""
+        let used: u64 = 0
+        for cell in cells {
+            if used + cell.width > less(columns, 1) { break }
+            out.push(paint(f, cell))
+            used += cell.width
+        }
+        if used == 0 { return if f.editor { "" } else { st().inverse().apply(" ") } }
+        return "$out${spaces(columns - 1 - used)}$gap"
+    }
+    let active = Cell { drawn: " ", width: 1, start: 0, cursor: true }
+    for cell in cells { if cell.cursor { active = cell.clone() } }
+    if columns < active.width + 2 { return st().inverse().apply(if active.width > columns { ellipsis() } else { active.drawn }) }
+    // The window centers on the cursor, less the column an ellipsis takes at each cut end.
+    let half = (columns - active.width) / 2
+    let head = active.start <= half
+    let start = less(active.start, half)
+    let tail = !head && start + columns >= total
+    let from = if head { 0 } else if tail { total - (columns - 1) } else { start + 1 }
+    let to = if head { columns - 1 } else if tail { total } else { start + columns - 1 }
+    let out = if head { "" } else { gap.clone() }
+    let at = from
+    for cell in cells {
+        if cell.start < from || cell.start + cell.width > to { continue }
+        out.push(spaces(cell.start - at))
+        out.push(paint(f, cell))
+        at = cell.start + cell.width
+    }
+    out.push(spaces(to - at))
+    if !tail { out.push(gap) }
+    out
+}

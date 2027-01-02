@@ -1,7 +1,7 @@
 /// Loom CLI for Blood. Each folder that holds a `package.blood` is one package, split where the
 /// host access it needs differs, so an application grants only what the plugins it installs use.
 Workspace {
-    members: ["core", "style", "views", "format", "formats", "dotenv", "display", "help", "installation", "manifest", "markdown", "self_update", "suggestions", "testing", "validators", "version", "conformance/apps/*"]
+    members: ["core", "style", "views", "format", "formats", "dotenv", "display", "help", "installation", "manifest", "markdown", "prompts", "prompts/pty", "self_update", "suggestions", "testing", "validators", "version", "conformance/apps/*"]
     // What the `http` package behind `loom.self_update` asks for its own dependencies.
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

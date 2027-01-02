@@ -1,0 +1,410 @@
+/// The progress lines under way: each root line with its tasks, and how they share the terminal.
+namespace loom.prompts
+
+/// How a line is over.
+@derive(Copy, std.Eq, std.Show)
+priv enum End { Success, Failure, Skip, Warn, Clear, Cancel }
+
+priv fn state_of(e: End) -> State {
+    match e { .Success | .Clear => .Ended, .Failure => .Failed, .Skip => .Skipped, .Warn => .Warned, .Cancel => .Cancelled }
+}
+
+priv fn keeps_log(e: End) -> bool { e == .Failure || e == .Warn || e == .Cancel }
+
+/// The newest lines of a log, and how many there ever were.
+priv struct Log { rows: u64, limit: u64, lines: Vec<str> = [], count: u64 = 0 }
+
+/// The most characters of one log line that are kept.
+priv const LINE_LIMIT: u64 = 4096
+
+priv fn add_to(mut l: Log, text: str) {
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        // A carriage return starts its line over, unless it only ends it.
+        let parts = lines[i].split("\r")
+        let line = ""
+        for part in parts { if !part.is_empty() { line = part.clone() } }
+        if i + 1 == lines.len() && line.is_empty() { continue }
+        l.count += 1
+        let most = std.num.max(l.rows, l.limit)
+        if most == 0 { continue }
+        if l.lines.len() == most { l.lines.drop_front(1) }
+        l.lines.push(shortened(line))
+    }
+}
+
+priv fn shortened(line: str) -> str {
+    if line.len() <= LINE_LIMIT { return line.clone() }
+    let out = ""
+    let n: u64 = 0
+    for c in line.chars() {
+        if n == LINE_LIMIT { return "$out${ellipsis()}" }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}
+
+priv fn newest(l: Log, count: u64) -> Vec<str> {
+    let n = std.num.min(std.num.min(count, l.rows), l.lines.len())
+    l.lines.slice(l.lines.len() - n, l.lines.len())
+}
+
+/// What scrollback keeps of a log, with a notice when earlier lines no longer fit.
+priv fn kept_lines(l: Log) -> Vec<str> {
+    let n = std.num.min(l.limit, l.lines.len())
+    let out: Vec<str> = if n > 0 && l.count > n { [dropped_log_lines(l.count - n)] } else { [] }
+    for line in l.lines.slice(l.lines.len() - n, l.lines.len()) { out.push(line.clone()) }
+    out
+}
+
+@derive(Copy)
+priv struct Over { how: End, elapsed_ms: u64, order: u64 }
+
+priv struct Node {
+    parent: u64
+    depth: u64
+    children: Vec<u64> = []
+    label: str
+    total: Option<f64>
+    completed: Option<f64>
+    started: u64
+    over: Option<Over> = .None
+    /// Whether an end took it off the screen for good.
+    gone: bool = false
+    spinner: Spinner
+    tick: u64 = 0
+    estimate: Estimate = Estimate {}
+    show_estimate: bool
+    unit: str
+    log: Log
+    kept: Vec<str> = []
+    keep_tasks: bool
+}
+
+/// A root line and its tasks. A node's index is its name, and 0 is the root.
+priv struct Tree {
+    id: u64
+    /// Where it draws; `.None` where nothing redraws.
+    place: Option<u64>
+    nodes: Vec<Node>
+    style: Style
+    next_end: u64 = 0
+    /// The finished tasks it drew last.
+    drawn: u64 = 0
+}
+
+/// An open line's place among every line, in opening order, and the log rows it drew last.
+@derive(Copy)
+priv struct Seat { tree: u64, line: u64, drawn: u64 = 0 }
+
+/// What an end writes where nothing redraws: each line over, and the log it keeps.
+priv struct Ended { how: End, label: str, depth: u64, kept: Vec<str> }
+
+priv fn node_of(p: Progress, spinner: Spinner, parent: u64, depth: u64, now: u64) -> Node {
+    Node {
+        parent, depth, label: p.label.clone(), total: p.total, completed: if p.total.is_some() { .Some(0.0) } else { .None }
+        started: now, spinner: p.spinner.clone() ?? spinner.clone(), show_estimate: p.estimate, unit: p.unit.clone()
+        log: Log { rows: p.log_rows, limit: p.log_limit }, keep_tasks: p.keep_tasks
+    }
+}
+
+priv fn tree_at(s: Scene, id: u64) -> Option<u64> { s.trees.find_index({ t => t.id == id }) }
+
+/// Where an open line is: its tree's place and its own.
+priv fn open_line(s: Scene, tree: u64, line: u64) -> Option<u64> {
+    let .Some(t) = tree_at(s, tree) else { return .None }
+    if line >= s.trees[t].nodes.len() { return .None }
+    let n = s.trees[t].nodes[line]
+    if n.over.is_some() || n.gone { .None } else { .Some(t) }
+}
+
+priv fn elapsed_ms(n: Node, now: u64) -> u64 { less(now, n.started) / 1_000_000 }
+
+/// Opens a root line, and answers its name and what to write.
+priv fn open_tree(mut s: Scene, p: Progress, style: Style, now: u64) -> (u64, str) {
+    let id = s.next_tree
+    s.next_tree += 1
+    let place: Option<u64> = if s.surface.redraws && s.captures == 0 { .Some(s.screen.open(false)) } else { .None }
+    s.trees.push(Tree { id, place, nodes: [node_of(p, style.spinner, 0, 0, now)], style: style.clone() })
+    if place.is_none() { return (id, "") }
+    let out = take_seat(mut s, id, 0, now)
+    out.push(draw_tree(mut s, id, now))
+    (id, out)
+}
+
+/// Opens a task under an open line.
+priv fn open_task(mut s: Scene, tree: u64, parent: u64, p: Progress, now: u64) -> Option<(u64, str)> {
+    let .Some(t) = open_line(s, tree, parent) else { return .None }
+    let line = s.trees[t].nodes.len()
+    let depth = s.trees[t].nodes[parent].depth + 1
+    s.trees[t].nodes.push(node_of(p, s.trees[t].style.spinner.clone(), parent, depth, now))
+    s.trees[t].nodes[parent].children.push(line)
+    if s.trees[t].place.is_none() { return .Some((line, "")) }
+    let out = take_seat(mut s, tree, line, now)
+    out.push(draw_tree(mut s, tree, now))
+    .Some((line, out))
+}
+
+priv fn update_line(mut s: Scene, tree: u64, line: u64, u: Update, now: u64) -> str {
+    let .Some(t) = open_line(s, tree, line) else { return "" }
+    if u.completed is .Some(done) {
+        let spent = elapsed_ms(s.trees[t].nodes[line], now)
+        s.trees[t].nodes[line].completed = .Some(done)
+        s.trees[t].nodes[line].estimate.report(spent, done)
+    }
+    if u.total is .Some(total) { s.trees[t].nodes[line].total = .Some(total) }
+    if u.label is .Some(label) { s.trees[t].nodes[line].label = label.clone() }
+    draw_tree(mut s, tree, now)
+}
+
+priv fn log_line(mut s: Scene, tree: u64, line: u64, text: str) {
+    if open_line(s, tree, line) is .Some(t) { add_to(mut s.trees[t].nodes[line].log, text) }
+}
+
+/// Moves each spinner of a tree on by one frame.
+priv fn spin(mut s: Scene, tree: u64, now: u64) -> str {
+    let .Some(t) = tree_at(s, tree) else { return "" }
+    for n in mut s.trees[t].nodes { if n.over.is_none() && !n.gone { n.tick += 1 } }
+    draw_tree(mut s, tree, now)
+}
+
+// ── Sharing the height ──────────────────────────────────────────────────────────────────────
+
+/// Divides a budget evenly among those that can use it, in order.
+priv fn row_shares(budget: u64, needs: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(needs.len(), 0)
+    let wanting: Vec<u64> = [i for i in 0..needs.len() if needs[i] > 0]
+    let left = budget
+    while left > 0 && !wanting.is_empty() {
+        let each = left / wanting.len()
+        if each == 0 {
+            for i in wanting {
+                if left == 0 { break }
+                out[i] += 1
+                left -= 1
+            }
+            break
+        }
+        for i in wanting {
+            let given = std.num.min(each, needs[i] - out[i])
+            out[i] += given
+            left -= given
+        }
+        wanting = [i for i in wanting if out[i] < needs[i]]
+    }
+    out
+}
+
+/// Seats a line, and redraws the other trees when the terminal has become too short for them all.
+priv fn take_seat(mut s: Scene, tree: u64, line: u64, now: u64) -> str {
+    s.seats.push(Seat { tree, line })
+    let .Some(rows) = s.surface.rows else { return "" }
+    let drawn = s.seats.len()
+    for seat in s.seats { drawn += seat.drawn }
+    for t in s.trees { drawn += t.drawn }
+    if drawn <= rows { return "" }
+    let others: Vec<u64> = []
+    for t in s.trees {
+        if t.id != tree && (t.drawn > 0 || s.seats.any({ seat => seat.tree == t.id && seat.drawn > 0 })) { others.push(t.id) }
+    }
+    let out = ""
+    for other in others { out.push(draw_tree(mut s, other, now)) }
+    out
+}
+
+priv fn finished_of(t: Tree) -> u64 {
+    let n: u64 = 0
+    for i in 1..t.nodes.len() { if t.nodes[i].over.is_some() && !t.nodes[i].gone { n += 1 } }
+    n
+}
+
+/// The log rows each line of a tree may draw, and how many of its finished tasks: open lines come
+/// first, then logs, and then what is finished.
+priv fn fit_tree(mut s: Scene, t: u64, order: Vec<u64>) -> (Vec<u64>, u64) {
+    let logs: Vec<u64> = Vec.filled(s.trees[t].nodes.len(), 0)
+    let needs: Vec<u64> = []
+    for seat in s.seats {
+        let need: u64 = 0
+        if tree_at(s, seat.tree) is .Some(at) {
+            let log = s.trees[at].nodes[seat.line].log
+            need = std.num.min(log.rows, log.lines.len())
+        }
+        needs.push(need)
+    }
+    let .Some(rows) = s.surface.rows else {
+        for i in 0..s.seats.len() {
+            if s.seats[i].tree != s.trees[t].id { continue }
+            s.seats[i].drawn = needs[i]
+            logs[s.seats[i].line] = needs[i]
+        }
+        let all = finished_of(s.trees[t])
+        s.trees[t].drawn = all
+        return (logs, all)
+    }
+    let budget = less(rows, s.seats.len())
+    let given = row_shares(budget, needs)
+    let others: u64 = 0
+    for i in 0..s.trees.len() { if i != t { others += s.trees[i].drawn } }
+    let used: u64 = 0
+    for seat in s.seats { used += seat.drawn }
+    for line in order {
+        let id = s.trees[t].id
+        let .Some(at) = s.seats.find_index({ seat => seat.tree == id && seat.line == line }) else { continue }
+        used -= s.seats[at].drawn
+        let mine = std.num.min(given[at], less(budget, used + others))
+        s.seats[at].drawn = mine
+        used += mine
+        logs[line] = mine
+    }
+    let reserved: u64 = 0
+    for g in given { reserved += g }
+    let finished: Vec<u64> = [finished_of(tree) for tree in s.trees]
+    for i in 0..s.trees.len() { if s.trees[i].place.is_none() { finished[i] = 0 } }
+    let allowed = std.num.min(row_shares(less(budget, reserved), finished)[t], less(budget, used + others))
+    s.trees[t].drawn = allowed
+    (logs, allowed)
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────────────────────────
+
+/// The open lines under `line`, itself first, each before its own tasks.
+priv fn open_below(t: Tree, line: u64, mut out: Vec<u64>) {
+    if t.nodes[line].over.is_some() || t.nodes[line].gone { return }
+    out.push(line)
+    for child in t.nodes[line].children { open_below(t, child, mut out) }
+}
+
+/// The same lines with each after its own tasks, which is the order they end in.
+priv fn closing_below(t: Tree, line: u64, mut out: Vec<u64>) {
+    if t.nodes[line].over.is_some() || t.nodes[line].gone { return }
+    for child in t.nodes[line].children { closing_below(t, child, mut out) }
+    out.push(line)
+}
+
+priv fn frame_of(t: Tree, line: u64, now: u64) -> LineFrame {
+    let n = t.nodes[line]
+    let spent = if n.over is .Some(o) { o.elapsed_ms } else { elapsed_ms(n, now) }
+    LineFrame {
+        state: if n.over is .Some(o) { state_of(o.how) } else { .Running }
+        label: n.label.clone(), completed: n.completed, total: n.total, bar: t.style.bar.clone()
+        frame: if n.spinner.frames.is_empty() { "" } else { n.spinner.frames[n.tick % n.spinner.frames.len()].clone() }
+        elapsed_ms: spent, estimate: n.show_estimate, figures: n.estimate.figures(n.total, spent), unit: n.unit.clone(), depth: n.depth
+    }
+}
+
+priv fn whole_frame(t: Tree, line: u64, shown: Vec<bool>, logs: Vec<u64>, now: u64) -> LineFrame {
+    let f = frame_of(t, line, now)
+    f.log = newest(t.nodes[line].log, logs[line])
+    if t.nodes[line].over.is_some() { f.log = [] }
+    for child in t.nodes[line].children { if shown[child] { f.tasks.push(whole_frame(t, child, shown, logs, now)) } }
+    f
+}
+
+priv fn draw_tree(mut s: Scene, tree: u64, now: u64) -> str {
+    let .Some(t) = tree_at(s, tree) else { return "" }
+    let .Some(place) = s.trees[t].place else { return "" }
+    if s.trees[t].nodes[0].over.is_some() { return "" }
+    let order: Vec<u64> = []
+    open_below(s.trees[t], 0, mut order)
+    let (logs, finished) = fit_tree(mut s, t, order)
+    let shown: Vec<bool> = Vec.filled(s.trees[t].nodes.len(), false)
+    for line in order { shown[line] = true }
+    // The tasks that finished last are the ones worth a row.
+    let over: Vec<(u64, u64)> = []
+    for i in 1..s.trees[t].nodes.len() {
+        let n = s.trees[t].nodes[i]
+        if n.gone { continue }
+        if n.over is .Some(o) { over.push((o.order, i)) }
+    }
+    over.sort_by { a, b => b.0.cmp(a.0) }
+    for i in 0..std.num.min(finished, over.len()) { shown[over[i].1] = true }
+    let marked = whole_frame(s.trees[t], 0, shown, logs, now).render(s.surface.context)
+    s.screen.draw(place, marked)
+}
+
+// ── Ending ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn remove_branch(mut t: Tree, line: u64) {
+    t.nodes[line].gone = true
+    for child in t.nodes[line].children.clone() { remove_branch(mut t, child) }
+}
+
+/// Every line of a finished tree, each before its tasks.
+priv fn all_below(t: Tree, line: u64, mut out: Vec<u64>) {
+    if t.nodes[line].gone { return }
+    out.push(line)
+    for child in t.nodes[line].children { all_below(t, child, mut out) }
+}
+
+/// Ends a line and the tasks still open under it. Answers what to write on a terminal that redraws,
+/// and the lines to say on one that does not.
+priv fn end_line(mut s: Scene, tree: u64, line: u64, how: End, label: Option<str>, now: u64) -> (str, Vec<Ended>) {
+    let said: Vec<Ended> = []
+    let .Some(t) = open_line(s, tree, line) else { return ("", said) }
+    if label is .Some(text) { s.trees[t].nodes[line].label = text.clone() }
+    let closing: Vec<u64> = []
+    closing_below(s.trees[t], line, mut closing)
+    let place = s.trees[t].place
+    for id in closing {
+        let order = s.trees[t].next_end
+        s.trees[t].next_end += 1
+        s.seats.retain { seat => seat.tree != tree || seat.line != id }
+        let spent = elapsed_ms(s.trees[t].nodes[id], now)
+        s.trees[t].nodes[id].over = .Some(Over { how, elapsed_ms: spent, order })
+        if keeps_log(how) { s.trees[t].nodes[id].kept = kept_lines(s.trees[t].nodes[id].log) }
+        s.trees[t].nodes[id].log.lines = []
+        if place.is_none() && how != .Clear {
+            let n = s.trees[t].nodes[id]
+            said.push(Ended { how, label: n.label.clone(), depth: n.depth, kept: n.kept.clone() })
+        }
+        if !keeps_log(how) && (how == .Clear || !s.trees[t].nodes[id].keep_tasks) {
+            for child in s.trees[t].nodes[id].children.clone() { remove_branch(mut s.trees[t], child) }
+        }
+    }
+    if line != 0 {
+        if how == .Clear { remove_branch(mut s.trees[t], line) }
+        return (draw_tree(mut s, tree, now), said)
+    }
+    let ended = s.trees.try_remove(t)
+    let .Some(over) = ended else { return ("", said) }
+    let .Some(at) = place else { return ("", said) }
+    (last_frame(mut s, over, at, how, now), said)
+}
+
+/// What a finished root leaves in scrollback.
+priv fn last_frame(mut s: Scene, t: Tree, place: u64, how: End, now: u64) -> str {
+    let c = s.surface.context.clone()
+    if how == .Clear { return "${s.screen.draw(place, "")}${s.screen.close(place)}" }
+    let lines: Vec<u64> = []
+    all_below(t, 0, mut lines)
+    if lines.len() == 1 && t.nodes[0].children.is_empty() || lines.len() == 1 && !keeps_log(how) && !t.nodes[0].keep_tasks {
+        let out = above_kept(mut s, t.nodes[0], c)
+        out.push(s.screen.draw(place, frame_of(t, 0, now).render(c)))
+        out.push(s.screen.close(place))
+        return out
+    }
+    // A tree can be taller than the terminal, so its rows go to scrollback one by one.
+    let out = "${s.screen.draw(place, "")}${s.screen.close(place)}"
+    for line in lines {
+        out.push(above_kept(mut s, t.nodes[line], c))
+        out.push(s.screen.above(c.renderer.resolve("${frame_of(t, line, now).render(c)}\n")))
+    }
+    out
+}
+
+priv fn above_kept(mut s: Scene, n: Node, c: loom.views.Context) -> str {
+    if n.kept.is_empty() { "" } else { s.screen.above(c.renderer.resolve(kept_log(n.kept, n.depth, c))) }
+}
+
+/// Ends every line as cancelled, because the run is over.
+priv fn cancel_all(mut s: Scene, now: u64) -> str {
+    let out = ""
+    while !s.trees.is_empty() {
+        let id = s.trees[0].id
+        let (text, _) = end_line(mut s, id, 0, .Cancel, .None, now)
+        out.push(text)
+    }
+    s.cancelled = true
+    out
+}

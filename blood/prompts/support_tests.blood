@@ -1,0 +1,87 @@
+/// An application whose action asks, run on a scripted terminal as the recorded Rust runs were.
+namespace loom.prompts
+
+/// The system a test gives an application, with threads for what runs beside a question.
+priv layer Bench = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Test, std.sys.Poll.Test, std.sys.Process.Test, std.Log.Null, loom.Out.Live, Scripted }
+
+/// How a recorded terminal looked.
+priv struct Place {
+    columns: u64 = 40
+    rows: u64 = 24
+    color: bool = false
+    env: Vec<(str, str)> = []
+    options: Vec<(str, str)> = []
+    terminal: bool = true
+}
+
+priv fn keys(reads: [str]) -> Vec<Step> { [Step.Keys(r.clone()) for r in reads] }
+
+priv fn theme() -> loom.style.Theme fails { loom.style.Error } {
+    loom.style.Theme.new()
+        .with("dim", st().faint())?
+        .with("highlight", st().underline())?
+        .with("error", st().red())?
+        .with("info", st().cyan())?
+        .with("success", st().green())?
+        .with("warning", st().yellow())?
+}
+
+/// An invocation of an application named `ask`, with the options the recorded one declared.
+priv fn at(p: Place) -> loom.Invocation needs { Bench } {
+    std.sys.Stdio.Capture.clear_stderr()
+    let _ = try Stage.change() { mut s, _ =>
+        s = empty_scene()
+        ""
+    }
+    let g = loom.Graph { name: "ask", root: loom.CommandNode { name: "", action: true } }
+    for (called, several) in [("pick", false), ("tag", true), ("hidden", false)] {
+        let name = called.clone()
+        let hidden = name == "hidden"
+        g.root.options.push(loom.OptionNode { name: name.clone(), kind: .Text { words: 1 }, multiple: several, declared: name, cli: !hidden, env: if hidden { ["APP_HIDDEN"] } else { [] } })
+    }
+    g.root.options.push(loom.OptionNode { name: "install", kind: .Boolean { polarity: .Both }, declared: "install" })
+    g.root.arguments.push(loom.ArgumentNode { name: "file", need: .Optional })
+    g.root.arguments.push(loom.ArgumentNode { name: "files", need: .Optional, variadic: true })
+    g.globals.push(loom.OptionNode { name: "input", kind: .Boolean { polarity: .Negative }, mark: .Interaction })
+    g.globals.push(loom.OptionNode { name: "plain", kind: .Boolean { polarity: .Positive }, mark: .Plain })
+    let inv = loom.Invocation { graph: g, path: [], parsed: loom.Parsed { command: 0 } }
+    for (name, value) in p.env { let _ = inv.env.add(name, value) }
+    for (called, value) in p.options {
+        let name = called.clone()
+        let global = name == "input" || name == "plain"
+        let word: loom.Supplied = if global || name == "install" { .Flag { value: value == "true" } } else { .Word { bytes: std.bytes.of_str(value) } }
+        if name == "file" || name == "files" {
+            inv.parsed.arguments.push(loom.Bound { name, words: [std.bytes.of_str(value)] })
+        } else if inv.parsed.options.find_index({ h => h.name == name }) is .Some(i) {
+            inv.parsed.options[i].values.push(word)
+        } else {
+            inv.parsed.options.push(loom.Held { spelling: "--$name", name, global, values: [word], implied: [] })
+        }
+    }
+    let env: Map<str, str> = Map.new()
+    for (name, value) in p.env { env.insert(name.clone(), value.clone()) }
+    let caps = loom.style.Capabilities { color: p.color, modifiers: p.color, main_glyphs: loom.style.main_glyphs(env) }
+    let palette = (theme() ?? loom.style.Theme.new()).palette(.None)
+    let c = loom.views.Context { renderer: loom.style.Renderer { capabilities: caps, palette: if p.color { palette } else { loom.style.Palette.new() } }, columns: if p.terminal { .Some(p.columns) } else { .None } }
+    loom.Out.settle(loom.Screens { out: loom.Screens.plain().out, err: c })
+    ScriptControl.resize(Size { columns: .Some(p.columns), rows: .Some(p.rows) })
+    ScriptControl.set_terminal(p.terminal)
+    inv
+}
+
+/// What the terminal was sent, without the carriage returns raw mode needs. The recorded terminal
+/// was never in Blood's raw mode, so the recordings have none.
+priv fn shown() -> str needs { std.sys.Stdio.CaptureControl } { (std.sys.Stdio.Capture.stderr_text() ?? "not text").replace("\r\n", "\n") }
+
+/// What a run wrote, in the form of a recording.
+priv fn recorded(result: Result<str, loom.Failure>) -> str needs { std.sys.Stdio.CaptureControl } {
+    let err = shown()
+    match result {
+        .Ok(out) => "0|$out|$err"
+        .Err(f) => "${f.exit}||$err${if f.message.is_empty() { "" } else { "${f.message}\n" }}"
+    }
+}
+
+/// What the prompts themselves wrote of a run its operator ended. The Rust run shows the cursor once
+/// more as its process ends, which is core's part.
+priv fn cancelled(name: str) -> str { std.text.strip_suffix(golden(name), "\u{1b}[?25h") ?? golden(name) }

@@ -1,0 +1,324 @@
+/// One question while it is asked: how the run may ask, the keys it reads, and what it draws.
+namespace loom.prompts
+
+/// What asking a question or showing progress uses. An application's `main` provides [[Host]].
+pub layer Terminal = { std.tasks.PoolTasks, Keyboard.Live, Stage.Live, Above }
+
+/// The terminal, and what it needs of the system beyond `loom.Host`. Provide it after that one.
+pub layer Host = {
+    std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemProcess, std.sys.Clock.Live
+    Terminal
+}
+
+/// How this run may use its terminal.
+priv struct Run {
+    /// Whether it may ask at all.
+    interactive: bool
+    /// Whether a question redraws its frame, or asks line by line.
+    redraws: bool
+    surface: Surface
+}
+
+/// The value a run-wide flag with `mark` ends up with, and `.None` where no plugin declares one.
+priv fn marked_flag(inv: loom.Invocation, mark: loom.Mark) -> Option<bool> {
+    for o in inv.graph.globals {
+        if o.mark != mark { continue }
+        for h in inv.parsed.options {
+            if h.name != o.name || !h.global || !h.refused.is_empty() { continue }
+            for v in h.values { if v is .Flag { value } { return .Some(value) } }
+        }
+        return .Some(o.kind == .Boolean { polarity: .Negative })
+    }
+    .None
+}
+
+priv fn variable(inv: loom.Invocation, name: str) -> str { inv.env.text(name) ?? "" }
+
+/// Decides how the run may ask, from its terminals, its environment and the options it was given.
+priv fn look(inv: loom.Invocation) -> Run needs { Keyboard, Stage, loom.Out } {
+    let captured = false
+    quietly() { mut s, _ =>
+        captured = s.captures > 0
+        ""
+    }
+    let screens = loom.Out.screens()
+    let terminal = Keyboard.is_terminal(2) && !captured
+    let size = if terminal { Keyboard.size() } else { Size {} }
+    let ci = variable(inv, "CI")
+    let under_ci = !ci.is_empty() && ci != "false"
+    let moves = marked_flag(inv, .Plain) != .Some(true) && variable(inv, "ACCESSIBLE").is_empty() && variable(inv, "TERM") != "dumb"
+    let env: Map<str, str> = Map.new()
+    env.insert("COLUMNS", variable(inv, "COLUMNS"))
+    let context = loom.views.Context { renderer: screens.err.renderer.clone(), columns: loom.style.columns(env, terminal, size.columns) }
+    Run {
+        interactive: terminal && Keyboard.is_terminal(0) && !under_ci && marked_flag(inv, .Interaction) != .Some(false)
+        redraws: moves
+        surface: Surface { context, columns: size.columns, rows: size.rows, redraws: terminal && moves && !under_ci && screens.verbosity >= 0 }
+    }
+}
+
+/// The failure of a run its operator ended. The run says nothing more about it.
+priv fn ended_by(mut a: Asking, exit: u8) -> loom.Failure {
+    a.ended = true
+    loom.Failure { code: "cancelled", message: "", exit }
+}
+
+/// A question under way. Whoever opens one closes it, which gives the terminal back.
+priv linear struct Asking {
+    hold: Hold
+    surface: Surface
+    message: str
+    kind: Kind
+    /// Where it draws; `.None` where it asks line by line.
+    place: Option<u64>
+    drawn: bool
+    answered: bool
+    /// Whether the operator ended the run here.
+    ended: bool
+    /// Whether the terminal was already given back.
+    left: bool
+    /// The read the last key came from.
+    last_read: u64
+    /// The row that waits for an answer, and whether the cursor is still on it.
+    waiting: str
+    row_open: bool
+    /// Whether the process stopped since the last key, which drops a half-typed line.
+    stopped: bool
+}
+
+priv fn begin(run: Run, kind: Kind, message: str) -> Asking needs { Terminal } fails { loom.Failure } {
+    let hold = Keyboard.open()?
+    let place: Option<u64> = .None
+    quietly() { mut s, _ =>
+        fit(mut s, run.surface)
+        s.raw = true
+        s.asking = true
+        if !run.redraws { return "" }
+        place = .Some(s.screen.open(true))
+        s.screen.above("$HIDE_CURSOR$PASTE_ON")
+    }
+    Asking {
+        hold: move hold, surface: run.surface.clone(), message: message.clone(), kind, place
+        drawn: false, answered: false, ended: false, left: false, last_read: 0, waiting: "", row_open: false, stopped: false
+    }
+}
+
+/// Closes a question: a cancelled line when it has no answer, and then the terminal as it was.
+priv fn finish(move a: Asking) -> () needs { Terminal } {
+    if !a.left { take_leave(a) }
+    let Asking { hold, answered, .. } = move a
+    let typed = Keyboard.close(move hold)
+    quietly() { mut s, _ =>
+        if answered { s.keys.keep(typed.view_of()) }
+        ""
+    }
+}
+
+/// Gives the terminal back while something this question started is still running, so the operator is
+/// not held by it: what they type next is their shell's, and another Ctrl-C ends the process.
+priv fn leave_early(mut a: Asking) -> () needs { Terminal } {
+    take_leave(a)
+    a.left = true
+    Keyboard.leave(mut a.hold)
+}
+
+/// Writes the last of a question.
+priv fn take_leave(a: Asking) -> () needs { Stage } {
+    let cancelled = a.surface.context.renderer.resolve(cancelled_line(a.message))
+    quietly() { mut s, _ =>
+        let out = if a.answered {
+            ""
+        } else if a.place is .Some(id) {
+            s.screen.draw(id, cancelled_line(a.message))
+        } else {
+            s.screen.above("${if a.row_open { "\n" } else { "" }}$cancelled")
+        }
+        if a.place is .Some(id) {
+            out.push(s.screen.close(id))
+            out.push(s.screen.above("$SHOW_CURSOR$PASTE_OFF"))
+        }
+        if a.ended { s.cancelled = true }
+        s.asking = false
+        out
+    }
+    quietly() { mut s, _ =>
+        s.raw = false
+        ""
+    }
+}
+
+/// Reads the terminal's size again, as it may have changed since the last frame.
+priv fn measure(mut a: Asking) -> () needs { Keyboard } {
+    let size = Keyboard.size()
+    if size.columns.is_some() && size.columns != a.surface.columns {
+        // `COLUMNS` narrows a view, and only as far as it did when the question opened.
+        let narrowed = a.surface.context.columns != a.surface.columns
+        a.surface.context.columns = if narrowed { .Some(std.num.min(a.surface.context.columns ?? 80, size.columns ?? 80)) } else { size.columns }
+        a.surface.columns = size.columns
+    }
+    a.surface.rows = size.rows
+}
+
+/// Draws a frame in place of the last one.
+priv fn show(mut a: Asking, marked: str) -> () needs { Stage } fails { loom.Failure } {
+    let .Some(id) = a.place else { return }
+    let first = !a.drawn
+    let surface = a.surface.clone()
+    Stage.change() { mut s, _ =>
+        fit(mut s, surface)
+        let out = s.screen.draw(id, marked)
+        if first { out.push(s.screen.above(HIDE_CURSOR)) }
+        out
+    }?
+    a.drawn = true
+}
+
+/// Leaves the answered line in place of the frame.
+priv fn answer(mut a: Asking, shown: Shown) -> () needs { Stage } fails { loom.Failure } {
+    let line = answered_line(a.kind, a.message, shown, a.surface.context)
+    if a.place.is_some() { show(mut a, line)? } else if a.kind == .Editor { say_line(mut a, line, false)? }
+    a.answered = true
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────────────────────────
+
+/// Queues what one read, or the end of a wait, yields. `limit` is the longest to wait, and no limit
+/// waits for a key. Answers whether anything came.
+priv fn fill(mut a: Asking, limit: Option<u64>) -> bool needs { Terminal } fails { loom.Failure } {
+    let kept: Option<Vec<u8>> = .None
+    let escape: Option<u64> = .None
+    Stage.change() { mut s, now =>
+        kept = s.keys.kept()
+        escape = s.keys.deadline(now)
+        ""
+    }?
+    let bytes = std.bytes.Bytes.new()
+    let arrived: Arrived = .Read
+    if kept is .Some(read) {
+        bytes.push_bytes(read.view_of())
+    } else {
+        let wait: Option<u64> = if escape is .Some(e) && limit is .Some(l) { .Some(std.num.min(e, l)) } else if escape.is_some() { escape } else { limit }
+        arrived = Keyboard.wait(mut a.hold, mut bytes, wait)?
+    }
+    match arrived {
+        .End => fail ended_by(mut a, 130)
+        .Signal(s) => fail ended_by(mut a, 128 + s.number().to_u8())
+        .Nothing => {
+            let past = if escape is .Some(e) && limit is .Some(l) { e <= l } else { escape.is_some() }
+            if past {
+                Stage.change() { mut s, _ =>
+                    s.keys.release_escapes()
+                    ""
+                }?
+            }
+            return past
+        }
+        .Read => ()
+    }
+    let interrupt: Option<Interrupt> = .None
+    Stage.change() { mut s, now =>
+        interrupt = s.keys.take(bytes.view_of(), now)
+        ""
+    }?
+    if interrupt is .Some(i) {
+        match i {
+            .Int => fail ended_by(mut a, 130)
+            .Quit => fail ended_by(mut a, 131)
+            .Suspend => suspend(mut a)?
+        }
+    }
+    true
+}
+
+/// The next key, if one is already queued.
+priv fn queued(mut a: Asking) -> Option<Key> needs { Stage } {
+    let found: Option<Key> = .None
+    let origin: u64 = 0
+    quietly() { mut s, _ =>
+        if s.keys.next() is .Some((key, from)) {
+            found = .Some(key.clone())
+            origin = from
+        }
+        ""
+    }
+    if found.is_some() { a.last_read = origin }
+    found
+}
+
+priv fn next_key(mut a: Asking) -> Key needs { Terminal } fails { loom.Failure } {
+    while true {
+        if queued(mut a) is .Some(key) { return key.clone() }
+        let _ = fill(mut a, .None)?
+    }
+    .Enter
+}
+
+/// Stops the process as Ctrl-Z does outside raw mode, with the terminal as the shell expects it, and
+/// draws the question again once it goes on.
+priv fn suspend(mut a: Asking) -> () needs { Terminal } fails { loom.Failure } {
+    let live = a.place.is_some()
+    Stage.change() { mut s, _ => if live { "$PASTE_OFF${s.screen.suspend()}$SHOW_CURSOR" } else { "" } }?
+    Keyboard.cook(a.hold)
+    Keyboard.stop()
+    Keyboard.raw(a.hold)
+    measure(mut a)
+    let again = a.waiting.clone()
+    Stage.change() { mut s, _ => if live { "$PASTE_ON$HIDE_CURSOR${s.screen.resume()}" } else { s.screen.above(again) } }?
+    a.stopped = true
+}
+
+/// Drops the rest of the read the last key came from, so what was typed after a secret never shows.
+priv fn discard(a: Asking) -> () needs { Stage } {
+    quietly() { mut s, _ =>
+        s.keys.discard(a.last_read)
+        ""
+    }
+}
+
+// ── Line by line ────────────────────────────────────────────────────────────────────────────
+
+/// Prints a piece of a question that asks line by line. One that waits for an answer keeps its row.
+priv fn say_line(mut a: Asking, marked: str, waits: bool) -> () needs { Stage } fails { loom.Failure } {
+    let text = a.surface.context.renderer.resolve(marked)
+    Stage.change() { mut s, _ => s.screen.above(text) }?
+    a.row_open = waits
+    if waits { a.waiting = text }
+}
+
+/// Reads an answer on the waiting row, and shows it as it is typed. A secret shows nothing.
+priv fn read_line(mut a: Asking, secret: bool) -> str needs { Terminal } fails { loom.Failure } {
+    let line = TypedLine {}
+    while true {
+        let key = next_key(mut a)?
+        if a.stopped {
+            a.stopped = false
+            line = TypedLine {}
+        }
+        match key {
+            .Enter => {
+                Stage.change() { mut s, _ => s.screen.above("\n") }?
+                a.row_open = false
+                return line.value.clone()
+            }
+            .Eof => if line.value.is_empty() { fail ended_by(mut a, 130) }
+            .Text(_) | .Paste(_) | .Backspace | .KillStart | .KillWhitespace => {
+                let before = line.value.clone()
+                line.edit(key)
+                if !secret { echo(a, before, line.value)? }
+            }
+            _ => ()
+        }
+    }
+    ""
+}
+
+/// Shows what one edit at the end of a line added, or erases the cells it took away.
+priv fn echo(a: Asking, before: str, after: str) -> () needs { Stage } fails { loom.Failure } {
+    let text = ""
+    if after.starts_with(before) {
+        text = a.surface.context.renderer.resolve(loom.shown(after[before.len()..after.len()]))
+    } else if before.starts_with(after) {
+        text = std.text.repeat("\u{8} \u{8}", loom.style.width(loom.escape_controls(before[after.len()..before.len()])))
+    }
+    if !text.is_empty() { Stage.change() { mut s, _ => s.screen.above(text) }? }
+}

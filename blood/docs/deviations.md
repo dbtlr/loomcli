@@ -31,6 +31,9 @@ binds: blood
 | Self-update | The application's `main` supplies the HTTPS client and a TLS backend. The package itself lists the host access that Blood's `http` package asks for, which is the one exception to `caps: []`. | Blood refuses a dependency whose access exceeds the package's own, and its libraries never choose a TLS backend. |
 | Self-update | A page of text may hold 16 MiB and a program 1 GiB. More reads as no response. | A response without end would use all memory, and an allocation failure in Blood ends the process. |
 | Self-update | Checking that a folder can be written creates an empty file there and removes it, under `--check` too. | Asking the system directly, with `access(2)`, needs native code in Blood. |
+| Prompts | Progress shows while a closure runs: `loom.prompts.progress(..) { line => .. }`. The reference returns a line the author ends. | A line nobody ends cannot exist, and the closure gives the spinner the thread it turns on. |
+| Prompts | Ctrl-C during progress ends the process at once, so a cleanup in the author's own code does not run. | Blood cannot stop code that is running on another thread, and the operator should not wait for it. |
+| Prompts | Ctrl-\ at a question also turns bracketed paste off before the process ends. | The reference leaves it on, and the shell then shows stray characters around pasted text. |
 
 ## Gaps
 
@@ -42,3 +45,7 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - There is no time zone validator.
 - Installation refuses a state folder whose path is not valid UTF-8, for the same reason.
 - A power cut while a line is added to a startup file can leave part of that line. The next install adds the whole one, and nothing else in the file changes.
+- Keys typed after one question closes and before the next one opens are lost, because changing the terminal's mode drops them.
+- While an external editor is open, a signal sent to the application waits until the editor exits.
+- A progress line keeps the width the terminal had when it opened.
+- Prompts have no view overrides and no translations, progress sends no events to an MCP client, and a child program's output cannot stream into a progress log.

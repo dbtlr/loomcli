@@ -1,0 +1,12 @@
+/// `loom.prompts`: questions an action asks at a terminal, and progress lines around its work.
+Package {
+    name: "loom.prompts"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+        Dep { name: "loom.views", caps: [] }
+    ]
+}

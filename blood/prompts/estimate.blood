@@ -1,0 +1,46 @@
+/// The rate of counted work and the time it has left, from the counts reported over ten seconds.
+namespace loom.prompts
+
+priv const WINDOW: u64 = 10_000
+/// The shortest span a rate is stated for.
+priv const KNOWN: u64 = 1_000
+
+@derive(Copy)
+priv struct Sample { time: u64, count: f64 }
+
+pub struct Estimate { priv samples: Vec<Sample> = [] }
+
+@derive(Copy, std.Eq, std.Show)
+pub struct Figures {
+    /// Units a second.
+    pub rate: Option<f64> = .None
+    /// Milliseconds.
+    pub remaining: Option<f64> = .None
+}
+
+/// Records a count at a time in milliseconds. A count that fell starts over.
+pub fn Estimate.report(mut e: Estimate, time: u64, count: f64) {
+    let n = e.samples.len()
+    if n > 0 && count < e.samples[n - 1].count { e.samples = [] }
+    e.samples.push(Sample { time, count })
+    // The latest sample at least one window old stays, as where the window starts.
+    let old: u64 = 0
+    while old + 1 < e.samples.len() && less(time, e.samples[old + 1].time) >= WINDOW { old += 1 }
+    if old > 0 { e.samples.drop_front(old) }
+}
+
+pub fn Estimate.figures(e: Estimate, total: Option<f64>, now: u64) -> Figures {
+    let n = e.samples.len()
+    if n == 0 { return Figures {} }
+    let first = e.samples[0]
+    let last = e.samples[n - 1]
+    let time = less(last.time, first.time)
+    if time < KNOWN { return Figures {} }
+    let delta = last.count - first.count
+    let remaining: Option<f64> = .None
+    if total is .Some(all) && delta != 0.0 && last.count < all {
+        let left = (all - last.count) * time.to_f64() / delta - less(now, last.time).to_f64()
+        remaining = .Some(if left > 0.0 { left } else { 0.0 })
+    }
+    Figures { rate: .Some(delta * 1000.0 / time.to_f64()), remaining }
+}
