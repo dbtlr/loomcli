@@ -149,8 +149,27 @@ test "middleware outside MCP sees every tool call" {
     }
 }
 
+test "a cancelled step reports its end while the tool continues" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "fallback", "mirror", ",\"progressToken\":\"p\""))
+                let _ = lines(3)
+                Wire.hang_up()
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        let got = lines(0)
+        assert got.len() == 3
+        assert got[0].contains(r#""progress":1,"message":"mirror (cancelled)""#)
+        assert got[1].contains(r#""progress":2,"message":"origin (ended)""#)
+        assert said(got[2]) == "fetched\n"
+    }
+}
+
 test "only the calling tool reports progress under its token" {
-    provide { Concurrent, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
+    provide { Client, Around, loom.mcp.Authorize.Anyone, Expanded, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
         scope {
             let client = fork {
                 Wire.send(calls(1, "bundle", "subtask", ",\"progressToken\":\"p\""))

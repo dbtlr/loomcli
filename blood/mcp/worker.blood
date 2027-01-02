@@ -25,7 +25,7 @@ pub layer SharedHost = {
 }
 
 /// The layers local to one tool. Nested Commands run synchronously within the same worker.
-pub layer Local = { loom.Out.Live, ToolProgress, std.Log.Null, loom.LogLines, loom.NoTerminal, std.sys.Signals.Live, Serial }
+pub layer Local = { loom.Out.Live, std.Log.Null, loom.LogLines, loom.NoTerminal, std.sys.Signals.Live, Serial }
 
 priv struct RequestContext {
     graph: loom.Graph
@@ -51,13 +51,11 @@ pub struct Entry {
     priv events: std.sync.Channel<CallEvent>
 }
 
-/// Keep the protocol and its cancellation token on the server side of the worker boundary.
-priv shareable service Reports {
-    fn report(p: loom.Progress) -> ()
-}
+/// Bind both the host facts and progress destination to the entry. Workers can install
+/// individual output layers or use the Local bundle.
+pub layer Snapshot(entry: Entry): std.sys.Env, loom.Out needs { loom.Out } {
+    let depth: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
 
-/// Bind the worker's host facts and progress destination to this entry.
-pub layer Snapshot(entry: Entry): std.sys.Env, Reports {
     fn var(name: str) -> Option<str> {
         if entry.context is .Some(c) { c.env.text(name) } else { .None }
     }
@@ -76,14 +74,18 @@ pub layer Snapshot(entry: Entry): std.sys.Env, Reports {
         if entry.context is .Some(c) { return c.hostname.clone()? }
         fail std.sys.io(.NotFound, "hostname")
     }
-    fn report(p: loom.Progress) -> () {
-        if entry.watched && !std.tasks.scope_cancelled() { let _ = entry.events.try_send(.Progress(p.clone())) }
-    }
-}
 
-/// Only the outermost capture belongs to the tool. A nested invoke has its own progress.
-priv layer ToolProgress: loom.Out needs { loom.Out, Reports } {
-    let depth: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    // Blood forwards only a single-service layer with `..`.
+    fn settle(screens: loom.Screens) -> () { loom.Out.settle(screens) }
+    fn screens() -> loom.Screens { loom.Out.screens() }
+    fn write(to: loom.Stream, text: str) -> () fails { loom.Failure } { loom.Out.write(to, text)? }
+    fn hold(text: str) -> () { loom.Out.hold(text) }
+    fn take_held() -> str { loom.Out.take_held() }
+    fn log(text: str) -> () fails { loom.Failure } { loom.Out.log(text)? }
+    fn watch(on: bool) -> () { loom.Out.watch(on) }
+    fn next_progress() -> Option<loom.Progress> { loom.Out.next_progress() }
+
+    // Only the outermost capture belongs to the tool. A nested invoke has its own progress.
     fn capture() -> () {
         std.sync.Shared.with_mutex(depth) { mut n => n += 1 }
         loom.Out.capture()
@@ -94,9 +96,10 @@ priv layer ToolProgress: loom.Out needs { loom.Out, Reports } {
     }
     fn progress(p: loom.Progress) -> () {
         let own = std.sync.Shared.with_mutex(depth) { mut n => n == 1 }
-        if own { Reports.report(p) } else { loom.Out.progress(p) }
+        if !own { return loom.Out.progress(p) }
+        // Only the watcher can distinguish cancellation of a step from cancellation of the call.
+        if entry.watched { let _ = entry.events.try_send(.Progress(p.clone())) }
     }
-    ..
 }
 
 priv fn close_entry(move entry: Entry) {

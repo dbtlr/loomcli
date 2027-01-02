@@ -91,6 +91,8 @@ priv enum Desktop {
     Wait(SayArgs)
     /// Report how far it is, then wait for the client.
     Fetch(SayArgs)
+    /// Abandon a step, report that, then finish the same call from another source.
+    Fallback(SayArgs)
     /// Fetch in another Command and then report our own progress.
     Bundle(SayArgs)
 }
@@ -143,6 +145,15 @@ layer DeskApp: loom.App needs { loom.Out, Wire, std.tasks.Tasks, std.sys.Clock, 
                 let child = invoke(loom.Call { path: ["fetch"], arguments: args.finish() })
                 loom.Out.progress(loom.Progress { label: "bundled" })
                 loom.print(child.out.trim())?
+            }
+            .Fallback(a) => {
+                scope {
+                    let step = std.tasks.scope_token()
+                    step.cancel()
+                    loom.Out.progress(loom.Progress { label: a.word.clone(), state: .Cancelled })
+                }
+                loom.Out.progress(loom.Progress { label: "origin", state: .Ended })
+                loom.print("fetched")?
             }
             .Fetch(a) => {
                 loom.Out.progress(loom.Progress { label: a.word.clone(), state: .Started })
@@ -199,6 +210,16 @@ layer Concurrent = { Client, Around, loom.mcp.Authorize.Anyone, Parallel }
 layer Parallel: loom.mcp.Worker needs { loom.mcp.SharedHost, Wire, loom.mcp.Authorize, loom.logging.Records } {
     fn run(entry: loom.mcp.Entry) -> loom.Reply {
         provide { loom.mcp.Local, loom.mcp.Snapshot(entry), loom.logging.PerCall } { application(entry) }
+    }
+}
+
+/// An author can supply the individual output layers instead of the Local bundle.
+layer Expanded: loom.mcp.Worker needs { loom.mcp.SharedHost, Wire, loom.mcp.Authorize, loom.logging.Records } {
+    fn run(entry: loom.mcp.Entry) -> loom.Reply {
+        provide {
+            loom.Out.Live, std.Log.Null, loom.LogLines, loom.NoTerminal, std.sys.Signals.Live
+            loom.mcp.Serial, loom.mcp.Snapshot(entry), loom.logging.PerCall
+        } { application(entry) }
     }
 }
 

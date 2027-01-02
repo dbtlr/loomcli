@@ -90,6 +90,8 @@ priv fn run_worker(d: Desk, context: RequestContext, job: Job) -> Answer needs {
 /// The registration wakes an idle watcher. For a busy one, check the hub before each update
 /// so cancellation never waits behind a backlog of progress messages.
 priv fn watch_call(d: Desk, number: u64, events: std.sync.Channel<CallEvent>, token: std.tasks.CancelToken) needs { std.tasks.Tasks } {
+    // A cancelled action can still emit while unwinding. Stop accepting events when nobody reads.
+    defer events.close()
     loop {
         let event = events.recv() catch { std.sync.ChannelClosed { .. } => return }
         let .Progress(p) = event else { token.cancel(); return }
