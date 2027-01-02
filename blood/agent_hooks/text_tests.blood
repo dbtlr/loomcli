@@ -1,0 +1,100 @@
+/// The bytes `hooks install` and `hooks uninstall` leave in an agent's file. Each case spells the
+/// whole file before and after, so a byte that moves outside the changed array fails it.
+namespace loom.agent_hooks
+
+/// The entry of a hook at `Stop` that runs `notes x`, at the depth of an event's array.
+priv const ADDED: str = """
+{
+        "hooks": [
+          {
+            "type": "command",
+            "command": "notes x"
+          }
+        ]
+      }
+"""
+
+priv fn added() -> str { ADDED.trim() }
+
+priv fn says(word: str) -> Version { Version { hooks: [hook(.Stop, [word.clone()])], program: "notes" } }
+
+priv fn entry(word: str) -> str { "{\"hooks\":[{\"type\":\"command\",\"command\":\"notes $word\"}]}" }
+
+/// The file after an install over `before`, with nothing recorded.
+priv fn installed(before: str) -> str
+    needs { loom.App, loom.System, Stage, std.sys.Stdio.CaptureControl, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    std.sys.Fs.remove_tree("/home")?
+    home(["claude"])?
+    put(CLAUDE, before)?
+    assert run(says("x"), "install").exit == 0
+    text_at(CLAUDE)
+}
+
+test "each place an item is added keeps every other byte" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        let a = added()
+        std.sys.Fs.make_dir_all("/home")?
+        let cases = [
+            ("{\"hooks\":{\"Stop\":[{\"one\":1.0}],\"x\":\"é\"}}", "{\"hooks\":{\"Stop\":[{\"one\":1.0},\n      $a],\"x\":\"é\"}}")
+            ("{\n  \"hooks\": {\n    \"Stop\": [ ]\n  }\n}\n", "{\n  \"hooks\": {\n    \"Stop\": [\n      $a\n    ]\n  }\n}\n")
+            ("{\n  \"model\": \"x\"\n}\n", "{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"Stop\": [\n      $a\n    ]\n  }\n}\n")
+            ("{\n  \"hooks\": {\n    \"Other\": []\n  }\n}\n", "{\n  \"hooks\": {\n    \"Other\": [],\n    \"Stop\": [\n      $a\n    ]\n  }\n}\n")
+            ("{}\n", "{\n  \"hooks\": {\n    \"Stop\": [\n      $a\n    ]\n  }\n}\n")
+            ("{\"hooks\":{\"Stop\":[1],\"Stop\":[2]}}", "{\"hooks\":{\"Stop\":[1],\"Stop\":[2,\n      $a]}}")
+            ("{\"hooks\":{\"\\u0053top\":[2]}}", "{\"hooks\":{\"\\u0053top\":[2,\n      $a]}}")
+            ("{\"]\":\"[\",\"hooks\":{\"Stop\":[\"]\",{\"a\":[2,\"}\"]}]}}", "{\"]\":\"[\",\"hooks\":{\"Stop\":[\"]\",{\"a\":[2,\"}\"]},\n      $a]}}")
+            ("\u{feff}{}", "\u{feff}{\n  \"hooks\": {\n    \"Stop\": [\n      $a\n    ]\n  }\n}")
+            ("{\r\n  \"hooks\": {}\r\n}", "{\n  \"hooks\": {\n    \"Stop\": [\n      $a\n    ]\n  }\n}".replace("\n", "\r\n"))
+        ]
+        for (before, after) in cases { assert installed(before)? == after }
+    }
+}
+
+test "an item is removed with its comma and the space beside it" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        let old = entry("old")
+        std.sys.Fs.make_dir_all("/home")?
+        for (before, after) in [
+            ("[\n      $old,\n      2,\n      3\n    ]", "[\n      2,\n      3\n    ]")
+            ("[\n      1,\n      $old,\n      3\n    ]", "[\n      1,\n      3\n    ]")
+            ("[\n      1,\n      2,\n      $old\n    ]", "[\n      1,\n      2\n    ]")
+            ("[$old, 1, $old, $old]", "[1]")
+            ("[\n      $old,\n      $old\n    ]", "[]")
+        ] {
+            std.sys.Fs.remove_tree("/home")?
+            home(["claude"])?
+            let _ = run(says("old"), "install")
+            put(CLAUDE, "{\n  \"hooks\": {\n    \"Stop\": $before\n  },\n  \"x\": 1.0\n}\n")?
+            assert run(says("old"), "uninstall").exit == 0
+            assert text_at(CLAUDE) == "{\n  \"hooks\": {\n    \"Stop\": $after\n  },\n  \"x\": 1.0\n}\n"
+        }
+    }
+}
+
+test "each item equal to the recorded one is replaced where it stands" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let _ = run(says("old"), "install")
+        // Equal by members in any order.
+        let turned = "{\"hooks\": [{\"command\": \"notes old\", \"type\": \"command\"}]}"
+        put(CLAUDE, "{\"hooks\":{\"Stop\":[1, ${entry("old")} ,2,$turned]}}\n")?
+        let _ = run(says("x"), "install")
+        assert text_at(CLAUDE) == "{\"hooks\":{\"Stop\":[1, ${added()} ,2,${added()}]}}\n"
+    }
+}
+
+test "numbers are equal by value, and a message is escaped as JSON" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let timed = Version { hooks: [hook(.Stop, ["x"]).timeout_seconds(10)], program: "notes" }
+        let _ = run(timed, "install")
+        let mine = "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"notes x\",\"timeout\":1.0e1}]}]}}"
+        put(CLAUDE, mine)?
+        assert member(run(timed, "install --format json").out, "change") == ["unchanged"]
+        assert text_at(CLAUDE) == mine
+        let _ = run(timed, "uninstall")
+        assert text_at(CLAUDE) == "{\"hooks\":{\"Stop\":[]}}"
+        let _ = run(with([hook(.Stop, ["x"]).status_message("\n\t\"\\é\u{1f}")]), "install")
+        assert text_at(CLAUDE).contains("\"statusMessage\": \"\\n\\t\\\"\\\\é\\u001f\"\n")
+    }
+}

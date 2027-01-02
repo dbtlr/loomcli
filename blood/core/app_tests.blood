@@ -178,3 +178,34 @@ test "print closes a color an operator's word left open before it ends the line"
         assert std.sys.Stdio.Capture.stdout_text()? == "a\u{1b}[31mb\u{1b}[39m\nended\n"
     }
 }
+
+/// Needs a Command that a layer outside it may add.
+layer Judging: loom.App needs { loom.App } {
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        loom.App.judge(g, mut faults)
+        if g.at(["extra"]) is .None { faults.push("No Command is named extra.") }
+    }
+    ..
+}
+
+layer Extra: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_commands([loom.CommandNode { name: "extra", action: true }])
+    }
+    ..
+}
+
+test "a plugin judges the graph once every layer has declared" {
+    provide { World, Judging, Extra } { assert run("show a").exit == 0 }
+    provide { World, Judging } {
+        let r = run("show a")
+        assert r.exit == 1 && r.out == "" && r.err == "notes: No Command is named extra.\n"
+    }
+}
+
+test "a row that holds its own text shows it, and encodes as its data" {
+    let row = loom.Written<Vec<u64>> { data: [1, 2], text: "one, two\n" }
+    assert std.json.encode<loom.Written<Vec<u64>>>(row) == "[1,2]"
+    assert loom.Row.text(row, "text", loom.Screens.plain().out) == "one, two\n"
+}

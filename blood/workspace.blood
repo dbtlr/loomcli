@@ -2,8 +2,8 @@
 /// host access it needs differs, so an application grants only what the plugins it installs use.
 Workspace {
     members: [
-        "core", "completion", "config", "display", "dotenv", "format", "formats", "help", "installation", "logging", "manifest", "manpage", "markdown", "prompts",
-        "prompts/pty", "self_update", "style", "suggestions", "testing", "validators", "version", "views", "conformance/apps/*"
+        "core", "agent_hooks", "completion", "config", "display", "dotenv", "format", "formats", "help", "installation", "logging", "manifest", "manpage", "markdown", "prompts",
+        "prompts/pty", "self_update", "skills", "style", "suggestions", "testing", "validators", "version", "views", "conformance/apps/*"
     ]
     // What the `http` package behind `loom.self_update` asks for its own dependencies.
     grants: [

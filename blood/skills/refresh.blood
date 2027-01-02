@@ -1,0 +1,15 @@
+/// Brings the installed skills along after a self-update, by running the new program.
+namespace loom.skills
+
+/// Runs the program at `path`, which replaced this one, with `skills update`. Call it from the
+/// application's own `loom.self_update.AfterReplace`: the running process is the old version and holds
+/// the old skills. Nothing installed starts nothing, and a refresh that fails leaves a warning,
+/// because the update itself is done.
+pub fn refresh(name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    loom.installation.Refresh {
+        words: [GROUP.clone(), "update"], records: [t.record("").plugin.clone() for t in [Target.Claude, Target.Agents]]
+        warning: "Skills were not refreshed after the update."
+        skipped: "Skipped the skills refresh: nothing is installed."
+        stopped: "The skills were not refreshed"
+    }.run(name, path)
+}

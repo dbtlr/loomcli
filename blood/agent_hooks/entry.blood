@@ -1,0 +1,108 @@
+/// The matcher group this version writes for each event and matcher, a recorded one read back, and
+/// the test for a copy the operator changed.
+namespace loom.agent_hooks
+
+/// The member of an agent's file that maps each event to its matcher groups.
+priv const HOOKS: str = "hooks"
+
+/// An entry by the event and matcher that name it, its commands, and its JSON value.
+priv struct HookEntry { event: Event, matcher: Option<str>, commands: Vec<str>, value: std.json.Value }
+
+/// An entry the record lists, with the record's own form of it.
+priv struct RecordedEntry { entry: HookEntry, recorded: loom.installation.Entry }
+
+/// The path of the running program, empty when the host cannot give it as text.
+priv fn program_path() -> str needs { std.sys.Process } { std.sys.Process.self_path() ?? "" }
+
+/// A hook's command handler, its members in the order the agents document.
+priv fn handler_of(command: str, h: Hook) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", .Str("command"))
+    out.push("command", .Str(command.clone()))
+    if h.timeout is .Some(seconds) { out.push("timeout", std.json.Value.from_u64(seconds)) }
+    if h.status is .Some(message) { out.push("statusMessage", .Str(message.clone())) }
+    out.finish()
+}
+
+/// The entries this version writes, in the order each event and matcher first appears: one handler
+/// for each of the pair's hooks, and a repeated one once.
+priv fn declared_entries(program: str, hooks: Vec<Hook>) -> Vec<HookEntry> {
+    let out: Vec<HookEntry> = []
+    let handlers: Vec<Vec<std.json.Value>> = []
+    for h in hooks {
+        let command = loom.installation.shell_word(program)
+        for word in h.run { command.push(" ${loom.installation.shell_word(word)}") }
+        let handler = handler_of(command, h)
+        let at = out.find_index({ e => e.event == h.event && e.matcher == h.matcher }) ?? out.len()
+        if at == out.len() {
+            out.push(HookEntry { event: h.event, matcher: h.matcher.clone(), commands: [], value: .Null })
+            handlers.push([])
+        }
+        if !handlers[at].any({ own => loom.installation.equal_json(own, handler) }) {
+            out[at].commands.push(command)
+            handlers[at].push(handler)
+        }
+    }
+    for i in 0..out.len() {
+        let group = std.json.object()
+        if out[i].matcher is .Some(m) { group.push("matcher", .Str(m.clone())) }
+        group.push(HOOKS, .List { items: handlers[i].items.clone() })
+        out[i].value = group.finish()
+    }
+    out
+}
+
+/// The text member `name` of a value, none when it is no object or holds no text there.
+priv fn text_member(v: std.json.Value, name: str) -> Option<str> {
+    let .Some(found) = v.get_view(name) else { return .None }
+    found.as_str()
+}
+
+/// The command of each handler a matcher group holds, whatever else it holds.
+priv fn commands_of(group: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if group.get_view(HOOKS) is .Some(held) && held is .List { items } {
+        for i in 0..items.len() { if text_member(items.get(i), "command") is .Some(c) { out.push(c.clone()) } }
+    }
+    out
+}
+
+/// The entry a recorded one holds, or `.None` for one this plugin does not write.
+priv fn recorded_entry(e: loom.installation.Entry) -> Option<RecordedEntry> {
+    if e.pointer.len() != 2 || e.pointer[0] != HOOKS || !e.value.is_object() { return .None }
+    let .Some(event) = event_named(e.pointer[1]) else { return .None }
+    let entry = HookEntry { event, matcher: text_member(e.value, "matcher"), commands: commands_of(e.value), value: e.value.clone() }
+    .Some(RecordedEntry { entry, recorded: e.clone() })
+}
+
+/// Whether a word, its quotes taken out, is the program file's name or a path that ends in it.
+priv fn names_program(word: str, file: str) -> bool {
+    let bare = word.replace("\"", "").replace("'", "")
+    bare == file || bare.ends_with("/$file")
+}
+
+/// Whether a command is a recorded one with more around it, or one that runs this application.
+priv fn runs_application(command: str, recorded: HookEntry, program: str) -> bool {
+    for own in recorded.commands { if command.contains(own) { return true } }
+    if program.is_empty() { return false }
+    if command.contains(loom.installation.shell_word(program)) { return true }
+    let file = std.path.file_name_in(std.path.host_flavor(), program) ?? return false
+    command.split(" ").any({ word => names_program(word, file) })
+}
+
+priv fn holds_equal(items: Vec<std.json.Value>, e: HookEntry) -> bool { items.any({ i => loom.installation.equal_json(i, e.value) }) }
+
+priv fn is_same(a: HookEntry, b: HookEntry) -> bool { loom.installation.equal_json(a.value, b.value) }
+
+/// Whether an event's items hold a copy of a recorded entry the operator changed: none equals it, and
+/// one with its matcher, other than this version's own `declared`, runs this application.
+priv fn holds_changed_copy(items: Vec<std.json.Value>, recorded: HookEntry, declared: Option<HookEntry>, program: str) -> bool {
+    if holds_equal(items, recorded) { return false }
+    for item in items {
+        if !item.is_object() || text_member(item, "matcher") != recorded.matcher { continue }
+        if item.get_view("matcher").is_some() != recorded.matcher.is_some() { continue }
+        if declared is .Some(d) && loom.installation.equal_json(item, d.value) { continue }
+        if commands_of(item).any({ c => runs_application(c, recorded, program) }) { return true }
+    }
+    false
+}

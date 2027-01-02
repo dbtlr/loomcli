@@ -1,0 +1,10 @@
+Package {
+    name: "agent_hooks"
+    entry: "agent_hooks.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.agent_hooks", caps: [] }
+        Dep { name: "loom.format", caps: [] }
+        Dep { name: "loom.help", caps: [] }
+    ]
+}

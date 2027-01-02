@@ -1,0 +1,145 @@
+/// `install`, `uninstall` and `status`. Every agent is read and checked before any file is written.
+namespace loom.agent_hooks
+
+/// The agents an install acts on, or its failure when the named one, or every one, is not there.
+priv fn found_agents(t: Task, all: Vec<Recorded>) -> Vec<Recorded> fails { loom.Failure } {
+    let found: Vec<Recorded> = [r.clone() for r in all if r.agent.found]
+    if found.len() > 0 { return found }
+    if t.named is .Some(a) { fail loom.Failure.fatal(agent_missing(t.name, a, all[0].agent.folder, t.option)) }
+    fail loom.Failure.fatal(no_agent(t.name, all[0].agent.folder, all[1].agent.folder))
+}
+
+/// What is asked for at one agent. An entry the operator changed is held as it is.
+priv fn install_of(s: Survey) -> loom.installation.Install {
+    let entries: Vec<loom.installation.ListedEntry> = []
+    for d in s.declared {
+        let recorded: Option<loom.installation.Entry> = if d.recorded is .Some(r) { .Some(r.recorded.clone()) } else { .None }
+        let entry = loom.installation.Entry { path: s.agent.file.clone(), pointer: [HOOKS, d.entry.event.text()], value: d.entry.value.clone() }
+        entries.push(loom.installation.ListedEntry { entry, recorded, hold: d.state == .Modified })
+    }
+    loom.installation.Install { entries, release_entries: s.released() }
+}
+
+/// Whether an agent holds only entries the operator added, so there is nothing to write or record.
+priv fn has_nothing_to_record(s: Survey, pending: bool) -> bool {
+    !pending && s.unwritten.len() == 0 && !s.declared.any({ d => d.state != .Current || d.recorded.is_some() })
+}
+
+/// Installs one agent's entries and answers a row for each, in the order the run acted.
+priv fn install_agent(t: Task, s: Survey, pending: bool) -> Vec<loom.Written<Change>> needs { std.sys.Fs, std.Log } fails { loom.Failure } {
+    let record = s.agent.name.record(t.record)
+    let outcomes: Vec<loom.installation.EntryOutcome> = []
+    if !has_nothing_to_record(s, pending) {
+        match (record.install(install_of(s)) catch { e => fail e.failure() }) {
+            .Installed(done) => { outcomes = done.entries.clone() }
+            // Each file and record was judged first, so a refusal means another program changed one.
+            .Refused(refused) => {
+                let first = refused[0]
+                if first.reason is .Damaged | .UnknownFormat { fail loom.Failure.fatal(record_unreadable(t.name, record.path(), .Install)) }
+                fail unusable(t.name, first.path, .Install, .NotFile)
+            }
+        }
+    }
+    let out: Vec<loom.Written<Change>> = []
+    for i in 0..s.declared.len() {
+        let done: loom.installation.EntryChange = if i < outcomes.len() { outcomes[i].change } else { .Present }
+        out.push(declared_row(t.name, s.agent, s.declared[i], done))
+    }
+    let rest: Vec<loom.installation.EntryOutcome> = [outcomes[i].clone() for i in s.declared.len()..std.num.max(outcomes.len(), s.declared.len())]
+    for u in s.unwritten { out.push(unwritten_row(t.name, s.agent.name, u.entry, rest)) }
+    out
+}
+
+priv fn install_all(t: Task) -> Vec<loom.Written<Change>> needs { loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    let turn = loom.installation.take_turn(t.record, "agent-hooks")?
+    defer turn.end()
+    let all = prepare(t)?
+    let found = found_agents(t, all)?
+    let surveys: Vec<Survey> = []
+    for r in found { surveys.push(survey(t, r)?) }
+    for s in surveys { s.agent.name.record(t.record).check_install(install_of(s)) catch { e => fail e.failure() } }
+    for r in all { if !r.agent.found { loom.info(skipped_agent(r.agent.name, r.agent.folder))? } }
+    let out: Vec<loom.Written<Change>> = []
+    for i in 0..surveys.len() { out.append_move(install_agent(t, surveys[i], found[i].pending)?) }
+    out
+}
+
+priv fn uninstall_all(t: Task) -> Vec<loom.Written<Change>> needs { loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    let turn = loom.installation.take_turn(t.record, "agent-hooks")?
+    defer turn.end()
+    let surveys: Vec<Survey> = []
+    for r in prepare(t)? { if r.entries.len() > 0 || r.pending { surveys.push(survey_recorded(t, r)?) } }
+    for s in surveys {
+        let request = loom.installation.Uninstall { release_entries: s.released() }
+        s.agent.name.record(t.record).check_uninstall(request) catch { e => fail e.failure() }
+    }
+    let out: Vec<loom.Written<Change>> = []
+    for s in surveys {
+        let record = s.agent.name.record(t.record)
+        let request = loom.installation.Uninstall { release_entries: s.released() }
+        match (record.uninstall(request) catch { e => fail e.failure() }) {
+            .Uninstalled(done) => for u in s.unwritten { out.push(unwritten_row(t.name, s.agent.name, u.entry, done.entries)) }
+            .Refused(_) => fail loom.Failure.fatal(record_unreadable(t.name, record.path(), .Uninstall))
+        }
+    }
+    out
+}
+
+priv fn report<T: std.Json + std.Clone>(inv: loom.Invocation, rows: Vec<loom.Written<T>>) needs { loom.Out } fails { loom.Failure } {
+    loom.rows<loom.Written<T>>(inv) { mut out => for r in rows { out.push(r.clone())? } }?
+}
+
+priv fn did(rows: Vec<loom.Written<Change>>, kind: ChangeKind, codex: bool) -> bool {
+    rows.any({ r => r.data.change == kind && (!codex || r.data.agent == .Codex) })
+}
+
+priv fn install(inv: loom.Invocation, s: Settings, named: Option<AgentName>)
+    needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    let t = begin(inv, s, .Install, named)?
+    let rows = install_all(t)?
+    report<Change>(inv, rows)?
+    if did(rows, .Added, true) || did(rows, .Replaced, true) { loom.info(REVIEW_NEW_HOOK)? }
+    if did(rows, .Removed, true) { loom.info(REVIEW_AFTER_REMOVAL)? }
+    if did(rows, .Added, false) || did(rows, .Replaced, false) { loom.info(START_NEW_SESSION)? }
+    match s.build {
+        .Distributed => ()
+        .Development => loom.info(build_note(t.name, "development"))?
+        .Source => loom.info(build_note(t.name, "source"))?
+    }
+}
+
+priv fn uninstall(inv: loom.Invocation, s: Settings, named: Option<AgentName>)
+    needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    let t = begin(inv, s, .Uninstall, named)?
+    let rows = uninstall_all(t)?
+    report<Change>(inv, rows)?
+    if rows.len() == 0 { loom.success(nothing_to_remove(t.name, named))? }
+    if did(rows, .Removed, true) { loom.info(REVIEW_AFTER_REMOVAL)? }
+}
+
+/// Reports the named agent, or every one found or recorded. It writes nothing.
+priv fn status(inv: loom.Invocation, s: Settings, named: Option<AgentName>)
+    needs { loom.Out, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    let t = begin(inv, s, .Status, named)?
+    let all = prepare(t)?
+    let acts = [named.is_some() || r.agent.found || r.entries.len() > 0 for r in all]
+    let surveys: Vec<Survey> = []
+    for i in 0..all.len() { if acts[i] { surveys.push(survey(t, all[i])?) } }
+    for i in 0..all.len() { if !acts[i] { loom.info(skipped_agent(all[i].agent.name, all[i].agent.folder))? } }
+    let rows: Vec<loom.Written<Status>> = []
+    let lines: Vec<str> = []
+    for found in surveys {
+        for d in found.declared {
+            let row = Status {
+                agent: found.agent.name, event: d.entry.event, matcher: d.entry.matcher.clone(), commands: d.entry.commands.clone()
+                state: d.state, file: found.agent.file.clone(), notes: notes_of(t, found.agent.name, d)
+            }
+            rows.push(loom.Written { text: status_block(row, rows.len() == 0), data: row })
+        }
+        for u in found.unwritten {
+            if u.held != .Gone { lines.push(unwritten_line(t.name, found.agent.name, u.entry.entry, u.entry.recorded.path, u.held == .Changed, t.typed_option())) }
+        }
+    }
+    report<Status>(inv, rows)?
+    for line in lines { loom.info(line)? }
+}

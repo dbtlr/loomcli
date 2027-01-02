@@ -1,0 +1,130 @@
+/// `hooks status` and `hooks uninstall`, and the JSON each row is.
+namespace loom.agent_hooks
+
+test "status reports each state with its notes and writes nothing" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        let _ = run(usual(), "install --agent codex")
+        let before = snapshot("/home/me")?
+        assert run(usual(), "status") == ran(
+            0
+            "SessionStart (startup) for claude: missing\n  file     $CLAUDE\n  command  $PROGRAM guide --hook\n  note     Run notes hooks install --agent claude to add it.\n\nSessionStart (startup) for codex: current\n  file     $CODEX\n  command  $PROGRAM guide --hook\n  note     $REVIEW_NOTE\n"
+            ""
+        )
+        assert run(moved(), "status --agent codex").out == "SessionStart (startup) for codex: stale\n  file     $CODEX\n  command  /opt/notes guide --hook\n  note     Run notes hooks install --agent codex to bring it up to date.\n  note     $REVIEW_NOTE\n"
+        assert snapshot("/home/me")? == before
+        put(CODEX, holding("SessionStart", startup("notes x")))?
+        assert run(usual(), "status --agent codex").out.contains("codex: modified\n")
+            && run(usual(), "status --agent codex").out.contains("  note     It changed since notes hooks install added it, so notes hooks install will leave it as it is. Remove it from the file, then run notes hooks install --agent codex to add this version's.\n")
+        std.sys.Fs.remove("$RECORDS/agent-hooks.codex.json")?
+        put(CODEX, holding("SessionStart", startup("$PROGRAM guide --hook")))?
+        assert run(usual(), "status --agent codex").out.contains("codex: current\n  file     $CODEX\n  command  $PROGRAM guide --hook\n  note     notes hooks install did not add it, so notes hooks uninstall will leave it in place.\n")
+    }
+}
+
+test "status names each recorded entry this version does not write that its file holds" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let _ = run(with([hook(.SessionEnd, ["end"]), stop(), hook(.Interrupt, ["halt"])]), "install")
+        let text = text_at(CLAUDE).replace("\"command\": \"$PROGRAM save\"", "\"command\": \"$PROGRAM save\", \"timeout\": 3")
+        put(CLAUDE, text)?
+        let lead = "ℹ notes hooks install added"
+        assert run(with([]), "status --agent claude") == ran(
+            0, ""
+            "$lead a SessionEnd hook to $CLAUDE that this version does not write. Run notes hooks install --agent claude to remove it.\n$lead a Stop hook to $CLAUDE that this version does not write, and it changed since, so notes hooks install will leave it in place. Remove it from the file yourself.\n$lead an Interrupt hook to $CLAUDE that this version does not write. Run notes hooks install --agent claude to remove it.\n"
+        )
+    }
+}
+
+test "status skips an agent neither found nor recorded and reports a recorded one that is gone" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let _ = run(usual(), "install")
+        std.sys.Fs.remove_tree("/home/me/.claude")?
+        let r = run(usual(), "status")
+        assert r.err == "ℹ Skipped codex, because /home/me/.codex does not exist.\n"
+        assert r.out.starts_with("SessionStart (startup) for claude: missing\n")
+    }
+}
+
+test "an application that took the agent option away suggests no step that types it" {
+    provide { Bare, Notes, Plugin(Settings { hooks: [guide()], build: .Distributed }), loom.Edits([
+        loom.edit(IDENTITY, "agent").on(["hooks", "install"]).renamed("for"), loom.edit(IDENTITY, "agent").on(["hooks", "status"]).removed()
+    ]) } {
+        home(["claude"])?
+        Stage.set(usual())
+        assert loom.testing.run("hooks status").out.ends_with("  note     Run notes hooks install --for claude to add it.\n")
+    }
+    provide { Bare, Notes, Plugin(Settings { hooks: [guide()], build: .Distributed }), loom.Edits([
+        loom.edit(IDENTITY, "agent").on(["hooks", "install"]).removed()
+    ]) } {
+        home(["claude"])?
+        Stage.set(usual())
+        assert loom.testing.run("hooks status").out == "SessionStart (startup) for claude: missing\n  file     $CLAUDE\n  command  $PROGRAM guide --hook\n"
+    }
+}
+
+test "a row keeps the documented member order and leaves out an absent matcher" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["codex"])?
+        assert run(with([stop()]), "install --format json").out == "[\n  {\n    \"agent\": \"codex\",\n    \"event\": \"Stop\",\n    \"commands\": [\n      \"$PROGRAM save\"\n    ],\n    \"file\": \"$CODEX\",\n    \"change\": \"added\"\n  }\n]\n"
+        assert run(usual(), "status --agent codex --format json").out == "[\n  {\n    \"agent\": \"codex\",\n    \"event\": \"SessionStart\",\n    \"matcher\": \"startup\",\n    \"commands\": [\n      \"$PROGRAM guide --hook\"\n    ],\n    \"state\": \"missing\",\n    \"file\": \"$CODEX\",\n    \"notes\": [\n      \"Run notes hooks install --agent codex to add it.\"\n    ]\n  }\n]\n"
+        assert run(with([]), "status --agent codex --format json").out == "[]\n"
+    }
+}
+
+test "uninstall removes the entry, leaves the operator's and deletes the record" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        let mine = startup("echo mine")
+        put(CODEX, holding("SessionStart", mine))?
+        let _ = run(usual(), "install")
+        // The row repeats the recorded command, wherever the program is now.
+        assert run(moved(), "uninstall") == ran(
+            0, "Removed the SessionStart (startup) hook from $CLAUDE.\nRemoved the SessionStart (startup) hook from $CODEX.\n", REMOVED
+        )
+        assert value_at(CODEX) == json(holding("SessionStart", mine))
+        assert snapshot(RECORDS)?.len() == 0
+        assert run(usual(), "uninstall") == ran(0, "", "✔ notes hooks install added no hook to any agent, so there is nothing to remove.\n")
+        assert run(usual(), "uninstall --agent codex").err == "✔ notes hooks install added no hook to codex, so there is nothing to remove.\n"
+    }
+}
+
+test "uninstall leaves a changed copy and forgets it, and reports a file that is gone" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        let _ = run(usual(), "install")
+        let changed = holding("SessionStart", startup("notes x"))
+        put(CLAUDE, changed)?
+        std.sys.Fs.remove(CODEX)?
+        assert run(usual(), "uninstall") == ran(
+            0
+            "The SessionStart (startup) hook in $CLAUDE changed since notes hooks install added it, so it was left in place. Remove it from the file yourself.\n$CODEX no longer holds the SessionStart (startup) hook.\n"
+            ""
+        )
+        assert snapshot("/home/me")? == [(CLAUDE.clone(), changed)]
+    }
+}
+
+test "uninstall reads only the files the record names" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        let _ = run(usual(), "install --agent claude")
+        put(CODEX, "not JSON")?
+        put("/home/me/other/settings.json", "not JSON")?
+        std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", "/home/me/other")
+        assert run(usual(), "uninstall") == ran(0, "Removed the SessionStart (startup) hook from $CLAUDE.\n", "")
+    }
+}
+
+test "a row reports its own entry beside one a later version recorded" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["codex"])?
+        let later = "{\"hooks\":[{\"type\":\"command\",\"command\":\"notes later\"}]}"
+        let own = "{\"hooks\":[{\"type\":\"command\",\"command\":\"notes own\"}]}"
+        put(CODEX, "{\"hooks\":{\"Later\":[$later],\"Stop\":[]}}")?
+        put("$RECORDS/agent-hooks.codex.json", "{\"format\":1,\"state\":\"committed\",\"directories\":[],\"files\":[],\"entries\":[{\"path\":\"$CODEX\",\"pointer\":[\"hooks\",\"Later\"],\"value\":$later},{\"path\":\"$CODEX\",\"pointer\":[\"hooks\",\"Stop\"],\"value\":$own}]}")?
+        assert run(usual(), "uninstall") == ran(0, "$CODEX no longer holds the Stop hook.\n", "")
+        assert text_at(CODEX) == "{\"hooks\":{\"Later\":[],\"Stop\":[]}}"
+    }
+}

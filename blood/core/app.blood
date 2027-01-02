@@ -46,11 +46,15 @@ pub fn Invocation.held(inv: Invocation, plugin: str, declared: str) -> Option<He
 }
 
 /// The option as the routed Command accepts it, so a plugin finds its own after a rename.
-pub fn Invocation.option(inv: Invocation, plugin: str, declared: str) -> Option<OptionNode> {
-    if inv.graph.at(inv.path) is .Some(c) {
+pub fn Invocation.option(inv: Invocation, plugin: str, declared: str) -> Option<OptionNode> { inv.graph.option(inv.path, plugin, declared) }
+
+/// The option `plugin` declared as `declared`, as the Command at `path` accepts it, for a sentence that
+/// suggests typing another Command.
+pub fn Graph.option(g: Graph, path: [str], plugin: str, declared: str) -> Option<OptionNode> {
+    if g.at(path) is .Some(c) {
         for o in c.options { if o.plugin == plugin && o.declared == declared { return .Some(o.clone()) } }
     }
-    for o in inv.graph.globals { if o.plugin == plugin && o.declared == declared { return .Some(o.clone()) } }
+    for o in g.globals { if o.plugin == plugin && o.declared == declared { return .Some(o.clone()) } }
     .None
 }
 
@@ -114,6 +118,9 @@ pub fn Fault.code(f: Fault) -> str {
 pub service App {
     /// Adds what this layer contributes to the graph. A plugin calls the layers inside it first.
     fn declare(mut g: Graph) -> ()
+    /// Reports what is wrong with the whole graph, once every layer has declared. A plugin whose
+    /// settings name Commands judges them here, because a layer outside it may add one.
+    fn judge(g: Graph, mut faults: Vec<str>) -> () { () }
     /// Adds variables before any input is read from them. It runs for every command line.
     fn environment(mut env: Environment) -> () fails { Failure } { () }
     /// Answers for options no word and no variable supplied, from a configuration file.
@@ -143,6 +150,9 @@ pub struct FailureForm { pub code: str, pub exit: u8, pub message: str, pub hint
 pub fn graph() -> Graph needs { App } {
     let g = Graph { name: "", root: CommandNode { name: "" } }
     App.declare(mut g)
+    let faults: Vec<str> = []
+    App.judge(g, mut faults)
+    g.faults.append_move(move faults)
     g
 }
 

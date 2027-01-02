@@ -1,0 +1,65 @@
+/// An agent's file as a Command reads it: judged usable before anything is written, and then asked
+/// for the items of an event. An item is never judged, whatever it holds.
+namespace loom.agent_hooks
+
+priv struct EventItems { event: Event, items: Vec<std.json.Value> = [] }
+
+/// One file a Command reads, with the events it reads there.
+priv struct EventFile { path: str, events: Vec<EventItems> = [] }
+
+/// The place of a file in the list, added when it is new.
+priv fn file_slot(mut files: Vec<EventFile>, path: str) -> u64 {
+    if files.find_index({ f => f.path == path }) is .Some(at) { return at }
+    files.push(EventFile { path: path.clone() })
+    files.len() - 1
+}
+
+priv fn add_event(mut files: Vec<EventFile>, path: str, event: Event) {
+    let at = file_slot(mut files, path)
+    if !files[at].events.any({ e => e.event == event }) { files[at].events.push(EventItems { event }) }
+}
+
+priv fn items_of(files: Vec<EventFile>, path: str, event: Event) -> Vec<std.json.Value> {
+    for f in files {
+        if f.path != path { continue }
+        for e in f.events { if e.event == event { return e.items.clone() } }
+    }
+    []
+}
+
+/// Reads every file in the order added, or refuses the first it cannot use. A link whose file is
+/// gone is refused at `own`, the file an install writes, and holds nothing elsewhere.
+priv fn read_files(mut files: Vec<EventFile>, name: str, child: Child, own: str) needs { std.sys.Fs } fails { loom.Failure } {
+    for f in mut files {
+        let path = f.path.clone()
+        let hooks = hooks_of(name, child, path, path != own)?
+        for e in mut f.events {
+            let .Some(held) = hooks.get_view(e.event.text()) else { continue }
+            let .List { items } = held else { fail unusable(name, path, child, .EventNotArray { event: e.event }) }
+            e.items = [items.get(i).clone() for i in 0..items.len()]
+        }
+    }
+}
+
+priv fn unusable(name: str, path: str, child: Child, fault: FileFault) -> loom.Failure { loom.Failure.fatal(file_unusable(name, path, child, fault)) }
+
+/// The file's `hooks` member, null when it has none, or the refusal of its shape.
+priv fn hooks_of(name: str, child: Child, path: str, recorded: bool) -> std.json.Value needs { std.sys.Fs } fails { loom.Failure } {
+    let text = match (loom.installation.read_json_file(path) catch { e => fail e.failure() }) {
+        .Absent => return .Null
+        .NotFile(.Link) if recorded => return .Null
+        .NotFile(_) => fail unusable(name, path, child, .NotFile)
+        .UnknownEncoding => fail unusable(name, path, child, .NotUtf8)
+        .Text { text, .. } => text.clone()
+    }
+    let settings = loom.installation.read_strict(text) catch {
+        loom.installation.Broken { at } => {
+            let p = loom.formats.position_at(text, at)
+            fail unusable(name, path, child, .Invalid { line: p.line, column: p.column })
+        }
+    }
+    if !settings.is_object() { fail unusable(name, path, child, .NotObject) }
+    let .Some(hooks) = settings.get_view(HOOKS) else { return .Null }
+    if !hooks.is_object() { fail unusable(name, path, child, .HooksNotObject) }
+    hooks.to_owned()
+}

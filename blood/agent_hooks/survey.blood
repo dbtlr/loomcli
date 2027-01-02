@@ -1,0 +1,161 @@
+/// What every Command below `hooks` reads before it acts, in the order its checks are documented:
+/// the platform, the home, the record's folder, each agent's record, the agents, and each file.
+namespace loom.agent_hooks
+
+/// What a Command knows before it reads anything.
+priv struct Task {
+    name: str
+    child: Child
+    /// The agent `--agent` names.
+    named: Option<AgentName>
+    hooks: Vec<Hook>
+    program: str
+    /// The folder of the installation record.
+    record: str
+    places: Vec<(AgentName, str)>
+    /// `install`'s agent option as a sentence names it, and whether an operator can type it.
+    option: str
+    can_type_option: bool
+}
+
+/// The option a suggested command types, or `.None` when the application took it away.
+fn Task.typed_option(t: Task) -> Option<str> { if t.can_type_option { .Some(t.option.clone()) } else { .None } }
+
+/// One agent with what its record holds, before any agent's file is read.
+priv struct Recorded { agent: Agent, entries: Vec<RecordedEntry>, pending: bool }
+
+/// How an entry stands at one agent.
+@derive(Copy, std.Eq, std.Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum State {
+    Missing
+    /// As this version writes it.
+    Current
+    /// As an earlier install wrote it, and this version writes it otherwise.
+    Stale
+    /// Changed by the operator since an install added it.
+    Modified
+}
+
+pub fn State.text(s: State) -> str {
+    match s { .Missing => "missing", .Current => "current", .Stale => "stale", .Modified => "modified" }
+}
+
+/// An entry this version writes, at one agent, and the recorded entry it stands for.
+priv struct Declared { entry: HookEntry, state: State, recorded: Option<RecordedEntry> }
+
+@derive(Copy, std.Eq)
+priv enum Holding { Equal, Changed, Gone }
+
+/// A recorded entry this version does not write, and what its file holds of it.
+priv struct Unwritten { entry: RecordedEntry, held: Holding }
+
+priv struct Survey { agent: Agent, declared: Vec<Declared> = [], unwritten: Vec<Unwritten> = [] }
+
+/// The recorded entries dropped with their files unread, because the operator changed each copy.
+fn Survey.released(s: Survey) -> Vec<loom.installation.Entry> { [u.entry.recorded.clone() for u in s.unwritten if u.held == .Changed] }
+
+/// The checks before the record.
+priv fn begin(inv: loom.Invocation, s: Settings, child: Child, named: Option<AgentName>) -> Task needs { std.sys.Env, std.sys.Process } fails { loom.Failure } {
+    let name = inv.graph.name.clone()
+    if std.os.target() is .Windows { fail loom.Failure.fatal(not_on_windows(name, child)) }
+    let program = program_path()
+    if child == .Install && program.is_empty() { fail loom.Failure.fatal(program_unknown(name)) }
+    let agents: Vec<AgentName> = if named is .Some(a) { [a] } else { [.Claude, .Codex] }
+    let places: Vec<(AgentName, str)> = []
+    for a in agents { places.push((a, a.folder(name)?)) }
+    let record = loom.installation.record_directory(name)?
+    let option = inv.graph.option([HOOKS, "install"], IDENTITY, "agent")
+    Task {
+        name, child, named, hooks: s.hooks.clone(), program, record, places
+        option: if option is .Some(o) { o.spelling() } else { "--agent" }
+        can_type_option: option is .Some(o) && o.cli
+    }
+}
+
+/// What each agent's record holds, read before any agent's file.
+priv fn prepare(t: Task) -> Vec<Recorded> needs { std.sys.Fs } fails { loom.Failure } {
+    let read: Vec<(Vec<RecordedEntry>, bool)> = []
+    for (agent, _) in t.places {
+        let r = agent.record(t.record)
+        match (r.read() catch { e => fail e.failure() }) {
+            .Refused(refused) => fail loom.Failure.fatal(record_unreadable(t.name, refused.path, t.child))
+            .Found(found) => {
+                let entries: Vec<RecordedEntry> = []
+                for e in found.entries { if recorded_entry(e) is .Some(own) { entries.push(own.clone()) } }
+                read.push((entries, r.has_pending() catch { e => fail e.failure() }))
+            }
+        }
+    }
+    let out: Vec<Recorded> = []
+    for i in 0..t.places.len() {
+        let agent = agent_at(t.places[i].0, t.places[i].1) catch { e => fail e.failure() }
+        out.push(Recorded { agent, entries: read[i].0.clone(), pending: read[i].1 })
+    }
+    out
+}
+
+/// The state of an entry this version writes, the first the documented table names.
+priv fn state_of(e: HookEntry, recorded: Option<RecordedEntry>, items: Vec<std.json.Value>, program: str) -> State {
+    if recorded is .Some(r) {
+        if holds_changed_copy(items, r.entry, .Some(e.clone()), program) { return .Modified }
+        if holds_equal(items, r.entry) && !is_same(e, r.entry) { return .Stale }
+    }
+    if holds_equal(items, e) { .Current } else { .Missing }
+}
+
+priv fn unwritten_of(r: RecordedEntry, files: Vec<EventFile>, program: str) -> Unwritten {
+    let items = items_of(files, r.recorded.path, r.entry.event)
+    let held: Holding = if holds_equal(items, r.entry) { .Equal }
+        else if holds_changed_copy(items, r.entry, .None, program) { .Changed }
+        else { .Gone }
+    Unwritten { entry: r.clone(), held }
+}
+
+/// Whether the operator added this version's entry beside the recorded one it differs from. The
+/// entry then stands for none, and the recorded one is an entry this version does not write.
+priv fn is_theirs(e: HookEntry, recorded: HookEntry, items: Vec<std.json.Value>) -> bool {
+    !is_same(e, recorded) && holds_equal(items, recorded) && holds_equal(items, e)
+}
+
+/// One agent's entries: each this version writes with its state in the agent's file, and each
+/// recorded one it does not write, read in the file the record names. A recorded file is the
+/// agent's own when both resolve to one real path.
+priv fn survey(t: Task, r: Recorded) -> Survey needs { std.sys.Fs } fails { loom.Failure } {
+    let file = r.agent.file.clone()
+    let here: Vec<bool> = []
+    let own = loom.installation.real_path(file) catch { e => fail e.failure() }
+    for e in r.entries { here.push((loom.installation.real_path(e.recorded.path) catch { e => fail e.failure() }) == own) }
+    let entries = declared_entries(t.program, t.hooks)
+    let files: Vec<EventFile> = []
+    let _ = file_slot(mut files, file)
+    for e in entries { add_event(mut files, file, e.event) }
+    for e in r.entries { add_event(mut files, e.recorded.path, e.entry.event) }
+    read_files(mut files, t.name, t.child, file)?
+    let out = Survey { agent: r.agent.clone() }
+    let paired: Vec<u64> = []
+    for e in entries {
+        let items = items_of(files, file, e.event)
+        let recorded: Option<RecordedEntry> = .None
+        for i in 0..r.entries.len() {
+            let old = r.entries[i].entry
+            if !here[i] || old.event != e.event || old.matcher != e.matcher { continue }
+            if !is_theirs(e, old, items) {
+                recorded = .Some(r.entries[i].clone())
+                paired.push(i)
+            }
+            break
+        }
+        out.declared.push(Declared { entry: e.clone(), state: state_of(e, recorded, items, t.program), recorded })
+    }
+    for i in 0..r.entries.len() { if !paired.contains(i) { out.unwritten.push(unwritten_of(r.entries[i], files, t.program)) } }
+    out
+}
+
+/// Every recorded entry of an agent, each read in the file the record names, as `uninstall` treats it.
+priv fn survey_recorded(t: Task, r: Recorded) -> Survey needs { std.sys.Fs } fails { loom.Failure } {
+    let files: Vec<EventFile> = []
+    for e in r.entries { add_event(mut files, e.recorded.path, e.entry.event) }
+    read_files(mut files, t.name, t.child, "")?
+    Survey { agent: r.agent.clone(), unwritten: [unwritten_of(e, files, t.program) for e in r.entries] }
+}

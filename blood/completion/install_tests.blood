@@ -223,14 +223,14 @@ layer Replaced(code: u8, starts: bool): std.sys.Process needs { std.sys.Process 
 test "a refresh runs the new program only when something is installed, and fails nothing" {
     provide { Memory, Live(kit()), Plugin } {
         at_home("/home/me")
-        refresh("kit", "/bin/kit")?
+        refresh("kit", "/bin/kit")
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         let _ = said("completion install fish")
         std.sys.Stdio.Capture.clear_stderr()
-        provide { Replaced(0, true) } { refresh("kit", "/bin/kit")? }
+        provide { Replaced(0, true) } { refresh("kit", "/bin/kit") }
         assert std.sys.Stdio.Capture.stderr_text()? == "/bin/kit completion update\n"
         std.sys.Stdio.Capture.clear_stderr()
-        provide { Replaced(0, false) } { refresh("kit", "/bin/kit")? }
+        provide { Replaced(0, false) } { refresh("kit", "/bin/kit") }
         assert std.sys.Stdio.Capture.stderr_text()? == "Completion was not refreshed because /bin/kit could not start. Run kit completion update.\n"
     }
 }

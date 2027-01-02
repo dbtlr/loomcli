@@ -41,6 +41,10 @@ binds: blood
 | Completion | A refresh after a self-update shows what the new program wrote when it ends, not while it runs. | `std` offers a child's output whole, or hands it the terminal with no record of it. |
 | Completion | Whether a startup file belongs to someone else is found by setting the mode it already has. Root is never refused, so a run as root changes another user's file. The reference prints the line to add. | `std` does not tell a file's owner. |
 | Man pages | Two Commands that would share a page are reported on every run only when `loom.manpage.Plugin` sees both, and else when a page is written. | A layer does not see the layers that wrap it. |
+| Agent hooks | The application states whether it is a source build, and says it is when it leaves that out, so every install prints the note about it. | Nothing in a Blood program says how it was built. |
+| Skills | Files that are loaded rather than embedded come from one layer of `loom.skills.Loader`, asked by the skill's name. | Blood does not store functions. |
+| Skills | An application cannot replace the text of a `status` view, here or under `hooks`. | A view is data, so it holds no function. |
+| Skills | An application calls `loom.skills.refresh` from its own `AfterReplace` layer after a self-update. | A ready-made layer would bring the network access of self-update into every application that has skills. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -71,3 +75,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - Dotenv and self-update log without a target, so their records name no plugin.
 - A `ZDOTDIR` that is not valid UTF-8 is refused, where the reference prints the line to add.
 - `pwsh` counts as installed when any execute bit is set on it, whoever it is for.
+- `hooks install` refuses a program whose own path is not valid UTF-8 without naming it, and `hooks status` shows its word empty.
+- A mistake in the declaration of hooks or skills prints its sentence in a distributed build too, where Rust hides it from operators.

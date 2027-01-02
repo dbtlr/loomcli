@@ -1,0 +1,177 @@
+/// The application `notes` and the machine it runs on, for the suites beside it. Nothing here reaches
+/// the real home folder or an agent.
+namespace loom.skills
+
+priv const RECORDS: str = "/state/notes/installation"
+
+/// What one version of the application declares.
+priv struct Version { settings: Settings, answers: Vec<(str, Vec<SkillFile>)> = [] }
+
+/// The version that runs, and the loaders it called. A helper may not supply the plugin, so one plugin
+/// reads its settings from here.
+shareable service Stage {
+    fn set(v: Version) -> ()
+    fn version() -> Version
+    fn called(skill: str) -> ()
+    fn calls() -> Vec<str>
+}
+
+priv struct Playing { version: Version, calls: Vec<str> }
+
+layer Stage.Live: Stage {
+    let state: std.sync.Shared<std.sync.Mutex<Playing>> =
+        std.sync.Shared.new_mutex<Playing>(Playing { version: Version { settings: Settings {} }, calls: [] })
+    fn set(v: Version) -> () { std.sync.Shared.with_mutex(state) { mut s => s = Playing { version: v.clone(), calls: [] } } }
+    fn version() -> Version { std.sync.Shared.with_mutex(state) { mut s => s.version.clone() } }
+    fn called(skill: str) -> () { std.sync.Shared.with_mutex(state) { mut s => s.calls.push(skill.clone()) } }
+    fn calls() -> Vec<str> { std.sync.Shared.with_mutex(state) { mut s => s.calls.clone() } }
+}
+
+/// Answers each skill's files from the version, and fails for one it does not hold.
+layer Answers: Loader needs { Stage } {
+    fn files(skill: str) -> Vec<SkillFile> fails { loom.Failure } {
+        Stage.called(skill)
+        for (name, files) in Stage.version().answers { if name == skill { return files.clone() } }
+        fail loom.Failure.fatal("The $skill loader failed.")
+    }
+}
+
+layer Notes: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        g.root.children = [loom.CommandNode { name: "ping", action: true, description: "Answer." }]
+    }
+    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        loom.print("pong")?
+        .Done
+    }
+}
+
+/// [[Plugin]] with the settings of the version that runs.
+layer Staged: loom.App needs { loom.App, loom.Out, Loader, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, Stage } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        add_commands(mut g, Stage.version().settings)
+    }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () { judge_selections(g, Stage.version().settings, mut faults) }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv)? }
+        act(inv, Stage.version().settings)?
+        .Done
+    }
+    ..
+}
+
+/// A machine in memory.
+layer Machine = { loom.testing.World, std.sys.Clock.Fixed, Stage.Live, Answers, Notes, Staged, loom.display.Verbose }
+
+/// A machine on the disk around it, for what modes and permissions do.
+layer RealMachine = {
+    std.sys.Stdio.Capture, std.sys.Env.Test, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines
+    std.sys.Clock.Fixed, Stage.Live, Answers, Notes, Staged, loom.display.Verbose
+}
+
+/// A skill whose one file says its name and version.
+priv fn skill(name: str, version: u64) -> Skill { Skill { name: name.clone(), files: .Listed([text_file("SKILL.md", "# $name v$version\n")]) } }
+priv fn optional(move s: Skill) -> Skill {
+    s.optional = true
+    s
+}
+/// The skill with one command reference, which an operator's edit makes modified.
+priv fn guided(move s: Skill) -> Skill {
+    s.commands = [["ping"]]
+    s
+}
+
+priv fn of(skills: Vec<Skill>) -> Version { Version { settings: Settings { skills: skills.clone() } } }
+
+/// Two default skills and an optional one.
+priv fn shipped(version: u64) -> Version { of([skill("notes", version), skill("review", version), optional(skill("digest", version))]) }
+priv fn referencing() -> Version { of([guided(skill("notes", 1)), guided(skill("review", 1)), guided(optional(skill("digest", 1)))]) }
+
+/// Starts a machine over: an empty home, state and repository.
+priv fn fresh() needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    for folder in ["/home", "/state", "/repo", "/elsewhere"] {
+        if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
+        std.sys.Fs.make_dir_all(folder)?
+    }
+    std.sys.Fs.make_dir_all("/repo/.git")?
+    std.sys.Env.Test.set("HOME", "/home")
+    std.sys.Env.Test.set("XDG_STATE_HOME", "/state")
+    std.sys.Env.Test.unset("CLAUDE_CONFIG_DIR")
+}
+
+/// Runs `notes skills <line>`.
+priv fn run(v: Version, line: str) -> loom.testing.Ran needs { loom.App, loom.System, Stage, std.sys.Stdio.CaptureControl } {
+    Stage.set(v)
+    loom.testing.run("skills $line")
+}
+
+/// The lines of stderr, each without its glyph.
+priv fn said(r: loom.testing.Ran) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in r.err.lines() {
+        let head = line.find(" ") ?? 0
+        out.push(if head > 1 && !std.text.is_ascii(line[..head]) { line[head + 1..line.len()].clone() } else { line.clone() })
+    }
+    out
+}
+
+/// Runs a line that succeeds and prints nothing to stdout, and answers what it said.
+priv fn done(v: Version, line: str) -> Vec<str> needs { loom.App, loom.System, Stage, std.sys.Stdio.CaptureControl } {
+    let r = run(v, line)
+    if r.exit != 0 || !r.out.is_empty() { return ["exit ${r.exit}", r.out.clone(), r.err.clone()] }
+    said(r)
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "<none>" }
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn folder(target: str, name: str) -> str { "/home/.$target/skills/$name" }
+priv fn record(target: str) -> str { "$RECORDS/skills.$target.json" }
+
+/// The skills a target holds, each as the first line of its `SKILL.md`.
+priv fn held(target: str) -> Vec<str> needs { std.sys.Fs } {
+    [text_at("${folder(target, n)}/SKILL.md").trim() for n in ["notes", "review", "digest", "old"] if there("${folder(target, n)}/SKILL.md")]
+}
+
+/// The paths a target records, in its order.
+priv fn listed(target: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let v = std.json.Value.parse(text_at(record(target))) ?? return out
+    let .Some(all) = v.get_view("folders") else { return out }
+    for i in 0..all.len() { if all.at_view(i) is .Some(f) && f.get_view("path") is .Some(p) { out.push(p.as_str() ?? "") } }
+    out
+}
+
+/// Every file below a folder with its text, to show that a run changed none.
+priv fn snapshot(path: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [(e.path.clone(), text_at(e.path)) for e in std.fs_ops.walk_dir(path)? if !e.is_dir]
+}
+
+priv fn edit(target: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("${folder(target, name)}/references/commands/notes-ping.md", std.bytes.of_str("edited\n"))?
+}
+
+/// Links `~/.claude/skills` to `~/.agents/skills`, so both targets keep their skills in one folder.
+priv fn link_skills() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/home/.claude")?
+    std.sys.Fs.make_dir_all("/home/.agents/skills")?
+    std.sys.Fs.symlink("/home/.agents/skills", "/home/.claude/skills")?
+}
+
+/// A fresh machine whose two targets share one folder, with `notes` installed for each.
+priv fn share(v: Version) needs { loom.App, loom.System, Stage, std.sys.Stdio.CaptureControl, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    fresh()?
+    link_skills()?
+    for line in ["install notes --agent claude", "install notes --agent agents --force"] { assert run(v, line).exit == 0 }
+}

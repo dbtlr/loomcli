@@ -102,11 +102,11 @@ priv fn exactly(text: str) -> () needs { loom.Out } fails { loom.Failure } { loo
 /// Brings installed completion up to date after a self-update replaced the program at `path`: call
 /// it from the application's own `loom.self_update.AfterReplace`. Nothing installed starts nothing,
 /// and a refresh that fails leaves a warning, because the update itself is done.
-pub fn refresh(name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+pub fn refresh(name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } {
     loom.installation.Refresh {
         words: ["completion", "update"], records: ["completion.${s.name()}" for s in SHELLS]
         warning: "Completion was not refreshed after the update."
         skipped: "Skipped the completion refresh: nothing is installed."
         stopped: "Completion was not refreshed"
-    }.run(name, path)?
+    }.run(name, path)
 }

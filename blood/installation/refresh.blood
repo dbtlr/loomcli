@@ -20,7 +20,7 @@ pub struct Refresh {
 /// Runs the program at `path`, which replaced this one in the application `name`, and passes on what
 /// it writes. A program that fails or does not start leaves a warning and fails nothing, because the
 /// update itself is done.
-pub fn Refresh.run(r: Refresh, name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+pub fn Refresh.run(r: Refresh, name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } {
     if r.is_idle(name) {
         std.Log.trace(r.skipped)
         return
@@ -28,8 +28,9 @@ pub fn Refresh.run(r: Refresh, name: str, path: str) needs { loom.Out, std.Log, 
     let ran = try std.sys.Process.run_status(std.sys.Command { args: r.words.clone(), ..std.sys.command(path) })
     match ran {
         .Ok(out) => {
-            loom.Out.write(.Out, loom.style.escape(out.stdout))?
-            loom.Out.write(.Err, loom.style.escape(out.stderr))?
+            // A reader that closed the stream is no failure of the update.
+            loom.Out.write(.Out, loom.style.escape(out.stdout)) ?? ()
+            loom.Out.write(.Err, loom.style.escape(out.stderr)) ?? ()
             match out.status {
                 .Code { code: 0 } => std.Log.info("Program run.", [.Str("program", path), .Str("arguments", std.text.join(r.words, " ")), .Uint("code", 0)])
                 .Code { code } => std.Log.warn(r.warning, [.Uint("code", code.to_u64()), .Str("path", path)])
@@ -38,7 +39,7 @@ pub fn Refresh.run(r: Refresh, name: str, path: str) needs { loom.Out, std.Log, 
         }
         .Err(e) => {
             let called = loom.shown(name_of(path))
-            loom.Out.write(.Err, "${r.stopped} because ${loom.shown(path)} could not start. Run $called ${std.text.join(r.words, " ")}.\n")?
+            loom.Out.write(.Err, "${r.stopped} because ${loom.shown(path)} could not start. Run $called ${std.text.join(r.words, " ")}.\n") ?? ()
             std.Log.warn(r.warning, [.Str("error", e.kind.message()), .Str("path", path)])
         }
     }

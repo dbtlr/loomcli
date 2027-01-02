@@ -1,0 +1,138 @@
+/// The skills folder an author names: each folder directly inside it is one skill, holding every file
+/// below it whose path has no part that starts with a dot.
+namespace loom.skills
+
+priv struct FolderSkill { name: str, files: Vec<SkillFile> }
+
+priv const ENTRY_FILE: str = "SKILL.md"
+
+/// A skill's files, or the first fault they hold. Nothing is written before every skill passes.
+priv fn judged(name: str, files: Vec<SkillFile>) -> Vec<SkillFile> fails { loom.Failure } {
+    for f in files {
+        if f.path.starts_with("/") || f.path.split("/").contains("..") {
+            fail defect("Skill \"$name\" lists a file path outside its folder: ${loom.escape_controls(f.path)}. Use a relative path with no .. part, such as references/commands.md.")
+        }
+    }
+    if !files.any({ f => f.path == ENTRY_FILE }) { fail defect("Skill \"$name\" lists no $ENTRY_FILE. Add the skill's SKILL.md at the top of its files.") }
+    files.clone()
+}
+
+/// What a path names through every link, or `.None` for a link to nothing.
+priv fn named_by(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { loom.Failure } {
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) {
+        .Ok(st) => .Some(st)
+        .Err(e) => if e.kind is .NotFound | .NotDir { .None } else { fail loom.installation.read_failure(path, e).failure() }
+    }
+}
+
+/// The names a folder holds in byte order, without those that start with a dot. A name that is not
+/// text comes second.
+priv fn names_in(folder: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { loom.Failure } {
+    let found = std.sys.Fs.list_lossless(folder) catch { e => fail loom.installation.read_failure(folder, e).failure() }
+    let names = [e.name.clone() for e in found.entries if !e.name.starts_with(".")]
+    names.sort()
+    (names, [loom.display_word(raw) for raw in found.invalid if raw.len() > 0 && raw[0] != '.'])
+}
+
+priv fn not_file(skill: str, path: str) -> loom.Failure {
+    defect("The skill $skill holds ${loom.escape_controls(path)}, which is not a file or a folder. Replace it with the file it stands for, or remove it.")
+}
+
+/// Adds every file below `folder`, in name order, or fails with the first entry a skill cannot hold.
+priv fn collect(skill: str, folder: str, prefix: str, mut out: Vec<SkillFile>) needs { std.sys.Fs } fails { loom.Failure } {
+    let (names, foreign) = names_in(folder)?
+    if foreign.len() > 0 { fail not_file(skill, "$prefix${foreign[0]}") }
+    for name in names {
+        let path = std.path.join(folder, name)
+        let relative = "$prefix$name"
+        let own = std.sys.Fs.stat(path) catch { e => fail loom.installation.read_failure(path, e).failure() }
+        if own.kind is .Dir {
+            collect(skill, path, "$relative/", mut out)?
+            continue
+        }
+        let .Some(st) = named_by(path)? else { fail not_file(skill, relative) }
+        if st.kind is .Dir {
+            fail defect("The skill $skill holds ${loom.escape_controls(relative)}, a link to a folder, which a skill cannot hold. Replace the link with the folder's files, or remove it.")
+        }
+        if !(st.kind is .File) { fail not_file(skill, relative) }
+        let content = std.sys.Fs.read(path) catch { e => fail loom.installation.read_failure(path, e).failure() }
+        out.push(SkillFile { path: relative, content, executable: st.mode.to_u32() & 0o111 != 0 })
+    }
+}
+
+/// The skills directly inside the folder, in name order. A file there is ignored.
+priv fn skills_in(folder: str) -> Vec<FolderSkill> needs { std.sys.Fs } fails { loom.Failure } {
+    let shown = loom.escape_controls(folder)
+    let (names, foreign) = names_in(folder)?
+    let out: Vec<FolderSkill> = []
+    for name in names {
+        let path = std.path.join(folder, name)
+        let .Some(st) = named_by(path)? else {
+            fail defect("The skills folder $shown holds ${loom.escape_controls(name)}, a link that names nothing. Point the link at the skill's folder, or remove it.")
+        }
+        if !(st.kind is .Dir) { continue }
+        if !is_skill_name(name) { fail bad_name(shown, name) }
+        let files: Vec<SkillFile> = []
+        collect(name, path, "", mut files)?
+        out.push(FolderSkill { name: name.clone(), files: judged(name, files)? })
+    }
+    if foreign.len() > 0 { fail bad_name(shown, foreign[0]) }
+    out
+}
+
+priv fn bad_name(shown: str, name: str) -> loom.Failure {
+    defect("The skills folder $shown holds a folder that is not a skill name: ${loom.escape_controls(name)}. Name each skill's folder with lowercase letters, digits, and single hyphens, such as notes.")
+}
+
+/// The embedded copy, read as the folder is: its entries that start with a dot are dropped.
+priv fn embedded_skills(copy: Vec<Skill>) -> Vec<FolderSkill> needs { Loader } fails { loom.Failure } {
+    let sorted = copy.clone()
+    sorted.sort_by({ a, b => a.name.cmp(b.name) })
+    let out: Vec<FolderSkill> = []
+    for s in sorted {
+        let files: Vec<SkillFile> = [f.clone() for f in files_of(s)? if !f.path.split("/").any({ part => part.starts_with(".") })]
+        out.push(FolderSkill { name: s.name.clone(), files: judged(s.name, files)? })
+    }
+    out
+}
+
+/// The files a skill supplies itself.
+priv fn files_of(s: Skill) -> Vec<SkillFile> needs { Loader } fails { loom.Failure } {
+    match s.files {
+        .Listed(files) => files.clone()
+        .Loaded => Loader.files(s.name)?
+        .Folder => fail defect("Skill ${loom.quoted(s.name)} names no files of its own.")
+    }
+}
+
+/// The folder's skills in name order, none when the settings name no folder.
+priv fn folder_skills(s: Settings) -> Vec<FolderSkill> needs { Loader, std.sys.Fs } fails { loom.Failure } {
+    if s.folder.is_empty() { return [] }
+    if !std.path.is_abs_in(std.path.host_flavor(), s.folder) {
+        fail defect("Plugin \"$IDENTITY\" setting \"folder\" is the relative path ${loom.escape_controls(s.folder)}, which no run resolves. Name the folder with an absolute path.")
+    }
+    let folder = std.path.normalize(s.folder)
+    let shown = loom.escape_controls(folder)
+    let found = if s.build == .Distributed && s.embedded is .Some(copy) { embedded_skills(copy)? } else {
+        if !(named_by(folder)? is .Some(st) && st.kind is .Dir) {
+            fail defect(if s.build == .Distributed {
+                "The build carried no skills folder, and $shown is not a folder. Give the folder's skills as loom.skills.Settings.embedded, which a distributed build reads."
+            } else { "Plugin \"$IDENTITY\" setting \"folder\" names $shown, which is not a folder. Create the folder, or name the folder that holds the skills." })
+        }
+        skills_in(folder)?
+    }
+    if found.len() == 0 && s.skills.len() == 0 {
+        fail defect("The skills folder $shown holds no skill. Add a folder for each skill, holding its SKILL.md, such as skills/notes/SKILL.md.")
+    }
+    for own in s.listed() {
+        if found.any({ f => f.name == own.name }) {
+            fail defect("The skills setting lists the skill ${own.name}, which the skills folder $shown holds too. Give the listed skill another name, or remove it from the list or the folder.")
+        }
+    }
+    for name in s.described() {
+        if !found.any({ f => f.name == name }) {
+            fail defect("The skills setting lists the skill $name without files, and the skills folder $shown holds no skill $name. Add a folder named $name, holding its SKILL.md, to the skills folder, or give the entry its files.")
+        }
+    }
+    found
+}
