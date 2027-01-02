@@ -1,0 +1,116 @@
+/// The lines `-v` and `-vv` show.
+///
+/// An application and its plugins log through `std.Log`, as any Blood program does. This layer shows
+/// each event on stderr once the run is verbose enough, and passes it on to the `std.Log` inside it,
+/// which is where a file or a collector goes.
+namespace loom
+
+pub layer LogLines: std.Log needs { std.Log, Out } {
+    fn enabled(level: std.log.Level, target: str) -> bool {
+        Out.screens().verbosity >= shown_from(level) || std.Log.enabled(level, target)
+    }
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        if Out.screens().verbosity >= shown_from(level) { show_event(level, msg, fields) }
+        std.Log.emit(level, target, ctx, msg, fields)
+    }
+    ..
+}
+
+priv fn shown_from(level: std.log.Level) -> i64 { if level is .Trace { 2 } else { 1 } }
+
+/// A closed stderr is not the action's fault, so the line is dropped and the action goes on.
+priv fn show_event(level: std.log.Level, msg: str, fields: [std.log.Field]) needs { Out } {
+    let c = Out.screens().err
+    let s = loom.style.new()
+    let token = match level {
+        .Trace => s.dim().faint()
+        .Debug => s.dim()
+        .Info => s.info()
+        .Warn => s.warning()
+        .Error => s.error()
+    }
+    let trace = level is .Trace
+    let indent = if trace { "  " } else { "" }
+    let mark = if trace { loom.style.Glyph.LineVerticalDashed0.marked() } else { loom.style.Glyph.PointerSmall.marked() }
+    let body = under_gutter(event_text(msg, fields, trace), c, indent.len() + c.renderer.width(mark) + 1)
+    if trace { body = token.apply(body) }
+    Out.write(.Err, line("$indent${token.apply(mark)} $body")) catch { Failure { .. } => () }
+}
+
+/// The message with each `{name}` replaced by its field, then the fields no name placed.
+priv fn event_text(msg: str, fields: [std.log.Field], trace: bool) -> str {
+    let values = std.log.own_fields(fields)
+    let placed: Vec<str> = []
+    let out = ""
+    let at: u64 = 0
+    while at < msg.len() {
+        let .Some(open) = next_brace(msg, at) else { break }
+        out.push(shown(msg[at..open]))
+        if open + 1 < msg.len() && msg.byte(open + 1) == msg.byte(open) {
+            out.push(msg[open..open + 1])
+            at = open + 2
+            continue
+        }
+        let end = name_end(msg, open)
+        if end == 0 {
+            out.push(msg[open..open + 1])
+            at = open + 1
+            continue
+        }
+        let name = msg[open + 1..end].clone()
+        let found = false
+        for f in values {
+            if f.key != name { continue }
+            let text = value_text(f.value)
+            out.push(if has_space(text) { shown(text) } else { shown_whole(text) })
+            placed.push(name.clone())
+            found = true
+            break
+        }
+        if !found { out.push(shown(msg[open..end + 1])) }
+        at = end + 1
+    }
+    out.push(shown(msg[at..msg.len()]))
+    let pairs: Vec<str> = []
+    for f in values {
+        if placed.contains(f.key) { continue }
+        let text = value_text(f.value)
+        if f.value is .Str(_) && (text.is_empty() || has_space(text) || text.contains("\"") || text.contains("=")) { text = std.json.encode<str>(text) }
+        pairs.push(loom.style.nowrap("${shown(f.key)}=${shown(text)}"))
+    }
+    if pairs.len() == 0 { return out }
+    let trailing = std.text.join(pairs, " ")
+    if !trace { trailing = loom.style.new().dim().apply(trailing) }
+    if out.is_empty() { trailing } else { "$out $trailing" }
+}
+
+priv fn next_brace(msg: str, from: u64) -> Option<u64> {
+    for i in from..msg.len() { if msg.byte(i) == '{' || msg.byte(i) == '}' { return .Some(i) } }
+    .None
+}
+
+/// Where the `}` of a name that opens at `open` sits, or 0 when no name does.
+priv fn name_end(msg: str, open: u64) -> u64 {
+    if msg.byte(open) != '{' { return 0 }
+    let i = open + 1
+    while i < msg.len() {
+        let b = msg.byte(i)
+        if b == '}' { return if i > open + 1 { i } else { 0 } }
+        let word = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        if !word { return 0 }
+        i += 1
+    }
+    0
+}
+
+priv fn has_space(text: str) -> bool { text.contains(" ") || text.contains("\t") || text.contains("\n") }
+
+priv fn value_text(v: std.log.Value) -> str {
+    match v {
+        .Str(s) => s.clone()
+        .Int(n) => "$n"
+        .Uint(n) => "$n"
+        .Float(n) => "$n"
+        .Bool(b) => "$b"
+    }
+}

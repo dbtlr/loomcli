@@ -23,6 +23,10 @@ pub struct Held {
     pub values: Vec<Supplied>
     /// Which of `values` came from a spelling given without its value.
     pub implied: Vec<u64>
+    /// The variable or file that supplied it; empty for the command line.
+    pub origin: str = ""
+    /// Why a source's value cannot be read; empty when it can.
+    pub refused: str = ""
 }
 
 pub struct Bound { pub name: str, pub words: Vec<Vec<u8>> }

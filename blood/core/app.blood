@@ -15,6 +15,7 @@ pub struct Invocation {
     pub selection: Option<Selection> = .None
     /// The encoding a failure is written in, which the view decides unless a plugin sets it.
     pub encoding: str = ""
+    pub env: Environment = Environment.new()
 }
 
 /// The encoding the selected view promises; empty for text.
@@ -89,6 +90,8 @@ pub fn Fault.code(f: Fault) -> str {
 pub service App {
     /// Adds what this layer contributes to the graph. A plugin calls the layers inside it first.
     fn declare(mut g: Graph) -> ()
+    /// Adds variables before any input is read from them. It runs for every command line.
+    fn environment(mut env: Environment) -> () fails { Failure } { () }
     /// Settles what the run shows before anything prints, such as the view `--format` selects. It runs
     /// even when the command line has a fault.
     fn prepare(mut inv: Invocation) -> () { () }
@@ -120,7 +123,8 @@ pub fn graph() -> Graph needs { App } {
 pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out, std.sys.Env, std.sys.Stdio } {
     let g = graph()
     let grammar = Grammar.of(g)
-    Out.settle(screens(g, words))
+    let env = read_environment()
+    Out.settle(screens(g, words, env))
     let parsed = parse(grammar, words)
     let path = grammar.commands[parsed.command].path.clone()
     let inv = Invocation { graph: g, path, parsed }
@@ -129,9 +133,13 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out, std.sys.Env, std.sys.Stdio 
         if c.result is .Some(r) { inv.view = if terminal { r.default.clone() } else { r.piped.clone() } }
     }
     let piped = inv.view.clone()
+    let prepared = try App.environment(mut env)
+    fill_from_environment(mut inv, env)
+    inv.env = env
     App.prepare(mut inv)
     // A failure keeps the encoding an operator asked for, and not one a pipe merely implied.
     if inv.encoding.is_empty() && inv.view != piped { inv.encoding = inv.media_type() }
+    if move prepared is .Err(f) { return report(inv, f) }
     match move (try execute(grammar, inv)) {
         .Ok(.Done) => 0
         .Ok(.Answered { exit }) => exit
@@ -141,13 +149,9 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out, std.sys.Env, std.sys.Stdio 
 
 /// How both destinations show text: the application's policy, what the terminal can do, and the
 /// choices `words` make. It reads the words directly, so a report of a bad command line honors them.
-priv fn screens(g: Graph, words: [Vec<u8>]) -> Screens needs { std.sys.Env, std.sys.Stdio } {
+priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs { std.sys.Stdio } {
     let env: Map<str, str> = Map.new()
-    for e in std.sys.Env.vars_bytes() {
-        let key: Option<str> = try e.key.to_str()
-        let value: Option<str> = try e.value.to_str()
-        if key is .Some(k) { if value is .Some(v) { env.insert(k.clone(), v.clone()) } }
-    }
+    for name in given.names { if given.text(name) is .Some(v) { env.insert(name.clone(), v.clone()) } }
     let (color, level) = choices(g, words)
     let policy = g.rendering.chosen(color)
     let palette = g.theme.palette(.None)
@@ -199,6 +203,7 @@ priv fn execute(grammar: Grammar, inv: Invocation) -> Outcome needs { App } fail
         fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command) })
     }
     let issues: Vec<Issue> = []
+    refused_values(inv, mut issues)
     App.check(inv, mut issues)
     if issues.len() > 0 {
         let lines = std.text.join([i.message.clone() for i in issues], "\n")

@@ -1,0 +1,74 @@
+namespace loom.sources_tests
+
+@derive(loom.Command)
+enum App { Read(ReadArgs) }
+
+@derive(loom.Command)
+struct ReadArgs {
+    /// Keep at most this many.
+    @loom.Command(short: "m", alias: "max", env: "OLD_LIMIT SOURCES_LIMIT") limit: Option<u64>
+    /// Mark each row.
+    @loom.Command(env: "SOURCES_MARK") mark: bool
+}
+
+layer Live: loom.App needs { loom.Out, std.Log } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "sources"
+        loom.Command.declare<App>(mut g.root)
+        g.globals.push(loom.OptionNode { name: "verbose", short: "v", kind: .Count, mark: .Verbose })
+    }
+    fn environment(mut env: loom.Environment) -> () fails { loom.Failure } { let _ = env.add("SOURCES_MARK", std.bytes.of_str("no")) }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Read(a) => {
+                std.Log.debug("Reading {file}.", [.Str("file", "a b"), .Uint("size", 3)])
+                std.Log.trace("Kept {{all}}.")
+                loom.print("${a.limit ?? 99} ${a.mark}")?
+            }
+        }
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
+
+struct Ran { exit: u8, out: str, err: str }
+
+fn run(line: str, env: [(str, str)]) -> Ran needs { loom.App, loom.Out, std.sys.Env, std.sys.Env.TestControl, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    for name in ["SOURCES_LIMIT", "SOURCES_MARK", "OLD_LIMIT"] { std.sys.Env.Test.unset(name) }
+    for (name, value) in env { std.sys.Env.Test.set(name, value) }
+    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+    let exit = loom.run(words)
+    Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+/// The sentences are the shared `sources-env-*` cases.
+test "a variable fills what the words leave out" {
+    provide { World } {
+        assert run("read", [("SOURCES_LIMIT", "1")]).out == "1 false\n"
+        assert run("read -m 2", [("SOURCES_LIMIT", "1")]).out == "2 false\n"
+        assert run("read", [("SOURCES_LIMIT", "1"), ("OLD_LIMIT", "7")]).out == "7 false\n"
+        assert run("read", [("SOURCES_LIMIT", "")]).out == "99 false\n"
+        assert run("read", [("SOURCES_MARK", "Yes")]).out == "99 true\n"
+    }
+}
+
+test "a variable that cannot be read names itself" {
+    provide { World } {
+        let r = run("read", [("SOURCES_LIMIT", "many"), ("SOURCES_MARK", "maybe")])
+        assert r.exit == 2 && r.out == ""
+        assert r.err.contains("sources: Option \"--limit\" (from SOURCES_LIMIT): Expected a whole number of at least 0.\n")
+        assert r.err.contains("sources: Option \"--mark\" (from SOURCES_MARK): Use true, false, yes, no, y, n, on, off, 1, or 0.\n")
+    }
+}
+
+test "detail lines show at the level they belong to" {
+    provide { World } {
+        assert run("read", []).err == ""
+        assert run("read -v", []).err == "\u{203a} Reading a b. size=3\n"
+        assert run("read -vv", []).err == "\u{203a} Reading a b. size=3\n  \u{2506} Kept {all}.\n"
+    }
+}

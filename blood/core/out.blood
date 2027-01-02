@@ -22,7 +22,7 @@ pub struct Screens {
 /// Text a captured call wrote, in place of writing it.
 pub struct Captured { pub out: str = "", pub err: str = "" }
 
-pub service Out {
+pub shareable service Out {
     /// Sets how both destinations show text, once the run knows.
     fn settle(screens: Screens) -> ()
     fn screens() -> Screens
@@ -104,6 +104,12 @@ priv fn note(text: str, glyph: loom.style.Glyph, style: loom.style.Style, from: 
     let c = screens.err
     let mark = glyph.marked()
     let gutter = c.renderer.width(mark) + 1
+    let laid = under_gutter(text, c, gutter)
+    Out.write(.Err, line("${style.apply(mark)} $laid"))?
+}
+
+/// Text wrapped to the destination, with every line after its first moved right by `gutter`.
+priv fn under_gutter(text: str, c: Context, gutter: u64) -> str {
     let body = text.clone()
     if c.columns is .Some(columns) {
         body = c.renderer.expand_tabs(text)
@@ -121,5 +127,5 @@ priv fn note(text: str, glyph: loom.style.Glyph, style: loom.style.Style, from: 
         }
         laid.push(lines[i])
     }
-    Out.write(.Err, line("${style.apply(mark)} $laid"))?
+    laid
 }
