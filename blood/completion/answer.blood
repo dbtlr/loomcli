@@ -166,7 +166,7 @@ priv fn asked(l: loom.Located, input: Input) -> Option<Offers> needs { Completer
         .Ok(.None) => .None
         .Err(f) => {
             let name = match input { .Option { name } => name.clone(), .Argument { name } => name.clone() }
-            std.Log.warn(COMPLETER_FAILED, [.Str("command", std.text.join(l.path, " ")), .Str("input", name), .Str("error", f.message)])
+            std.Log.log(.Warn, IDENTITY, COMPLETER_FAILED, [.Str("command", std.text.join(l.path, " ")), .Str("input", name), .Str("error", f.message)])
             .Some(Offers { directive: ERROR })
         }
     }

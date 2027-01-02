@@ -226,3 +226,19 @@ test "counts, times and shares read as the reference's" {
     assert row_shares(8, [5, 5]) == [4, 4] && row_shares(19, [5, 5, 5, 5, 5]) == [4, 4, 4, 4, 3] && row_shares(4, [1, 5]) == [1, 3]
     assert row_shares(7, [5, 0, 5]) == [4, 0, 3] && row_shares(20, [2, 5, 1]) == [2, 5, 1] && row_shares(8, [5, 5, 1]) == [4, 3, 1] && row_shares(5, []) == []
 }
+
+test "each step of a line is an event for a host that watches, in plain words" {
+    provide { Bench } {
+        let inv = at(Place { terminal: false })
+        loom.Out.watch(true)
+        progress<()>(inv, Progress { label: loom.style.new().bold().apply("Fetching"), total: .Some(2.0) }) { line =>
+            line.update(Update { completed: .Some(1.0) })
+            let task = line.task(Progress { label: "one" })
+            task.skip(.Some("none"))?
+        }?
+        loom.Out.watch(false)
+        let seen: Vec<str> = []
+        while loom.Out.next_progress() is .Some(p) { seen.push("${p.state} ${p.label} ${p.completed ?? -1.0}/${p.total ?? -1.0}") }
+        assert std.text.join(seen, "\n") == "ProgressState.Started Fetching 0.0/2.0\nProgressState.Updated Fetching 1.0/2.0\nProgressState.Started one -1.0/-1.0\nProgressState.Skipped none -1.0/-1.0\nProgressState.Ended Fetching 1.0/2.0"
+    }
+}

@@ -85,8 +85,16 @@ priv fn open_progress(run: Run, p: Progress, style: Style) -> Line needs { Stage
         text
     }
     if !run.surface.redraws { say_start(p.label) }
+    started(p)
     Line { tree, line: 0 }
 }
+
+/// Tells a host that watches the call where the work is, such as an MCP client.
+priv fn report(state: loom.ProgressState, label: str, completed: Option<f64>, total: Option<f64>) -> () needs { loom.Out } {
+    loom.Out.progress(loom.Progress { state, label: loom.Out.screens().err.renderer.plain(label), completed, total })
+}
+
+priv fn started(p: Progress) -> () needs { loom.Out } { report(.Started, p.label, if p.total.is_some() { .Some(0.0) } else { .None }, p.total) }
 
 /// The run is over, so lines that close from here on close as cancelled.
 priv fn mark_cancelled() -> () needs { Stage } {
@@ -152,12 +160,22 @@ pub fn Line.task(l: Line, p: Progress) -> Line needs { Stage, loom.Out } {
         text
     }
     if plain { say_start(indented(p.label, depth)) }
+    if line != std.u64.MAX { started(p) }
     Line { tree: l.tree, line }
 }
 
 /// Changes what the line shows, and draws it.
-pub fn Line.update(l: Line, u: Update) -> () needs { Stage } {
-    quietly() { mut s, now => update_line(mut s, l.tree, l.line, u, now) }
+pub fn Line.update(l: Line, u: Update) -> () needs { Stage, loom.Out } {
+    let now_at: Option<Update> = .None
+    quietly() { mut s, now =>
+        let text = update_line(mut s, l.tree, l.line, u, now)
+        if open_line(s, l.tree, l.line) is .Some(t) {
+            let n = s.trees[t].nodes[l.line]
+            now_at = .Some(Update { completed: n.completed, total: n.total, label: .Some(n.label.clone()) })
+        }
+        text
+    }
+    if now_at is .Some(at) { report(.Updated, at.label.clone() ?? "", at.completed, at.total) }
 }
 
 /// Adds marked text to the line's log. The next frame shows its newest rows.
@@ -188,6 +206,9 @@ priv fn over(l: Line, how: End, message: Option<str>) -> () needs { Stage, loom.
 
 priv fn say_ended(said: Vec<Ended>) -> () needs { loom.Out } fails { loom.Failure } {
     for e in said {
+        let state: loom.ProgressState = match e.how { .Success | .Clear => .Ended, .Failure => .Failed, .Skip => .Skipped, .Warn => .Warned, .Cancel => .Cancelled }
+        report(state, e.label, e.completed, e.total)
+        if !e.written { continue }
         if !e.kept.is_empty() { loom.Out.write(.Err, kept_log(e.kept, e.depth, loom.Out.screens().err))? }
         let text = indented(e.label, e.depth)
         match e.how {

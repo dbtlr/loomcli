@@ -104,7 +104,7 @@ priv fn walk(start: str, most: Option<u64>, stop: std.url.Url -> bool) -> Ended 
         stop_if_cancelled()?
         // The query and the user information may carry a signature or a credential.
         let shown = "${at.origin()}${at.path}"
-        std.Log.trace("Requested {url}.", [.Str("url", shown)])
+        std.Log.log(.Trace, IDENTITY, "Requested {url}.", [.Str("url", shown)])
         let opened = match move (try http.Client.open(request_for(at.href(), most ?? MAX_TEXT))) {
             .Ok(o) => o
             .Err(e) => {

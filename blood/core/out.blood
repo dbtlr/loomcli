@@ -30,7 +30,7 @@ pub fn Screens.log_screen(s: Screens) -> LogScreen {
 }
 
 @derive(Copy, std.Eq, std.Show)
-pub enum ProgressState { Started, Updated, Ended, Skipped, Warned, Cancelled }
+pub enum ProgressState { Started, Updated, Ended, Failed, Skipped, Warned, Cancelled }
 
 /// How far a long action is. Nothing prints it: it is for a host that watches the call.
 pub struct Progress {

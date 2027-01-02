@@ -98,8 +98,9 @@ priv struct Tree {
 @derive(Copy)
 priv struct Seat { tree: u64, line: u64, drawn: u64 = 0 }
 
-/// What an end writes where nothing redraws: each line over, and the log it keeps.
-priv struct Ended { how: End, label: str, depth: u64, kept: Vec<str> }
+/// A line that is over. `written` is whether it is printed once, with the log it keeps, because nothing
+/// redraws.
+priv struct Ended { how: End, label: str, depth: u64, kept: Vec<str>, completed: Option<f64>, total: Option<f64>, written: bool }
 
 priv fn node_of(p: Progress, spinner: Spinner, parent: u64, depth: u64, now: u64) -> Node {
     Node {
@@ -354,10 +355,11 @@ priv fn end_line(mut s: Scene, tree: u64, line: u64, how: End, label: Option<str
         s.trees[t].nodes[id].over = .Some(Over { how, elapsed_ms: spent, order })
         if keeps_log(how) { s.trees[t].nodes[id].kept = kept_lines(s.trees[t].nodes[id].log) }
         s.trees[t].nodes[id].log.lines = []
-        if place.is_none() && how != .Clear {
-            let n = s.trees[t].nodes[id]
-            said.push(Ended { how, label: n.label.clone(), depth: n.depth, kept: n.kept.clone() })
-        }
+        let n = s.trees[t].nodes[id]
+        said.push(Ended {
+            how, label: n.label.clone(), depth: n.depth, kept: n.kept.clone(), completed: n.completed, total: n.total
+            written: place.is_none() && how != .Clear
+        })
         if !keeps_log(how) && (how == .Clear || !s.trees[t].nodes[id].keep_tasks) {
             for child in s.trees[t].nodes[id].children.clone() { remove_branch(mut s.trees[t], child) }
         }

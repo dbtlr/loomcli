@@ -1,6 +1,8 @@
 /// Installs the dotenv files of the working folder into a run.
 namespace loom.dotenv
 
+pub const IDENTITY: str = "@loomcli/plugins/dotenv"
+
 /// Adds the variables `names` chooses from the dotenv files to the run's environment. A variable the
 /// operator set is never replaced, and a child process sees only the operator's own.
 pub layer Plugin(names: Names): loom.App needs { loom.App, loom.Out, std.Log, std.sys.Fs } {
@@ -33,11 +35,11 @@ priv fn warn_all(warnings: Vec<loom.Phrase>) needs { loom.Out } fails { loom.Fai
 priv fn note(n: Note) needs { std.Log } {
     let line = sentence_of(n).english
     match n {
-        .Imported { count, file } => std.Log.debug(line, [.Uint("count", count), .Str("file", file)])
+        .Imported { count, file } => std.Log.log(.Debug, IDENTITY, line, [.Uint("count", count), .Str("file", file)])
         .Skipped { name, file, why } => if why is .Specific { file: from } {
-            std.Log.trace(line, [.Str("name", name), .Str("file", file), .Str("specific", from)])
+            std.Log.log(.Trace, IDENTITY, line, [.Str("name", name), .Str("file", file), .Str("specific", from)])
         } else {
-            std.Log.trace(line, [.Str("name", name), .Str("file", file)])
+            std.Log.log(.Trace, IDENTITY, line, [.Str("name", name), .Str("file", file)])
         }
     }
 }

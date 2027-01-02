@@ -38,7 +38,7 @@ priv fn generate(g: loom.Graph, out: str) needs { loom.Out, std.Log, std.sys.Fs 
     }
     for f in files {
         loom.installation.replace_file(f.path, f.content, f.mode) catch { e => fail loom.installation.write_failure(f.path, e) }
-        std.Log.info("File written.", [.Str("path", f.path)])
+        std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", f.path)])
     }
     loom.success(wrote(files.len(), folder))?
 }

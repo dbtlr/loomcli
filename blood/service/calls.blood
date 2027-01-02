@@ -43,7 +43,7 @@ priv fn run_call(a: Asked, env: Vec<(str, str)>, limit: Option<u64>) -> Ended ne
     ended
 }
 
-priv fn note_call(a: Asked) needs { std.Log } { std.Log.debug("Ran {call}.", [.Str("call", a.text())]) }
+priv fn note_call(a: Asked) needs { std.Log } { std.Log.log(.Debug, IDENTITY, "Ran {call}.", [.Str("call", a.text())]) }
 
 /// Reads a state, which an answer of any kind may leave unknown.
 priv fn read_call(t: Target, a: Asked) -> Ended needs { Machine, std.Log } fails { loom.Failure } {
@@ -59,7 +59,7 @@ priv fn expect(name: str, a: Asked, env: Vec<(str, str)>, accepted: Vec<u64>, ch
         fail fatal(if a.report.is_some() { loom.style.escape(manager_missing_note(name, a.program)) } else { program_missing(name, a.program) })
     }
     if !changes || !accepted.contains(code) { note_call(a) } else {
-        std.Log.info("Program run.", [.Str("arguments", std.text.join(a.args, " ")), .Uint("code", code), .Str("program", a.program)])
+        std.Log.log(.Info, IDENTITY, "Program run.", [.Str("arguments", std.text.join(a.args, " ")), .Uint("code", code), .Str("program", a.program)])
     }
     if !accepted.contains(code) { fail fatal(if a.report is .Some(r) { exited(a.text(), code, r) } else { program_exited(a.text(), code) }) }
     (code, stdout.clone())

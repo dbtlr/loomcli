@@ -67,7 +67,7 @@ priv fn create_output(t: Target, output: str, found: Found) needs { Machine, std
             fail e.clone()
         }
     }
-    std.Log.info("File written.", [.Str("path", output)])
+    std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", output)])
 }
 
 /// Fails a start whose output file is gone, because the manager would create one others can read.

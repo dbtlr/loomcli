@@ -295,7 +295,7 @@ priv fn accept_all(mut p: std.sys.Poller, mut s: Server, mut fds: Vec<std.os.Fd>
                 let code = code_name(e.kind)
                 // A client that left before it was accepted is nobody's trouble.
                 if code == "ECONNABORTED" { continue }
-                std.Log.error("The HTTP server could not accept a connection ({code}). It will keep serving; free system resources if this continues.", [.Str("code", code)])
+                std.Log.log(.Error, IDENTITY, "The HTTP server could not accept a connection ({code}). It will keep serving; free system resources if this continues.", [.Str("code", code)])
                 std.sys.Clock.sleep(std.time.nanos(ACCEPT_PAUSE_NS))
                 return
             }
@@ -389,19 +389,19 @@ priv fn screen(mut s: Server, i: u64, h: Head) -> bool needs { Authorize, std.Lo
     if h.headers.get("origin") is .Some(origin) {
         // Any page is another site's, because the server serves none. This keeps a page that rebinds its
         // name to this address from reaching the tools.
-        std.Log.debug("Refused a request from origin {origin}, because this server answers no browser request.", [.Str("origin", origin)])
+        std.Log.log(.Debug, IDENTITY, "Refused a request from origin {origin}, because this server answers no browser request.", [.Str("origin", origin)])
         refuse(mut s.conns[i], 403, error_body(INVALID_REQUEST, BROWSER_REFUSED), [])
         return false
     }
     match (try Authorize.allows(h.headers)) {
         .Ok(true) => ()
         .Ok(false) => {
-            std.Log.debug("Refused a request the authorize hook did not allow.")
+            std.Log.log(.Debug, IDENTITY, "Refused a request the authorize hook did not allow.")
             refuse(mut s.conns[i], 401, "", [("www-authenticate", "Bearer")])
             return false
         }
         .Err(e) => {
-            std.Log.error("The authorize hook threw, so the request was answered 500.", [.Str("error", e.message)])
+            std.Log.log(.Error, IDENTITY, "The authorize hook threw, so the request was answered 500.", [.Str("error", e.message)])
             s.broken = true
             refuse(mut s.conns[i], 500, error_body(INTERNAL_ERROR, AUTHORIZATION_FAILED), [])
             return false

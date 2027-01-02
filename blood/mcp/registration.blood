@@ -83,7 +83,7 @@ priv fn ask(e: Errand, agent: str, words: Vec<str>) -> Said needs { std.sys.Proc
 priv fn change_agent(e: Errand, agent: str, words: Vec<str>) -> Said needs { std.sys.Process, std.Log } fails { loom.Failure } {
     let said = ask(e, agent, words)?
     if said.code == .Some(0) {
-        std.Log.info("Program run.", [.Str("arguments", loom.views.stringify(list_value([text_value(w) for w in words]))), .Uint("code", 0), .Str("program", agent)])
+        std.Log.log(.Info, IDENTITY, "Program run.", [.Str("arguments", loom.views.stringify(list_value([text_value(w) for w in words]))), .Uint("code", 0), .Str("program", agent)])
     }
     said
 }
@@ -109,7 +109,7 @@ priv fn read_records(e: Errand, agents: Vec<str>) -> Vec<Option<loom.installatio
         match file.read_registration() catch { x => fail x.failure() } {
             .Refused(r) => fail loom.Failure.fatal(record_unreadable(e.app, r.path, e.child))
             .Found(r) => {
-                std.Log.trace("Checked {path}.", [.Str("path", file.path())])
+                std.Log.log(.Trace, IDENTITY, "Checked {path}.", [.Str("path", file.path())])
                 out.push(r.clone())
             }
         }

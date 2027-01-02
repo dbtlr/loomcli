@@ -99,6 +99,6 @@ priv fn write_cache(folder: str, line: str) -> str needs { std.sys.Fs, std.Log }
     std.sys.Fs.make_dir_all(folder)?
     let path = std.path.join(folder, CACHE_FILE)
     std.sys.Fs.write_atomic(path, line)?
-    std.Log.info("File written.", [.Str("path", path)])
+    std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", path)])
     path
 }

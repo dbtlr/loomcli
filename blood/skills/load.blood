@@ -55,7 +55,7 @@ fn Run.load(r: Run, choice: Choice) -> LoadedSkills needs { Loader, std.Log, std
     let left_out: Vec<LeftOut> = []
     let out = load(r.graph, r.settings, choice, mut left_out)?
     for l in left_out {
-        std.Log.trace("Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.", [.Str("path", l.path), .Str("skill", l.skill)])
+        std.Log.log(.Trace, IDENTITY, "Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.", [.Str("path", l.path), .Str("skill", l.skill)])
     }
     out
 }

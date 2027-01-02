@@ -149,7 +149,7 @@ priv fn listed_digest(r: Ready, found: Found, sums: str) -> str fails { loom.Fai
 priv fn download(r: Ready, found: Found, hex: str) -> Vec<u8> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
     let bytes = fetch_asset(download_url(found.repository, found.tag, r.asset))?
     if loom.installation.digest_of(bytes) != "sha256:$hex" { fail fatal(mismatch(r.asset, found.tag, found.repository)) }
-    std.Log.debug("Verified {asset} against SHA256SUMS.", [.Str("asset", r.asset)])
+    std.Log.log(.Debug, IDENTITY, "Verified {asset} against SHA256SUMS.", [.Str("asset", r.asset)])
     bytes
 }
 
@@ -183,7 +183,7 @@ priv fn write_record(r: Ready, version: Version, bytes: [u8]) needs { std.Log, s
         loom.installation.replace_file(path, line, .Some(RECORD_MODE))?
     }
     if written.is_err() { fail fatal(record_write(r.name, version.text)) }
-    std.Log.info("File written.", [.Str("path", path)])
+    std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", path)])
 }
 
 /// Finds, checks and places a release, then tells the operator and runs the author's work.
@@ -195,7 +195,7 @@ priv fn update(name: str, facts: Facts, asked: Asked) needs { http.Client, loom.
     }
     if asked.named.is_none() && !asked.check {
         if !found.version.outranks(r.running) { return loom.success(not_newer(r, found.version))? }
-        std.Log.debug("Resolved {tag} on the {channel} channel.", [.Str("channel", r.channel), .Str("tag", found.tag)])
+        std.Log.log(.Debug, IDENTITY, "Resolved {tag} on the {channel} channel.", [.Str("channel", r.channel), .Str("tag", found.tag)])
     }
     let sums = if found.sums is .Some(text) { text.clone() } else {
         let (repository, text) = fetch_sums(found.repository, found.tag)?
@@ -209,7 +209,7 @@ priv fn update(name: str, facts: Facts, asked: Asked) needs { http.Client, loom.
     place(r, bytes)?
     // Nothing from here to the record reads a cancellation, so a run that replaced the program also
     // records it.
-    std.Log.info("Binary replaced.", [.Str("from", r.running.text), .Str("path", r.path), .Str("to", found.version.text)])
+    std.Log.log(.Info, IDENTITY, "Binary replaced.", [.Str("from", r.running.text), .Str("path", r.path), .Str("to", found.version.text)])
     write_record(r, found.version, bytes)?
     loom.success(updated_line(name, r.running.text, found.version.text))?
     AfterReplace.run(Replaced { name: name.clone(), previous: r.running.text.clone(), current: found.version.text.clone(), path: r.path.clone() })?

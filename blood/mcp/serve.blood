@@ -113,7 +113,7 @@ priv fn progress_text(p: loom.Progress) -> str {
     let parts: Vec<str> = []
     if !p.label.is_empty() { parts.push(p.label.clone()) }
     if p.completed is .Some(n) { parts.push(if p.total is .Some(t) { "${number_text(n)}/${number_text(t)}" } else { number_text(n) }) }
-    parts.push(match p.state { .Started => "(started)", .Updated => "(updated)", .Ended => "(ended)", .Skipped => "(skipped)", .Warned => "(warned)", .Cancelled => "(cancelled)" })
+    parts.push(match p.state { .Started => "(started)", .Updated => "(updated)", .Ended => "(ended)", .Failed => "(failed)", .Skipped => "(skipped)", .Warned => "(warned)", .Cancelled => "(cancelled)" })
     std.text.join(parts, " ")
 }
 
