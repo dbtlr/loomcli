@@ -17,7 +17,7 @@ An experimental port of Loom CLI. Start with the repository's [AGENTS.md](../AGE
 | A validator | The `loom.Value` trait on the type an input reads. `@derive(loom.Value)` on an enum is a closed set of words |
 | An option that takes several words | A field whose type is a tuple, such as `Option<(u64, u64)>` |
 | A declaration mistake | The compiler, within one type. `core/rules.blood`, across the layers of an application, before anything runs |
-| A plugin setting, a view or an encoder an author supplies | A trait implementation chosen by type, or a parameter of the plugin's layer. Never a stored function |
+| A plugin setting, a view or an encoder an author supplies | A trait implementation or a layer parameter. Stored functions support pure, noncapturing behavior without declared failures |
 | An application's `main` | `provide { loom.Host, Live, plugins.. } { loom.main_with_args() }`, which lists everything the program may touch |
 | `finally` blocks and `signal` under Ctrl-C | `loom.main_on_signals()`, which cancels the run's scope, and `defer`. `main_with_args` ends at once, as every Blood program does |
 | Aborting one run | Cancelling the `scope` it runs in. An action fails with `loom.Failure.cancelled()` |
@@ -27,11 +27,16 @@ Never work around the language to copy a TypeScript or Rust shape. Find the Bloo
 
 ## Writing a plugin
 
-- Add options with `g.add_globals`, `c.attach`, or the typed `g.add_global_options<T>` and `g.attach_options<T>`. Add Commands with `g.add_commands` or `g.add_plugin_commands<T>`. They keep every page in the reference's order.
-- Read your own options by the names you declared, with `loom.own_options<T>`, `inv.held` or `inv.option`. An application may have renamed or removed them, which `loom.Edits` does.
-- An application lists the outermost plugin last: `provide { loom.Host, Live, .., loom.format.Plugin(..), loom.help.Plugin(..), loom.Edits([..]) }`. That is the reference's order reversed.
-- `judge` sees the finished graph, `claim` takes an unknown long option, `answer` runs ahead of a fault, `prepare` settles the view, `check` reports inputs, `dispatch` wraps the action, and `configure` fills options from a file. Forward with `..` or by calling the layer inside first.
-- `loom.call` runs a Command by name and returns what it wrote. `loom.locate` places a half-typed word.
+Each phase runs through the same `loom.App` layers. Forward operations you do not implement with `..`. The last layer in `provide` wraps the earlier ones. That determines middleware precedence. Every layer can participate in a tool call on either side of `loom.mcp.Plugin`.
+
+1. In `declare`, add Commands and globals. Declare once per graph. In `attach`, contribute options and views across the complete tree with `g.attach_options<T>` or `c.attach`. Call the inner operation first in both phases.
+2. In `edit`, apply application changes after attachments, including `loom.Edits` and presentation order. Read your options by their original names with `loom.own_options<T>`, `inv.held` or `inv.option`.
+3. In `judge(g, mut faults)`, inspect the finished graph by borrow and append findings. Check configuration links, service routes and projection conflicts here. A graph with faults cannot dispatch.
+4. At run time, `claim` takes an unknown long option, `configure` fills options from a file, `prepare` settles the view, `answer` can respond ahead of an input fault, and `check` reports input issues. `loom.locate` places a half-typed word.
+
+Use `loom.App.dispatch(inv, invoke)?` to continue the current invocation. To start another Command, an action or middleware calls the scoped `invoke: loom.Call -> loom.Reply` it received at dispatch. This starts at the outermost layer with the assembled graph and prepared environment. The child has its own inputs, output capture and failure, and shares the enclosing cancellation scope. An embedding host calls `loom.call` with the complete application in scope. MCP uses the same named invocation path. Its option exposure applies to the tool call alone.
+
+A plugin that holds per-call state can save and restore it in `begin_call` and `end_call`. These surround each named call from before configuration through failure reporting, including early answers. Enter outer layers first and leave them last. Calls nest synchronously. MCP continues to serve one tool call at a time.
 
 ## Rules
 
