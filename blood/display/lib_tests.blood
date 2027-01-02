@@ -43,3 +43,32 @@ test "every core token has a color" {
     for name in loom.style.CORE_TOKENS { assert t.names().contains(name) }
     assert t.adapts()
 }
+
+/// Says what the run's switches came to.
+layer Switches: loom.App needs { loom.App, loom.Out } {
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        loom.print("${inv.marked(.Interaction) ?? true} ${loom.Out.screens().background}")?
+        .Done
+    }
+    ..
+}
+
+test "--no-input and its variable turn questions off" {
+    provide { World, loom.display.Interaction(["APP_INPUT"]), Switches } {
+        assert loom.testing.run("say").out.starts_with("true ")
+        assert loom.testing.run("say --no-input").out.starts_with("false ")
+        std.sys.Env.Test.set("APP_INPUT", "false")
+        assert loom.testing.run("say").out.starts_with("false ")
+    }
+}
+
+test "--background picks a side of an adaptive color, attached or as the next word" {
+    provide { World, loom.display.Theme(loom.style.Theme.new()), loom.display.Background } {
+        std.sys.Env.Test.set("COLORTERM", "truecolor")
+        let dark = loom.testing.run("say --color").out
+        let light = loom.testing.run("say --color --background=light").out
+        assert dark != light && loom.testing.run("say --color --background light").out == light
+        assert loom.testing.run("say --color --background dark").out == dark
+        assert loom.testing.run("say --background=blue").err == "app: Option \"--background\": Supply dark or light.\n"
+    }
+}

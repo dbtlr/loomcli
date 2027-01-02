@@ -31,6 +31,54 @@ pub layer Plain: loom.App needs { loom.App } {
     ..
 }
 
+/// Adds `--no-input`, which turns every question off for a run. A variable in `env` that holds `false`
+/// does the same.
+pub layer Interaction(env: Vec<str>): loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode {
+            mark: .Interaction, env: env.clone(), kind: .Boolean { polarity: .Negative }
+            ..control("interaction", "input", "Ask no questions, and take every answer from options.")
+        }])
+    }
+    ..
+}
+
+/// What `--background` takes.
+priv struct Backdrop { name: str }
+
+impl loom.Value for Backdrop {
+    fn read(word: str) -> Backdrop fails { loom.Issues } {
+        if loom.style.Background.from_name(word).is_none() { fail loom.Issues.one("Supply dark or light.") }
+        Backdrop { name: word.clone() }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"string","enum":["dark","light"]}"#) }
+}
+
+@derive(loom.Command)
+priv struct BackgroundOptions {
+    /// Pick colors for this terminal background instead of detecting it.
+    background: Option<Backdrop>
+}
+
+/// Adds `--background`, which chooses between the two sides of an adaptive color.
+pub layer Background: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_global_options<BackgroundOptions>("$PACKAGE/background")
+        for o in mut g.globals {
+            if o.plugin != "$PACKAGE/background" { continue }
+            o.mark = .Background
+            o.control = true
+        }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        loom.check_options<BackgroundOptions>(inv, "$PACKAGE/background", mut issues)
+    }
+    ..
+}
+
 /// Adds `-v, --verbose` and `-q, --quiet`.
 pub layer Verbose: loom.App needs { loom.App } {
     fn declare(mut g: loom.Graph) -> () {

@@ -1,0 +1,81 @@
+/// A long option nothing declares, which a plugin may recognize.
+///
+/// The words are read as usual first. While the earliest fault is an unknown long option, the layers are
+/// asked about it, and a claim takes its words away or puts others in their place. Partial reading for
+/// completion and a call by name ask nobody.
+namespace loom
+
+/// What a plugin makes of an unknown long option.
+@derive(std.Eq, std.Show)
+pub struct Claim {
+    /// Whether the option takes a value: the attached one, or else the next word.
+    pub takes_value: bool
+    /// Whole option words to read instead, each with its value attached, as in `--eq=type:note`. None of
+    /// them is offered to a plugin again. Without one, the option is left in [[Parsed.claimed]].
+    pub remap: Vec<str> = []
+}
+
+/// An unknown option a plugin handles itself.
+@derive(std.Eq, std.Show)
+pub struct Claimed { pub spelling: str, pub value: Option<Vec<u8>> }
+
+/// The name part of a long option word, when the word is one and the name could be declared.
+priv fn long_name(word: [u8]) -> Option<str> {
+    if word.len < 3 || word[0] != '-' || word[1] != '-' || word[2] == '-' { return .None }
+    let name = display_word(word[0..find_equals(word) ?? word.len])
+    for b in std.bytes.of_str(name) { if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.') { return .None } }
+    .Some(name)
+}
+
+/// The choices a run settled before its words were read, which no plugin can change any more.
+priv fn is_settled(g: Graph, word: str) -> bool {
+    let name = long_name(std.bytes.of_str(word)) ?? return false
+    g.globals.any({ o => o.mark is .Color | .Plain | .Background | .Verbose | .Quiet && o.longs().contains(name) })
+}
+
+/// Reads the words, offering each unknown long option to the layers.
+priv fn parse_claiming(g: Graph, grammar: Grammar, words: [Vec<u8>]) -> Parsed needs { App } fails { Failure } {
+    let left = [w.clone() for w in words]
+    let claimed: Vec<Claimed> = []
+    // Words before this one were read already, or came from a claim.
+    let from: u64 = 0
+    let out = parse(grammar, left)
+    loop {
+        let .Some(.UnknownOption { spelling: typed, .. }) = out.fault else { break }
+        let spelling = typed.clone()
+        let .Some(at) = place_of(left, spelling, from) else { break }
+        let attached = find_equals(left[at])
+        let next: Option<Vec<u8>> = if at + 1 < left.len() && !refuses_value(left[at + 1]) { .Some(left[at + 1].clone()) } else { .None }
+        let value: Option<Vec<u8>> = if attached is .Some(e) { .Some(left[at][e + 1..left[at].len()].to_vec()) } else { next }
+        let path = grammar.commands[out.command].path.clone()
+        let .Some(c) = App.claim(path, spelling, value, attached.is_some())? else { break }
+        if c.takes_value && value.is_none() {
+            out.fault = .Some(.MissingValue { spelling, stopped: at + 1 < left.len() })
+            break
+        }
+        if !c.takes_value && attached.is_some() {
+            out.fault = .Some(.UnexpectedValue { spelling, refusal: .Flag })
+            break
+        }
+        if c.remap.any({ w => is_settled(g, w) }) { break }
+        let end = at + 1 + (if c.takes_value && attached.is_none() { 1 } else { 0 })
+        let rest = left[end..left.len()].to_vec()
+        left = left[0..at].to_vec()
+        for w in c.remap { left.push(std.bytes.of_str(w)) }
+        from = left.len()
+        left.append_move(move rest)
+        if c.remap.len() == 0 { claimed.push(Claimed { spelling, value: if c.takes_value { value.clone() } else { .None } }) }
+        out = parse(grammar, left)
+    }
+    out.claimed = claimed
+    out
+}
+
+/// Where the option stands. An option word is never another option's value, so the first one is it.
+priv fn place_of(words: Vec<Vec<u8>>, spelling: str, from: u64) -> Option<u64> {
+    for i in 0..words.len() {
+        if is_delimiter(words[i]) { return .None }
+        if i >= from && long_name(words[i]) is .Some(name) && name == spelling { return .Some(i) }
+    }
+    .None
+}

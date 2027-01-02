@@ -12,7 +12,7 @@ pub const IDENTITY: str = "@loomcli/plugins/external-commands"
 pub layer Plugin = { Programs.Live, Search }
 
 /// The plugin over whatever [[Programs]] is provided beside it, which is how a test replaces the system.
-pub layer Search: loom.App needs { loom.App, loom.Out, std.Log, std.sys.Env, std.sys.Fs, Programs } {
+pub layer Search: loom.App needs { loom.App, std.Log, std.sys.Env, std.sys.Fs, Programs } {
     fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
         if word_of(inv) is .Some(word) { if run_external(inv, word)? is .Some(done) { return .Some(done) } }
         loom.App.answer(inv)?
@@ -37,7 +37,7 @@ priv fn is_portable(word: str) -> bool {
 
 /// Runs the first program on PATH that answers to the word, or answers `.None` when there is none.
 priv fn run_external(inv: loom.Invocation, word: str) -> Option<loom.Outcome>
-    needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, Programs } fails { loom.Failure }
+    needs { std.Log, std.sys.Env, std.sys.Fs, Programs } fails { loom.Failure }
 {
     // Windows finds a program by other rules, and nothing here has run there.
     if Programs.platform() == "win32" { return .None }

@@ -14,6 +14,8 @@ pub struct Screens {
     pub terminal: bool = false
     /// From -1 to 2. Notes print from 0.
     pub verbosity: i64 = 0
+    /// Whether the terminal is dark or light, when that is known.
+    pub background: Option<loom.style.Background> = .None
     /// Where log lines go while a call by name runs inside another run; `.None` for stderr as above.
     pub logs: Option<LogScreen> = .None
 }

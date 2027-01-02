@@ -29,6 +29,8 @@ pub struct Invocation {
     pub piped: bool = false
     /// The paths that do not allow what their inputs need.
     pub refused_paths: Vec<RefusedPath> = []
+    /// Why a plugin refused an unknown option, held like any other fault.
+    pub unclaimed: Option<Failure> = .None
     /// Why the configuration could not be read, held like any other fault.
     pub unconfigured: Option<Failure> = .None
     /// Whether a signal cancels this run's scope, rather than ending the process where it stands.
@@ -137,6 +139,10 @@ pub service App {
     /// `g.faults`. A plugin whose settings name Commands judges them here, because a layer outside it
     /// may add one.
     fn judge(mut g: Graph) -> () { () }
+    /// Claims a long option nothing declares, on the Command at `path`. `value` is what is attached to
+    /// it, or else the next word. The first layer that answers decides, so a plugin that declines asks
+    /// the layers inside it. A failure is held like any fault of the command line.
+    fn claim(path: [str], spelling: str, value: Option<Vec<u8>>, attached: bool) -> Option<Claim> fails { Failure } { .None }
     /// Adds variables before any input is read from them. It runs for every command line.
     fn environment(mut env: Environment) -> () fails { Failure } { () }
     /// Answers for options no word and no variable supplied, from a configuration file.
@@ -208,9 +214,11 @@ priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, System } {
     let grammar = Grammar.of(g)
     let env = read_environment()
     Out.settle(screens(g, words, env))
-    let parsed = parse(grammar, words)
+    let reading = try parse_claiming(g, grammar, words)
+    let unclaimed: Option<Failure> = if reading is .Err(f) { .Some(f.clone()) } else { .None }
+    let parsed = reading.ok() ?? parse(grammar, words)
     let path = grammar.commands[parsed.command].path.clone()
-    let inv = Invocation { graph: g, path, parsed, unwinds }
+    let inv = Invocation { graph: g, path, parsed, unwinds, unclaimed }
     let prepared = try App.environment(mut env)
     inv.env = env
     if move prepared is .Err(f) { return report(inv, f) }
@@ -279,21 +287,57 @@ priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs
     for name in given.names { if given.text(name) is .Some(v) { env.insert(name.clone(), v.clone()) } }
     let (color, level) = choices(g, words)
     let policy = g.rendering.chosen(color)
-    let palette = g.theme.palette(.None)
     let out_tty = std.sys.Stdio.is_tty(1)
     let err_tty = std.sys.Stdio.is_tty(2)
+    let out_can = loom.style.capabilities(env, out_tty, policy)
+    let err_can = loom.style.capabilities(env, err_tty, policy)
+    let behind = background(env, loom.style.BackgroundSources {
+        choice: background_choice(g, words), policy: policy.background
+        detects: g.theme.adapts() || g.globals.any({ o => o.mark == .Background })
+        terminals: std.sys.Stdio.is_tty(0) && out_tty && err_tty, colored: out_can.color || err_can.color
+    })
+    let palette = g.theme.palette(behind)
     let wide: Option<u64> = if out_tty || err_tty { terminal_columns() } else { .None }
     Screens {
         out: loom.views.Context {
-            renderer: loom.style.Renderer { capabilities: loom.style.capabilities(env, out_tty, policy), palette: palette.clone() }
+            renderer: loom.style.Renderer { capabilities: out_can, palette: palette.clone() }
             columns: loom.style.columns(env, out_tty, wide)
         }
         err: loom.views.Context {
-            renderer: loom.style.Renderer { capabilities: loom.style.capabilities(env, err_tty, policy), palette }
+            renderer: loom.style.Renderer { capabilities: err_can, palette }
             columns: loom.style.columns(env, err_tty, wide)
         }
-        terminal: out_tty, verbosity: level
+        terminal: out_tty, verbosity: level, background: behind
     }
+}
+
+/// The terminal's background, as far as it is known. The terminal itself is never asked: its answer
+/// arrives on stdin in raw mode, and entering that mode drops what an operator already typed ahead.
+priv fn background(env: Map<str, str>, sources: loom.style.BackgroundSources) -> Option<loom.style.Background> {
+    match loom.style.background_before_query(sources, env) {
+        .Settled { background: known } => known
+        .Query => loom.style.background_after_query(.None, env)
+    }
+}
+
+/// The background the words choose: the last `dark` or `light` a marked option is given, attached or as
+/// the next word.
+priv fn background_choice(g: Graph, words: [Vec<u8>]) -> Option<loom.style.Background> {
+    let out: Option<loom.style.Background> = .None
+    for o in g.globals {
+        if o.mark != .Background { continue }
+        let longs = o.longs()
+        for i in 0..words.len {
+            if is_delimiter(words[i]) { break }
+            let word = display_word(words[i])
+            for long in longs {
+                let value = if word == long && i + 1 < words.len { display_word(words[i + 1]) } else { std.text.strip_prefix(word, "$long=") ?? "" }
+                let named = loom.style.Background.from_name(value)
+                if named.is_some() { out = named }
+            }
+        }
+    }
+    out
 }
 
 /// The width of the terminal this process belongs to. `std` asks a descriptor it opened itself, and a
@@ -332,6 +376,7 @@ priv fn marked_count(g: Graph, p: Parsed, mark: Mark, most: i64) -> i64 {
 
 priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, std.Log, std.sys.Fs } fails { Failure } {
     if App.answer(inv)? is .Some(out) { return out }
+    if inv.unclaimed is .Some(f) { fail f.clone() }
     if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
     let c = grammar.commands[inv.parsed.command]
     if !c.action {
