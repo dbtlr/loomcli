@@ -1,12 +1,14 @@
-/// Each request has a private cancellation channel. Only the watcher inside its lexical scope
+/// Each request has a private channel for progress and cancellation. Only the watcher inside its lexical scope
 /// holds the token. A protocol id can be reused, so the registry uses the hub's job numbers.
 namespace loom.mcp
 
-priv linear struct Active { number: u64, stop: std.sync.Sink<bool> }
+priv enum CallEvent { Progress(loom.Progress), Cancel }
+
+priv linear struct Active { number: u64, events: std.sync.Sink<CallEvent> }
 
 priv fn release_active(move item: Active) {
-    let Active { number, stop } = move item
-    stop.release()
+    let Active { number, events } = move item
+    events.release()
 }
 
 priv fn forget(mut active: Vec<Active>, number: u64) {
@@ -18,16 +20,16 @@ priv fn forget(mut active: Vec<Active>, number: u64) {
 priv fn interrupt(d: Desk, number: u64) {
     d.active.with { mut slots =>
         for slot in slots.view_linear() {
-            if slot.number == number { let _ = slot.stop.try_send(true) }
+            if slot.number == number { let _ = slot.events.try_send(.Cancel) }
         }
     }
 }
 
 /// Registration and the check for an earlier cancellation share the same lock as cancellation.
-priv fn register_job(d: Desk, job: Job, stop: std.sync.Channel<bool>) -> bool {
+priv fn register_job(d: Desk, job: Job, events: std.sync.Channel<CallEvent>) -> bool {
     d.hub.with { mut h =>
         if !is_wanted(h, job.number) { return false }
-        d.active.with { mut slots => slots.push_linear(Active { number: job.number, stop: stop.sink() }) }
+        d.active.with { mut slots => slots.push_linear(Active { number: job.number, events: events.sink() }) }
         true
     }
 }
@@ -78,52 +80,43 @@ priv fn concurrent_jobs(d: Desk, context: RequestContext) needs { Worker, std.ta
 priv fn run_worker(d: Desk, context: RequestContext, job: Job) -> Answer needs { Worker, std.tasks.Tasks } {
     let entry = Entry {
         context: .Some(context.clone()), call: call_of(job), watched: job.watched
-        progress: std.sync.Channel.unbounded()
+        events: std.sync.Channel.unbounded()
     }
-    let answer = dispatch_job(d, job) { worker_reply(d, job, entry, entry.progress) }
+    let answer = dispatch_job(d, job, entry.events) { Worker.run(entry) }
     close_entry(move entry)
     answer
 }
 
-/// Relay progress on the server side of the worker boundary. Finish the stream before its reply.
-priv fn worker_reply(d: Desk, job: Job, entry: Entry, progress: std.sync.Channel<loom.Progress>) -> loom.Reply
-    needs { Worker, std.tasks.Tasks }
-{
-    if !job.watched { return Worker.run(entry) }
-    scope {
-        let relay = fork {
-            while (try progress.recv()) is .Ok(p) {
-                change_hub(d) { mut h => note_progress(mut h, job.number, progress_text(p)) }
-            }
-        }
-        let reply = Worker.run(entry)
-        progress.close()
-        relay.join_ok()
-        reply
+/// The registration wakes an idle watcher. For a busy one, check the hub before each update
+/// so cancellation never waits behind a backlog of progress messages.
+priv fn watch_call(d: Desk, number: u64, events: std.sync.Channel<CallEvent>, token: std.tasks.CancelToken) needs { std.tasks.Tasks } {
+    loop {
+        let event = events.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let .Progress(p) = event else { token.cancel(); return }
+        let wanted = false
+        change_hub(d) { mut h => wanted = note_progress(mut h, number, progress_text(p)) }
+        if !wanted { token.cancel(); return }
+        continue()
     }
 }
 
 /// Task.cancel would cancel every sibling. Hold a separate scope token for this call alone.
 /// Inline the callback so a serial application can borrow services on the serving task.
 @inline
-priv fn dispatch_job(d: Desk, job: Job, run: () -> loom.Reply) -> Answer needs { std.tasks.Tasks } {
-    let stop = std.sync.Channel.new<bool>(1)
-    if !register_job(d, job, stop) {
-        stop.release()
-        return Answer {}
-    }
+priv fn dispatch_job(d: Desk, job: Job, events: std.sync.Channel<CallEvent>, run: () -> loom.Reply) -> Answer needs { std.tasks.Tasks } {
+    if !register_job(d, job, events) { return Answer {} }
     let answer = Answer {}
     scope {
         let token = std.tasks.scope_token()
         scope {
-            let watcher = fork { if stop.recv() ?? false { token.cancel() } }
+            let watcher = fork { watch_call(d, job.number, events, token) }
             let reply = run()
-            stop.close()
+            // Drain progress before the transport can publish the final answer.
+            events.close()
             watcher.join_ok()
             answer = answer_of(job.tool, reply)
         }
     }
     d.active.with { mut slots => forget(mut slots, job.number) }
-    stop.release()
     answer
 }

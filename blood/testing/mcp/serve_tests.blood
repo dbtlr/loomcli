@@ -192,14 +192,16 @@ test "cancelling one waiter allows id reuse and leaves another waiter running" {
         scope {
             let client = fork {
                 Wire.send(calls(1, "wait", "a"))
-                Wire.send(calls(2, "wait", "b"))
-                assert await_note("waiting a") && await_note("waiting b")
+                Wire.send(calls(2, "wait", "report", ",\"progressToken\":\"old\""))
+                assert await_note("waiting a") && await_note("waiting report")
+                let opening = lines(1)
+                assert opening.len() == 1 && opening[0].contains(r#""progressToken":"old","progress":1,"message":"report (started)""#)
                 Wire.send(cancels(2))
                 Wire.send(calls(2, "fetch", "next", ",\"progressToken\":\"fresh\""))
-                assert await_note("stopped b")
-                let seen = lines(4)
-                assert seen.len() == 4 && answered(seen) == ["2"] && said(seen[3]) == "fetched\n"
-                assert seen[0].contains("fresh") && !Wire.notes().contains("stopped a")
+                assert await_note("stopped report")
+                let seen = lines(5)
+                assert seen.len() == 5 && answered(seen) == ["2"] && said(seen[4]) == "fetched\n"
+                assert seen[1].contains(r#""progressToken":"fresh","progress":1"#) && !Wire.notes().contains("stopped a")
                 Wire.send(cancels(1))
                 assert await_note("stopped a")
                 Wire.hang_up()
@@ -207,7 +209,7 @@ test "cancelling one waiter allows id reuse and leaves another waiter running" {
             assert serve("mcp") == 0
             client.join_ok()
         }
-        assert lines(0).len() == 4
+        assert lines(0).len() == 5 && !Wire.written().contains("late")
     }
 }
 

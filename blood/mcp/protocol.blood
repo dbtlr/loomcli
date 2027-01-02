@@ -432,19 +432,19 @@ priv fn finish_job(mut h: Hub, job: u64, a: Answer) {
 
 priv fn is_running(h: Hub, link: u64) -> bool { h.running.any({ r => r.1 == link }) }
 
-/// Passes on how far a job is. `progress` counts what was sent, so it always rises. Nothing goes out
-/// once the call is answered or cancelled.
-priv fn note_progress(mut h: Hub, job: u64, move message: str) {
-    let .Some((i, j)) = h.pending_of(job) else { return }
+/// Return false when the caller has left, so a watcher can stop without draining stale updates.
+priv fn note_progress(mut h: Hub, job: u64, move message: str) -> bool {
+    let .Some((i, j)) = h.pending_of(job) else { return false }
     let p = h.links[i].pending[j].clone()
-    let .Some(token) = p.token else { return }
-    if p.aborted || h.links[i].silenced { return }
+    if p.aborted || h.links[i].silenced || std.tasks.scope_cancelled() { return false }
+    let .Some(token) = p.token else { return true }
     h.links[i].pending[j].told += 1
     let params = std.json.object()
     params.push("progressToken", token)
     params.push("progress", count_value(p.told + 1))
     params.push("message", text_value(message))
     h.send(p.outlet, notice_text("notifications/progress", params.finish()), false)
+    true
 }
 
 /// Only a cancellation does anything. One that names a settled or unknown request is ignored.

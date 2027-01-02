@@ -1,6 +1,6 @@
 /// Runs the calls a transport hands over, and serves a client over stdin and stdout.
 ///
-/// The transport owns framing. Each tool gets a scoped job and a private cancellation channel.
+/// The transport owns framing. Each tool gets a scoped job and a private event channel.
 namespace loom.mcp
 
 /// What the tasks of one server share. Every change to `hub` and everything it sends go out under one
@@ -45,7 +45,9 @@ priv fn change_hub(d: Desk, change: (mut Hub) -> ()) {
 priv fn run_jobs(d: Desk, inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { loom.System, Worker, std.tasks.Tasks } {
     if Worker.concurrent() { return concurrent_jobs(d, context_of(inv)) }
     drain(d) { job =>
-        let answer = dispatch_job(d, job) { serial_reply(d, job, invoke) }
+        let events = std.sync.Channel.new<CallEvent>(1)
+        let answer = dispatch_job(d, job, events) { serial_reply(d, job, invoke) }
+        events.release()
         complete(d, job.number, answer)
     }
 }
@@ -74,7 +76,7 @@ priv fn serial_reply(d: Desk, job: Job, invoke: loom.Call -> loom.Reply) -> loom
 }
 
 priv fn pass_progress(d: Desk, job: u64) needs { loom.Out } {
-    while loom.Out.next_progress() is .Some(p) { change_hub(d) { mut h => note_progress(mut h, job, progress_text(p)) } }
+    while loom.Out.next_progress() is .Some(p) { change_hub(d) { mut h => let _ = note_progress(mut h, job, progress_text(p)) } }
 }
 
 priv fn progress_text(p: loom.Progress) -> str {
