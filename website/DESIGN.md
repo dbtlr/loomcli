@@ -45,6 +45,20 @@ On paper, a request box has no fill and all code is dark, because browsers leave
 | Request box | `#fffef9` on `#242043`, border `#3d3768` | `#fffef9` on `#242043`, border `#7166b5` |
 | Code in a request box | `#ffda95`, no background | `#ffda95`, no background |
 
+### Cookbook
+
+Group the directory by the task a reader wants to finish. Put **Output** first and **Adoption** second. Each row has an underlined task name, a short description of the outcome and a right arrow. The whole row opens one recipe.
+
+Keep the project language selector, search, page outline and theme controls from the docs. In a recipe, show **All recipes** and the grouped tasks in the sidebar. On phones, put **All recipes** above the title as well. Mark only the current recipe. Returning to the directory brings the reader back to its row.
+
+Put the tested release, language and **Markdown** link just below the title. Start with what callers get today, show the change, then check the result. Finish the short recipe with a question that links to the rule and an **Example** link. Give the reader a way back to the link they followed, including after a language switch. Keep the [link conventions](README.md#cookbook-links) the same on narrow screens.
+
+Compare two labelled terminal transcripts. Keep the command and its output together and preserve each line, including the spaces that align table columns. Allow scrolling inside a code block when a line is too long. Stack the pair unless the article can fit two panels of at least 20.25rem each and a 0.875rem gap. Keep instructions to run a command and source files in the usual code blocks.
+
+In the Markdown preview, wrap prose around whole option names. Let fenced code scroll horizontally so table columns stay aligned.
+
+When an edition is unavailable, name the requested language and release. Offer the tested page and the directory in that language. Replace the grouped tasks in the navigation with the available release and a link to its directory. Leave every recipe unmarked.
+
 ## Observed
 
 These describe the site today. They are a starting point for new work, not rulings.

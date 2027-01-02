@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { docsPages } from '../tests/pages.ts';
+import { docsPages, recipeNames } from '../tests/pages.ts';
 
 const website = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(website, 'node_modules/wrangler/bin/wrangler.js');
@@ -153,7 +153,18 @@ describe('the packed site as Cloudflare serves it', () => {
     assert.match(reference, /<h2 id="will-adding-json-break-my-script">/u);
   });
 
-  test('both Markdown files arrive as UTF-8 Markdown', async () => {
+  test('each recipe has a plain Markdown file in its own language', async () => {
+    for (const language of ['typescript', 'rust'])
+      for (const name of recipeNames) {
+        const path = `/${language}/cookbook/${name}.md`;
+        const answer = await get(path);
+        assert.equal(answer.status, 200, path);
+        assert.equal(answer.headers.get('content-type'), 'text/markdown; charset=utf-8', path);
+        assert.ok((await answer.text()).includes(`/${language}/cookbook/${name}/example/`), path);
+      }
+  });
+
+  test('both Formatter files arrive as UTF-8 Markdown', async () => {
     for (const [path, heading] of [
       ['/typescript/plugins/format.md', '# Formatter\n'],
       [

@@ -4,7 +4,8 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+
+import { shownFile } from './shown-file.ts';
 
 const recipePath = '/typescript/cookbook/migrate-one-command/';
 const example = new URL('../examples/migration/', import.meta.url);
@@ -39,16 +40,6 @@ async function installRail(folder: string) {
   };
 }
 
-/** The text a reader copies from a code block, which has no final newline. */
-async function shownFile(page: Page, title: string) {
-  const caption = page.locator('figcaption').getByText(title, { exact: true });
-  const figure = page.locator('figure').filter({ has: caption });
-  await expect(figure, title).toHaveCount(1);
-  const lines = await figure.locator('.ec-line .code').allTextContents();
-  // The site renders an empty line as a line break of its own.
-  return lines.map((line) => line.replace(/^\n$/u, '')).join('\n');
-}
-
 test('a reader goes from setup to each guide and the migration recipe', async ({ page }) => {
   const main = page.locator('main');
   await page.goto('/typescript/getting-started/');
@@ -56,12 +47,16 @@ test('a reader goes from setup to each guide and the migration recipe', async ({
   await expect(page).toHaveURL('/typescript/guides/build-with-an-agent/');
   await main.locator('a[rel=next]').click();
   await expect(page).toHaveURL('/typescript/guides/move-one-command/');
-  await main.getByRole('link', { exact: true, name: 'Migrate a hand-written command' }).click();
+  await expect(main.getByRole('link', { name: 'comparison script', exact: true })).toHaveAttribute(
+    'href',
+    recipePath + 'example/#save-what-callers-get-today',
+  );
+  await main.getByRole('link', { exact: true, name: 'Migrate one command' }).click();
   await expect(page).toHaveURL(recipePath);
 });
 
 test('the recipe shows the files these checks run', async ({ page }) => {
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const names = ['calls.txt', 'record.sh', 'before.ts', 'trains.ts', 'arrivals.ts', 'after.ts'];
   for (const name of names) {
     const source = await readFile(new URL(name, example), 'utf8');
@@ -77,7 +72,7 @@ test('the recipe’s comparison finds only the changes the page lists', async ({
   test.slow();
   const folder = testInfo.outputPath('comparison');
   const rail = await installRail(folder);
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   for (const name of ['calls.txt', 'record.sh']) {
     await writeFile(join(folder, name), await shownFile(page, name));
   }
@@ -121,7 +116,7 @@ test('the recipe’s comparison finds only the changes the page lists', async ({
 test('every transcript is what the migrated command prints', async ({ page }, testInfo) => {
   const rail = await installRail(testInfo.outputPath('transcripts'));
   await rail.use('after');
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const transcripts = await page.locator('pre[data-language="console"]').allInnerTexts();
   expect(transcripts).toHaveLength(2);
   for (const transcript of transcripts) {
@@ -148,7 +143,7 @@ test('the script records every line, whatever an earlier line does', async ({ pa
     'rail stations',
   ];
   await writeFile(join(folder, 'calls.txt'), calls.join('\n'));
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   await writeFile(join(folder, 'record.sh'), await shownFile(page, 'record.sh'));
   expect(await rail.run('sh record.sh saved')).toEqual({ status: 0, stderr: '', stdout: '' });
   const { stdout } = await rail.run('cat saved/*.status');
@@ -176,7 +171,7 @@ test('the remaining differences are the ones the page lists', async ({ page }, t
   // Each call starts a process of its own, one after another.
   test.slow();
   const rail = await installRail(testInfo.outputPath('differences'));
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const rows = page.locator('table').last().locator('tbody tr');
   await expect(rows).toHaveCount(4);
   const cells = await Promise.all(

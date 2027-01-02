@@ -11,6 +11,7 @@ import { application as before } from '../examples/formatter/before.ts';
 import { application as piped } from '../examples/formatter/piped.ts';
 import { libraryVersion } from '../src/loom-release.ts';
 import { runItems } from './formatter.ts';
+import { shownFile } from './shown-file.ts';
 
 const question = 'Will adding JSON break my script?';
 const pagePath = '/typescript/plugins/format/';
@@ -75,6 +76,7 @@ test('a reader goes from setup to the Guide, the recipe and the answer', async (
   await expect(page).toHaveURL('/typescript/guides/add-json-output/');
   await main.getByRole('link', { name: 'Keep a script working' }).first().click();
   await expect(page).toHaveURL(recipePath);
+  await main.locator('a#example').click();
   for (const path of [markdownPath, answerPath]) {
     await expect(main.locator(`a[href="${path}"]`)).toBeVisible();
   }
@@ -164,7 +166,7 @@ test('the code on each page is the code these checks compile and run', async ({
   expect(change?.code).toBeTruthy();
   expect(third.replace(`  ${change?.code}`, '')).toBe(second);
 
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const program = page.locator('figure').filter({ hasText: 'new Application' });
   const lines = await program.locator('.ec-line').allTextContents();
   // The site renders an empty line as a line break of its own.
@@ -190,7 +192,7 @@ test('the recipe’s commands compare the output in a real shell', async ({ page
   const run = async (script: string) =>
     await promisify(execFile)('sh', ['-c', script], { cwd: folder, env: environment });
 
-  await page.goto(recipePath);
+  await page.goto(recipePath + 'example/');
   const scripts = await page.locator('pre[data-language="sh"]').allInnerTexts();
   const [save = '', compare = '', json = '', ...rest] = scripts;
   expect(rest).toEqual([]);
@@ -210,4 +212,27 @@ test('the recipe’s commands compare the output in a real shell', async ({ page
   // The comparison has to notice an app that changes what a redirect receives.
   await install('piped');
   await expect(run(compare)).rejects.toMatchObject({ code: 1 });
+});
+
+test('the copied TypeScript modules run in a default npm project', async ({ page }, testInfo) => {
+  const folder = testInfo.outputPath('npm-project');
+  await mkdir(folder, { recursive: true });
+  // npm init writes this package type. Node's module detection in an empty folder can hide a broken import.
+  await writeFile(join(folder, 'package.json'), JSON.stringify({ type: 'commonjs' }));
+  for (const name of ['select-fields', 'change-piped-output', 'stream-json-lines']) {
+    await page.goto('/typescript/cookbook/' + name + '/example/');
+    const file = await page
+      .locator('main figcaption')
+      .getByText(/^items\.m?ts$/u)
+      .innerText();
+    await writeFile(join(folder, file), await shownFile(page, file));
+    await writeFile(join(folder, 'main.mts'), await shownFile(page, 'main.mts'));
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      ['main.mts', '--format', 'jsonl', '--fields', 'id'],
+      { cwd: folder },
+    );
+    expect(stderr).toBe('');
+    expect(stdout).toBe('{"id":"A3"}\n{"id":"B8"}\n');
+  }
 });

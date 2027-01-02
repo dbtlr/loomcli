@@ -7,14 +7,28 @@ import { languageIds, languages, pathLanguage } from '../project-language.ts';
 const current = pathLanguage(Astro.url.pathname);
 if (!current) throw new Error('Expected a language prefix on a documentation page');
 const topic = Astro.locals.starlightRoute.id.slice(current.length + 1);
-// The shared Guide is rendered from one MDX file by the [language] route.
+// Generated pages have the same headings, except for the two longer TypeScript examples.
 // For independent pages, use the target's actual headings and availability.
 const docs = await getCollection('docs', ({ data }) => !data.draft);
 const choices = await Promise.all(
   languageIds.map(async (id) => {
     const target = `${id}/${topic}`;
-    if (current === id || topic === 'guides/build-with-an-agent') {
-      return { id, href: `/${target}/`, headings: Astro.locals.starlightRoute.headings };
+    if (
+      current === id ||
+      topic === 'guides/build-with-an-agent' ||
+      topic === 'reference/command-routing' ||
+      topic === 'cookbook' ||
+      topic.startsWith('cookbook/')
+    ) {
+      const differentExample =
+        current !== id &&
+        topic.endsWith('/example') &&
+        docs.some((entry) => entry.id === 'typescript/' + topic);
+      return {
+        id,
+        href: `/${target}/`,
+        headings: differentExample ? [] : Astro.locals.starlightRoute.headings,
+      };
     }
     const entry = docs.find((item) => item.id === target);
     if (!entry) return { id, href: `/${id}/getting-started/`, headings: [] };
@@ -80,8 +94,16 @@ const icons = { rust: 'seti:rust', typescript: 'seti:typescript' } as const;
       const active = document.querySelector<HTMLAnchorElement>(
         'starlight-toc a[aria-current=true], mobile-starlight-toc a[aria-current=true]',
       );
-      // At the top, the URL may still name a section the reader scrolled away from.
-      const hash = active?.hash ?? location.hash;
+      // Near the end of a page the linked heading may never reach the outline's
+      // active line. Keep that heading until the reader scrolls away from it.
+      const linked = document.getElementById(location.hash.slice(1));
+      const box = linked instanceof HTMLHeadingElement ? linked.getBoundingClientRect() : undefined;
+      const inView = box && box.top >= 0 && box.top < window.innerHeight;
+      // On the unavailable page only the URL knows which section the reader requested.
+      const hash =
+        inView || document.documentElement.hasAttribute('data-missing-edition')
+          ? location.hash
+          : (active?.hash ?? location.hash);
       for (const option of options) {
         const headings = option.dataset.headings?.split(' ');
         option.hash = headings?.includes(hash.slice(1)) ? hash : '';

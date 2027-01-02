@@ -63,3 +63,24 @@
     --request-border: #3d3768;
   }
 }
+
+/* Leave space for two full transcripts alongside both navigation columns. */
+@media (min-width: 72rem) {
+  html:has([data-cookbook]) {
+    --sl-sidebar-width: 16.5rem;
+  }
+}
+
+html:has([data-cookbook]) main .content-panel:first-child {
+  padding-bottom: 0;
+}
+html:has([data-cookbook]) main .content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0.5rem;
+}
+@media (max-width: 50rem) {
+  html:has([data-cookbook]) main h1 {
+    font-size: 1.8125rem;
+    margin-top: 0.5rem;
+  }
+}

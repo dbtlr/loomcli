@@ -1,13 +1,26 @@
-/** Every page the site publishes, in reading order. The link test checks the list is complete. */
-export const docsPages = [
-  '/typescript/getting-started/',
-  '/typescript/guides/build-with-an-agent/',
-  '/typescript/guides/move-one-command/',
-  '/typescript/guides/add-json-output/',
-  '/typescript/cookbook/migrate-one-command/',
-  '/typescript/cookbook/keep-a-script-working/',
-  '/typescript/plugins/format/',
-  '/rust/getting-started/',
-  '/rust/guides/build-with-an-agent/',
-];
+/** Keep the crawl independent of the routes the site generates. */
+export const recipeNames = [
+  'keep-a-script-working',
+  'change-piped-output',
+  'select-fields',
+  'stream-json-lines',
+  'migrate-one-command',
+] as const;
+
+function languagePages(language: string) {
+  return [
+    `/${language}/getting-started/`,
+    `/${language}/guides/build-with-an-agent/`,
+    ...(language === 'typescript'
+      ? ['/typescript/guides/move-one-command/', '/typescript/guides/add-json-output/']
+      : []),
+    `/${language}/cookbook/`,
+    ...recipeNames.flatMap((name) =>
+      ['', 'markdown/', 'example/'].map((part) => `/${language}/cookbook/${name}/${part}`),
+    ),
+    `/${language}/plugins/format/`,
+    `/${language}/reference/command-routing/`,
+  ];
+}
+export const docsPages = ['typescript', 'rust'].flatMap(languagePages);
 export const pages = ['/', ...docsPages];

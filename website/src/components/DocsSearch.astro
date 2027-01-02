@@ -23,6 +23,7 @@ import { Icon } from '@astrojs/starlight/components';
   <div class="results"></div>
 </dialog>
 <script>
+  import { applySearchEdition } from '../cookbook/navigation.ts';
   import { languages, pathLanguage, preferredLanguage } from '../project-language.ts';
   import { find } from './clipboard.ts';
 
@@ -67,6 +68,7 @@ import { Icon } from '@astrojs/starlight/components';
         link.textContent = page.meta.title;
         results.append(link);
       }
+      applySearchEdition(results);
     } catch {
       if (id === revision)
         status.textContent = 'Search is unavailable. Reload the page or use the navigation.';

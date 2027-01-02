@@ -2,6 +2,7 @@ import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
 import { wholeCodeWords } from './src/code-words.ts';
+import { groups } from './src/cookbook/tasks.ts';
 import { languageIds, languages } from './src/project-language.ts';
 import wrangler from './wrangler.json' with { type: 'json' };
 
@@ -15,7 +16,7 @@ export default defineConfig({
   integrations: [
     starlight({
       customCss: ['./src/styles/docs.css'],
-      // The shared Guide is imported by both language routes outside the docs collection.
+      // The shared Guide and routing answer render in both languages outside the docs collection.
       markdown: { processedDirs: ['./src/components'] },
       components: {
         PageTitle: './src/components/DocsTitle.astro',
@@ -41,18 +42,24 @@ export default defineConfig({
                 : []),
             ],
           },
-          ...(id === 'typescript'
-            ? [
-                {
-                  label: 'Cookbook',
-                  items: [
-                    'typescript/cookbook/migrate-one-command',
-                    'typescript/cookbook/keep-a-script-working',
-                  ],
-                },
-                { label: 'Plugins', items: ['typescript/plugins/format'] },
-              ]
-            : []),
+          {
+            label: 'Cookbook',
+            items: [
+              { label: 'All recipes', link: `/${id}/cookbook/` },
+              ...groups.map((group) => ({
+                label: group.name,
+                items: group.tasks.map((task) => ({
+                  label: task.title,
+                  link: `/${id}/cookbook/${task.slug}/`,
+                })),
+              })),
+            ],
+          },
+          { label: 'Plugins', items: [`${id}/plugins/format`] },
+          {
+            label: 'Reference',
+            items: [{ label: 'Command routing', link: `/${id}/reference/command-routing/` }],
+          },
         ],
       })),
       title: 'Loom',

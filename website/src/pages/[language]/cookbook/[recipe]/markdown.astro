@@ -1,0 +1,49 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+import { codeWords } from '../../../../code-words.ts';
+import { recipe, recipeMarkdown } from '../../../../cookbook/recipes.ts';
+import { recipePaths } from '../../../../cookbook/tasks.ts';
+
+export const getStaticPaths = recipePaths;
+const { language, task } = Astro.props;
+const entry = recipe(language, task);
+const parts = recipeMarkdown(entry).split(/(^```(?:console|sh)\n[^]*?^```$)/gmu);
+const lines = parts.map((part, index) => ({
+  block: index % 2 === 1,
+  part,
+  words: part.split(/(\s+)/u).flatMap((word) => codeWords(word)),
+}));
+---
+
+<StarlightPage
+  frontmatter={{ title: 'Recipe Markdown', pagefind: false, prev: false, next: false }}
+>
+  <p>
+    <a href={entry.base + '.md'}>Plain Markdown</a>
+  </p>
+  <pre class="preview not-content">{lines.map(({block,part,words})=>block?<span class="block" tabindex="0">{part}</span>:words.map(({isWhole,word})=>isWhole?<span class="whole">{word}</span>:word))}</pre>
+</StarlightPage>
+<style>
+  .preview {
+    font: 0.875rem/1.6 var(--sl-font-mono);
+    font-variant-ligatures: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--sl-color-bg-inline-code);
+    border: 1px solid var(--sl-color-hairline);
+    padding: 1rem;
+    border-radius: 0.5rem;
+    margin-top: 1rem;
+  }
+  .block {
+    display: inline-block;
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre;
+    vertical-align: top;
+  }
+  .whole {
+    white-space: nowrap;
+  }
+</style>

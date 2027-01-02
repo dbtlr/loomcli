@@ -1,6 +1,6 @@
 # Loom website
 
-The Loom website includes the homepage, Getting started, Guides, Cookbook recipes and the Formatter reference. [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) build the static site in `dist/`.
+The Loom website includes the homepage, Getting started, Guides, Cookbook recipes and the Formatter and Command routing references. [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) build the static site in `dist/`.
 
 This directory is its own pnpm workspace with its own lockfile. It builds without the packages in `typescript/` or `rust/`, and they don't depend on it. It reads the logo and icon from [`brand/`](../brand).
 
@@ -8,7 +8,7 @@ This directory is its own pnpm workspace with its own lockfile. It builds withou
 
 ## Run it
 
-You need Node.js 24 or later and pnpm 12.21.0. Run every command from `website/`.
+You need Node.js 24 or later and pnpm 12.21.0. To test the Rust examples, install rustup. The examples pin the toolchain in `examples/rust/rust-toolchain.toml`. Run every command from `website/`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -24,7 +24,8 @@ When a coding agent starts `pnpm dev` or `pnpm preview`, Astro runs the server i
 ```sh
 pnpm check     # types, lint and formatting
 pnpm fix       # apply lint and formatting fixes
-pnpm test      # build, then test the built pages in Chromium
+pnpm test      # test the Rust examples, build and test the pages in Chromium
+pnpm test:rust # run just the Rust example tests with the locked dependencies
 ```
 
 Three more checks cover the parts that publish the site. The workflow tests use Bash and jq, with local stand-ins for GitHub and Wrangler. Run them after `pnpm test`, because the last two read its build.
@@ -53,25 +54,50 @@ Changing the theme requires JavaScript. Without it, the homepage is light and th
 
 ## Project language
 
-Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started and Build with an agent. The other two Guides, both Cookbook recipes and Formatter are currently available in TypeScript. The [Formatter Markdown links](#read-the-formatter-answer-as-markdown) use the same language prefix.
+Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started, Build with an agent and the Cookbook. The Move one command to Loom and Add JSON output Guides are available in TypeScript. Keep the links from those Guides to their matching TypeScript recipes. In both languages, link the JSON request in Build with an agent to Keep a script working in the same language.
 
 The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
-On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons and saving a preference require JavaScript.
+On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons, saving a preference, checking a requested edition and remembering the way back from a shared reference require JavaScript.
+
+## Cookbook links
+
+Start at `/typescript/cookbook/` or `/rust/cookbook/`. A recipe keeps its name in the URL when it moves between groups. For example, `/rust/cookbook/keep-a-script-working/` opens the recipe and `/rust/cookbook/keep-a-script-working.md` returns the Markdown directly, without JavaScript.
+
+| Task | Name in both languages |
+| --- | --- |
+| Keep a script working when adding optional JSON | `keep-a-script-working` |
+| Change the output for pipes | `change-piped-output` |
+| Select fields | `select-fields` |
+| Stream JSON Lines | `stream-json-lines` |
+| Migrate one command | `migrate-one-command` |
+
+The browser page and the Markdown share the same instructions, comparison and links to the example and the rule. Name the exact library release tested in that language. A reader who lands on one recipe can use it without reading a Guide first. Keep the rule in its reference. For instance, the recipe checks what a script reads and Formatter explains why the output stays the same.
+
+Both languages have on-site answers. The Formatter reference at `/typescript/plugins/format/` and `/rust/plugins/format/` covers optional JSON, the piped view, field selection and a stream that stops early. The migration recipe links to the command routing answer at `/typescript/reference/command-routing/` or `/rust/reference/command-routing/`.
+
+The **Markdown** link opens a readable preview with a link to the plain `.md` file. Link back from the preview, the example and the rule to the point of departure in the recipe. For example, open **Will adding JSON break my script?** from the TypeScript recipe, switch to Rust and follow the return link. It leads to the same question in the Rust recipe. The preview and example have ordinary return links. A shared reference shows a return link only when the URL identifies a recipe and the link the reader followed. Keep that context through a language switch. A Guide, search result or direct reference URL without this context shows no recipe return link. Without JavaScript the reference still opens at the linked section and the browser’s Back button returns to the previous page. No saved preference is needed. Keep the existing TypeScript recipe and Formatter bookmarks working.
+
+The site covers one tested release per language. Both start at 0.23.0. In a browser with JavaScript, append `?edition=0.22.0` to a Cookbook URL to check availability. The directory, recipes, Markdown previews, examples and linked rule pages check the requested release. Preserve a matching request across categories and links between those pages. Keep the requested release through a language switch. For a mismatch, show the [unavailable edition message](DESIGN.md#cookbook). The links to the available page and directory clear the request. This query only checks availability in the browser. Static files always name the release they cover, including when JavaScript is off. There is no historical archive here.
+
+Check the examples against the published packages and crates. Compare terminal and redirected output, standard error and exit status. For JSON Lines, check that a row reaches the caller before the source finishes, then fail the source and check which lines remain. Before first publication, have a fresh coding agent apply each technique to a different app in each language and check the result independently. Keep those trials outside the Loom CLI.
 
 ## Where things are
 
 | Path | What it holds |
 | --- | --- |
-| `src/loom-release.ts` | The CLI version for setup and the TypeScript library version for the examples |
+| `src/loom-release.ts` | The CLI version for setup and the two library releases for the examples |
 | `src/setup-requests.ts` | Setup requests shared by the homepage and each language’s Getting started page |
 | `src/pages/index.astro`, `src/components/home/` | The homepage |
 | `src/content/docs/` | Language-specific documentation on Starlight’s layout |
 | `src/components/BuildWithAgent.mdx`, `src/pages/[language]/guides/build-with-an-agent.astro` | One shared guide rendered at both language URLs |
 | `src/project-language.ts`, `src/docs-navigation.ts` | Browser preference and language-specific navigation |
+| `src/cookbook/` | Task groups, steps and transcripts shared between the recipe pages and Markdown, plus navigation between editions and references |
+| `src/pages/[language]/cookbook/` | The directory, recipes, Markdown downloads, previews and generated examples. The two longer TypeScript examples live in `src/content/docs/typescript/cookbook/`. |
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
-| `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
+| `examples/formatter/` | The example app before and after Formatter, with JSON as the piped view, and streaming JSON Lines |
 | `examples/migration/` | The hand-written `rail` tool before and after one command moves to Loom, and the script that compares them |
+| `examples/rust/` | Standalone Cargo package for the Rust examples, with tests against released crates |
 | `src/components/RequestBox.astro` | A request that readers copy and send to their coding agent |
 | `src/code-words.ts` | The Markdown step that keeps options such as `--limit` on one line |
 | `src/styles/` | Shared homepage rules, and Loom's fonts and colors for Starlight |
@@ -80,7 +106,7 @@ On the shared 404 page, search uses the requested URL’s language prefix, then 
 
 ## Read the Formatter answer as Markdown
 
-The Add JSON output guide and the Keep a script working recipe link to the same answer about adding JSON without changing what an existing script reads. The Formatter page owns that explanation.
+The TypeScript Add JSON output guide and the Keep a script working recipe link to the same answer about adding JSON without changing what an existing script reads. The Formatter page owns that explanation.
 
 | What to read | Path in the built site |
 | --- | --- |
@@ -95,7 +121,7 @@ The build renders the HTML and both Markdown files from the same source. A reade
 
 The `website` job in [`ci.yml`](../.github/workflows/ci.yml) runs the checks above on every push to `main`, and when a pull request changes `website/`, `brand/` or a path every job shares, such as `.github/`. The required `Node LTS / verify` check fails when the website job fails.
 
-A pull request that changes only `website/` skips the Linux TypeScript and Rust build and test jobs in `ci.yml`. The separate [PR guard](../.github/workflows/pr.yml) still builds the Loom CLI. The macOS checks still apply.
+A pull request that changes only `website/` skips the Linux TypeScript and Rust build and test jobs in `ci.yml`. The website job still tests the standalone examples against published crates. The separate [PR guard](../.github/workflows/pr.yml) still builds the Loom CLI. The macOS checks still apply.
 
 When every check has passed, the job uploads `packed/` as the artifact `loom-website`. The job has no Cloudflare credentials and never publishes the site. The website publishes independently of CLI and library releases.
 
@@ -221,13 +247,13 @@ pnpm exec wrangler rollback <version-id> --name loom-website
 
 ## Move the site to a new Loom release
 
-The [CLI and TypeScript libraries release independently](../docs/maintaining/release-workflow.md#release-units). Update only the release that changed.
+The [CLI, TypeScript libraries and Rust crates release independently](../docs/maintaining/release-workflow.md#release-units). Update only the release that changed.
 
 1. For a CLI release, wait for the npm package, Cargo launcher and GitHub release. Change `loomVersion` in `src/loom-release.ts`.
 2. Follow both updated setup requests in empty projects. Check `loom --version`, the pin and the installed skills, and restore each project from a fresh clone.
-3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. The TypeScript-only Guides, recipes and Formatter read `libraryVersion` from the exact `@loomcli/core` pin. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude`.
+3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. TypeScript recipes, Formatter and the two TypeScript-only Guides read `libraryVersion` from the exact `@loomcli/core` pin. For a Rust library release, change `rustVersion`, the exact crate pins in `examples/rust/Cargo.toml` and the lockfile together. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude` when updating TypeScript.
 4. Correct any claim that the release changed. Check the setup instructions and prerequisites against [install](../docs/toolchain/install.md), [init](../docs/toolchain/init.md) and [build](../docs/toolchain/build.md). Compare the output examples with [Formatter](../docs/plugins/format.md) and [results](../docs/core/results.md).
-5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/typescript/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command.mdx`.
+5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/typescript/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command/example.mdx`. Compare the Rust examples against the same calls in their recipes.
 
 ## Fonts
 

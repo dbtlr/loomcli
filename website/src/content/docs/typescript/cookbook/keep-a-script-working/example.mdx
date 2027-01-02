@@ -1,15 +1,16 @@
 ---
+pagefind: false
 title: Keep a script working
 description: Add optional JSON to a command, and prove that an existing script gets the same output.
 ---
 
 import { Code } from '@astrojs/starlight/components';
-import program from '../../../../../examples/formatter/after.ts?raw';
-import { libraryVersion } from '../../../../loom-release.ts';
+import program from '../../../../../../examples/formatter/after.ts?raw';
+import { libraryVersion } from '../../../../../loom-release.ts';
 
 Use this recipe when a script already reads a command’s table and something else needs the same data as JSON. The script stays as it is.
 
-The recipe is for TypeScript apps that use Loom {libraryVersion}. We haven’t tested this example in Rust.
+The recipe is for TypeScript apps that use Loom {libraryVersion}.
 
 ## Before you start
 

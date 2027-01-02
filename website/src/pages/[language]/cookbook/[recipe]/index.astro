@@ -1,0 +1,166 @@
+---
+import { Code, Icon } from '@astrojs/starlight/components';
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { getCollection, render } from 'astro:content';
+
+import CodeText from '../../../../components/CodeText.astro';
+import { recipe } from '../../../../cookbook/recipes.ts';
+import { recipePaths } from '../../../../cookbook/tasks.ts';
+
+export const getStaticPaths = recipePaths;
+const { task, language } = Astro.props;
+const entry = recipe(language, task);
+// The two TypeScript walkthroughs previously lived on the recipe URLs.
+const [walkthrough] = await getCollection(
+  'docs',
+  (doc) => language === 'typescript' && doc.id === `typescript/cookbook/${task.slug}/example`,
+);
+const sections = walkthrough ? (await render(walkthrough)).headings : [];
+const headings = entry.steps.map((step) => ({ depth: 2, slug: step.id, text: step.title }));
+---
+
+<StarlightPage
+  frontmatter={{
+    title: task.title,
+    description: task.summary,
+    head: [
+      { tag: 'link', attrs: { rel: 'alternate', type: 'text/markdown', href: entry.base + '.md' } },
+    ],
+  }}
+  headings={headings}
+>
+  <div class="stamp">
+    {entry.release}
+    <a id="markdown" href={entry.base + '/markdown/'}>
+      Markdown
+    </a>
+  </div>
+  <p class="lead">{task.summary}</p>
+  {entry.steps.map((step) => (
+    <section>
+      <h2 id={step.id}>{step.title}</h2>
+      <p>
+        <CodeText text={step.body} />
+      </p>
+      {step.command && <Code lang="sh" code={step.command} />}
+    </section>
+  ))}
+  <div class="comparison not-content">
+    {entry.outputs.map(({ label, text }) => (
+      <figure>
+        <figcaption>{label}</figcaption>
+        <pre tabindex="0" aria-label={label}>{text}</pre>
+      </figure>
+    ))}
+  </div>
+  <div class="references">
+    <a id="rule" href={entry.rule}>
+      {entry.question}
+    </a>
+    <a id="example" href={entry.example}>
+      Example <Icon name="right-arrow" size="1.1rem" />
+    </a>
+  </div>
+  {sections.length > 0 && (
+    <noscript>
+      <nav aria-label="Sections in the worked example" data-pagefind-ignore>
+        <strong>In the worked example</strong>
+        <ul>
+          {sections.map(({ slug, text }) => (
+            <li>
+              <a id={slug} href={entry.example + '#' + slug}>
+                {text}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </noscript>
+  )}
+</StarlightPage>
+
+<style>
+  .stamp,
+  .references {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    font-size: 0.925rem;
+  }
+  .stamp a,
+  .references a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    gap: 0.35rem;
+    margin: 0;
+    scroll-margin-block: 3rem;
+  }
+  .lead {
+    font-size: 1.125rem;
+  }
+  section h2 {
+    font-size: 1.45rem;
+    margin-top: 1.75rem;
+  }
+  section p {
+    margin-top: 0.625rem;
+  }
+  .references {
+    justify-content: space-between;
+    border-top: 1px solid var(--sl-color-hairline);
+    padding-top: 0.75rem;
+  }
+  .comparison {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20.25rem), 1fr));
+    gap: 0.875rem;
+    margin-block: 1.25rem;
+  }
+  figure {
+    background: #242043;
+    color: #fffef9;
+    margin: 0;
+    border-radius: 0.5rem;
+    min-width: 0;
+  }
+  figcaption {
+    padding: 0.56rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 550;
+    border-bottom: 1px solid #504c69;
+  }
+  figure pre {
+    padding: 0.875rem 1rem;
+    font: 0.875rem/1.5 var(--sl-font-mono);
+    font-variant-ligatures: none;
+    white-space: pre;
+    overflow-x: auto;
+    margin: 0;
+  }
+  figure pre::first-line {
+    color: #ffda95;
+  }
+  :global([data-theme='dark']) figure {
+    background: #282348;
+    border: 1px solid #7166b5;
+  }
+  @media (max-width: 25rem) {
+    figure pre {
+      padding: 0.75rem 0.5rem;
+      font-size: 0.8125rem;
+    }
+  }
+  @media print {
+    figure,
+    figure pre,
+    figure pre::first-line {
+      color: black !important;
+      background: none !important;
+    }
+    figure pre {
+      white-space: pre-wrap;
+    }
+  }
+</style>

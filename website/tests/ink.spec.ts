@@ -80,6 +80,7 @@ test('the homepage wears Ink, with artwork that shows on it', async ({ page }) =
 
 for (const theme of ['light', 'dark'] as const) {
   test(`text on every page is easy to read in the ${theme} theme`, async ({ page }) => {
+    test.slow();
     await useTheme(page, theme);
     for (const path of pages) {
       await page.goto(path);

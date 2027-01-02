@@ -1,0 +1,171 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+import after from '../../../../../examples/formatter/after.ts?raw';
+import piped from '../../../../../examples/formatter/piped.ts?raw';
+import stream from '../../../../../examples/formatter/stream.ts?raw';
+import manifest from '../../../../../examples/rust/Cargo.toml?raw';
+import CodeText from '../../../../components/CodeText.astro';
+import { recipe } from '../../../../cookbook/recipes.ts';
+import { recipePaths } from '../../../../cookbook/tasks.ts';
+import { recipeVersions } from '../../../../loom-release.ts';
+
+export function getStaticPaths() {
+  // The two original worked examples have their own longer MDX pages.
+  return recipePaths().filter(
+    ({ props: { language, task } }) =>
+      language === 'rust' || !['migrate-one-command', 'keep-a-script-working'].includes(task.slug),
+  );
+}
+const { language, task } = Astro.props;
+const entry = recipe(language, task);
+const rust = language === 'rust';
+const migration = task.slug === 'migrate-one-command';
+const streaming = task.slug === 'stream-json-lines';
+const changePipe = task.slug === 'change-piped-output';
+const binary = changePipe ? 'piped' : streaming ? 'stream' : 'items';
+const files = migration
+  ? ['trains.rs', 'bin/rail-before.rs', 'bin/rail.rs']
+  : ['items.rs', ...(streaming ? ['stream.rs'] : []), 'bin/' + binary + '.rs'];
+const sources = import.meta.glob<string>('../../../../../examples/rust/src/**/*.rs', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+const source = changePipe ? piped : streaming ? stream : after;
+// Only ship dependencies used by the files on this page.
+const cargo = manifest
+  .split('[dev-dependencies]')[0]!
+  .split('\n')
+  .filter((line) => migration || !line.startsWith('loomcli-validators '))
+  .join('\n')
+  .trimEnd();
+const command = migration
+  ? 'cargo run --bin rail -- arrivals --limit 2'
+  : changePipe
+    ? 'cargo run --bin piped | cat'
+    : 'cargo run --bin ' +
+      binary +
+      ' --' +
+      (streaming
+        ? ' --format jsonl'
+        : task.slug === 'select-fields'
+          ? ' --format jsonl --fields id'
+          : ' --format json');
+const headings = [
+  { depth: 2, slug: 'source', text: 'Source' },
+  { depth: 2, slug: 'try-it', text: 'Try it' },
+];
+---
+
+<StarlightPage
+  frontmatter={{ title: task.title, pagefind: false, prev: false, next: false }}
+  headings={headings}
+>
+  <p>Example · {entry.release}</p>
+  <p>{task.summary}</p>
+  <h2 id="source">Source</h2>
+  {rust ? (
+    <>
+      <p>
+        Start in an empty folder with <code>Cargo.toml</code> and the files below. Use the same
+        crate versions when you adapt the example.
+      </p>
+      <Code code={cargo} lang="toml" title="Cargo.toml" />
+      <Code
+        code={
+          migration
+            ? 'pub mod trains;'
+            : streaming
+              ? 'pub mod items;\npub mod stream;'
+              : 'pub mod items;'
+        }
+        lang="rust"
+        title="src/lib.rs"
+      />
+      {files.map((file) => (
+        <Code
+          code={sources['../../../../../examples/rust/src/' + file]!}
+          lang="rust"
+          title={'src/' + file}
+        />
+      ))}
+    </>
+  ) : (
+    <>
+      <p>
+        In a fresh project with Node.js 24, save this as <code>items.mts</code>.
+      </p>
+      <Code code={source} lang="ts" title="items.mts" />
+      <Code
+        code={
+          streaming
+            ? "import { stream } from './items.mts';\nawait stream().run();"
+            : "import { application } from './items.mts';\nawait application.run();"
+        }
+        lang="ts"
+        title="main.mts"
+      />
+    </>
+  )}
+  <h2 id="try-it">Try it</h2>
+  {rust ? (
+    <Code
+      lang="sh"
+      code={
+        migration
+          ? 'cargo run --bin rail-before -- arrivals --limit 2\n' +
+            command +
+            '\ncargo run --bin rail -- stations'
+          : command
+      }
+    />
+  ) : (
+    <Code
+      lang="sh"
+      code={`npm install --save-exact @loomcli/core@${recipeVersions.typescript} @loomcli/plugins@${recipeVersions.typescript}\nnode main.mts ${streaming ? '--format jsonl' : changePipe ? '| cat' : '--format jsonl --fields id'}`}
+    />
+  )}
+  {migration && (
+    <p>
+      The old and new calls print the same timetable. Repeat{' '}
+      <code>
+        <span class="whole">--limit</span>
+      </code>{' '}
+      to check that the last value wins. Try{' '}
+      <code>
+        <span class="whole">--limit</span> 3
+      </code>{' '}
+      as well. Both calls exit with status 2, but the diagnostic changes. Keep the old check if a
+      caller relies on its words.
+    </p>
+  )}
+  {migration && (
+    <p>
+      <CodeText text="This example uses Loom’s `integer()` validator for the same range. It accepts different spellings from the original parser. For example, `--limit +2` worked before the move and now exits with status 2. Reuse the original check if callers rely on that spelling." />
+    </p>
+  )}
+  {streaming && (
+    <p>
+      To see an incomplete export, replace the second row with a failure.{' '}
+      <CodeText
+        text={
+          rust
+            ? 'Return an error from the iterator on its second call.'
+            : 'Throw a `FatalError` from `@loomcli/core` after the first `yield`.'
+        }
+      />{' '}
+      Check the line already written, the error on standard error and the exit status.
+    </p>
+  )}
+  {changePipe && (
+    <p>
+      Run the program once on a terminal and once with its output redirected to a file. Omit{' '}
+      <code>
+        <span class="whole">--format</span>
+      </code>{' '}
+      to see the different defaults.
+    </p>
+  )}
+</StarlightPage>

@@ -1,0 +1,32 @@
+---
+title: Formatter
+description: Offer JSON and JSON Lines to callers of a Rust command.
+---
+
+import { rustVersion } from '../../../../loom-release.ts';
+
+These examples use Loom {rustVersion} for Rust.
+
+## Will adding JSON break my script?
+
+Adding Formatter keeps the views your command already declares, including its defaults. If a script reads a table through a pipe, it keeps getting the table. Asking for `--format json` changes one call.
+
+A command that prints directly instead of declaring a result needs a view first. Check names throughout the application before adding the plugin.
+
+## What Formatter adds
+
+Enable the `format` feature of `loomcli-plugins`. Add `format()` to the application’s plugins. Formatter adds `--format` to commands with results and supplies the missing `json` and `jsonl` views. It adds `--fields` when it contributes an encoding. Existing views keep their own field selection.
+
+Look for arguments and options named `format` or `fields`, including global options and command groups. A collision can prevent the entire app from running.
+
+## Make JSON the default for a pipe
+
+The piped view applies when standard output is not a terminal, including file redirects and captured runs. Setting `.piped_view("json")` on the row views changes what an existing script reads. The terminal can keep its table. A caller can override the choice with `--format table`.
+
+## What happens if a field is missing?
+
+With a view Formatter supplies, `--fields` keeps the named top-level keys. A name missing from the first row produces a warning on standard error. When no names match, a row can become `{}` and the command can still exit successfully. An empty result has no first row to check.
+
+## What if the stream stops early?
+
+For a rows result, Formatter's `--format jsonl` writes each row separately. A source failure leaves the lines already written in place. The error goes to standard error and the command exits unsuccessfully. With `--format json`, the array only prints once the source finishes.

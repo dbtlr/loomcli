@@ -47,3 +47,50 @@ test('a JSON view for pipes changes redirected output until the caller asks for 
   expect(JSON.parse(redirected.stdout)).toEqual(items);
   expect(await runItems(piped, ['--format', 'table'])).toEqual(table);
 });
+
+test('field selection keeps only the requested keys and warns on an unknown field', async () => {
+  const fields = ['--format', 'jsonl', '--fields'];
+  expect(await runItems(after, [...fields, 'id'])).toEqual({
+    status: 0,
+    stderr: '',
+    stdout: '{"id":"A3"}\n{"id":"B8"}\n',
+  });
+  expect(await runItems(after, [...fields, 'typo'])).toEqual({
+    status: 0,
+    stderr: expect.stringContaining('typo'),
+    stdout: '{}\n{}\n',
+  });
+});
+
+test('JSON Lines reaches the caller before the second read and survives a source failure', async () => {
+  const { stream } = await import('../examples/formatter/stream.ts');
+  const { mockProcess } = await import('@loomcli/testing');
+  const { FatalError } = await import('@loomcli/core');
+  for (const encoding of ['jsonl', 'json']) {
+    const process = mockProcess({ argv: ['--format', encoding] });
+    let between: string | undefined;
+    async function* interrupted() {
+      yield { id: 'A3', status: 'open' };
+      between = process.stdout.text;
+      throw new FatalError('The feed stopped. Retry the export.');
+    }
+    const status = await stream(interrupted).run({ process });
+    const expected = encoding === 'jsonl' ? '{"id":"A3","status":"open"}\n' : '';
+    expect(between).toBe(expected);
+    expect(process.stdout.text).toBe(expected);
+    expect(status).toBe(1);
+    expect(JSON.parse(process.stderr.text)).toEqual({
+      error: {
+        code: 'fatal',
+        exitCode: 1,
+        message: 'The feed stopped. Retry the export.',
+        hints: [],
+      },
+    });
+  }
+  expect(await runItems(stream(), ['--format', 'jsonl'])).toEqual({
+    status: 0,
+    stderr: '',
+    stdout: '{"id":"A3","status":"open"}\n{"id":"B8","status":"ready"}\n',
+  });
+});

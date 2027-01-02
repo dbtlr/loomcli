@@ -16,7 +16,7 @@ Formatter is a Loom plugin that lets each call choose how a command shows its re
 
 Check the whole app first. A command that prints its own text instead of declaring a result doesn't get JSON from Formatter. Look for options and positional arguments named `format` or `fields` on other commands and command groups too, and check global options. If [Formatter adds an option](/typescript/plugins/format/#what-formatter-adds) where that name is already in use, the whole app stops running.
 
-We tested this with Loom's TypeScript packages, version {libraryVersion}. We haven't tested this example in Rust.
+We tested this with Loom's TypeScript packages, version {libraryVersion}.
 
 The example command, `items`, declares a result with two rows. A table is its only view, so everyone gets the table, on a terminal or through a pipe. Adding Formatter doesn't change that:
 
@@ -112,3 +112,11 @@ B8  ready
 ```
 
 Before you make this change, find every script that reads the command and add `--format table` to its calls, or update the script to read JSON.
+
+## What happens if a field is missing?
+
+With a view Formatter supplies, `--fields` keeps the named top-level keys. A name missing from the first row produces a warning on standard error. When no names match, a row can become `{}` and the command can still exit successfully. An empty result has no first row to check.
+
+## What if the stream stops early?
+
+For a rows result, Formatter's `--format jsonl` writes each row separately. A source failure leaves the lines already written in place. The error goes to standard error and the command exits unsuccessfully. With `--format json`, the array only prints once the source finishes.

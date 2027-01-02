@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { libraryVersion, loomVersion } from '../src/loom-release.ts';
+import { libraryVersion, loomVersion, rustVersion } from '../src/loom-release.ts';
 import { horizontalOverflow } from './layout.ts';
 import { docsPages, pages } from './pages.ts';
 
@@ -24,6 +24,7 @@ test('every link leads to a page and a heading that exist, starting from the hom
   baseURL,
   page,
 }) => {
+  test.slow();
   const headings = new Map<string, string[]>();
   const waiting = [`${baseURL}/`];
   const links = new Set(waiting);
@@ -68,8 +69,8 @@ test('every link leads to a page and a heading that exist, starting from the hom
 });
 
 test('each page names the release it uses and calls no other host', async ({ baseURL, page }) => {
-  // It waits for the network to go quiet on every page the site publishes.
-  test.slow();
+  // Network idle alone takes half a second per page, before navigation and assertions.
+  test.setTimeout(60_000);
   const outside: string[] = [];
   page.on('request', (request) => {
     if (!request.url().startsWith(`${baseURL}/`) && !request.url().startsWith('data:')) {
@@ -85,13 +86,16 @@ test('each page names the release it uses and calls no other host', async ({ bas
     // These pages cover both languages, so they name the release that setup installs.
     const both =
       path === '/' || path.endsWith('/getting-started/') || path.endsWith('/build-with-an-agent/');
-    expect([...versions], path).toEqual([both ? loomVersion : libraryVersion]);
+    expect([...versions], path).toEqual([
+      both ? loomVersion : path.startsWith('/rust/') ? rustVersion : libraryVersion,
+    ]);
   }
   expect(outside).toEqual([]);
 });
 
 for (const width of [320, 390, 768, 1440]) {
   test(`every docs page fits a ${width}px window`, async ({ page }) => {
+    test.slow();
     await page.setViewportSize({ height: 900, width });
     for (const path of docsPages) {
       await page.goto(path);
