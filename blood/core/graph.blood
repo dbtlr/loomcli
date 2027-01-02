@@ -30,7 +30,12 @@ pub enum Mark { None, Color, Plain, Interaction, Background, Verbose, Quiet }
 pub enum Need { Optional, Required, RequiredWhenNonInteractive }
 
 /// A value one package attached to a declaration, keyed by the identity of its descriptor.
-pub struct Extension { pub identity: str, pub value: std.json.Value }
+pub struct Extension {
+    pub identity: str
+    pub value: std.json.Value
+    /// Whether an edit adds its value to the ones already there, rather than replacing them.
+    pub collects: bool = false
+}
 
 pub struct OptionNode {
     pub name: str
@@ -200,6 +205,24 @@ pub fn Graph.add_globals(mut g: Graph, options: Vec<OptionNode>) {
     for o in options { out.push(o.clone()) }
     for o in g.globals { if !o.plugin.is_empty() { out.push(o.clone()) } }
     g.globals = out
+}
+
+/// Puts the root's Commands named here in this order, in the places they hold together. Plugins are
+/// listed in the order they wrap each other, which is not always the one a help page should follow.
+/// Call it from the application's own `judge`, where every Command is there.
+pub fn Graph.order_commands(mut g: Graph, names: [str]) {
+    let places: Vec<u64> = []
+    let moved: Vec<CommandNode> = []
+    for name in names {
+        let .Some(at) = g.root.children.find_index({ c => c.name == name }) else {
+            g.faults.push("No Command is named ${quoted(name)} to put in order.")
+            return
+        }
+        places.push(at)
+        moved.push(g.root.children[at].clone())
+    }
+    places.sort()
+    for i in 0..places.len() { g.root.children[places[i]] = moved[i].clone() }
 }
 
 /// Adds a plugin's Commands to the root, ahead of the application's own.

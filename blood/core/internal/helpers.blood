@@ -129,7 +129,7 @@ priv fn called(inv: loom.Invocation, f: Facts) -> str {
 }
 
 priv fn spelling_of(inv: loom.Invocation, f: Facts) -> str {
-    if inv.option(inv.reader, f.name) is .Some(o) { return o.spelling() }
+    if inv.option(inv.reader, f.name) is .Some(o) { return inv.name_of(o) }
     "--${f.name}"
 }
 
@@ -178,8 +178,20 @@ pub fn read_contents(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) ->
         issues.all.push(loom.Issue { message: p.message.clone(), subject: "${called(inv, f)}$place" })
     }
     let words = words_of(inv, f)
-    if words.len() == 0 && problems.len() == 0 && f.attrs.required { missing(inv, f, mut issues) }
+    if words.len() == 0 && problems.len() == 0 {
+        let least = if f.attrs.min > 0 { f.attrs.min.to_u64() } else if f.attrs.required { 1 } else { 0 }
+        if least > 0 { no_sources(inv, f, least, mut issues) }
+    }
     [loom.Content.of_word(w, from) for w in words]
+}
+
+/// Reports an input nobody named a source for.
+priv fn no_sources(inv: loom.Invocation, f: Facts, least: u64, mut issues: loom.Issues) {
+    if !f.attrs.positional && inv.option(inv.reader, f.name) is .Some(o) && !o.cli {
+        missing(inv, f, mut issues)
+        return
+    }
+    issues.all.push(loom.Issue { message: loom.too_few_sources(least), subject: called(inv, f) })
 }
 
 pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
@@ -188,8 +200,9 @@ pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> 
 }
 
 pub fn need_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
+    let before = issues.all.len()
     let found = read_content(inv, f, mut issues)
-    if found.is_none() { missing(inv, f, mut issues) }
+    if found.is_none() && issues.all.len() == before { no_sources(inv, f, 1, mut issues) }
     found
 }
 
@@ -208,7 +221,8 @@ priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) {
     issues.all.push(loom.Issue { message: if f.attrs.positional {
         "Argument $name requires $amount. Supply a value for $name."
     } else {
-        "Option ${loom.quoted(spelling_of(inv, f))} is required. Supply $amount."
+        let fix = if inv.option(inv.reader, f.name) is .Some(o) && !o.cli { o.host_fix() } else { "Supply $amount." }
+        "Option ${loom.quoted(spelling_of(inv, f))} is required. $fix"
     } })
 }
 

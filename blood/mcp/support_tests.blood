@@ -1,0 +1,163 @@
+/// An application with quick, slow, failing and reporting Commands, and a client that writes to it a line
+/// at a time, for the suites beside this one.
+namespace loom.mcp
+
+/// A client on the other end of stdin and stdout.
+shareable service Wire {
+    fn send(line: str) -> ()
+    /// Ends stdin.
+    fn hang_up() -> ()
+    /// Stops reading stdout, whose writes then fail.
+    fn stop_reading() -> ()
+    /// Everything the server wrote.
+    fn written() -> str
+    fn errors() -> str
+    /// What the application says about its own work.
+    fn note(text: str) -> ()
+    fn notes() -> Vec<str>
+}
+
+struct Kept { out: str = "", err: str = "", notes: Vec<str> = [], deaf: bool = false }
+
+priv fn drop_lines(move c: std.sync.Channel<str>) { c.release() }
+
+layer Client: std.sys.Stdio, Wire {
+    let input: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    defer drop_lines(move input)
+    let kept: std.sync.Shared<std.sync.Mutex<Kept>> = std.sync.Shared.new_mutex<Kept>(Kept {})
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let text = input.recv() catch { std.sync.ChannelClosed { .. } => return 0 }
+        into.push_str(text)
+        text.len()
+    }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        let deaf = std.sync.Shared.with_mutex(kept) { mut k =>
+            if !k.deaf { k.out.push(std.text.from_utf8_lossy(bytes)) }
+            k.deaf
+        }
+        if deaf { fail std.sys.io(.BrokenPipe, "<stdout>") }
+    }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sync.Shared.with_mutex(kept) { mut k => k.err.push(std.text.from_utf8_lossy(bytes)) } }
+    fn eprintln(s: str) { std.sync.Shared.with_mutex(kept) { mut k => k.err.push("$s\n") } }
+    fn is_tty(fd: i32) -> bool { false }
+    fn send(line: str) -> () { let _ = input.try_send("$line\n") }
+    fn hang_up() -> () { input.close() }
+    fn stop_reading() -> () { std.sync.Shared.with_mutex(kept) { mut k => k.deaf = true } }
+    fn written() -> str { std.sync.Shared.with_mutex(kept) { mut k => k.out.clone() } }
+    fn errors() -> str { std.sync.Shared.with_mutex(kept) { mut k => k.err.clone() } }
+    fn note(text: str) -> () { std.sync.Shared.with_mutex(kept) { mut k => k.notes.push(text.clone()) } }
+    fn notes() -> Vec<str> { std.sync.Shared.with_mutex(kept) { mut k => k.notes.clone() } }
+}
+
+/// How long a test waits for what should happen at once.
+priv const PATIENCE: u64 = 5_000_000_000
+
+/// What the server wrote, once it has written `n` lines.
+fn lines(n: u64) -> Vec<str> needs { Wire, std.sys.Clock } {
+    let until = std.sys.Clock.now() + PATIENCE
+    loop {
+        let all: Vec<str> = [l.clone() for l in Wire.written().split("\n") if !l.is_empty()]
+        if all.len() >= n || std.sys.Clock.now() > until { return all }
+        std.sys.Clock.sleep(std.time.millis(1))
+        continue()
+    }
+}
+
+/// Whether the application came to say `text`.
+fn await_note(text: str) -> bool needs { Wire, std.sys.Clock } {
+    let until = std.sys.Clock.now() + PATIENCE
+    while !Wire.notes().contains(text) {
+        if std.sys.Clock.now() > until { return false }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    true
+}
+
+@derive(loom.Command)
+priv enum Desktop {
+    /// Say a word.
+    Say(SayArgs)
+    /// Wait until told to stop.
+    Wait(SayArgs)
+    /// Report how far it is, then wait for the client.
+    Fetch(SayArgs)
+}
+
+@derive(loom.Command)
+priv struct SayArgs {
+    /// The word.
+    @loom.Command(positional: true) word: str
+}
+
+/// `Wait` ends when its call is cancelled, as any action that sleeps between two steps can.
+layer DeskApp: loom.App needs { loom.Out, Wire, std.sys.Clock } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "desk"
+        g.version = "1.0.0"
+        loom.Command.declare<Desktop>(mut g.root)
+        for c in mut g.root.children { c.extensions.push(CommandFacts {}.extension()) }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Desktop>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<Desktop>(inv)? {
+            .Say(a) => {
+                Wire.note("said ${a.word}")
+                loom.print(a.word)?
+            }
+            .Wait(a) => {
+                Wire.note("waiting ${a.word}")
+                while !std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.millis(1)) }
+                Wire.note("stopped ${a.word}")
+                // Too late for its client, who must not see it.
+                loom.Out.progress(loom.Progress { label: "late" })
+                loom.print("late")?
+            }
+            .Fetch(a) => {
+                loom.Out.progress(loom.Progress { label: a.word.clone(), state: .Started })
+                loom.Out.progress(loom.Progress { label: a.word.clone(), completed: .Some(1.0), total: .Some(2.5) })
+                loom.Out.progress(loom.Progress { completed: .Some(3.0), state: .Ended })
+                loom.print("fetched")?
+            }
+        }
+        .Done
+    }
+}
+
+layer Around = { std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Net }
+
+/// The sockets, threads and clock a served call really uses.
+layer Net = {
+    std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemProcess
+    std.sys.Signals.Live
+}
+
+priv fn words(line: str) -> Vec<Vec<u8>> { [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()] }
+
+/// A request on the per-request revision. `more` is the rest of `params`, each member with a comma before
+/// it.
+priv fn asks(id: u64, method: str, more: str = "", meta: str = "") -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":{\"_meta\":{\"$META_VERSION\":\"$REVISION\",\"$META_CAPABILITIES\":{}$meta}$more}}"
+}
+
+priv fn calls(id: u64, tool: str, word: str, meta: str = "") -> str { asks(id, "tools/call", ",\"name\":\"$tool\",\"arguments\":{\"word\":\"$word\"}", meta) }
+
+priv fn cancels(id: u64) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":$id}}" }
+
+/// The ids the lines answer, in order.
+priv fn answered(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        let v = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
+        if v.get_view("id") is .Some(i) { out.push(loom.views.stringify(i)) }
+    }
+    out
+}
+
+/// The first text a result or an error carries.
+priv fn said(line: str) -> str {
+    let v = std.json.Value.parse(line) ?? return ""
+    if v.get_view("error") is .Some(e) { return member_text(e, "message") }
+    let .Some(r) = v.get_view("result") else { return "" }
+    let .Some(content) = r.get_view("content") else { return "" }
+    if content.at_view(0) is .Some(first) { member_text(first, "text") } else { "" }
+}

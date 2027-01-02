@@ -117,7 +117,7 @@ priv fn edit_options(mut options: Vec<OptionNode>, mut groups: Vec<OptionGroup>,
     if e.visible_aliases is .Some(a) { options[at].visible_aliases = a.clone() }
     if e.cli is .Some(on) { options[at].cli = on }
     for x in e.extensions {
-        let kept: Vec<Extension> = [k.clone() for k in options[at].extensions if k.identity != x.identity]
+        let kept: Vec<Extension> = [k.clone() for k in options[at].extensions if x.collects || k.identity != x.identity]
         kept.push(x.clone())
         options[at].extensions = kept
     }

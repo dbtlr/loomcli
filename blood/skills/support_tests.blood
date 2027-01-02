@@ -53,7 +53,11 @@ layer Staged: loom.App needs { loom.App, loom.Out, Loader, std.Log, std.sys.Cloc
         loom.App.declare(mut g)
         add_commands(mut g, Stage.version().settings)
     }
-    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () { judge_selections(g, Stage.version().settings, mut faults) }
+    fn judge(mut g: loom.Graph) -> () {
+        let faults: Vec<str> = []
+        judge_selections(g, Stage.version().settings, mut faults)
+        g.faults.append_move(move faults)
+    }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
     }

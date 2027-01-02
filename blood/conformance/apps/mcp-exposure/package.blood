@@ -1,0 +1,10 @@
+Package {
+    name: "mcp_exposure"
+    entry: "mcp_exposure.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.format", caps: [] }
+        Dep { name: "loom.help", caps: [] }
+        Dep { name: "loom.mcp", caps: [] }
+    ]
+}

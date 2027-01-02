@@ -58,6 +58,12 @@ pub fn Graph.option(g: Graph, path: [str], plugin: str, declared: str) -> Option
     .None
 }
 
+/// How a sentence of this run names an option: by its spelling, or by its name when a host called the
+/// Command by name or no command line can spell it.
+pub fn Invocation.name_of(inv: Invocation, o: OptionNode) -> str {
+    if inv.by_name || !o.cli { o.name.clone() } else { o.spelling() }
+}
+
 /// The last word of text an option holds.
 pub fn Held.text(h: Held) -> Option<str> {
     if h.values.len() == 0 { return .None }
@@ -118,9 +124,10 @@ pub fn Fault.code(f: Fault) -> str {
 pub service App {
     /// Adds what this layer contributes to the graph. A plugin calls the layers inside it first.
     fn declare(mut g: Graph) -> ()
-    /// Reports what is wrong with the whole graph, once every layer has declared. A plugin whose
-    /// settings name Commands judges them here, because a layer outside it may add one.
-    fn judge(g: Graph, mut faults: Vec<str>) -> () { () }
+    /// Looks at the graph once every layer and every edit has declared, and adds what it finds wrong to
+    /// `g.faults`. A plugin whose settings name Commands judges them here, because a layer outside it
+    /// may add one.
+    fn judge(mut g: Graph) -> () { () }
     /// Adds variables before any input is read from them. It runs for every command line.
     fn environment(mut env: Environment) -> () fails { Failure } { () }
     /// Answers for options no word and no variable supplied, from a configuration file.
@@ -150,9 +157,7 @@ pub struct FailureForm { pub code: str, pub exit: u8, pub message: str, pub hint
 pub fn graph() -> Graph needs { App } {
     let g = Graph { name: "", root: CommandNode { name: "" } }
     App.declare(mut g)
-    let faults: Vec<str> = []
-    App.judge(g, mut faults)
-    g.faults.append_move(move faults)
+    App.judge(mut g)
     g
 }
 
@@ -165,6 +170,7 @@ pub layer System = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, s
 pub layer Host = {
     System
     std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Poll.Live, std.tasks.PoolTasks
+    std.sys.Net.Live, std.sys.Dns.Live
 }
 
 /// A process with no terminal, for a run in memory.

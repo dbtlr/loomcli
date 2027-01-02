@@ -33,19 +33,21 @@ pub const UNREADABLE: str = "Expected a readable file that exists."
 
 /// What one content input takes, whether it is an argument or an option.
 @derive(Copy)
-priv struct Wanted { stdin: bool, several: bool, min: u64, max: Option<u64> }
+priv struct Wanted { stdin: bool, piped: bool, named: bool, several: bool, min: u64, max: Option<u64> }
 
 /// Prepares every content input of the routed Command. What is wrong with one is kept beside its
 /// words, to be reported with the other inputs in their declared order.
 priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio } {
     let .Some(c) = inv.graph.at(inv.path) else { return }
     let node = c.clone()
+    // A call by name has an empty stdin, because the host's own may carry what made the call.
+    let piped = !inv.by_name && !std.sys.Stdio.is_tty(0)
     for a in node.arguments {
         if !a.content { continue }
         let words: Vec<Vec<u8>> = []
         for b in inv.parsed.arguments { if b.name == a.name { words = b.words.clone() } }
         let least = if a.need == .Required { std.num.max(a.min ?? 0, 1) } else { a.min ?? 0 }
-        let problems = sources(mut words, Wanted { stdin: a.stdin, several: a.variadic, min: least, max: a.max })
+        let problems = sources(mut words, Wanted { stdin: a.stdin, piped, named: inv.by_name, several: a.variadic, min: least, max: a.max })
         let bound = Bound { name: a.name.clone(), words, problems }
         let kept: Vec<Bound> = [b.clone() for b in inv.parsed.arguments if b.name != a.name]
         if bound.words.len() > 0 || bound.problems.len() > 0 { kept.push(bound) }
@@ -65,27 +67,26 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio 
             for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
         }
         let least = if o.need == .Required { std.num.max(o.min ?? 0, 1) } else { o.min ?? 0 }
-        let problems = sources(mut words, Wanted { stdin, several: o.multiple, min: least, max: o.max }, from)
+        let problems = sources(mut words, Wanted { stdin, piped, named: inv.by_name, several: o.multiple, min: least, max: o.max }, from)
         if words.len() == 0 && problems.len() == 0 { continue }
         let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]
         if at is .Some(i) {
             inv.parsed.options[i].values = values
             inv.parsed.options[i].problems = problems
         } else {
-            inv.parsed.options.push(Held { name: o.name.clone(), global: false, spelling: o.spelling(), values, implied: [], problems })
+            inv.parsed.options.push(Held { name: o.name.clone(), global: false, spelling: inv.name_of(o), values, implied: [], problems })
         }
     }
 }
 
 /// Adds stdin where the input takes it and nobody named it, then says what is wrong with the sources.
 /// A relative path starts from `from`, or from the working folder when it is empty.
-priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted, from: str = "") -> Vec<Problem> needs { std.sys.Fs, std.sys.Stdio } {
-    let piped = !std.sys.Stdio.is_tty(0)
+priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted, from: str = "") -> Vec<Problem> needs { std.sys.Fs } {
     let named = words.any({ x => is_stdin_word(x) })
-    if w.stdin && piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
+    if w.stdin && w.piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
     let out: Vec<Problem> = []
     let n = words.len()
-    if n < w.min { out.push(Problem { message: "Expected at least ${w.min} readable ${if w.min == 1 { "source" } else { "sources" }}." }) }
+    if n < w.min { out.push(Problem { message: too_few_sources(w.min) }) }
     if w.max is .Some(most) && n > most { out.push(Problem { message: "Expected at most $most readable ${if most == 1 { "source" } else { "sources" }}." }) }
     // An omission is the input's own sentence, not a count.
     if n == 0 { return [] }
@@ -93,12 +94,24 @@ priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted, from: str = "") -> Vec<Probl
         let at: Option<u64> = if w.several { .Some(i) } else { .None }
         if is_stdin_word(words[i]) {
             if !w.stdin { out.push(Problem { at, message: "This input accepts file paths only. Use ./- for a file named -." }) }
-                else if !piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
-        } else if !readable(path_from(from, words[i])) {
+                else if !w.piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
+        } else if !readable(path_from(from, words[i])) || w.named && is_own_stdin(path_from(from, words[i])) {
             out.push(Problem { at, message: UNREADABLE.clone() })
         }
     }
     out
+}
+
+/// What is wrong with an input that has fewer sources than it takes.
+pub fn too_few_sources(least: u64) -> str { "Expected at least $least readable ${if least == 1 { "source" } else { "sources" }}." }
+
+/// Whether a path, such as `/dev/stdin`, leads to the process's own stdin. A call by name may not read
+/// that, because it can be what carries the calls.
+priv fn is_own_stdin(word: [u8]) -> bool needs { std.sys.Fs } {
+    let named = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(display_word(word))) catch { std.sys.IoError { .. } => return false }
+    let own = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/dev/stdin")) catch { std.sys.IoError { .. } => return false }
+    // A file opens afresh, so reading it takes nothing from stdin.
+    named.kind is .Other && named.file_id() is .Some(a) && own.file_id() is .Some(b) && a == b
 }
 
 priv fn is_stdin_word(word: [u8]) -> bool { word.len == 1 && word[0] == DASH }

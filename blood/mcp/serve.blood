@@ -1,0 +1,254 @@
+/// Runs the calls a transport hands over, and serves a client over stdin and stdout.
+///
+/// The run's own task runs each call, one after another in the order they came, because `loom.App`
+/// reaches services that Blood keeps on one thread. Reading, answering, cancelling and reporting
+/// progress happen on other tasks, so none of them waits for a call.
+namespace loom.mcp
+
+/// What ends the watch over one call.
+@derive(Copy)
+priv enum Stop {
+    /// Its client cancelled it.
+    Cancelled { job: u64 }
+    Done { job: u64 }
+}
+
+/// What the tasks of one server share. Every change to `hub` and everything it sends go out under one
+/// lock, so a client reads its messages in the order they were decided.
+priv struct Desk {
+    hub: std.sync.Mutex<Hub>
+    jobs: std.sync.Channel<Job>
+    stops: std.sync.Channel<Stop>
+    parcels: std.sync.Channel<Parcel>
+    /// Holds one entry when a call has settled since anyone looked.
+    settled: std.sync.Channel<u64>
+    /// Wakes a transport that waits on sockets.
+    waker: Option<std.sys.Waker>
+}
+
+priv fn open_desk(move hub: Hub, move waker: Option<std.sys.Waker>) -> Desk {
+    Desk {
+        hub: std.sync.Mutex.new(move hub), jobs: std.sync.Channel.unbounded(), stops: std.sync.Channel.unbounded()
+        parcels: std.sync.Channel.unbounded(), settled: std.sync.Channel.new(1), waker: move waker
+    }
+}
+
+priv fn close_desk(move d: Desk) {
+    let Desk { hub, jobs, stops, parcels, settled, waker } = move d
+    let _ = std.sync.Mutex.into_inner(move hub)
+    jobs.release()
+    stops.release()
+    parcels.release()
+    settled.release()
+    if move waker is .Some(w) { w.release() }
+}
+
+/// Changes the state and hands out what came of it. The channels are unbounded, so nothing waits here.
+priv fn change_hub(d: Desk, change: (mut Hub) -> ()) {
+    d.hub.with { mut h =>
+        change(mut h)
+        for p in std.mem.take(mut h.parcels) { let _ = d.parcels.try_send(p.clone()) }
+        for s in std.mem.take(mut h.stops) { let _ = d.stops.try_send(.Cancelled { job: s }) }
+        for j in std.mem.take(mut h.jobs) { let _ = d.jobs.try_send(j.clone()) }
+    }
+    if d.waker is .Some(w) { w.wake() }
+}
+
+/// Runs calls until their channel closes, or the run around them is cancelled.
+priv fn run_jobs(d: Desk, inv: loom.Invocation) needs { loom.App, loom.System, std.tasks.Tasks } {
+    loop {
+        let job = d.jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let wanted = d.hub.with { mut h => is_wanted(h, job.number) }
+        let answer = if wanted { run_job(d, inv, job) } else { Answer {} }
+        let stopping = std.tasks.scope_cancelled()
+        change_hub(d) { mut h =>
+            if stopping { silence(mut h) }
+            finish_job(mut h, job.number, answer)
+        }
+        let _ = d.settled.try_send(job.number)
+        continue()
+    }
+}
+
+/// Runs one call in a scope of its own, which its client's cancellation ends: an action that waits with
+/// `std.tasks.sleep`, a channel or a socket wakes, and any other can ask `std.tasks.scope_cancelled`.
+priv fn run_job(d: Desk, inv: loom.Invocation, job: Job) -> Answer needs { loom.App, loom.System, std.tasks.Tasks } {
+    let g = graph_for(inv.graph, job.tool)
+    let c = call_of(job)
+    let reply: Option<loom.Reply> = .None
+    if job.watched { loom.Out.watch(true) }
+    scope {
+        let token = std.tasks.scope_token()
+        scope {
+            let watcher = fork { stop_on(d, job.number, token) }
+            let relay = fork { if job.watched { pass_progress(d, job.number) } }
+            reply = .Some(loom.call(g, inv.env, c))
+            if job.watched { loom.Out.watch(false) }
+            let _ = d.stops.try_send(.Done { job: job.number })
+            relay.join_ok()
+            watcher.join_ok()
+        }
+    }
+    let .Some(r) = reply else { return Answer {} }
+    answer_of(job.tool, r)
+}
+
+/// Cancels the scope of `job` if its client asks for that before it is done. What earlier calls left
+/// behind is skipped.
+priv fn stop_on(d: Desk, job: u64, scope_of_call: std.tasks.CancelToken) needs { std.tasks.Tasks } {
+    loop {
+        match d.stops.recv() catch { std.sync.ChannelClosed { .. } => return } {
+            .Cancelled { job: j } => if j == job { scope_of_call.cancel(); return }
+            .Done { job: j } => if j == job { return }
+        }
+        continue()
+    }
+}
+
+priv fn pass_progress(d: Desk, job: u64) needs { loom.Out } {
+    while loom.Out.next_progress() is .Some(p) { change_hub(d) { mut h => note_progress(mut h, job, progress_text(p)) } }
+}
+
+priv fn progress_text(p: loom.Progress) -> str {
+    let parts: Vec<str> = []
+    if !p.label.is_empty() { parts.push(p.label.clone()) }
+    if p.completed is .Some(n) { parts.push(if p.total is .Some(t) { "${number_text(n)}/${number_text(t)}" } else { number_text(n) }) }
+    parts.push(match p.state { .Started => "(started)", .Updated => "(updated)", .Ended => "(ended)", .Skipped => "(skipped)", .Warned => "(warned)", .Cancelled => "(cancelled)" })
+    std.text.join(parts, " ")
+}
+
+/// A number as JavaScript's `String` writes it.
+priv fn number_text(n: f64) -> str {
+    if n != n { return "NaN" }
+    if n - n != 0.0 { return if n < 0.0 { "-Infinity" } else { "Infinity" } }
+    loom.views.stringify(std.json.Value.from_f64(n))
+}
+
+priv fn call_of(job: Job) -> loom.Call {
+    let arguments = std.json.object()
+    let options = std.json.object()
+    if job.arguments is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if job.tool.arguments.contains(keys.get(i)) { arguments.push(keys.get(i), values.get(i)) } else { options.push(keys.get(i), values.get(i)) }
+        }
+    }
+    loom.Call {
+        path: job.tool.path.clone(), arguments: arguments.finish(), options: options.finish()
+        exclude: job.tool.exclude.clone(), view: job.tool.view.clone(), outer_logs: true
+    }
+}
+
+/// A view's promise of JSON is its author's, so output that does not parse is text alone.
+priv fn answer_of(t: Tool, r: loom.Reply) -> Answer {
+    let structured: Option<std.json.Value> = .None
+    if r.failure is .Some(f) {
+        let form = std.json.object()
+        form.push("code", text_value(f.code))
+        form.push("exitCode", count_value(f.exit.to_u64()))
+        form.push("message", text_value(f.message))
+        form.push("hints", list_value([text_value(h) for h in f.hints]))
+        let whole = std.json.object()
+        whole.push("exitCode", count_value(f.exit.to_u64()))
+        whole.push("failure", form.finish())
+        structured = .Some(whole.finish())
+    } else if t.structured { structured = try std.json.Value.parse(r.out) }
+    Answer { output: r.out.clone(), messages: r.err.clone(), structured, failed: r.failure.is_some() }
+}
+
+// ── Over stdin and stdout ───────────────────────────────────────────────────────────────────
+
+/// How long the calls a client sent before it closed stdin have to settle, counted from the last one
+/// that did. The reference runs a call as far as its first wait before it reads on, so one that never
+/// waits is answered even then. A task here cannot tell a wait from work, and this stands in for it.
+priv const LAST_CALLS_NS: u64 = 200_000_000
+
+/// Serves one client until stdin ends. The calls still running then stop and answer nothing.
+priv fn serve_stdio(inv: loom.Invocation) needs { loom.App, loom.System, std.tasks.Tasks } fails { loom.Failure } {
+    let hub = hub_of(inv.graph)
+    let link = add_link(mut hub)
+    let d = open_desk(move hub, .None)
+    scope {
+        let writer = fork { write_lines(d) }
+        let reader = fork { read_lines(d, link) }
+        run_jobs(d, inv)
+        change_hub(d) { mut h => end_all(mut h) }
+        d.parcels.close()
+        writer.join_ok()
+        reader.join_ok()
+        // A cancelled run ends its writer early, and a client is still told that its subscriptions end.
+        let _ = write_waiting(d)
+    }
+    close_desk(move d)
+    if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() }
+}
+
+priv fn write_lines(d: Desk) needs { std.sys.Stdio } {
+    loop {
+        let p = d.parcels.recv() catch { std.sync.ChannelClosed { .. } => return }
+        // A client that stopped reading gets nothing more, and the server still ends when stdin does.
+        if !write_line(p) { return }
+        continue()
+    }
+}
+
+priv fn write_waiting(d: Desk) -> bool needs { std.sys.Stdio } {
+    while d.parcels.try_recv() is .Ok(p) { if !write_line(p) { return false } }
+    true
+}
+
+priv fn write_line(p: Parcel) -> bool needs { std.sys.Stdio } {
+    p.text.is_empty() || (try std.sys.Stdio.write_out_no_sigpipe("${p.text}\n")).is_ok()
+}
+
+priv fn read_lines(d: Desk, link: u64) needs { std.sys.Stdio } {
+    let held: Lines = Lines {}
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk) ?? 0
+        if n == 0 { break }
+        for line in split_lines(mut held, chunk.view_of()) { take_line(d, link, line) }
+        continue()
+    }
+    for line in last_line(mut held) { take_line(d, link, line) }
+    loop {
+        let busy = d.hub.with { mut h => h.running.len() > 0 }
+        if !busy || d.settled.recv_timeout(LAST_CALLS_NS) is .Err(_) { break }
+        continue()
+    }
+    change_hub(d) { mut h => abort_all(mut h) }
+    d.jobs.close()
+}
+
+priv fn take_line(d: Desk, link: u64, line: str) { change_hub(d) { mut h => if link_at(h, link) is .Some(at) { receive_line(mut h, at, line) } } }
+
+/// Splits what stdin gives into lines. A blank one carries no message, and the byte-order mark a stream
+/// may open with is no part of the first.
+priv struct Lines { rest: Vec<u8> = [], started: bool = false }
+
+priv fn split_lines(mut l: Lines, bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != '\n' { continue }
+        l.rest.push_bytes(bytes[start..i])
+        l.take(mut out)
+        start = i + 1
+    }
+    l.rest.push_bytes(bytes[start..bytes.len()])
+    out
+}
+
+priv fn Lines.take(mut l: Lines, mut out: Vec<str>) {
+    let line = std.mem.take(mut l.rest)
+    let from: u64 = if !l.started && line.len() >= 3 && line[0] == 0xef && line[1] == 0xbb && line[2] == 0xbf { 3 } else { 0 }
+    l.started = true
+    let body = line.view_of()[from..line.len()]
+    if body.any({ b => b != ' ' && b != '\t' && b != '\r' }) { out.push(std.text.from_utf8_lossy(body)) }
+}
+
+priv fn last_line(mut l: Lines) -> Vec<str> {
+    let out: Vec<str> = []
+    l.take(mut out)
+    out
+}

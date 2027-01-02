@@ -1,0 +1,137 @@
+namespace loom.mcp
+
+layer Served = { Client, DeskApp, Authorize.Anyone, Around }
+
+test "a call that is cancelled stops and answers nothing, and the one behind it still runs" {
+    provide { Served, Plugin(Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "wait", "a"))
+                assert await_note("waiting a")
+                // Both reach the server while the first call runs.
+                Wire.send(calls(2, "say", "b"))
+                Wire.send(asks(3, "tools/list"))
+                assert answered(lines(1)) == ["3"]
+                Wire.send(cancels(1))
+                let got = lines(2)
+                Wire.hang_up()
+                assert answered(got) == ["3", "2"] && said(got[1]) == "b\n"
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["waiting a", "stopped a", "said b"]
+        assert lines(2).len() == 2 && Wire.errors() == ""
+    }
+}
+
+test "overlapping calls answer by their own ids, and a call cancelled before its turn never runs" {
+    provide { Served, Plugin(Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "wait", "a"))
+                assert await_note("waiting a")
+                for (id, word) in [(2u64, "b"), (3u64, "c"), (4u64, "d")] { Wire.send(calls(id, "say", word)) }
+                Wire.send(cancels(3))
+                // An id stays taken while its request waits, and is free once it is cancelled.
+                Wire.send(calls(2, "say", "twice"))
+                Wire.send(calls(3, "say", "again"))
+                assert said(lines(1)[0]) == ID_IN_USE
+                Wire.send(cancels(1))
+                let got = lines(4)
+                Wire.hang_up()
+                assert answered(got) == ["2", "2", "4", "3"]
+                assert [said(l) for l in got] == [ID_IN_USE.clone(), "b\n", "d\n", "again\n"]
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["waiting a", "stopped a", "said b", "said d", "said again"]
+    }
+}
+
+test "progress goes out as it happens, counts itself, and ends with its call" {
+    provide { Served, Plugin(Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "fetch", "packages", ",\"progressToken\":\"p\""))
+                let got = lines(4)
+                let head = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"p\",\"progress\":"
+                assert got[0] == "${head}1,\"message\":\"packages (started)\"}}"
+                assert got[1] == "${head}2,\"message\":\"packages 1/2.5 (updated)\"}}"
+                assert got[2] == "${head}3,\"message\":\"3 (ended)\"}}"
+                assert said(got[3]) == "fetched\n"
+                // Without a token nothing is sent, and a cancelled call's last word is dropped.
+                Wire.send(calls(2, "fetch", "x"))
+                assert answered(lines(5)).len() == 2
+                Wire.send(calls(3, "wait", "y", ",\"progressToken\":7"))
+                assert await_note("waiting y")
+                Wire.send(cancels(3))
+                Wire.send(calls(4, "fetch", "z", ",\"progressToken\":8"))
+                assert lines(9).len() == 9 && !std.text.join(lines(9), "").contains("late")
+                Wire.hang_up()
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+    }
+}
+
+test "a client that closes stdin gets what was nearly done, and nothing of a call that waits" {
+    provide { Served, Plugin(Settings {}) } {
+        // Everything is sent before the server starts, as a pipe does.
+        for (id, word) in [(1u64, "a"), (2u64, "b"), (3u64, "c")] { Wire.send(calls(id, "say", word)) }
+        Wire.hang_up()
+        assert loom.run(words("mcp")) == 0
+        assert answered(lines(3)) == ["1", "2", "3"]
+    }
+    provide { Served, Plugin(Settings {}) } {
+        Wire.send(asks(1, "subscriptions/listen", ",\"notifications\":{}"))
+        Wire.send(calls(2, "wait", "a"))
+        Wire.send(calls(3, "say", "b"))
+        Wire.hang_up()
+        assert loom.run(words("mcp")) == 0
+        assert Wire.notes() == ["waiting a", "stopped a"]
+        let got = lines(3)
+        assert got.len() == 3 && answered(got) == ["1"] && got[1].contains("notifications/cancelled")
+    }
+}
+
+test "a client that stops reading does not hold up the server" {
+    provide { Served, Plugin(Settings {}) } {
+        Wire.stop_reading()
+        for id in 1..=20u64 { Wire.send(calls(id, "say", "x")) }
+        Wire.hang_up()
+        assert loom.run(words("mcp")) == 0 && Wire.errors() == ""
+    }
+}
+
+test "a cancelled run stops its calls, answers none and exits 130" {
+    provide { Served, Plugin(Settings {}) } {
+        let code: u8 = 0
+        scope {
+            let token = std.tasks.scope_token()
+            scope {
+                let client = fork {
+                    Wire.send(calls(1, "wait", "a"))
+                    assert await_note("waiting a")
+                    token.cancel()
+                }
+                code = loom.run(words("mcp"))
+                client.join_ok()
+            }
+        }
+        assert code == 130 && Wire.notes() == ["waiting a", "stopped a"] && lines(0).len() == 0
+    }
+}
+
+test "input split anywhere reads as the same lines" {
+    let whole = b"\xef\xbb\xbf{\"a\":1}\r\n  \n\n{\"b\":\"\xc3\xa9\"}\nlast"
+    for cut in 0..=whole.len() {
+        let l = Lines {}
+        let out = split_lines(mut l, whole[0..cut])
+        for x in split_lines(mut l, whole[cut..whole.len()]) { out.push(x.clone()) }
+        for x in last_line(mut l) { out.push(x.clone()) }
+        assert out == ["{\"a\":1}\r", "{\"b\":\"é\"}", "last"]
+    }
+}

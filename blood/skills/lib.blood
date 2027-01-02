@@ -76,9 +76,11 @@ pub layer Plugin(settings: Settings): loom.App
         loom.App.declare(mut g)
         add_commands(mut g, settings)
     }
-    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
-        loom.App.judge(g, mut faults)
+    fn judge(mut g: loom.Graph) -> () {
+        loom.App.judge(mut g)
+        let faults: Vec<str> = []
         judge_selections(g, settings, mut faults)
+        g.faults.append_move(move faults)
     }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
         loom.App.check(inv, mut issues)

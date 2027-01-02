@@ -1,0 +1,352 @@
+/// The tool table: which Commands are tools, what each is called, and which inputs each lists, all
+/// derived from the finished graph.
+namespace loom.mcp
+
+/// What a call of one tool needs to know, so nothing reads the facts again while it runs.
+priv struct Tool {
+    name: str
+    path: Vec<str>
+    /// The tool as `tools/list` shows it.
+    listing: std.json.Value
+    /// The names a caller may supply, and which of them are arguments.
+    listed: Vec<str>
+    arguments: Vec<str>
+    exclude: Vec<str>
+    view: str
+    /// Whether the view a call shows promises JSON.
+    structured: bool
+}
+
+/// One input a tool lists.
+priv enum Property {
+    Argument { node: loom.ArgumentNode }
+    Option { node: loom.OptionNode, global: bool }
+}
+
+priv fn Property.name(p: Property) -> str { match p { .Argument { node } => node.name.clone(), .Option { node, .. } => node.name.clone() } }
+
+/// A Command that is a tool, with its path.
+priv struct Entry { path: Vec<str>, node: loom.CommandNode, facts: CommandFacts }
+
+/// Every tool's Command, the root first and then depth first in authoring order.
+priv fn entries(g: loom.Graph) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    collect(mut out, g.root, [])
+    out
+}
+
+priv fn collect(mut out: Vec<Entry>, c: loom.CommandNode, path: Vec<str>) {
+    if command_facts(c) is .Some(facts) { out.push(Entry { path: path.clone(), node: c.clone(), facts: facts.clone() }) }
+    for child in c.children {
+        let below = path.clone()
+        below.push(child.name.clone())
+        collect(mut out, child, below)
+    }
+}
+
+/// The path joined by `_`, or the application's name at the root, with each `-` written as `_`.
+priv fn tool_name(g: loom.Graph, path: Vec<str>) -> str {
+    (if path.len() == 0 { g.name.clone() } else { std.text.join(path, "_") }).replace("-", "_")
+}
+
+/// The arguments in their order, then the Command's own options, then the global ones.
+priv fn properties_of(g: loom.Graph, c: loom.CommandNode) -> Vec<Property> {
+    let out: Vec<Property> = [.Argument { node: a.clone() } for a in c.arguments]
+    for o in c.options { if policy_of(o).listed { out.push(.Option { node: o.clone(), global: false }) } }
+    for o in g.globals { if policy_of(o).listed { out.push(.Option { node: o.clone(), global: true }) } }
+    out
+}
+
+priv fn tools_of(g: loom.Graph) -> Vec<Tool> { [tool_of(g, e) for e in entries(g)] }
+
+priv fn tool_of(g: loom.Graph, e: Entry) -> Tool {
+    let c = e.node
+    let name = tool_name(g, e.path)
+    let properties = properties_of(g, c)
+    let listing = std.json.object()
+    listing.push("name", .Str(name.clone()))
+    let about = described(if e.facts.description.is_empty() { single_line(c.description) } else { e.facts.description.clone() }, c.deprecated)
+    if !about.is_empty() { listing.push("description", .Str(about)) }
+    listing.push("inputSchema", input_schema(properties, c))
+    if annotations(e.facts.annotations) is .Some(hints) { listing.push("annotations", hints) }
+    let excluded = [o.name.clone() for o in c.options if policy_of(o).excluded]
+    for o in g.globals { if policy_of(o).excluded { excluded.push(o.name.clone()) } }
+    Tool {
+        name, path: e.path.clone(), listing: listing.finish(), exclude: excluded
+        listed: [p.name() for p in properties], arguments: [a.name.clone() for a in c.arguments]
+        view: e.facts.view.clone(), structured: shows_json(c, e.facts.view)
+    }
+}
+
+priv fn shows_json(c: loom.CommandNode, view: str) -> bool {
+    let .Some(r) = c.result else { return false }
+    let shown = if view.is_empty() { r.piped.clone() } else { view.clone() }
+    r.views.any({ v => v.name == shown && v.layout.media_type() == loom.JSON })
+}
+
+/// The graph as a call of `t` sees it: an option the command line can spell is one this caller can
+/// supply. A sentence about a missing value then says what the caller can do about it.
+priv fn graph_for(g: loom.Graph, t: Tool) -> loom.Graph {
+    let out = g.clone()
+    for o in mut out.globals { set_caller(mut o) }
+    let _ = out.command_mut(t.path) { mut c => for o in mut c.options { set_caller(mut o) } }
+    out
+}
+
+priv fn set_caller(mut o: loom.OptionNode) {
+    let p = policy_of(o)
+    if !p.excluded { o.cli = p.listed }
+}
+
+priv fn annotations(a: Annotations) -> Option<std.json.Value> {
+    if a == (Annotations {}) { return .None }
+    let out = std.json.object()
+    for (name, hint) in [("readOnlyHint", a.read_only), ("destructiveHint", a.destructive), ("idempotentHint", a.idempotent), ("openWorldHint", a.open_world)] {
+        if hint is .Some(value) { out.push(name, .Bool { value }) }
+    }
+    .Some(out.finish())
+}
+
+/// A description that opens with a deprecation's message, on a line of its own.
+priv fn described(text: str, deprecated: str) -> str {
+    if deprecated.is_empty() { return text.clone() }
+    let notice = "Deprecated: ${single_line(deprecated)}"
+    if text.is_empty() { notice } else { "$notice\n$text" }
+}
+
+// ── The schema of one input ─────────────────────────────────────────────────────────────────
+
+priv fn text_value(text: str) -> std.json.Value { .Str(text.clone()) }
+priv fn count_value(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+priv fn list_value(items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.clone().items } }
+
+priv fn one_member(key: str, v: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push(key, v)
+    o.finish()
+}
+
+priv fn holds(all: [str], word: str) -> bool { all.any({ w => w == word }) }
+
+/// An object's members without `gone`.
+priv fn members_but(v: std.json.Value, gone: [str]) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { if !holds(gone, keys.get(i)) { out.push(keys.get(i), values.get(i)) } }
+    }
+    out
+}
+
+priv fn typed(kind: str) -> std.json.Value { one_member("type", text_value(kind)) }
+
+/// The schema of one value: the one its type publishes, without the dialect it names, or one its kind
+/// gives.
+priv fn value_schema(p: Property) -> std.json.Value {
+    let published = match p { .Argument { node } => node.schema.clone(), .Option { node, .. } => node.schema.clone() }
+    if published is .Some(s) { return members_but(s, ["$$schema"]).finish() }
+    let .Option { node, .. } = p else { return typed("string") }
+    match node.kind {
+        .Boolean { .. } => typed("boolean")
+        .Count => {
+            let o = members_but(typed("integer"), [])
+            o.push("minimum", count_value(0))
+            o.finish()
+        }
+        _ => typed("string")
+    }
+}
+
+priv fn takes_several(p: Property) -> bool { match p { .Argument { node } => node.variadic, .Option { node, .. } => node.multiple } }
+
+/// How many words one occurrence takes, when it takes more than one.
+priv fn arity(p: Property) -> Option<u64> {
+    if p is .Option { node, .. } && node.kind is .Text { words } && words > 1 { .Some(words) } else { .None }
+}
+
+priv fn required_in_call(o: loom.OptionNode) -> bool {
+    o.need != .Optional || (o.kind is .Content { .. } && (o.min ?? 0) > 0)
+}
+
+/// Whether the tool requires the input. An option only the host can spell has a source of the host's,
+/// which may fill it, so a call may leave it out.
+priv fn is_required(p: Property) -> bool {
+    match p {
+        .Argument { node } => node.need != .Optional || (node.content && (node.min ?? 0) > 0)
+        .Option { node, global } => !global && node.cli && required_in_call(node)
+    }
+}
+
+/// The input's description for an agent: its own facts', or else the one it was declared with.
+priv fn about(p: Property) -> str {
+    match p {
+        .Argument { node } => {
+            let own = argument_description(node)
+            if own.is_empty() { single_line(node.description) } else { own }
+        }
+        .Option { node, .. } => {
+            let own = policy_of(node).description
+            let plain = single_line(node.description)
+            // Its author described the `--no-` spelling, and a call sends the declared name.
+            if node.kind is .Boolean { polarity: .Negative } && !plain.is_empty() { plain = "Send false for this: $plain" }
+            described(if own.is_empty() { plain } else { own }, node.deprecated)
+        }
+    }
+}
+
+/// A declared default in the type the schema advertises, or `.None` when one of its words does not read
+/// as that type.
+priv fn typed_default(v: std.json.Value, kind: str) -> Option<std.json.Value> {
+    if kind != "integer" && kind != "number" { return .Some(v.clone()) }
+    if v is .List { items } {
+        let out: Vec<std.json.Value> = []
+        for i in 0..items.len() {
+            let .Some(item) = typed_default(items.get(i), kind) else { return .None }
+            out.push(item)
+        }
+        return .Some(list_value(out))
+    }
+    if v is .Number { .. } { return if kind == "number" || v.as_i64().is_some() { .Some(v.clone()) } else { .None } }
+    let .Str { value } = v else { return .None }
+    if kind == "integer" {
+        let .Some(n) = loom.read_integer(value) else { return .None }
+        return .Some(std.json.Value.from_i64(n))
+    }
+    let n = loom.validators.number(value, .{}) catch { loom.Issues { .. } => return .None }
+    .Some(std.json.Value.from_f64(n))
+}
+
+priv fn property_schema(p: Property) -> std.json.Value {
+    let value = value_schema(p)
+    let (declared, kind) = match p {
+        .Argument { node } => (node.default.clone(), member_text(value, "type"))
+        .Option { node, .. } => (node.default.clone(), member_text(value, "type"))
+    }
+    let bounded: Option<(Option<u64>, Option<u64>)> = match p {
+        .Argument { node } => if node.content { .Some((node.min, node.max)) } else { .None }
+        .Option { node, .. } => if node.kind is .Content { .. } { .Some((node.min, node.max)) } else { .None }
+    }
+    if arity(p) is .Some(words) { value = array_of(value, .Some(words), .Some(words)) }
+    if takes_several(p) {
+        let least: u64 = if is_required(p) { 1 } else { 0 }
+        value = if bounded is .Some((min, max)) { array_of(value, .Some(std.num.max(least, min ?? least)), max) } else {
+            array_of(value, if least > 0 { .Some(least) } else { .None }, .None)
+        }
+    }
+    let text = about(p)
+    let gone: Vec<str> = []
+    if !text.is_empty() { gone.push("description") }
+    if declared.is_some() { gone.push("default") }
+    let out = members_but(value, gone)
+    if !text.is_empty() { out.push("description", text_value(text)) }
+    if declared is .Some(d) {
+        if typed_default(d, kind) is .Some(v) {
+            // One word declared for an input that takes several reads as a list of one.
+            out.push("default", if takes_several(p) && !(v is .List { .. }) { list_value([v.clone()]) } else { v.clone() })
+        }
+    }
+    out.finish()
+}
+
+priv fn array_of(items: std.json.Value, min: Option<u64>, max: Option<u64>) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", text_value("array"))
+    o.push("items", items)
+    if min is .Some(n) { o.push("minItems", count_value(n)) }
+    if max is .Some(n) { o.push("maxItems", count_value(n)) }
+    o.finish()
+}
+
+priv fn input_schema(properties: Vec<Property>, c: loom.CommandNode) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", text_value("object"))
+    let rules = group_schemas(c)
+    if rules.len() > 0 { out.push("allOf", list_value(rules)) }
+    let listed = std.json.object()
+    for p in properties { listed.push(p.name(), property_schema(p)) }
+    out.push("properties", listed.finish())
+    let required: Vec<std.json.Value> = [text_value(p.name()) for p in properties if is_required(p)]
+    if required.len() > 0 { out.push("required", list_value(required)) }
+    out.push("additionalProperties", .Bool { value: false })
+    out.finish()
+}
+
+// ── Rules over several options ──────────────────────────────────────────────────────────────
+
+/// Identities whose values bind no configuration key.
+priv const UNBOUND: [str; 3] = ["@loomcli/plugins/mcp/input", "@loomcli/plugins/mcp/argument", "@loomcli/plugins/completion/input"]
+priv const HELP_INPUT: str = "@loomcli/plugins/help/input"
+
+/// Whether nothing of the host's can fill the option. Another plugin's value may bind a key.
+priv fn has_no_source(g: loom.Graph, o: loom.OptionNode) -> bool {
+    o.env.len() == 0 && (g.configuration.is_none() || !o.extensions.any({ e => !holds(UNBOUND, e.identity) && e.identity != HELP_INPUT }))
+}
+
+priv fn is_unbound(o: loom.OptionNode) -> bool { o.env.len() == 0 && !o.extensions.any({ e => !holds(UNBOUND, e.identity) }) }
+
+priv fn required_names(names: Vec<str>) -> std.json.Value { list_value([text_value(n) for n in names]) }
+
+/// The values that supply an option. A Boolean, a count and a list can each be named and still be
+/// absent.
+priv fn presence(o: loom.OptionNode) -> std.json.Value {
+    let out = std.json.object()
+    out.push("required", required_names([o.name.clone()]))
+    let value: Option<std.json.Value> = match o.kind {
+        .Boolean { polarity } => if polarity == .Both { .None } else { .Some(one_member("const", .Bool { value: polarity == .Positive })) }
+        .Count => .Some(one_member("minimum", count_value(1)))
+        _ => if o.multiple { .Some(one_member("minItems", count_value(1))) } else { .None }
+    }
+    if value is .Some(v) { out.push("properties", one_member(o.name, v)) }
+    out.finish()
+}
+
+/// The values with which an option takes its place in an exclusive rule.
+priv fn claim(o: loom.OptionNode) -> std.json.Value {
+    let .Boolean { polarity } = o.kind else { return presence(o) }
+    let out = std.json.object()
+    out.push("properties", one_member(o.name, one_member("const", .Bool { value: polarity != .Negative })))
+    out.push("required", required_names([o.name.clone()]))
+    out.finish()
+}
+
+priv fn is_scalar(o: loom.OptionNode) -> bool { o.kind is .Text { .. } | .Content { .. } && !o.multiple }
+
+priv fn negated(v: std.json.Value) -> std.json.Value { one_member("not", v) }
+
+priv fn requirement(first: loom.OptionNode, needed: Vec<loom.OptionNode>) -> std.json.Value {
+    let plain = is_scalar(first) && !needed.any({ o => !is_scalar(o) && o.kind != .Boolean { polarity: .Both } })
+    if plain { return one_member("dependentRequired", one_member(first.name, required_names([o.name.clone() for o in needed]))) }
+    one_member("anyOf", list_value([negated(claim(first)), one_member("allOf", list_value([presence(o) for o in needed]))]))
+}
+
+priv fn members(c: loom.CommandNode, g: loom.OptionGroup) -> Vec<loom.OptionNode> {
+    let out: Vec<loom.OptionNode> = []
+    for m in g.members { for o in c.options { if o.name == m { out.push(o.clone()) } } }
+    out
+}
+
+/// The rules the schema can state soundly. An excluded option is never supplied, so a rule keeps its
+/// others. One that a source of the host's may satisfy stays a check the run makes.
+priv fn group_schemas(c: loom.CommandNode) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for g in c.groups {
+        let all = members(c, g)
+        let left = [o.clone() for o in all if !policy_of(o).excluded]
+        if left.len() == 0 || left.any({ o => !policy_of(o).listed }) { continue }
+        if left.len() != all.len() && (g.kind == .RequiredTogether || g.kind == .Requires) { continue }
+        if g.kind == .Exclusive {
+            for i in 0..left.len() {
+                for j in i + 1..left.len() { out.push(negated(one_member("allOf", list_value([claim(left[i]), claim(left[j])])))) }
+            }
+            continue
+        }
+        if left.any({ o => !is_unbound(o) }) { continue }
+        let each = [presence(o) for o in left]
+        match g.kind {
+            .OneRequired => out.push(one_member("anyOf", list_value(each)))
+            .RequiredTogether => out.push(one_member("anyOf", list_value([negated(one_member("anyOf", list_value(each))), one_member("allOf", list_value(each))])))
+            .Requires => out.push(requirement(left[0], [left[i].clone() for i in 1..left.len()]))
+            .Exclusive => ()
+        }
+    }
+    out
+}

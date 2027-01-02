@@ -1,0 +1,164 @@
+/// What an author tells an agent about a Command, an option or an argument. Push each `extension()`
+/// onto the node it describes.
+///
+/// A Command is a tool when it carries [[CommandFacts]], and only then.
+namespace loom.mcp
+
+/// The identities these facts travel under, which another projection may read.
+pub const COMMAND: str = "@loomcli/plugins/mcp/command"
+pub const INPUT: str = "@loomcli/plugins/mcp/input"
+pub const ARGUMENT: str = "@loomcli/plugins/mcp/argument"
+
+/// Hints about a tool's effects. The author owns them: nothing checks or infers one, and an unset one
+/// is left out of the listing.
+@derive(std.Json, std.Eq, Copy)
+@std.Json(rename_all: "camelCase")
+pub struct Annotations {
+    @std.Json(omit_empty) pub read_only: Option<bool> = .None
+    @std.Json(omit_empty) pub destructive: Option<bool> = .None
+    @std.Json(omit_empty) pub idempotent: Option<bool> = .None
+    @std.Json(omit_empty) pub open_world: Option<bool> = .None
+}
+
+/// Makes a Command a tool.
+@derive(std.Json)
+pub struct CommandFacts {
+    pub annotations: Annotations = .{}
+    /// Prose for an agent, in place of the Command's description; empty to keep that one.
+    pub description: str = ""
+    /// The view every call shows its result in; empty for the piped view.
+    pub view: str = ""
+}
+
+/// Whether a tool's caller may supply an option. It changes tools alone.
+@derive(Copy, std.Eq, std.Show)
+pub enum Exposure {
+    /// The caller may supply it when an operator can type it.
+    Inherit
+    /// The caller may supply it, even when no command line can spell it.
+    Allow
+    /// The caller may not. The host's variables and configuration still fill it.
+    Deny
+}
+
+/// What an option is to an agent. State a description, an exposure or both, or `exclude` alone.
+///
+/// An edit adds its value to the ones before it: the last description and the last exposure win, each
+/// on its own. An exclusion sets aside what was stated before it.
+pub struct InputFacts {
+    pub description: str = ""
+    pub exposure: Option<Exposure> = .None
+    /// Leaves the option out of every tool and every call, where only its default applies.
+    pub exclude: bool = false
+}
+
+/// An argument's description for an agent.
+@derive(std.Json)
+pub struct ArgumentFacts { pub description: str }
+
+pub fn CommandFacts.extension(f: CommandFacts) -> loom.Extension {
+    loom.Extension { identity: COMMAND.clone(), value: std.json.Value.parse(std.json.encode<CommandFacts>(f)) ?? .Null }
+}
+
+pub fn InputFacts.extension(f: InputFacts) -> loom.Extension {
+    let o = std.json.object()
+    if !f.description.is_empty() { o.push("description", .Str(f.description.clone())) }
+    if f.exposure is .Some(e) { o.push("exposure", .Str(match e { .Inherit => "inherit", .Allow => "allow", .Deny => "deny" })) }
+    if f.exclude { o.push("exclude", .Bool { value: true }) }
+    loom.Extension { identity: INPUT.clone(), value: o.finish(), collects: true }
+}
+
+pub fn ArgumentFacts.extension(f: ArgumentFacts) -> loom.Extension {
+    loom.Extension { identity: ARGUMENT.clone(), value: std.json.Value.parse(std.json.encode<ArgumentFacts>(f)) ?? .Null }
+}
+
+/// The last value a node holds under an identity.
+priv fn value_of(all: [loom.Extension], identity: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = .None
+    for e in all { if e.identity == identity { found = .Some(e.value.clone()) } }
+    found
+}
+
+/// The facts of a Command that is a tool. A value built by hand that does not read as facts still makes
+/// it one, and the graph's faults report it.
+priv fn command_facts(c: loom.CommandNode) -> Option<CommandFacts> {
+    let .Some(v) = value_of(c.extensions, COMMAND) else { return .None }
+    .Some(read_facts(v) ?? CommandFacts {})
+}
+
+priv fn read_facts(v: std.json.Value) -> Option<CommandFacts> { try std.json.decode<CommandFacts>(std.json.encode<std.json.Value>(v)) }
+
+priv fn argument_description(a: loom.ArgumentNode) -> str {
+    let .Some(v) = value_of(a.extensions, ARGUMENT) else { return "" }
+    member_text(v, "description")
+}
+
+priv fn member_text(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(m) { m.as_str() ?? "" } else { "" }
+}
+
+/// What an option's values say together, and whether a tool lists the option for it. The listing, the
+/// call and the faults all read this one reading.
+priv struct Policy {
+    description: str = ""
+    exposure: Exposure = .Inherit
+    excluded: bool = false
+    /// Whether a tool's caller may supply the option.
+    listed: bool = false
+}
+
+priv fn policy_of(o: loom.OptionNode) -> Policy {
+    let p = Policy {}
+    for e in o.extensions {
+        if e.identity != INPUT { continue }
+        if e.value.get_view("exclude") is .Some(x) && x.as_bool() == .Some(true) { p = Policy { excluded: true } }
+        let said = member_text(e.value, "description")
+        if !said.is_empty() { p.description = said }
+        match member_text(e.value, "exposure") {
+            "allow" => p.exposure = .Allow
+            "deny" => p.exposure = .Deny
+            "inherit" => p.exposure = .Inherit
+            _ => ()
+        }
+    }
+    let supplies = match p.exposure { .Allow => true, .Deny => false, .Inherit => o.cli }
+    p.listed = supplies && !p.excluded && !o.hidden && !o.control
+    p
+}
+
+priv fn is_break(u: u32) -> bool { (u >= 10 && u <= 13) || u == 0x85 || u == 0x2028 || u == 0x2029 }
+
+/// Whitespace as JavaScript defines it, which adds U+FEFF and leaves out U+0085.
+priv fn is_space(u: u32) -> bool {
+    (u >= 9 && u <= 13) || u == 32 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a)
+        || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+}
+
+/// Author text on one line, with each line break it holds read as one space.
+priv fn single_line(text: str) -> str {
+    let out = ""
+    let after_return = false
+    for c in text.chars() {
+        let u: u32 = c
+        if !is_break(u) { std.text.push_char(mut out, c) } else if !(u == 10 && after_return) { out.push(" ") }
+        after_return = u == 13
+    }
+    out
+}
+
+/// Whether every line holds something other than whitespace.
+priv fn is_prose(text: str) -> bool {
+    let content = false
+    let after_return = false
+    for c in text.chars() {
+        let u: u32 = c
+        if is_break(u) {
+            if !(u == 10 && after_return) {
+                if !content { return false }
+                content = false
+            }
+        } else if !is_space(u) { content = true }
+        after_return = u == 13
+    }
+    content
+}

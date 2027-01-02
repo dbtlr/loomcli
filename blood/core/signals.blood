@@ -29,7 +29,7 @@ pub fn Failure.cancelled() -> Failure { Failure { code: "cancelled", message: ""
 ///
 /// An action that computes without waiting asks `std.tasks.scope_cancelled()` between its steps, and
 /// fails with [[Failure.cancelled]].
-pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, Host } {
+pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, System, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let words = [std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()]
     // Opened ahead of every thread, which then leave these signals to the watcher.
     let opened = try std.sys.Signals.open(ENDING[..].to_vec())
@@ -51,7 +51,7 @@ pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, Host } {
 
 /// Runs the words beside a thread that waits for a signal, and cancels `run` when one comes.
 priv fn watched(words: Vec<Vec<u8>>, token: std.tasks.CancelToken, e: Ending, u: Unwind) -> u8
-    needs { App, Host }
+    needs { App, System, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
 {
     let exit: u8 = 0
     scope {

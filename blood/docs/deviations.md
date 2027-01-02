@@ -49,6 +49,12 @@ binds: blood
 | Service | `Settings.copy_env` names the variables to copy from the operator's environment, and refuses a value that is not valid UTF-8. | A list of names is data, where the reference takes a function. |
 | Service | The words a service runs with are checked when a Command of the plugin runs, so help still answers when they are wrong. | A plugin sees only the Commands of the layers inside it while the graph is built. |
 | Service | A record that lists a file the plugin could not have written is refused. | Each name in it becomes a word of a service manager's command line. |
+| MCP | A client's calls run one at a time, in the order they came. Listing, `ping`, cancelling and progress still answer while one runs, and a queued call that is cancelled never starts. | An application's layers use services that Blood keeps on one thread, such as the environment and the terminal. |
+| MCP | `loom.mcp.Plugin` is listed after every other plugin, and one listed after it is a fault. | A layer reaches only the layers inside it, and a tool call has to pass through every plugin. |
+| MCP | An application lists `loom.mcp.Authorize.Anyone`, or its own layer of `loom.mcp.Authorize`. | Who may call is then written where the application is put together. |
+| MCP | When stdin ends, the calls already received get 200 ms and then stop unanswered. | Rust runs each call up to its first wait, which a Blood task cannot see. |
+| MCP | Blood's own `mcp` package is not used. | It matched none of the 13 shared cases it was tried on: it orders the fields of a reply in its own way and has its own error sentences. |
+| Plugins | `Graph.order_commands` puts the root's Commands in an order of the application's own. | The order plugins are listed in says which one wraps which, and that is not always the order a page should show. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -84,3 +90,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - A service's results have no `logs` member, and a system install prepares no folder for the files the logging plugin writes.
 - A kill between creating a system service's output file and giving it to the account leaves a file that the next install refuses by name. The reference does the same.
 - The service plugin has never run on macOS or with a real service manager.
+- A layer that decides `loom.mcp.Authorize` runs on the task that serves every connection, so a slow one delays every client.
+- A time zone given to the MCP server is refused, because nothing here knows zones by name.

@@ -7,10 +7,10 @@ namespace loom
 
 pub layer LogLines: std.Log needs { std.Log, Out } {
     fn enabled(level: std.log.Level, target: str) -> bool {
-        Out.screens().verbosity >= shown_from(level) || std.Log.enabled(level, target)
+        Out.screens().log_screen().verbosity >= shown_from(level) || std.Log.enabled(level, target)
     }
     fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
-        if Out.screens().verbosity >= shown_from(level) { show_event(level, msg, fields) }
+        if Out.screens().log_screen().verbosity >= shown_from(level) { show_event(level, msg, fields) }
         std.Log.emit(level, target, ctx, msg, fields)
     }
     ..
@@ -19,7 +19,7 @@ pub layer LogLines: std.Log needs { std.Log, Out } {
 priv fn shown_from(level: std.log.Level) -> i64 { if level is .Trace { 2 } else { 1 } }
 
 priv fn show_event(level: std.log.Level, msg: str, fields: [std.log.Field]) needs { Out } {
-    let c = Out.screens().err
+    let c = Out.screens().log_screen().context
     let s = loom.style.new()
     let token = match level {
         .Trace => s.dim().faint()
@@ -33,7 +33,7 @@ priv fn show_event(level: std.log.Level, msg: str, fields: [std.log.Field]) need
     let mark = if trace { loom.style.Glyph.LineVerticalDashed0.marked() } else { loom.style.Glyph.PointerSmall.marked() }
     let body = under_gutter(event_text(msg, fields, trace), c, indent.len() + c.renderer.width(mark) + 1)
     if trace { body = token.apply(body) }
-    let written = try Out.write(.Err, line("$indent${token.apply(mark)} $body"))
+    let written = try Out.log(line("$indent${token.apply(mark)} $body"))
     // `emit` cannot fail. A closed stderr is not the action's fault, so the action goes on.
     if written.is_err() { return }
 }

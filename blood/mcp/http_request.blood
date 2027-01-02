@@ -1,0 +1,217 @@
+/// Reads HTTP/1.1 requests from bytes as they arrive, and writes response heads.
+///
+/// Blood's `http` package is not used: it asks for `.Clock`, `.Fs` and `.Net`, and packages here hold
+/// no capability. This reads what the endpoint needs and refuses the rest. A request whose length could
+/// be read in two ways is refused, so nothing in front of the server can see another request than it does.
+namespace loom.mcp
+
+/// The most a request's first line and headers may take, and the most headers, as Node allows.
+priv const MAX_HEAD: u64 = 16_384
+priv const MAX_HEADERS: u64 = 2_000
+/// The longest line that gives a chunk's size, or that follows the last chunk.
+priv const MAX_CHUNK_LINE: u64 = 4_096
+
+@derive(Copy, std.Eq, std.Show)
+priv enum Length { Known { bytes: u64 }, Chunked }
+
+priv struct Head {
+    method: str
+    target: str
+    /// Whether the client speaks HTTP/1.1, and not 1.0.
+    current: bool
+    headers: Headers
+    length: Length
+}
+
+priv enum HeadRead {
+    /// More bytes are to come.
+    Partial
+    /// `used` counts the bytes it took.
+    Whole { head: Head, used: u64 }
+    /// The status that refuses it.
+    Bad { status: u64 }
+}
+
+/// Where the blank line that ends a head begins and ends, when it has arrived.
+priv fn head_end(bytes: [u8]) -> Option<(u64, u64)> {
+    for i in 0..bytes.len() {
+        if bytes[i] != '\n' { continue }
+        if i + 1 < bytes.len() && bytes[i + 1] == '\n' { return .Some((i, i + 2)) }
+        if i + 2 < bytes.len() && bytes[i + 1] == '\r' && bytes[i + 2] == '\n' { return .Some((i, i + 3)) }
+    }
+    .None
+}
+
+priv fn is_token(b: u8) -> bool {
+    std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b)
+        || b == '!' || (b >= '#' && b <= '\'') || b == '*' || b == '+' || b == '-' || b == '.' || b == '^' || b == '_' || b == '`' || b == '|' || b == '~'
+}
+
+/// Bytes read one to a character, as Node reads a header.
+priv fn latin1(bytes: [u8]) -> str {
+    let out = ""
+    for b in bytes { out.push_scalar(b.to_u32()) }
+    out
+}
+
+priv fn trimmed(bytes: [u8]) -> [u8] {
+    let from: u64 = 0
+    let to = bytes.len()
+    while from < to && (bytes[from] == ' ' || bytes[from] == '\t') { from += 1 }
+    while to > from && (bytes[to - 1] == ' ' || bytes[to - 1] == '\t') { to -= 1 }
+    bytes[from..to]
+}
+
+priv fn read_head(bytes: [u8]) -> HeadRead {
+    // A client may leave a line break between two requests.
+    let start: u64 = 0
+    while start < bytes.len() && (bytes[start] == '\r' || bytes[start] == '\n') { start += 1 }
+    let rest = bytes[start..bytes.len()]
+    let .Some((end, after)) = head_end(rest) else { return if rest.len() > MAX_HEAD { .Bad { status: 431 } } else { .Partial } }
+    if after > MAX_HEAD { return .Bad { status: 431 } }
+    let lines: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..end + 1 {
+        if rest[i] != '\n' { continue }
+        lines.push((from, if i > from && rest[i - 1] == '\r' { i - 1 } else { i }))
+        from = i + 1
+    }
+    if lines.len() > MAX_HEADERS + 1 { return .Bad { status: 431 } }
+    let (a, b) = lines[0]
+    let .Some((method, target, current)) = read_first_line(rest[a..b]) else { return .Bad { status: 400 } }
+    let all: Vec<(str, str)> = []
+    for i in 1..lines.len() {
+        let (x, y) = lines[i]
+        let .Some(h) = read_header(rest[x..y]) else { return .Bad { status: 400 } }
+        all.push(h)
+    }
+    let headers = Headers.of(all)
+    let .Some(length) = length_of(headers) else { return .Bad { status: 400 } }
+    .Whole { head: Head { method, target, current, headers, length }, used: start + after }
+}
+
+/// The method, the target and whether the version is 1.1.
+priv fn read_first_line(line: [u8]) -> Option<(str, str, bool)> {
+    let spaces: Vec<u64> = [i for i in 0..line.len() if line[i] == ' ']
+    if spaces.len() != 2 { return .None }
+    let method = line[0..spaces[0]]
+    let target = line[spaces[0] + 1..spaces[1]]
+    if method.len() == 0 || method.any({ b => !is_token(b) }) || target.len() == 0 || target.any({ b => b <= ' ' || b >= 0x7f }) { return .None }
+    let current = match latin1(line[spaces[1] + 1..line.len()]) { "HTTP/1.1" => true, "HTTP/1.0" => false, _ => return .None }
+    .Some((latin1(method), latin1(target), current))
+}
+
+priv fn read_header(line: [u8]) -> Option<(str, str)> {
+    let colon: u64 = 0
+    while colon < line.len() && line[colon] != ':' { colon += 1 }
+    if colon == 0 || colon == line.len() { return .None }
+    let name = line[0..colon]
+    let value = trimmed(line[colon + 1..line.len()])
+    if name.any({ b => !is_token(b) }) || value.any({ b => (b < ' ' && b != '\t') || b == 0x7f }) { return .None }
+    .Some((latin1(name), latin1(value)))
+}
+
+/// How long the body is, or `.None` when the headers do not say so in exactly one way.
+priv fn length_of(h: Headers) -> Option<Length> {
+    let declared = h.get("content-length")
+    if h.get("transfer-encoding") is .Some(coding) {
+        return if declared.is_none() && std.text.lower(coding) == "chunked" { .Some(.Chunked) } else { .None }
+    }
+    let .Some(text) = declared else { return .Some(.Known { bytes: 0 }) }
+    // Nineteen digits always fit.
+    if text.is_empty() || text.len() > 19 { return .None }
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return .None }
+        n = n * 10 + (text.byte(i) - '0').to_u64()
+    }
+    .Some(.Known { bytes: n })
+}
+
+/// A body sent in chunks, as far as it has arrived.
+@derive(Copy)
+priv struct Chunks {
+    /// The bytes of the current chunk still to come.
+    left: u64 = 0
+    /// Whether a chunk's own line break is still to come.
+    closing: bool = false
+    /// Whether the last chunk has arrived, and lines after it may follow.
+    last: bool = false
+    done: bool = false
+    bad: bool = false
+}
+
+/// Moves what `bytes` holds of the body into `body`, and answers how many bytes it took. It stops once
+/// `body` is longer than `limit`.
+priv fn take_chunks(mut c: Chunks, bytes: [u8], mut body: std.bytes.Bytes, limit: u64) -> u64 {
+    let at: u64 = 0
+    while !c.done && !c.bad && body.len() <= limit {
+        if c.left > 0 {
+            let n = std.num.min(c.left, bytes.len() - at)
+            if n == 0 { break }
+            body.push_bytes(bytes[at..at + n])
+            at += n
+            c.left -= n
+            if c.left == 0 { c.closing = true }
+            continue
+        }
+        let end = at
+        while end < bytes.len() && bytes[end] != '\n' { end += 1 }
+        if end - at > MAX_CHUNK_LINE { c.bad = true; break }
+        if end == bytes.len() { break }
+        let line = bytes[at..if end > at && bytes[end - 1] == '\r' { end - 1 } else { end }]
+        at = end + 1
+        if c.closing {
+            if line.len() > 0 { c.bad = true }
+            c.closing = false
+        } else if c.last {
+            if line.len() == 0 { c.done = true }
+        } else if chunk_size(line) is .Some(n) {
+            if n == 0 { c.last = true } else { c.left = n }
+        } else {
+            c.bad = true
+        }
+    }
+    at
+}
+
+/// The size a chunk's line states. What follows `;` extends the protocol, and nothing here reads it.
+priv fn chunk_size(line: [u8]) -> Option<u64> {
+    let n: u64 = 0
+    let digits: u64 = 0
+    for b in line {
+        let d: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else {
+            if b != ';' && b != ' ' && b != '\t' { return .None }
+            break
+        }
+        digits += 1
+        if digits > 15 { return .None }
+        n = n * 16 + d
+    }
+    if digits == 0 { .None } else { .Some(n) }
+}
+
+priv fn reason(status: u64) -> str {
+    match status {
+        200 => "OK", 202 => "Accepted", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found"
+        405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Payload Too Large", 415 => "Unsupported Media Type"
+        431 => "Request Header Fields Too Large", _ => "Internal Server Error"
+    }
+}
+
+priv fn response_head(status: u64, headers: Vec<(str, str)>, date: str) -> str {
+    let out = "HTTP/1.1 $status ${reason(status)}\r\n"
+    for (name, value) in headers { out.push("$name: $value\r\n") }
+    "${out}date: $date\r\n\r\n"
+}
+
+/// A time as HTTP writes it, such as `Sun, 06 Nov 1994 08:49:37 GMT`.
+priv fn http_date(t: std.time.Timestamp) -> str {
+    let d = std.time.utc(t)
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let month = d.date.month.to_u64()
+    let name = if month >= 1 && month <= 12 { months[month - 1].clone() } else { "Jan" }
+    "${std.time.weekday_short(std.time.weekday(d.date))}, ${two(d.date.day.to_u64())} $name ${d.date.year} ${two(d.time.hour.to_u64())}:${two(d.time.minute.to_u64())}:${two(d.time.second.to_u64())} GMT"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

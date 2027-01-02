@@ -169,6 +169,7 @@ layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
             ]
         }) }
     }
+    fn judge(mut g: loom.Graph) -> () { g.order_commands(["help", "ping", "completion", "mcp", "manpage"]) }
     fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
     fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
         match loom.read<App>(inv)? {
@@ -188,15 +189,14 @@ layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// The MCP plugin takes its place between `loom.manpage` and `loom.completion` once it is ported.
 pub fn main() -> u8 {
     provide {
-        loom.Host, loom.completion.Completer.Nothing, Live
+        loom.Host, loom.completion.Completer.Nothing, loom.mcp.Authorize.Anyone, Live
         loom.manpage.Plugin, loom.completion.Plugin
         loom.display.Verbose, loom.display.Color, About, loom.display.Theme(loom.style.Theme.new())
         loom.manifest.Plugin(loom.manifest.Settings { short: "M" }), loom.format.Plugin(loom.format.Settings { short: "o" })
         loom.version.Plugin(loom.version.Settings {}), loom.suggestions.Plugin
-        loom.help.Plugin(loom.help.Settings { command: true })
+        loom.help.Plugin(loom.help.Settings { command: true }), loom.mcp.Plugin(loom.mcp.Settings {})
     } {
         loom.main_with_args()
     }

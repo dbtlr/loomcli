@@ -181,9 +181,9 @@ test "print closes a color an operator's word left open before it ends the line"
 
 /// Needs a Command that a layer outside it may add.
 layer Judging: loom.App needs { loom.App } {
-    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
-        loom.App.judge(g, mut faults)
-        if g.at(["extra"]) is .None { faults.push("No Command is named extra.") }
+    fn judge(mut g: loom.Graph) -> () {
+        loom.App.judge(mut g)
+        if g.at(["extra"]) is .None { g.faults.push("No Command is named extra.") }
     }
     ..
 }
@@ -208,4 +208,12 @@ test "a row that holds its own text shows it, and encodes as its data" {
     let row = loom.Written<Vec<u64>> { data: [1, 2], text: "one, two\n" }
     assert std.json.encode<loom.Written<Vec<u64>>>(row) == "[1,2]"
     assert loom.Row.text(row, "text", loom.Screens.plain().out) == "one, two\n"
+}
+
+test "an application puts Commands in an order of its own, and a wrong name is told" {
+    let g = loom.Graph { name: "app", root: loom.CommandNode { name: "", children: [loom.CommandNode { name: n.clone() } for n in ["a", "b", "c", "d"]] } }
+    g.order_commands(["d", "a"])
+    assert [c.name.clone() for c in g.root.children] == ["d", "b", "c", "a"] && g.faults.len() == 0
+    g.order_commands(["b", "nope"])
+    assert g.faults == ["No Command is named \"nope\" to put in order."]
 }
