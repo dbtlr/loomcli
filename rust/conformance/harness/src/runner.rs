@@ -84,7 +84,12 @@ pub struct KnownDifferences {
 impl KnownDifferences {
     /// Reads the lists from the Rust workspace.
     pub fn load() -> Result<Self, String> {
-        let workspace = rust_workspace();
+        Self::load_from(&rust_workspace())
+    }
+
+    /// Reads the lists of the implementation rooted at `workspace`: its `conformance/accepted.json`
+    /// and `conformance/behind.json`, and the register `docs/deviations.md` the first one cites.
+    pub fn load_from(workspace: &Path) -> Result<Self, String> {
         let directory = workspace.join("conformance");
         Ok(Self {
             accepted: accepted::load(&directory, &workspace.join("docs/deviations.md"))?,

@@ -10,7 +10,7 @@ use conformance_harness::runner::{
 };
 use conformance_harness::{behind, cases, growth, report};
 
-const USAGE: &str = "usage: conformance-harness [--only <id prefix or group>] [--show <id>] [--bin-dir <dir>] [--json <file>] [--jobs <n>] [--write-behind <file>]\n       conformance-harness --check-growth <folder of the base lists> --changed <file of NUL-ended changed paths>";
+const USAGE: &str = "usage: conformance-harness [--only <id prefix or group>] [--show <id>] [--bin-dir <dir>] [--json <file>] [--jobs <n>] [--write-behind <file>] [--lists <implementation root>]\n       conformance-harness --check-growth <folder of the base lists> --changed <file of NUL-ended changed paths>";
 
 #[derive(Default)]
 struct Args {
@@ -20,6 +20,7 @@ struct Args {
     json: Option<PathBuf>,
     jobs: Option<usize>,
     write_behind: Option<PathBuf>,
+    lists: Option<PathBuf>,
     check_growth: Option<PathBuf>,
     changed: Option<PathBuf>,
 }
@@ -37,6 +38,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--bin-dir" => args.bin_dir = Some(PathBuf::from(value("--bin-dir")?)),
             "--json" => args.json = Some(PathBuf::from(value("--json")?)),
             "--write-behind" => args.write_behind = Some(PathBuf::from(value("--write-behind")?)),
+            "--lists" => args.lists = Some(PathBuf::from(value("--lists")?)),
             "--check-growth" => args.check_growth = Some(PathBuf::from(value("--check-growth")?)),
             "--changed" => args.changed = Some(PathBuf::from(value("--changed")?)),
             "--jobs" => {
@@ -61,7 +63,8 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             || args.bin_dir.is_some()
             || args.json.is_some()
             || args.jobs.is_some()
-            || args.write_behind.is_some())
+            || args.write_behind.is_some()
+            || args.lists.is_some())
     {
         return Err(format!(
             "--check-growth and --changed go together, with no other argument\n{USAGE}"
@@ -98,7 +101,10 @@ fn run() -> Result<bool, String> {
     }
     let conformance_dir = rust_dir.join("../conformance");
     let all = cases::load_cases(&conformance_dir)?;
-    let differences = KnownDifferences::load()?;
+    let differences = match &args.lists {
+        Some(root) => KnownDifferences::load_from(root)?,
+        None => KnownDifferences::load()?,
+    };
     for entry in &differences.accepted {
         if !all.iter().any(|case| case.id == entry.id) {
             return Err(format!("accepted.json: unknown case {}", entry.id));

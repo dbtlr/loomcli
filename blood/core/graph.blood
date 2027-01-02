@@ -1,0 +1,175 @@
+/// The command graph: what an application accepts and produces, as plain data every projection reads.
+///
+/// An application and its plugins declare into one [[Graph]]. Nothing here holds code, so help, the
+/// manifest, completion and MCP read the same facts the parser does.
+namespace loom
+
+/// How an option reads its value.
+@derive(Copy, std.Eq, std.Show)
+pub enum OptionKind {
+    /// One word of text, or `words` words when `words` is above one.
+    Text { words: u64 }
+    /// Present or absent.
+    Boolean { polarity: Polarity }
+    /// How many times it was given.
+    Count
+    /// The contents a path or stdin names.
+    Content { stdin: bool }
+}
+
+/// Which spellings a Boolean option answers to.
+@derive(Copy, std.Eq, std.Show)
+pub enum Polarity { Positive, Negative, Both }
+
+/// What a run-wide option does for core itself.
+@derive(Copy, std.Eq, std.Show)
+pub enum Mark { None, Color, Plain, Interaction, Background, Verbose, Quiet }
+
+/// When a value has to be supplied.
+@derive(Copy, std.Eq, std.Show)
+pub enum Need { Optional, Required, RequiredWhenNonInteractive }
+
+/// A value one package attached to a declaration, keyed by the identity of its descriptor.
+pub struct Extension { pub identity: str, pub value: std.json.Value }
+
+pub struct OptionNode {
+    pub name: str
+    pub kind: OptionKind
+    pub description: str = ""
+    /// The letter, without its dash; empty when it has none.
+    pub short: str = ""
+    pub short_only: bool = false
+    pub aliases: Vec<str> = []
+    pub visible_aliases: Vec<str> = []
+    pub env: Vec<str> = []
+    pub env_delimiter: str = ""
+    pub env_allow_empty: bool = false
+    pub need: Need = .Optional
+    pub multiple: bool = false
+    pub last_wins: bool = false
+    pub default: Option<std.json.Value> = .None
+    pub implied: Option<str> = .None
+    /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
+    pub validated: bool = false
+    pub schema: Option<std.json.Value> = .None
+    pub hidden: bool = false
+    /// The message a deprecated option carries; empty when it is not deprecated.
+    pub deprecated: str = ""
+    /// Whether the command line can spell it. The host can still supply one it cannot.
+    pub cli: bool = true
+    pub control: bool = false
+    pub mark: Mark = .None
+    pub extensions: Vec<Extension> = []
+    /// The plugin that declared it; empty for the application's own.
+    pub plugin: str = ""
+    /// The name its plugin declared it under, which an application's rename leaves alone.
+    pub declared: str = ""
+}
+
+pub struct ArgumentNode {
+    pub name: str
+    pub description: str = ""
+    pub need: Need = .Required
+    pub variadic: bool = false
+    /// Whether the argument reads the contents its words name.
+    pub content: bool = false
+    pub stdin: bool = false
+    pub min: u64 = 0
+    pub max: Option<u64> = .None
+    pub default: Option<std.json.Value> = .None
+    /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
+    pub validated: bool = false
+    pub schema: Option<std.json.Value> = .None
+    pub extensions: Vec<Extension> = []
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum GroupKind { Exclusive, OneRequired, RequiredTogether, Requires }
+
+/// A rule over several options. For `Requires`, the first member needs the others.
+pub struct OptionGroup { pub kind: GroupKind, pub members: Vec<str> }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum ResultKind { Value, Rows }
+
+pub struct ViewNode { pub name: str, pub media_type: str = "" }
+
+pub struct ResultNode {
+    pub kind: ResultKind
+    pub views: Vec<ViewNode>
+    pub default: str
+    pub piped: str
+}
+
+pub struct CommandNode {
+    /// Its canonical name; empty for the root.
+    pub name: str
+    pub description: str = ""
+    pub aliases: Vec<str> = []
+    pub visible_aliases: Vec<str> = []
+    pub hidden: bool = false
+    pub deprecated: str = ""
+    pub arguments: Vec<ArgumentNode> = []
+    pub options: Vec<OptionNode> = []
+    pub groups: Vec<OptionGroup> = []
+    pub result: Option<ResultNode> = .None
+    /// Whether it runs. A Command without an action only holds its children.
+    pub action: bool = false
+    pub passthrough: bool = false
+    pub needs_terminal: bool = false
+    pub extensions: Vec<Extension> = []
+    pub plugin: str = ""
+    pub children: Vec<CommandNode> = []
+}
+
+pub struct Graph {
+    pub name: str
+    pub version: str = ""
+    pub root: CommandNode
+    /// The options every Command accepts, the application's own first.
+    pub globals: Vec<OptionNode> = []
+}
+
+/// The long spellings an option answers to, its own before its aliases.
+pub fn OptionNode.longs(o: OptionNode) -> Vec<str> {
+    if o.short_only { return [] }
+    let out: Vec<str> = []
+    for name in [o.name.clone()] { push_longs(mut out, name, o.kind) }
+    for name in o.aliases { push_longs(mut out, name, o.kind) }
+    for name in o.visible_aliases { push_longs(mut out, name, o.kind) }
+    out
+}
+
+priv fn push_longs(mut out: Vec<str>, name: str, kind: OptionKind) {
+    let polarity: Polarity = match kind { .Boolean { polarity } => polarity, _ => .Positive }
+    if !(polarity is .Negative) { push_new(mut out, "--$name") }
+    if !(polarity is .Positive) { push_new(mut out, "--no-$name") }
+}
+
+priv fn push_new(mut out: Vec<str>, move word: str) {
+    if !out.contains(word) { out.push(move word) }
+}
+
+/// The child a word routes to, by its name or one of its aliases.
+pub fn CommandNode.route(c: CommandNode, word: str) -> Option<u64> {
+    for i in 0..c.children.len() {
+        let child = c.children[i]
+        if child.name == word || child.aliases.contains(word) || child.visible_aliases.contains(word) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The Command at `path`, or `.None` when no such path exists.
+pub fn Graph.at(g: Graph, path: [str]) -> Option<view CommandNode> {
+    command_at(g.root, path)
+}
+
+priv fn command_at(c: CommandNode, path: [str]) -> Option<view CommandNode> {
+    if path.len() == 0 { return .Some(c) }
+    for i in 0..c.children.len() {
+        if c.children[i].name == path[0] { return command_at(c.children[i], path[1..path.len()]) }
+    }
+    .None
+}

@@ -1,0 +1,34 @@
+/// How one word becomes a typed value, and what an operator is told when it does not.
+///
+/// A type an input reads implements [[Value]], and the derive calls that implementation by type.
+/// The graph therefore keeps what a value accepts as data and never holds a function.
+namespace loom
+
+/// What is wrong with a value. It never repeats the value, which may be a secret.
+@derive(std.Eq, std.Show)
+pub struct Issue { pub message: str }
+
+/// Every issue one word raised, in the order a reader should fix them.
+@derive(std.Show)
+pub struct Issues { pub all: Vec<Issue> }
+
+pub fn Issues.one(move message: str) -> Issues { Issues { all: [Issue { message }] } }
+
+/// What a path has to allow. Core asks the file system once `read` has accepted the word, because
+/// reading a value is pure.
+@derive(Copy, std.Eq, std.Show)
+pub enum PathCheck { None, ReadableFile, Folder, Creatable }
+
+/// A type an argument or a string option can hold.
+pub trait Value {
+    /// Reads one word, or says what would have been accepted.
+    fn read(word: str) -> Self from {} fails { Issues }
+    /// The JSON Schema of the words `read` accepts, or `.None` when it cannot be stated.
+    fn schema() -> Option<std.json.Value>
+    fn path_check() -> PathCheck { .None }
+}
+
+impl Value for str {
+    fn read(word: str) -> str fails { Issues } { word.clone() }
+    fn schema() -> Option<std.json.Value> { .None }
+}

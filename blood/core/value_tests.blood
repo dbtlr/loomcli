@@ -1,0 +1,22 @@
+namespace loom
+
+@derive(Copy, std.Show)
+struct Port { n: u64 }
+
+impl Value for Port {
+    fn read(word: str) -> Port fails { Issues } {
+        let n = std.num.parse_u64(word) ?? 0
+        if n == 0 || n > 65535 { fail Issues.one("Supply a port from 1 through 65535.") }
+        Port { n }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse("{\"type\":\"integer\"}") }
+}
+
+fn read<T: Value>(word: str) -> Result<T, Issues> { try Value.read<T>(word) }
+
+test "an author's type reads a word or says what it accepts" {
+    assert Value.read<Port>("80")?.n == 80
+    let .Err(issues) = read<Port>("0") else { assert false; return }
+    assert issues.all[0].message == "Supply a port from 1 through 65535."
+    assert Value.path_check<Port>() == .None
+}

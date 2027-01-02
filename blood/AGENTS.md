@@ -1,0 +1,39 @@
+---
+description: What the Blood implementation ports, how Loom's concepts map onto Blood, and the conventions every change under blood/ follows.
+---
+
+# Loom CLI for Blood
+
+An experimental port of Loom CLI. Start with the repository's [AGENTS.md](../AGENTS.md) and [principles](../docs/principles.md). The shared reference under `../docs/` and the cases under `../conformance/` define what an operator sees. Blood's own practice decides the API: read the Blood skill first, at `~/.blood/default/share/skill/SKILL.md`.
+
+## How the concepts map
+
+| Loom | Blood |
+| --- | --- |
+| Typed inputs | `@derive` on a struct |
+| A Command tree and its actions | `@derive` on an enum, and an exhaustive `match` that calls ordinary functions |
+| A plugin, its middleware and its hooks | A `layer` of the service `loom.App` that forwards the rest with `..` |
+| A provider | A service provided inside the `match` arm that needs it |
+| A validator | The `loom.Value` trait on the type an input reads; bounds are attributes of the field |
+| A plugin setting, a view or an encoder an author supplies | A trait implementation chosen by type, or a parameter of the plugin's layer. Never a stored function |
+| The host | The narrowest `std.sys.*` service, replaced in tests with its `Capture`, `Test` or `MemFs` layer |
+
+Never work around the language to copy a TypeScript or Rust shape. Find the Blood form that gives the same safety, and record a difference an operator or author can see in [docs/deviations.md](docs/deviations.md).
+
+## Rules
+
+- **The bytes are the product.** Operator output matches `../conformance/expected/` exactly. The Rust port under `../rust/crates/` is the closest source to read, and its sentences are the reference's.
+- **Operator-reachable code fails, it never traps.** Guard indexing, slicing and arithmetic on anything an operator supplies. A word may not be UTF-8.
+- **A message never repeats an input value**, which may be a secret, and escapes every name it does repeat.
+- **One package per host need.** A package's `caps` names only what it uses. Never add `allow_ffi`.
+- **Use `std` and Blood's packages first.** Write our own only where theirs cannot match the expected bytes, and say why in a comment.
+- **Comments and docs are plain.** `///` states the contract. A `//` comment explains a constraint the code cannot show.
+
+## Checks
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=/path/to/clang   # Clang 16 or newer
+blood check && blood lint && blood test                        # from blood/
+```
+
+Put tests in a sibling `*_tests.blood`. Test behavior through public functions: the main path, the likely failures, and exact bytes for output.
