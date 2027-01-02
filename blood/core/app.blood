@@ -179,7 +179,7 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } {
     inv.env = env
     if move prepared is .Err(f) { return report(inv, f) }
     let withdrawn = settle(mut inv, Out.screens().terminal)
-    match move (try execute(grammar, inv, withdrawn)) {
+    match move (try execute(grammar, mut inv, withdrawn)) {
         .Ok(.Done) => 0
         .Ok(.Answered { exit }) => exit
         .Err(f) => report(inv, f)
@@ -262,7 +262,7 @@ priv fn marked_count(g: Graph, p: Parsed, mark: Mark, most: i64) -> i64 {
     0
 }
 
-priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App } fails { Failure } {
+priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, std.Log } fails { Failure } {
     if App.answer(inv)? is .Some(out) { return out }
     if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
     let c = grammar.commands[inv.parsed.command]
@@ -270,12 +270,20 @@ priv fn execute(grammar: Grammar, inv: Invocation, withdrawn: Vec<str>) -> Outco
         fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command) })
     }
     if inv.unconfigured is .Some(f) { fail f.clone() }
-    let issues: Vec<Issue> = [i.clone() for i in inv.parsed.unread]
-    refused_values(inv, mut issues)
-    App.check(inv, mut issues)
+    let issues = input_issues(inv)
+    // An option that lost a value is read again, because it may be required.
+    if fall_back(mut inv, issues) { issues = input_issues(inv) }
     check_groups(inv, withdrawn, mut issues)
     if issues.len() > 0 { fail Failure.invalid(issues) }
     App.dispatch(inv)?
+}
+
+/// Every input that does not read, in the order they print.
+priv fn input_issues(inv: Invocation) -> Vec<Issue> needs { App } {
+    let issues: Vec<Issue> = [i.clone() for i in inv.parsed.unread]
+    refused_values(inv, mut issues)
+    App.check(inv, mut issues)
+    issues
 }
 
 /// A failure as data. Its message and hints are plain text, whatever style an author gave them.
