@@ -1,0 +1,527 @@
+/// The reader of Loom's Markdown subset: authored text into paragraphs, headings, code, quotes,
+/// breaks, lists and table rows, each with the blank line the author left before it.
+//
+// Blood's `md` package follows GitHub's rules. Loom's subset differs in what it reads and in what
+// it leaves as text: it keeps every authored line, tells where blank lines stood, splits no table
+// into cells, lets any marker interrupt a paragraph, and reads no setext heading, reference, HTML
+// or entity. So the package has its own reader.
+namespace loom.markdown
+
+/// What a block holds.
+@derive(std.Eq, std.Show)
+pub enum BlockKind {
+    /// Consecutive text lines, each trimmed and read on its own.
+    Paragraph { lines: Vec<Vec<Inline>> }
+    /// Consecutive lines that start with `|`, which are never split into cells.
+    Table { lines: Vec<Vec<Inline>> }
+    /// A heading of level 1 to 6, without its closing `#` run. Its text is never empty.
+    Heading { level: u64, text: Vec<Inline> }
+    /// Fenced or indented code as written, without the indentation that opens it.
+    Code { lines: Vec<str> }
+    /// A thematic break as written, trimmed.
+    Break { text: str }
+    Quote { blocks: Vec<Block> }
+    /// Consecutive items of one marker, even across blank lines.
+    List { marker: ListMarker, items: Vec<Item> }
+}
+
+/// A block, and whether a blank line stands before it in its container.
+@derive(std.Eq, std.Show)
+pub struct Block { pub blank_before: bool, pub kind: BlockKind }
+
+/// A list item, and whether a blank line separates it from the one before.
+@derive(std.Eq, std.Show)
+pub struct Item { pub blank_before: bool, pub blocks: Vec<Block> }
+
+/// What makes items one list.
+@derive(Copy, std.Eq, std.Show)
+pub enum ListMarker {
+    /// `-`, `+` or `*`.
+    Bullet { character: u8 }
+    /// `.` or `)` after the number, and the first item's number, which later items count up from.
+    Ordered { delimiter: u8, start: u32 }
+}
+
+priv const CODE_INDENT: u64 = 4
+priv const TAB_STOP: u64 = 4
+priv const MAX_MARKER_INDENT: u64 = 3
+priv const MAX_HEADING_LEVEL: u64 = 6
+priv const MAX_ORDERED_DIGITS: u64 = 9
+
+/// A line of a container: a span of the whole text, so nesting copies nothing.
+@derive(Copy)
+priv struct Line {
+    from: u64
+    to: u64
+    /// Where the line's end of only spaces, tabs and one break character starts.
+    rule: u64
+}
+
+/// The bytes of the quote or list marker at `at`, or 0.
+priv fn container_marker(source: str, at: u64, to: u64) -> u64 {
+    if at >= to { return 0 }
+    let b = source.byte(at)
+    if b == '>' { return 1 }
+    let end = at + 1
+    if is_digit(b) {
+        while end < to && is_digit(source.byte(end)) { end += 1 }
+        if end - at > MAX_ORDERED_DIGITS || end >= to { return 0 }
+        if source.byte(end) != '.' && source.byte(end) != ')' { return 0 }
+        end += 1
+    } else if b != '-' && b != '+' && b != '*' {
+        return 0
+    }
+    if end >= to || source.byte(end) == ' ' || source.byte(end) == '\t' { end - at } else { 0 }
+}
+
+/// Appends a source line with the tabs before its text and between its container markers expanded.
+/// A tab in text stays.
+priv fn push_expanded(mut out: std.text.Builder, source: str, from: u64, to: u64) {
+    let start = out.len()
+    let at = from
+    loop {
+        while at < to && (source.byte(at) == ' ' || source.byte(at) == '\t') {
+            let width = if source.byte(at) == ' ' { 1 } else { TAB_STOP - (out.len() - start) % TAB_STOP }
+            for _ in 0..width { out.push_byte(' ') }
+            at += 1
+        }
+        let marker = container_marker(source, at, to)
+        if marker == 0 { break }
+        out.push_str(source[at..at + marker])
+        at += marker
+    }
+    out.push_str(source[at..to])
+}
+
+priv fn line_of(text: str, from: u64, to: u64) -> Line {
+    let rule = to
+    let character: u8 = 0
+    while rule > from {
+        let b = text.byte(rule - 1)
+        if b == '-' || b == '*' || b == '_' {
+            if character != 0 && character != b { break }
+            character = b
+        } else if b != ' ' && b != '\t' {
+            break
+        }
+        rule -= 1
+    }
+    Line { from, to, rule }
+}
+
+priv fn is_blank(text: str, l: Line) -> bool { skip_space(text, l.from, l.to) == l.to }
+
+priv fn trimmed(text: str, l: Line) -> Line {
+    let from = skip_space(text, l.from, l.to)
+    let to = trim_end(text, from, l.to)
+    if to == l.to { Line { from, ..l } } else { line_of(text, from, to) }
+}
+
+priv fn inline_of(text: str, l: Line) -> Vec<Inline> {
+    let t = trimmed(text, l)
+    parse_inline(text[t.from..t.to])
+}
+
+priv fn indentation(text: str, l: Line) -> u64 { run_end(text, ' ', l.from, l.to) - l.from }
+
+/// The line after its first `count` characters, or nothing when it has fewer.
+priv fn skip(text: str, l: Line, count: u64) -> Line {
+    let at = l.from
+    for _ in 0..count {
+        if at >= l.to { break }
+        at += text.decode_char(at).len
+    }
+    Line { from: at, ..l }
+}
+
+/// Where a block marker may stand: the line's first text, after at most three spaces.
+priv fn marker_at(text: str, l: Line) -> Option<u64> {
+    if indentation(text, l) > MAX_MARKER_INDENT { return .None }
+    let at = skip_space(text, l.from, l.to)
+    if at < l.to { .Some(at) } else { .None }
+}
+
+@derive(Copy)
+priv struct Fence { character: u8, indent: u64, length: u64 }
+
+priv fn fence(text: str, l: Line) -> Option<Fence> {
+    let at = marker_at(text, l)?
+    let character = text.byte(at)
+    if character != '`' && character != '~' { return .None }
+    let end = run_end(text, character, at, l.to)
+    if end - at < 3 { return .None }
+    if character == '`' { for i in end..l.to { if text.byte(i) == '`' { return .None } } }
+    .Some(Fence { character, indent: indentation(text, l), length: end - at })
+}
+
+/// Whether the line ends the fence: a run as long as its own or longer, and whitespace.
+priv fn closes_fence(text: str, l: Line, opening: Fence) -> bool {
+    let .Some(at) = marker_at(text, l) else { return false }
+    let end = run_end(text, opening.character, at, l.to)
+    end - at >= opening.length && skip_space(text, end, l.to) == l.to
+}
+
+/// A heading's level, and where its title stands.
+@derive(Copy)
+priv struct Title { level: u64, from: u64, to: u64 }
+
+priv fn heading(text: str, l: Line) -> Option<Title> {
+    let at = marker_at(text, l)?
+    let end = run_end(text, '#', at, l.to)
+    let level = end - at
+    if level == 0 || level > MAX_HEADING_LEVEL { return .None }
+    let from = skip_space(text, end, l.to)
+    if end < l.to && from == end { return .None }
+    let to = trim_end(text, from, l.to)
+    // A closing run counts only after whitespace, which may be the title's own opening space.
+    let before = to
+    while before > from && text.byte(before - 1) == '#' { before -= 1 }
+    if before < to && (before == from || trim_end(text, from, before) < before) { to = trim_end(text, from, before) }
+    .Some(Title { level, from, to })
+}
+
+/// A quote line's content, without its marker and one space.
+priv fn quote(text: str, l: Line) -> Option<Line> {
+    let at = marker_at(text, l)?
+    if text.byte(at) != '>' { return .None }
+    let from = if at + 1 < l.to && text.byte(at + 1) == ' ' { at + 2 } else { at + 1 }
+    .Some(Line { from, ..l })
+}
+
+priv fn is_table_row(text: str, l: Line) -> bool {
+    if marker_at(text, l) is .Some(at) { text.byte(at) == '|' } else { false }
+}
+
+priv fn is_break(text: str, l: Line) -> bool {
+    let .Some(at) = marker_at(text, l) else { return false }
+    let character = text.byte(at)
+    if at < l.rule || character != '-' && character != '*' && character != '_' { return false }
+    let found: u64 = 0
+    for i in at..l.to {
+        if text.byte(i) == character { found += 1 }
+        if found == 3 { return true }
+    }
+    false
+}
+
+/// A line that opens a list item: the column its content starts at, and that content, which is
+/// `.None` after a marker alone.
+@derive(Copy)
+priv struct Opening { column: u64, content: Option<Line>, marker: ListMarker }
+
+priv fn list_item(text: str, l: Line) -> Option<Opening> {
+    let at = marker_at(text, l)?
+    let b = text.byte(at)
+    let end = at
+    let start: u32 = 0
+    while end < l.to && is_digit(text.byte(end)) {
+        if end - at == MAX_ORDERED_DIGITS { return .None }
+        start = start * 10 + (text.byte(end) - '0').to_u32()
+        end += 1
+    }
+    let marker: ListMarker = if end > at {
+        if end == l.to || text.byte(end) != '.' && text.byte(end) != ')' { return .None }
+        .Ordered { delimiter: text.byte(end), start }
+    } else if b == '-' || b == '+' || b == '*' {
+        .Bullet { character: b }
+    } else { return .None }
+    end += 1
+    let spaces = run_end(text, ' ', end, l.to) - end
+    if spaces == 0 && end < l.to || is_break(text, l) { return .None }
+    let empty = skip_space(text, end, l.to) == l.to
+    let padding = if empty || spaces > CODE_INDENT { 1 } else { spaces }
+    let column = indentation(text, l) + (end - at) + padding
+    .Some(Opening { column, content: if empty { .None } else { .Some(skip(text, l, column)) }, marker })
+}
+
+/// Whether the line starts a block where a paragraph is open. Indented code alone does not.
+priv fn interrupts(text: str, l: Line) -> bool {
+    fence(text, l).is_some() || heading(text, l).is_some() || quote(text, l).is_some()
+        || is_break(text, l) || is_table_row(text, l) || list_item(text, l).is_some()
+}
+
+/// The block a container's last line left open.
+@derive(Copy)
+priv enum Leaf { Closed, Paragraph, Indented, Fenced { opening: Fence } }
+
+/// Which blocks are open in an item, followed line by line without reading them, to tell whether
+/// an unindented line continues its last paragraph.
+priv struct Tracker {
+    /// The content column of each nested item still open, the outermost first.
+    columns: Vec<u64>
+    leaf: Leaf = .Closed
+    /// Whether the last block to print is a paragraph that can go on.
+    open: bool = false
+    blank: bool = false
+    /// How many nested items to follow.
+    limit: u64
+}
+
+/// Whether the line continues a paragraph that is open before it.
+priv fn continues(text: str, l: Line) -> bool { is_table_row(text, l) || !interrupts(text, l) }
+
+priv fn is_lazy(t: Tracker, text: str, l: Line) -> bool { t.open && !t.blank && continues(text, l) }
+
+priv fn track(mut t: Tracker, text: str, l: Line) {
+    if is_blank(text, l) {
+        t.blank = true
+        return
+    }
+    let separated = t.blank
+    t.blank = false
+    let line = l
+    let level: u64 = 0
+    while level < t.columns.len() {
+        let column = t.columns[level]
+        if indentation(text, line) >= column {
+            line.from += column
+            level += 1
+        } else if !separated && is_lazy(t, text, line) {
+            line = trimmed(text, line)
+            // Trimmed text that still continues does so at every level below.
+            level = if continues(text, line) { t.columns.len() } else { level + 1 }
+        } else {
+            t.columns.truncate(level)
+            start_block(mut t, text, line)
+            return
+        }
+    }
+    let continued = match t.leaf {
+        .Closed => false
+        .Paragraph => !separated && !interrupts(text, line)
+        .Indented => indentation(text, line) >= CODE_INDENT
+        .Fenced { opening } => {
+            if closes_fence(text, line, opening) { t.leaf = .Closed }
+            true
+        }
+    }
+    if !continued { start_block(mut t, text, line) }
+}
+
+/// Opens the block the line starts, and the items nested on the same line.
+priv fn start_block(mut t: Tracker, text: str, l: Line) {
+    let line = l
+    loop {
+        t.leaf = .Closed
+        if fence(text, line) is .Some(opening) {
+            t.leaf = .Fenced { opening }
+            t.open = false
+            return
+        }
+        if heading(text, line) is .Some(title) {
+            // An empty heading prints nothing, so the paragraph before it stays the last block.
+            t.open = title.from >= title.to && t.open
+            return
+        }
+        if quote(text, line).is_some() || is_break(text, line) {
+            t.open = false
+            return
+        }
+        let opening: Option<Opening> = if t.columns.len() < t.limit { list_item(text, line) } else { .None }
+        let .Some(item) = opening else {
+            t.open = indentation(text, line) < CODE_INDENT
+            t.leaf = if t.open { .Paragraph } else { .Indented }
+            return
+        }
+        t.columns.push(item.column)
+        t.open = false
+        let .Some(content) = item.content else { return }
+        line = content
+    }
+}
+
+/// The first line from `start` that is not blank, or the number of lines.
+priv fn nonblank(text: str, lines: [Line], start: u64) -> u64 {
+    let at = start
+    while at < lines.len() && is_blank(text, lines[at]) { at += 1 }
+    at
+}
+
+/// A block read from a container, and the line after it.
+priv struct Read { kind: BlockKind, next: u64 }
+
+priv fn read_fenced(text: str, lines: [Line], start: u64, opening: Fence) -> Read {
+    let out: Vec<str> = []
+    let at = start + 1
+    while at < lines.len() {
+        let l = lines[at]
+        at += 1
+        if closes_fence(text, l, opening) { break }
+        let from = l.from + std.num.min(indentation(text, l), opening.indent)
+        out.push(text[from..l.to].clone())
+    }
+    Read { kind: .Code { lines: move out }, next: at }
+}
+
+/// Blank lines after the code belong to the block that follows.
+priv fn read_indented(text: str, lines: [Line], start: u64) -> Read {
+    let out: Vec<str> = []
+    let filled: u64 = 0
+    for at in start..lines.len() {
+        let blank = is_blank(text, lines[at])
+        if !blank && indentation(text, lines[at]) < CODE_INDENT { break }
+        let l = skip(text, lines[at], CODE_INDENT)
+        out.push(text[l.from..l.to].clone())
+        // Skipping counts characters, so a blank line can only stay blank.
+        if !blank { filled = out.len() }
+    }
+    out.truncate(filled)
+    Read { kind: .Code { lines: move out }, next: start + filled }
+}
+
+/// Every quote line carries its own marker.
+priv fn read_quote(text: str, lines: [Line], start: u64, depth: u64) -> Option<Read> {
+    let content: Vec<Line> = []
+    for at in start..lines.len() {
+        let .Some(l) = quote(text, lines[at]) else { break }
+        content.push(l)
+    }
+    if content.is_empty() { return .None }
+    .Some(Read { kind: .Quote { blocks: read_blocks(text, content, depth + 1) }, next: start + content.len() })
+}
+
+priv fn same_list(a: ListMarker, b: ListMarker) -> bool {
+    match (a, b) {
+        (.Bullet { character: x }, .Bullet { character: y }) => x == y
+        (.Ordered { delimiter: x, .. }, .Ordered { delimiter: y, .. }) => x == y
+        _ => false
+    }
+}
+
+/// The lines of the item that opens at `start`, and the line after them. Blank lines stay in the
+/// item only when a line of its own follows them.
+priv fn item_content(text: str, lines: [Line], start: u64, opening: Opening, depth: u64) -> (Vec<Line>, u64) {
+    let out: Vec<Line> = []
+    let t = Tracker { columns: [], limit: MAX_DEPTH - std.num.min(depth + 1, MAX_DEPTH) }
+    if opening.content is .Some(l) {
+        out.push(l)
+        track(mut t, text, l)
+    }
+    let at = start + 1
+    while at < lines.len() {
+        let found = nonblank(text, lines, at)
+        if found == lines.len() { break }
+        let line = lines[found]
+        let inside = indentation(text, line) >= opening.column
+        if found > at {
+            if !inside { break }
+            for _ in at..found { out.push(Line { from: line.from, to: line.from, rule: line.from }) }
+            t.blank = true
+            at = found
+        }
+        if inside {
+            line.from += opening.column
+        } else if is_lazy(t, text, line) {
+            line = trimmed(text, line)
+        } else { break }
+        track(mut t, text, line)
+        out.push(line)
+        at += 1
+    }
+    (move out, at)
+}
+
+priv fn read_list(text: str, lines: [Line], start: u64, first: Opening, depth: u64) -> Read {
+    let items: Vec<Item> = []
+    let blank_before = false
+    let at = start
+    let opening = first
+    loop {
+        let (content, next) = item_content(text, lines, at, opening, depth)
+        items.push(Item { blank_before, blocks: read_blocks(text, content, depth + 1) })
+        let found = nonblank(text, lines, next)
+        let following: Option<Opening> = if found < lines.len() { list_item(text, lines[found]) } else { .None }
+        if following is .Some(o) && same_list(first.marker, o.marker) {
+            blank_before = found > next
+            at = found
+            opening = o
+            continue
+        }
+        return Read { kind: .List { marker: first.marker, items: move items }, next }
+    }
+}
+
+priv fn read_rows(text: str, lines: [Line], start: u64) -> Read {
+    let out: Vec<Vec<Inline>> = []
+    let at = start
+    while at < lines.len() && is_table_row(text, lines[at]) {
+        out.push(inline_of(text, lines[at]))
+        at += 1
+    }
+    Read { kind: .Table { lines: move out }, next: at }
+}
+
+priv fn read_paragraph(text: str, lines: [Line], start: u64) -> Read {
+    let out: Vec<Vec<Inline>> = [inline_of(text, lines[start])]
+    let at = start + 1
+    while at < lines.len() && !is_blank(text, lines[at]) && !interrupts(text, lines[at]) {
+        out.push(inline_of(text, lines[at]))
+        at += 1
+    }
+    Read { kind: .Paragraph { lines: move out }, next: at }
+}
+
+/// Reads the block at `start`. An indented line right after table rows is text, not code.
+priv fn read_block(text: str, lines: [Line], start: u64, after_rows: bool, depth: u64) -> Read {
+    let line = lines[start]
+    if fence(text, line) is .Some(opening) { return read_fenced(text, lines, start, opening) }
+    if !after_rows && indentation(text, line) >= CODE_INDENT { return read_indented(text, lines, start) }
+    if heading(text, line) is .Some(title) {
+        let inside: Vec<Inline> = if title.from < title.to { parse_inline(text[title.from..title.to]) } else { [] }
+        return Read { kind: .Heading { level: title.level, text: move inside }, next: start + 1 }
+    }
+    if depth < MAX_DEPTH && read_quote(text, lines, start, depth) is .Some(read) { return read }
+    if is_break(text, line) {
+        let t = trimmed(text, line)
+        return Read { kind: .Break { text: text[t.from..t.to].clone() }, next: start + 1 }
+    }
+    if depth < MAX_DEPTH && list_item(text, line) is .Some(opening) { return read_list(text, lines, start, opening, depth) }
+    if is_table_row(text, line) { return read_rows(text, lines, start) }
+    read_paragraph(text, lines, start)
+}
+
+priv fn read_blocks(text: str, lines: [Line], depth: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let blank_before = false
+    let after_rows = false
+    let at: u64 = 0
+    loop {
+        let start = nonblank(text, lines, at)
+        if start == lines.len() { return out }
+        let read = read_block(text, lines, start, after_rows && start == at, depth)
+        // An empty heading is no block, but a blank line before it still counts.
+        blank_before = blank_before || start > at
+        at = read.next
+        let kind = read.kind
+        after_rows = kind is .Table { .. }
+        let empty = if kind is .Heading { text: title, .. } { title.is_empty() } else { false }
+        if empty { continue }
+        out.push(Block { blank_before, kind: move kind })
+        blank_before = false
+    }
+}
+
+/// Reads a Markdown source exactly as authored. No text is an error: what the subset does not hold
+/// stays text. Lines end at CRLF and at each of LF, VT, FF, CR, NEL, LS and PS.
+pub fn parse(source: str) -> Vec<Block> {
+    let out = std.text.Builder.with_capacity(source.len())
+    let ends: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        let width = if at < source.len() { terminator(source, at) } else { 0 }
+        if at < source.len() && width == 0 {
+            at += 1
+            continue
+        }
+        let start = out.len()
+        push_expanded(mut out, source, from, at)
+        ends.push((start, out.len()))
+        if at == source.len() { break }
+        at += width
+        from = at
+    }
+    let text = out.finish()
+    let lines = [line_of(text, span.0, span.1) for span in ends]
+    read_blocks(text, lines, 0)
+}

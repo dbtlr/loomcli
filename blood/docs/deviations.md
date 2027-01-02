@@ -23,6 +23,7 @@ binds: blood
 | Installation | Every step is flushed to disk before the next relies on it, so a run survives a power cut as well as a kill. It costs several flushes per file. | The reference leaves flushing to the system. An operator's files are worth the wait. |
 | Installation | Checking that a folder can be written creates an empty file there and removes it. A kill between the two leaves the empty file. | Asking the system directly, with `access(2)`, needs native code in Blood. |
 | Installation | JSON nested more than 500 levels deep counts as broken. | Reading it deeper could overflow the stack. |
+| Markdown | Lists, quotes and emphasis nest at most 64 deep, and a marker past that is text. | Reading deeper could overflow the stack. |
 
 ## Gaps
 

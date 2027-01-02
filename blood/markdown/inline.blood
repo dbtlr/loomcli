@@ -1,0 +1,300 @@
+/// Inline constructs: one authored line into text, code spans, addresses, links, images and
+/// emphasis. A construct never spans lines.
+namespace loom.markdown
+
+/// One inline construct.
+@derive(std.Eq, std.Show)
+pub enum Inline {
+    /// Literal text, its escapes resolved.
+    Text(str)
+    /// A code span: what stands between its delimiters, and the backticks in each.
+    Code { content: str, backtick_length: u64 }
+    /// An autolink's address, without its angle brackets.
+    Address(str)
+    /// `[text](destination)`, its text read without nested links.
+    Link { children: Vec<Inline>, destination: str }
+    /// `![text](destination)`.
+    Image { children: Vec<Inline>, destination: str }
+    /// One marker on each side, or two when `strong`.
+    Emphasis { children: Vec<Inline>, strong: bool }
+}
+
+/// Inline nodes, and how deep the deepest nests.
+priv struct Nodes { nodes: Vec<Inline>, height: u64 }
+
+/// A finished node, or a marker that may still open emphasis.
+priv enum Token {
+    Node { node: Inline, height: u64 }
+    Opener { marker: u64 }
+}
+
+/// The emphasis markers. A token names one by its place here.
+priv const MARKERS: [str; 4] = ["*", "**", "_", "__"]
+
+priv struct Tokens {
+    items: Vec<Token>
+    /// Literal text not yet a token, so text read in pieces makes one node.
+    text: str = ""
+    /// For each marker, where in `items` its openers wait.
+    openers: Vec<Vec<u64>>
+}
+
+priv fn flush_text(mut t: Tokens) {
+    if t.text.is_empty() { return }
+    t.items.push(.Node { node: .Text(std.mem.replace(mut t.text, "")), height: 0 })
+}
+
+priv fn push_node(mut t: Tokens, move node: Inline, height: u64) {
+    flush_text(mut t)
+    t.items.push(.Node { node: move node, height })
+}
+
+/// Finished tokens as nodes. An opener nothing closed is literal.
+priv fn materialize(move tokens: Vec<Token>) -> Nodes {
+    let nodes: Vec<Inline> = []
+    let height: u64 = 0
+    let text = ""
+    for token in move tokens {
+        match move token {
+            .Opener { marker } => text.push(MARKERS[marker])
+            .Node { node, height: inner } => {
+                height = std.num.max(height, inner)
+                if node is .Text(more) {
+                    text.push(more)
+                } else {
+                    if !text.is_empty() { nodes.push(.Text(std.mem.replace(mut text, ""))) }
+                    nodes.push(move node)
+                }
+            }
+        }
+    }
+    if !text.is_empty() { nodes.push(.Text(move text)) }
+    Nodes { nodes: move nodes, height }
+}
+
+/// Takes the tokens from `at` on.
+priv fn take_tail(mut items: Vec<Token>, at: u64) -> Vec<Token> {
+    let out: Vec<Token> = []
+    while items.len() > at {
+        let .Ok(token) = try items.pop() else { break }
+        out.push(move token)
+    }
+    out.reverse()
+    out
+}
+
+/// What a line's delimiters match, worked out once. Searching from each delimiter instead would
+/// take time quadratic in the line.
+priv struct Matches {
+    /// For each byte of a backtick run, where the run that closes a span opened there starts.
+    spans: Vec<u64>
+    /// For each byte, the first `]` from there that closes a bracket opened before it. An escape,
+    /// a backtick run, a code span and an autolink hide the brackets in them.
+    brackets: Vec<u64>
+    /// For each `(`, its `)`, with no whitespace between them.
+    parentheses: Vec<u64>
+}
+
+priv fn match_spans(source: str) -> Vec<u64> {
+    let count = source.len()
+    let out = Vec.filled(count, NONE)
+    // The nearest run of each length after the one being read.
+    let nearest = Vec.filled(count + 1, NONE)
+    let end = count
+    while end > 0 {
+        if source.byte(end - 1) != '`' {
+            end -= 1
+            continue
+        }
+        let start = end
+        while start > 0 && source.byte(start - 1) == '`' { start -= 1 }
+        let length = end - start
+        // An escape before a run hides its first backtick, so a span can open inside one.
+        for at in start..end { out[at] = nearest[end - at] }
+        nearest[length] = start
+        end = start
+    }
+    out
+}
+
+priv fn match_brackets(source: str, spans: [u64]) -> Vec<u64> {
+    let count = source.len()
+    let out = Vec.filled(count + 1, NONE)
+    // The end of the backtick run being read.
+    let ticks: u64 = count
+    for back in 0..count {
+        let at = count - 1 - back
+        let b = source.byte(at)
+        if b != '`' { ticks = at }
+        out[at] = if b == ']' {
+            at
+        } else if b == '[' {
+            let inner = out[at + 1]
+            if inner == NONE { NONE } else { out[inner + 1] }
+        } else if b == '`' {
+            out[if spans[at] == NONE { ticks } else { spans[at] + (ticks - at) }]
+        } else if b == '\\' && escapes(source, at) {
+            out[at + 2]
+        } else if b == '<' {
+            if address_end(source, at) is .Some(end) { out[end + 1] } else { out[at + 1] }
+        } else {
+            out[at + 1]
+        }
+    }
+    out
+}
+
+priv fn match_parentheses(source: str) -> Vec<u64> {
+    let out = Vec.filled(source.len(), NONE)
+    let open: Vec<u64> = []
+    let at: u64 = 0
+    while at < source.len() {
+        let d = source.decode_char(at)
+        if is_space(d.c) {
+            open = []
+        } else if d.c == '(' {
+            open.push(at)
+        } else if d.c == ')' {
+            if (try open.pop()) is .Ok(start) { out[start] = at }
+        }
+        at += d.len
+    }
+    out
+}
+
+priv fn matches_of(source: str) -> Matches {
+    let spans: Vec<u64> = if source.contains("`") { match_spans(source) } else { [] }
+    if !source.contains("](") { return Matches { spans: move spans, brackets: [], parentheses: [] } }
+    let brackets = match_brackets(source, spans)
+    Matches { spans: move spans, brackets: move brackets, parentheses: match_parentheses(source) }
+}
+
+/// Whether a backslash at `at` escapes the character after it.
+priv fn escapes(source: str, at: u64) -> bool {
+    if at + 1 >= source.len() { return false }
+    let b = source.byte(at + 1)
+    b >= 33 && b <= 47 || b >= 58 && b <= 64 || b >= 91 && b <= 96 || b >= 123 && b <= 126
+}
+
+/// The `>` of the autolink that starts at `at`.
+priv fn address_end(source: str, at: u64) -> Option<u64> {
+    let rest: view str = source[at..]
+    let prefix: u64 = if rest.starts_with("<http://") { 8 } else if rest.starts_with("<https://") { 9 } else if rest.starts_with("<mailto:") { 8 } else { return .None }
+    let end = at + prefix
+    while end < source.len() {
+        let d = source.decode_char(end)
+        if d.c == '>' { return if end > at + prefix { .Some(end) } else { .None } }
+        if d.c == '<' || is_space(d.c) { return .None }
+        end += d.len
+    }
+    .None
+}
+
+/// Reads the link or image at `at`, whose bracket is at `bracket`, and answers where it ends.
+priv fn read_link(mut t: Tokens, source: str, found: Matches, at: u64, bracket: u64, depth: u64) -> Option<u64> {
+    if depth >= MAX_DEPTH || found.brackets.is_empty() { return .None }
+    let closing = found.brackets[bracket + 1]
+    if closing == NONE || closing + 1 >= source.len() || source.byte(closing + 1) != '(' { return .None }
+    let end = found.parentheses[closing + 1]
+    if end == NONE || end == closing + 2 { return .None }
+    let text = read_nodes(source[bracket + 1..closing], false, depth + 1)
+    let height = text.height + 1
+    let children = text.nodes
+    let destination = source[closing + 2..end].clone()
+    let node: Inline = if bracket == at { .Link { children: move children, destination: move destination } } else { .Image { children: move children, destination: move destination } }
+    push_node(mut t, move node, height)
+    .Some(end + 1)
+}
+
+/// Closes the nearest opener of `marker`, whose unmatched markers in between become literal, or
+/// keeps the marker as an opener or as text.
+priv fn read_marker(mut t: Tokens, marker: u64, before: Option<u32>, after: Option<u32>) {
+    flush_text(mut t)
+    let underscore = marker >= 2
+    let space_before = if before is .Some(c) { is_space(c) } else { true }
+    let space_after = if after is .Some(c) { is_space(c) } else { true }
+    let letter_before = if before is .Some(c) { is_letter(c) } else { false }
+    let letter_after = if after is .Some(c) { is_letter(c) } else { false }
+    let waiting = t.openers[marker].len()
+    if !space_before && !(underscore && letter_after) && waiting > 0 {
+        let opener = t.openers[marker][waiting - 1]
+        let height: u64 = 0
+        for i in opener + 1..t.items.len() {
+            if t.items[i] is .Node { height: inner, .. } { height = std.num.max(height, inner) }
+        }
+        if height < MAX_DEPTH {
+            let inside = materialize(take_tail(mut t.items, opener + 1))
+            let children = inside.nodes
+            t.items.truncate(opener)
+            t.items.push(.Node { node: .Emphasis { children: move children, strong: marker % 2 == 1 }, height: height + 1 })
+            for waits in mut t.openers {
+                while waits.len() > 0 && waits[waits.len() - 1] >= opener { waits.truncate(waits.len() - 1) }
+            }
+            return
+        }
+        // Every opener still waiting stands before the nodes that are already too deep.
+        t.openers = [[], [], [], []]
+    }
+    if !space_after && !(underscore && letter_before) {
+        t.openers[marker].push(t.items.len())
+        t.items.push(.Opener { marker })
+    } else {
+        t.text.push(MARKERS[marker])
+    }
+}
+
+priv fn is_special(b: u8) -> bool {
+    b == '\\' || b == '`' || b == '<' || b == '!' || b == '[' || b == '*' || b == '_'
+}
+
+/// Reads what starts at `at`, and answers where it ends.
+priv fn read_next(mut t: Tokens, source: str, found: Matches, at: u64, links: bool, depth: u64) -> u64 {
+    let count = source.len()
+    let b = source.byte(at)
+    let end = at + 1
+    if b == '\\' && escapes(source, at) {
+        t.text.push(source[at + 1..at + 2])
+        return at + 2
+    }
+    if b == '`' {
+        end = run_end(source, '`', at, count)
+        let closing = found.spans[at]
+        if closing != NONE {
+            push_node(mut t, .Code { content: source[end..closing].clone(), backtick_length: end - at }, 0)
+            return closing + (end - at)
+        }
+    } else if b == '<' {
+        if address_end(source, at) is .Some(close) {
+            push_node(mut t, .Address(source[at + 1..close].clone()), 0)
+            return close + 1
+        }
+    } else if b == '!' {
+        if end < count && source.byte(end) == '[' && read_link(mut t, source, found, at, end, depth) is .Some(after) { return after }
+    } else if b == '[' {
+        if links && read_link(mut t, source, found, at, at, depth) is .Some(after) { return after }
+    } else if b == '*' || b == '_' {
+        end = run_end(source, b, at, count)
+        if end - at <= 2 {
+            let marker = (if b == '_' { 2 } else { 0 }) + (end - at - 1)
+            read_marker(mut t, marker, char_before(source, at), char_at(source, end))
+            return end
+        }
+    } else {
+        while end < count && !is_special(source.byte(end)) { end += 1 }
+    }
+    t.text.push(source[at..end])
+    end
+}
+
+priv fn read_nodes(source: str, links: bool, depth: u64) -> Nodes {
+    let found = matches_of(source)
+    let t = Tokens { items: [], openers: [[], [], [], []] }
+    let at: u64 = 0
+    while at < source.len() { at = read_next(mut t, source, found, at, links, depth) }
+    flush_text(mut t)
+    materialize(move t.items)
+}
+
+/// Reads one authored line, which holds no line terminator. Escapes, code spans and autolinks come
+/// first, then links and images, then emphasis, from left to right; a marker with no match is text.
+pub fn parse_inline(line: str) -> Vec<Inline> { read_nodes(line, true, 0).nodes }

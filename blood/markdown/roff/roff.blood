@@ -1,0 +1,84 @@
+/// The one writer every string of a man page passes through: roff escapes, request arguments and
+/// font runs. What it writes is ASCII, and reads the same under man-db's groff and under mandoc.
+namespace loom.markdown.roff
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Font { Regular, Bold, Italic, BoldItalic }
+
+/// Filled text, which man wraps and where a tab is a space, or no-fill text, which keeps a tab.
+@derive(Copy, std.Eq, std.Show)
+pub enum Fill { Fill, NoFill }
+
+/// Text in one font.
+@derive(std.Eq, std.Show)
+pub struct Run { pub text: str, pub font: Font }
+
+/// Text as a page writes it: ASCII, with nothing roff reads as an escape or a request argument. A
+/// control character or a line separator shows as its `\uXXXX` escape.
+pub fn escape(text: str, fill: Fill = .Fill) -> str {
+    let out = std.text.Builder.with_capacity(text.len())
+    for c: u32 in text.chars() {
+        if c == '\t' { out.push_str(if fill == .NoFill { "\t" } else { " " }) }
+        else if c == '"' { out.push_str("\\(dq") }
+        else if c == '\'' { out.push_str("\\(aq") }
+        else if c == '-' { out.push_str("\\-") }
+        else if c == '\\' { out.push_str("\\e") }
+        else if c == '^' { out.push_str("\\(ha") }
+        else if c == '`' { out.push_str("\\(ga") }
+        else if c == '~' { out.push_str("\\(ti") }
+        else if c < 0x20 || c >= 0x7f && c <= 0x9f || c == 0x2028 || c == 0x2029 {
+            out.push_str("\\eu")
+            out.push_hex(c.to_u64(), 4, .Lower)
+        } else if c > 0x7f {
+            out.push_str("\\[u")
+            out.push_hex(c.to_u64(), 4, .Upper)
+            out.push_str("]")
+        } else { let _ = out.push_scalar(c) }
+    }
+    out.finish()
+}
+
+/// Filled text whose every space is unbreakable, so man never wraps inside it.
+pub fn escape_unbroken(text: str) -> str { escape(text).replace(" ", "\\ ") }
+
+/// Text in a font, with the regular font restored after it.
+pub fn in_font(text: str, font: Font, fill: Fill = .Fill) -> str {
+    let escaped = escape(text, fill)
+    if escaped.is_empty() { return escaped }
+    match font {
+        .Regular => escaped
+        .Bold => "\\fB$escaped\\fR"
+        .Italic => "\\fI$escaped\\fR"
+        .BoldItalic => "\\f(BI$escaped\\fR"
+    }
+}
+
+/// Runs of filled text, where each font opens once for each stretch of it.
+pub fn write_runs(runs: [Run]) -> str {
+    let out = ""
+    let text = ""
+    let font: Font = .Regular
+    for run in runs {
+        if run.text.is_empty() { continue }
+        if run.font != font {
+            out.push(in_font(text, font))
+            text = ""
+            font = run.font
+        }
+        text.push(run.text)
+    }
+    out.push(in_font(text, font))
+    out
+}
+
+/// A text line, which starts with `\&` when it would start with a period, so it is no request.
+pub fn text_line(content: str) -> str {
+    if content.starts_with(".") { "\\&$content" } else { content.clone() }
+}
+
+/// A request with each argument in double quotes, so an argument of several words is one.
+pub fn request(name: str, args: [str]) -> str {
+    let out = ".$name"
+    for arg in args { out.push(" \"${escape(arg)}\"") }
+    out
+}
