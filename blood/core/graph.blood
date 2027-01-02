@@ -30,7 +30,12 @@ pub enum Mark { None, Color, Plain, Interaction, Background, Verbose, Quiet }
 pub enum Need { Optional, Required, RequiredWhenNonInteractive }
 
 /// A value one package attached to a declaration, keyed by the identity of its descriptor.
-pub struct Extension { pub identity: str, pub value: std.json.Value }
+pub struct Extension {
+    pub identity: str
+    pub value: std.json.Value
+    /// Whether an edit adds its value to the ones already there, rather than replacing them.
+    pub collects: bool = false
+}
 
 pub struct OptionNode {
     pub name: str

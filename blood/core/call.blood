@@ -15,6 +15,9 @@ pub struct Call {
     pub passthrough: Vec<str> = []
     /// The view the result shows in, in place of the piped one.
     pub view: str = ""
+    /// Whether log lines go where the run that makes the call sends them, as verbose as that run is.
+    /// Otherwise the call's own verbosity decides, and they land in its `err`.
+    pub outer_logs: bool = false
 }
 
 pub struct Reply {
@@ -34,6 +37,7 @@ pub fn call(g: Graph, env: Environment, c: Call) -> Reply needs { App, Host } {
     let before = Out.screens()
     let quiet = Screens.plain()
     quiet.verbosity = marked_count(g, inv.parsed, .Verbose, 2) - marked_count(g, inv.parsed, .Quiet, 1)
+    if c.outer_logs { quiet.logs = .Some(before.log_screen()) }
     Out.settle(quiet)
     Out.capture()
     let withdrawn = settle(mut inv, false)
@@ -76,7 +80,7 @@ priv fn lower(g: Graph, grammar: Grammar, c: Call) -> Parsed {
             for o in g.globals { if o.name == name { found = .Some((o.clone(), true)) } }
             for o in node.options { if o.name == name { found = .Some((o.clone(), false)) } }
             if found is .Some((o, global)) && !c.exclude.contains(name) {
-                lower_option(mut p, o, global, std.buf.get(values, i))
+                lower_option(mut p, o, global, o.name, std.buf.get(values, i))
             } else if p.fault.is_none() {
                 p.fault = .Some(.UnknownName { name })
             }
@@ -111,8 +115,8 @@ priv fn lower(g: Graph, grammar: Grammar, c: Call) -> Parsed {
 priv const TAKES_LIST: str = "Use a string, a number, or a list of them."
 priv const TAKES_SCALAR: str = "Use a string or a number."
 
-priv fn lower_option(mut p: Parsed, o: OptionNode, global: bool, v: std.json.Value) {
-    let h = Held { name: o.name.clone(), global, spelling: o.spelling(), values: [], implied: [] }
+priv fn lower_option(mut p: Parsed, o: OptionNode, global: bool, called: str, v: std.json.Value) {
+    let h = Held { name: o.name.clone(), global, spelling: called.clone(), values: [], implied: [] }
     let wrong = ""
     match o.kind {
         .Boolean { polarity } => if v is .Bool { value } {

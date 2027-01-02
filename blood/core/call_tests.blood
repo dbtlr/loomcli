@@ -82,9 +82,9 @@ test "a value no word spells says what the input takes" {
         let .Some(f) = r.failure else { assert false; return }
         assert f.code == "invalid-input" && f.exit == 2
         for line in [
-            "Argument \"name\": Use a string or a number.", "Option \"--loud\": Use true or false."
-            "Option \"--count\": Use a whole number of 0 or more.", "Option \"--limit\": Use a string or a number."
-            "Option \"--tag\": Use a string, a number, or a list of them."
+            "Argument \"name\": Use a string or a number.", "Option \"loud\": Use true or false."
+            "Option \"count\": Use a whole number of 0 or more.", "Option \"limit\": Use a string or a number."
+            "Option \"tag\": Use a string, a number, or a list of them."
         ] { assert f.message.contains(line) }
     }
 }

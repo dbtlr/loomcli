@@ -33,19 +33,21 @@ pub const UNREADABLE: str = "Expected a readable file that exists."
 
 /// What one content input takes, whether it is an argument or an option.
 @derive(Copy)
-priv struct Wanted { stdin: bool, several: bool, min: u64, max: Option<u64> }
+priv struct Wanted { stdin: bool, piped: bool, several: bool, min: u64, max: Option<u64> }
 
 /// Prepares every content input of the routed Command. What is wrong with one is kept beside its
 /// words, to be reported with the other inputs in their declared order.
 priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio } {
     let .Some(c) = inv.graph.at(inv.path) else { return }
     let node = c.clone()
+    // A call by name has an empty stdin, because the host's own may carry what made the call.
+    let piped = !inv.by_name && !std.sys.Stdio.is_tty(0)
     for a in node.arguments {
         if !a.content { continue }
         let words: Vec<Vec<u8>> = []
         for b in inv.parsed.arguments { if b.name == a.name { words = b.words.clone() } }
         let least = if a.need == .Required { std.num.max(a.min ?? 0, 1) } else { a.min ?? 0 }
-        let problems = sources(mut words, Wanted { stdin: a.stdin, several: a.variadic, min: least, max: a.max })
+        let problems = sources(mut words, Wanted { stdin: a.stdin, piped, several: a.variadic, min: least, max: a.max })
         let bound = Bound { name: a.name.clone(), words, problems }
         let kept: Vec<Bound> = [b.clone() for b in inv.parsed.arguments if b.name != a.name]
         if bound.words.len() > 0 || bound.problems.len() > 0 { kept.push(bound) }
@@ -63,23 +65,22 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio 
             for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
         }
         let least = if o.need == .Required { std.num.max(o.min ?? 0, 1) } else { o.min ?? 0 }
-        let problems = sources(mut words, Wanted { stdin, several: o.multiple, min: least, max: o.max })
+        let problems = sources(mut words, Wanted { stdin, piped, several: o.multiple, min: least, max: o.max })
         if words.len() == 0 && problems.len() == 0 { continue }
         let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]
         if at is .Some(i) {
             inv.parsed.options[i].values = values
             inv.parsed.options[i].problems = problems
         } else {
-            inv.parsed.options.push(Held { name: o.name.clone(), global: false, spelling: o.spelling(), values, implied: [], problems })
+            inv.parsed.options.push(Held { name: o.name.clone(), global: false, spelling: inv.name_of(o), values, implied: [], problems })
         }
     }
 }
 
 /// Adds stdin where the input takes it and nobody named it, then says what is wrong with the sources.
-priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted) -> Vec<Problem> needs { std.sys.Fs, std.sys.Stdio } {
-    let piped = !std.sys.Stdio.is_tty(0)
+priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted) -> Vec<Problem> needs { std.sys.Fs } {
     let named = words.any({ x => is_stdin_word(x) })
-    if w.stdin && piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
+    if w.stdin && w.piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
     let out: Vec<Problem> = []
     let n = words.len()
     if n < w.min { out.push(Problem { message: "Expected at least ${w.min} readable ${if w.min == 1 { "source" } else { "sources" }}." }) }
@@ -90,7 +91,7 @@ priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted) -> Vec<Problem> needs { std.
         let at: Option<u64> = if w.several { .Some(i) } else { .None }
         if is_stdin_word(words[i]) {
             if !w.stdin { out.push(Problem { at, message: "This input accepts file paths only. Use ./- for a file named -." }) }
-                else if !piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
+                else if !w.piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
         } else if !readable(words[i]) {
             out.push(Problem { at, message: UNREADABLE.clone() })
         }

@@ -126,7 +126,7 @@ priv fn called(inv: loom.Invocation, f: Facts) -> str {
 }
 
 priv fn spelling_of(inv: loom.Invocation, f: Facts) -> str {
-    if inv.option(inv.reader, f.name) is .Some(o) { return o.spelling() }
+    if inv.option(inv.reader, f.name) is .Some(o) { return inv.name_of(o) }
     "--${f.name}"
 }
 
@@ -199,7 +199,8 @@ priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) {
     issues.all.push(loom.Issue { message: if f.attrs.positional {
         "Argument $name requires $amount. Supply a value for $name."
     } else {
-        "Option ${loom.quoted(spelling_of(inv, f))} is required. Supply $amount."
+        let fix = if inv.option(inv.reader, f.name) is .Some(o) && !o.cli { o.host_fix() } else { "Supply $amount." }
+        "Option ${loom.quoted(spelling_of(inv, f))} is required. $fix"
     } })
 }
 
