@@ -1,6 +1,6 @@
 /*
- * The Ink dark theme's colors, which the homepage and the documentation pages share. DESIGN.md
- * lists them. Ink is for screens only: paper keeps the colors it has without this file.
+ * The homepage and docs share these Ink colors. DESIGN.md lists all except the request colors.
+ * Ink applies only to screens so printed pages keep their usual colors.
  */
 @media screen {
   :root[data-theme='dark'] {

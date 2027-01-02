@@ -87,8 +87,9 @@
 
 /* Forced colors drop every fill and shadow, so the current page needs the system's own. */
 @media (forced-colors: active) {
-  .sidebar a[aria-current='page'] {
+  :root[data-theme] .sidebar a[aria-current='page'] {
     background: SelectedItem;
+    box-shadow: none;
     color: SelectedItemText;
     forced-color-adjust: none;
   }

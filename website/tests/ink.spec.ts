@@ -163,12 +163,19 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.locator('header label')).toHaveCSS('outline-style', 'solid');
 
     await page.goto(guide);
-    // Forced colors leave the computed style alone, so compare the pixels that are painted.
-    const corner = async (name: string) => {
-      const box = await page.locator('.sidebar').getByRole('link', { name }).boundingBox();
-      const clip = { height: 4, width: 4, x: (box?.x ?? 0) + 150, y: (box?.y ?? 0) + 4 };
-      return (await page.screenshot({ clip })).toString('base64');
-    };
-    expect(await corner('Build with an agent')).not.toBe(await corner('Add JSON output'));
+    // Resolve the system palette in the page instead of assuming particular high-contrast colors.
+    const system = await page.evaluate(() => {
+      const sample = document.createElement('span');
+      sample.style.cssText =
+        'background: SelectedItem; color: SelectedItemText; forced-color-adjust: none';
+      document.body.append(sample);
+      const { backgroundColor, color } = getComputedStyle(sample);
+      sample.remove();
+      return { backgroundColor, color };
+    });
+    const current = page.locator('.sidebar').getByRole('link', { name: 'Build with an agent' });
+    await expect(current).toHaveCSS('background-color', system.backgroundColor);
+    await expect(current).toHaveCSS('color', system.color);
+    await expect(current).toHaveCSS('box-shadow', 'none');
   });
 }

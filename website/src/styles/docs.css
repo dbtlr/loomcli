@@ -19,7 +19,7 @@
   --sl-color-black: #f9f8f3;
 }
 
-/* Code in the text is amber, as DESIGN.md says. Code blocks keep Starlight's own colors. */
+/* Inline code is amber. Code blocks use Starlight's light surfaces and Ink's dark surfaces. */
 :root {
   --code-text: #ffda95;
   --code-chip: #362c1c;
