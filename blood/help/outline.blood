@@ -1,0 +1,58 @@
+/// The cells of a page as plain text, for a plugin that writes another document from the same facts.
+namespace loom.help
+
+/// A row's label and what the page says beside it, empty when it says nothing.
+@derive(std.Eq, std.Show)
+pub struct Cell { pub label: str, pub text: str }
+
+/// What the page of one Command says, in its order, with no heading, indent or wrapping.
+@derive(std.Eq, std.Show)
+pub struct Outline {
+    pub usage: Vec<str>
+    pub arguments: Vec<Cell>
+    /// The lines about piped input.
+    pub input: Vec<str>
+    /// The options the Command itself takes.
+    pub options: Vec<Cell>
+    /// The sentences over several options.
+    pub rules: Vec<str>
+}
+
+priv fn unstyled() -> loom.views.Context { loom.Screens.plain().out }
+
+priv fn plain(text: str) -> str { unstyled().renderer.plain(text) }
+
+/// A block's lines without its heading and indent.
+priv fn plain_lines(lines: [str], from: u64) -> Vec<str> {
+    [std.text.strip_prefix(plain(lines[i]), ROW_INDENT) ?? plain(lines[i]) for i in from..std.num.max(lines.len(), from)]
+}
+
+priv fn plain_cell(r: Row) -> Cell { Cell { label: plain(r.left), text: plain(r.right) } }
+
+/// Each visible option under its long spelling, or its letter when that is all it has. Its aliases
+/// and the letter beside a long spelling are left out.
+pub fn option_cells(options: [loom.OptionNode]) -> Vec<Cell> fails { loom.Failure } {
+    let out: Vec<Cell> = []
+    for o in read_options(options)? {
+        let node = loom.OptionNode { visible_aliases: [], ..o.node.clone() }
+        if !node.short_only { node.short = "" }
+        let cell = plain_cell(option_row(ReadOption { node, facts: o.facts.clone(), config: o.config.clone() }, unstyled()))
+        cell.label = cell.label.trim()
+        out.push(cell)
+    }
+    out
+}
+
+/// It fails when a fact on the Command is not one help can read.
+pub fn outline(g: loom.Graph, path: [str]) -> Outline fails { loom.Failure } {
+    let .Some(command) = g.at(path) else { fail defect("No Command is at ${loom.quoted(std.text.join(path.to_vec(), " "))}.") }
+    let c = unstyled()
+    let any_child = command.children.any({ child => !child.hidden })
+    Outline {
+        usage: plain_lines(usage(words(g.name, path), command, read_options(command.options)?, any_child), 1)
+        arguments: [plain_cell(r) for r in argument_rows(command, any_child, c)?]
+        input: plain_lines(stdin_lines(command, words(g.name, path), c), 1)
+        options: option_cells(command.options)?
+        rules: plain_lines(group_lines(command, c), 0)
+    }
+}

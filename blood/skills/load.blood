@@ -1,0 +1,78 @@
+/// The skills a Command installs or reports on, with every file this version writes for each.
+namespace loom.skills
+
+/// A skill ready to write. Each file has the mode it is written with, whatever the umask.
+priv struct LoadedSkill { name: str, files: Vec<loom.installation.FolderFile> }
+
+/// The skills a Command acts on, and the name of every declared one, both in install order.
+priv struct LoadedSkills { skills: Vec<LoadedSkill>, declared: Vec<str> }
+
+priv const PLAIN_MODE: u32 = 0o644
+priv const EXECUTABLE_MODE: u32 = 0o755
+
+/// A file left out because the plugin writes one of that name.
+priv struct LeftOut { path: str, skill: str }
+
+/// The folder's skills first, in name order, and then the listed ones in declaration order. Each is
+/// judged before the next is asked for. The operator's names are judged before any loader is called.
+priv fn load(g: loom.Graph, s: Settings, choice: Choice, mut left_out: Vec<LeftOut>) -> LoadedSkills needs { Loader, std.sys.Fs } fails { loom.Failure } {
+    let from_folder = folder_skills(s)?
+    let listed = s.listed()
+    let declared: Vec<str> = [f.name.clone() for f in from_folder]
+    for own in listed { declared.push(own.name.clone()) }
+    choice.judge(g.name, declared)?
+    let read: Vec<FolderSkill> = [f.clone() for f in from_folder if choice.acts(f.name)]
+    for own in listed { if choice.acts(own.name) { read.push(FolderSkill { name: own.name.clone(), files: judged(own.name, files_of(own)?)? }) } }
+    let skills: Vec<LoadedSkill> = []
+    for f in read { skills.push(LoadedSkill { name: f.name.clone(), files: written_files(g, s, f, mut left_out)? }) }
+    LoadedSkills { skills, declared }
+}
+
+/// The author's files and then the references of the Commands the skill selects.
+priv fn written_files(g: loom.Graph, s: Settings, f: FolderSkill, mut left_out: Vec<LeftOut>) -> Vec<loom.installation.FolderFile> fails { loom.Failure } {
+    let commands: Vec<Vec<str>> = []
+    for own in s.skills { if own.name == f.name { commands = own.commands.clone() } }
+    let out: Vec<loom.installation.FolderFile> = []
+    for file in f.files {
+        if commands.len() > 0 && owns_reference(file.path, g.name) {
+            left_out.push(LeftOut { path: file.path.clone(), skill: f.name.clone() })
+            continue
+        }
+        out.push(loom.installation.FolderFile {
+            path: file.path.clone(), content: file.content.clone(), mode: .Some(if file.executable { EXECUTABLE_MODE } else { PLAIN_MODE })
+        })
+    }
+    if commands.len() == 0 { return out }
+    for r in render(g, commands, true, .Some(f.name.clone()))? {
+        out.push(loom.installation.FolderFile {
+            path: "$REFERENCES${r.name}", content: std.bytes.of_str(r.content), mode: .Some(PLAIN_MODE), generated: true
+        })
+    }
+    out
+}
+
+fn Run.load(r: Run, choice: Choice) -> LoadedSkills needs { Loader, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let left_out: Vec<LeftOut> = []
+    let out = load(r.graph, r.settings, choice, mut left_out)?
+    for l in left_out {
+        std.Log.trace("Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.", [.Str("path", l.path), .Str("skill", l.skill)])
+    }
+    out
+}
+
+/// One skill with every file an install writes in its folder.
+pub struct SkillFolder { pub name: str, pub files: Vec<SkillFile> }
+
+/// Every declared skill in install order, the optional ones included, as an install of this graph
+/// writes them, for a tool that exports or checks a copy. It writes nothing and reads no record.
+pub fn skill_folders(g: loom.Graph, s: Settings) -> Vec<SkillFolder> needs { Loader, std.sys.Fs } fails { loom.Failure } {
+    let left_out: Vec<LeftOut> = []
+    let out: Vec<SkillFolder> = []
+    for own in load(g, s, choice_of([], []), mut left_out)?.skills {
+        out.push(SkillFolder {
+            name: own.name.clone()
+            files: [SkillFile { path: f.path.clone(), content: f.content.clone(), executable: f.mode == .Some(EXECUTABLE_MODE) } for f in own.files]
+        })
+    }
+    out
+}

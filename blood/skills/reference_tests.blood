@@ -1,0 +1,89 @@
+/// The command references, byte for byte as the reference writes them for the same graph.
+namespace loom.skills
+
+priv fn flag(name: str, about: str) -> loom.OptionNode {
+    loom.OptionNode { name: name.clone(), kind: .Boolean { polarity: .Positive }, description: about.clone() }
+}
+
+priv fn text(name: str, about: str) -> loom.OptionNode { loom.OptionNode { kind: .Text { words: 1 }, ..flag(name, about) } }
+
+priv fn add() -> loom.CommandNode {
+    loom.CommandNode { name: "add", description: "Add a note.", action: true, stdin: .Some(loom.StdinNode { description: "The note text.", required: true }) }
+}
+
+priv fn list() -> loom.CommandNode {
+    let views: Vec<loom.ViewNode> = [loom.ViewNode { name: "table", layout: .Table { view: loom.views.Table { columns: [loom.views.Column { key: "text" }] } } }]
+    let facts = loom.manifest.Facts {
+        details: .Some("\nEach row holds `id`, `tag`, and `text`.\n"), failures: [loom.manifest.DeclaredFailure { code: "store-locked", exitCode: 75, meaning: "Another run holds the note file." }]
+        examples: [loom.manifest.Example { command: "note list --tag home --limit 5", note: .Some("The five newest notes tagged home.") }]
+    }
+    loom.CommandNode {
+        name: "list", description: "List the notes, newest first.", action: true, visible_aliases: ["ls"]
+        options: [
+            loom.OptionNode { env: ["NOTES_TAG"], ..text("tag", "Show only notes with this tag.") }, flag("untagged", "Show only notes with no tag.")
+            loom.OptionNode { default: .Some(.Str("20")), ..text("limit", "Show at most this many notes.") }
+        ]
+        groups: [loom.OptionGroup { kind: .Exclusive, members: ["tag", "untagged"] }]
+        result: .Some(loom.ResultNode { kind: .Rows, default: "table", piped: "table", views })
+        extensions: [
+            guidance("Read each row with `--format json`, and pass its `id` to the Command that changes a note."), loom.manifest.extension(facts)
+        ]
+    }
+}
+
+layer Example: loom.App {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        g.version = "1.4.0"
+        g.globals = [loom.OptionNode { short: "h", ..flag("help", "Show this help.") }]
+        g.root.children = [loom.CommandNode { name: "note", description: "Write and list notes.", children: [add(), list()] }]
+    }
+    fn dispatch(_: loom.Invocation) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+const INDEX_PAGE: str = "---\napplication: \"notes\"\nversion: \"1.4.0\"\n---\n\n# notes commands\n\n- [notes note](notes-note.md): Write and list notes.\n- [notes note add](notes-note-add.md): Add a note.\n- [notes note list](notes-note-list.md): List the notes, newest first. (alias: ls)\n\n## Global options\n\n- `--help`: Show this help.\n"
+const NOTE_PAGE: str = "# notes note\n\nWrite and list notes.\n\n## Usage\n\n```text\nnotes note <command> [options]\n```\n"
+const ADD_PAGE: str = "# notes note add\n\nAdd a note.\n\n## Usage\n\n```text\n<producer> | notes note add [options]\n```\n\n## Input\n\nThe note text.\n\nRequired. Reads piped or redirected stdin. Terminal input is not accepted.\n\nExample: \\<producer> | notes note add\n"
+const LIST_PAGE: str = "# notes note list\n\nAlias: ls\n\nList the notes, newest first.\n\n## Usage\n\n```text\nnotes note list [options]\n```\n\n## Options\n\n- `--tag <tag>`: Show only notes with this tag.  (env: NOTES_TAG)\n- `--untagged`: Show only notes with no tag.\n- `--limit <limit>`: Show at most this many notes.  (default: 20)\n- `--format <format>`: Select the output format, table by default. One of: table, json, jsonl.\n- `--fields <fields>`: Select top-level fields of json and jsonl output, as a comma list.  (repeatable)\n\nUse at most one of --tag and --untagged.\n\n## Result\n\nKind: `rows`. Views: `table` (default), `json`, `jsonl`.\n\n## Guidance\n\nRead each row with `--format json`, and pass its `id` to the Command that changes a note.\n\n## Details\n\nEach row holds `id`, `tag`, and `text`.\n\n## Examples\n\n- `notes note list --tag home --limit 5`: The five newest notes tagged home.\n\n## Failures\n\n- `store-locked` (exit 75): Another run holds the note file.\n"
+
+test "the documented example is written byte for byte" {
+    let g = provide { Example, loom.format.Plugin(loom.format.Settings {}), loom.Out.Live, std.sys.Stdio.Capture } { loom.graph() }
+    let pages = command_references(g, [["note"], ["note", "add"]], true)?
+    assert pages == [
+        Reference { name: "index.md", content: INDEX_PAGE }, Reference { name: "notes-note.md", content: NOTE_PAGE }
+        Reference { name: "notes-note-add.md", content: ADD_PAGE }, Reference { name: "notes-note-list.md", content: LIST_PAGE }
+    ]
+    assert !command_references(g, [["note", "list"]], false)?[1].content.contains("## Guidance")
+    assert command_references(g, [], true)? == []
+}
+
+priv fn named(names: Vec<str>) -> loom.Graph {
+    loom.Graph { name: "notes", root: loom.CommandNode { name: "", children: [loom.CommandNode { name: n.clone(), action: true, children: if n == "config" { [loom.CommandNode { name: "set", action: true }] } else { [] } } for n in names] } }
+}
+
+test "a path that names nothing and two Commands with one file name are refused" {
+    let g = named(["config", "config-set"])
+    assert (try command_references(g, [["nope"]], true)) is .Err(e) && e.message == "The path [\"nope\"] names no Command. Name each Command on the path from the root down, such as [\"note\", \"add\"], or select [] for the whole application."
+    assert (try command_references(g, [[]], true)) is .Err(e) && e.message == "Commands \"config set\" and \"config-set\" both give the file notes-config-set.md. Rename one of them, or hide one."
+    assert (try selected_commands(g, [[]], .Some("x"))) is .Err(e) && e.why.starts_with("Skill \"x\" selects Commands \"config set\" and \"config-set\", which both give the file references/commands/notes-config-set.md.")
+    let index = loom.Graph { name: "index", ..named(["get"]) }
+    assert (try command_references(index, [[]], true)) is .Err(e) && e.message == "The root of index gives the file index.md, which is the name of the index. Rename the application."
+    assert command_references(index, [["get"]], true)?.len() == 2
+    // A hidden Command gives no file, and neither does one below it.
+    let hidden = loom.Graph { name: "notes", root: loom.CommandNode { name: "", children: [loom.CommandNode { name: "x", hidden: true, children: [loom.CommandNode { name: "y", action: true }] }] } }
+    assert command_references(hidden, [["x", "y"]], true)? == []
+}
+
+test "text is escaped where CommonMark would read it as markup, and nowhere else" {
+    for (given, inline, opening) in [
+        ("a > b ~/notes NOTES_TAG", "a > b ~/notes NOTES_TAG", "a > b ~/notes NOTES_TAG")
+        ("_x_ [a](b) *c* `d` <e> \\ &amp; & &#1;", "\\_x\\_ \\[a](b) \\*c\\* \\`d\\` \\<e> \\\\ \\&amp; & \\&#1;", "\\_x\\_ \\[a](b) \\*c\\* \\`d\\` \\<e> \\\\ \\&amp; & \\&#1;")
+        ("# a", "# a", "\\# a"), ("- a", "- a", "\\- a"), ("12. a", "12. a", "12\\. a"), ("1) a", "1) a", "1\\) a"), ("~~~ a", "~~~ a", "\\~~~ a")
+        ("  two\r\nlines\t ", "two lines", "two lines"), ("é_é", "é\\_é", "é\\_é"), ("", "", "")
+    ] {
+        assert escaped(given, false) == inline
+        assert escaped(given, true) == opening
+    }
+    assert code("a``b") == "```a``b```" && code("`a") == "`` `a ``" && code("plain") == "`plain`"
+    assert authored("\n  \n    code\r\n \t\nend  \n\n") == "    code\n \t\nend  "
+}

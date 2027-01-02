@@ -1,0 +1,116 @@
+/// What an author declares: a hook at any event, or at one the agents filter with a matcher.
+namespace loom.agent_hooks
+
+/// An event both Claude Code and Codex run a hook at, spelled as the agents spell it.
+@derive(Copy, std.Eq, std.Show, std.Json)
+pub enum Event {
+    SessionStart
+    SessionEnd
+    UserPromptSubmit
+    PreToolUse
+    PostToolUse
+    PermissionRequest
+    PreCompact
+    PostCompact
+    SubagentStart
+    SubagentStop
+    /// The agent finishes its turn.
+    Stop
+    Interrupt
+}
+
+/// An event the agents filter with a matcher: every [[Event]] but `UserPromptSubmit` and `Stop`.
+@derive(Copy, std.Eq, std.Show)
+pub enum Filtered {
+    /// Filtered by how the session started, such as `startup` or `resume`.
+    SessionStart
+    /// Filtered by why the session ended.
+    SessionEnd
+    /// Filtered by the tool's name, as the two after it are.
+    PreToolUse
+    PostToolUse
+    PermissionRequest
+    /// Filtered by what triggered compaction: `manual` or `auto`.
+    PreCompact
+    PostCompact
+    /// Filtered by the agent's type.
+    SubagentStart
+    SubagentStop
+    /// Filtered by its source in Claude Code. Codex ignores the matcher.
+    Interrupt
+}
+
+pub fn Filtered.event(f: Filtered) -> Event {
+    match f {
+        .SessionStart => .SessionStart
+        .SessionEnd => .SessionEnd
+        .PreToolUse => .PreToolUse
+        .PostToolUse => .PostToolUse
+        .PermissionRequest => .PermissionRequest
+        .PreCompact => .PreCompact
+        .PostCompact => .PostCompact
+        .SubagentStart => .SubagentStart
+        .SubagentStop => .SubagentStop
+        .Interrupt => .Interrupt
+    }
+}
+
+priv const EVENTS: [Event; 12] = [
+    .SessionStart, .SessionEnd, .UserPromptSubmit, .PreToolUse, .PostToolUse, .PermissionRequest
+    .PreCompact, .PostCompact, .SubagentStart, .SubagentStop, .Stop, .Interrupt
+]
+
+/// The event as an agent's file spells it.
+pub fn Event.text(e: Event) -> str {
+    match e {
+        .SessionStart => "SessionStart"
+        .SessionEnd => "SessionEnd"
+        .UserPromptSubmit => "UserPromptSubmit"
+        .PreToolUse => "PreToolUse"
+        .PostToolUse => "PostToolUse"
+        .PermissionRequest => "PermissionRequest"
+        .PreCompact => "PreCompact"
+        .PostCompact => "PostCompact"
+        .SubagentStart => "SubagentStart"
+        .SubagentStop => "SubagentStop"
+        .Stop => "Stop"
+        .Interrupt => "Interrupt"
+    }
+}
+
+priv fn event_named(text: str) -> Option<Event> {
+    for e in EVENTS { if e.text() == text { return .Some(e) } }
+    .None
+}
+
+/// One command a coding agent runs at one of its own events. Build it with [[hook]] or [[matching]],
+/// so a matcher at an event no agent filters does not compile.
+pub struct Hook {
+    priv event: Event
+    priv matcher: Option<str>
+    priv run: Vec<str>
+    priv timeout: Option<u64> = .None
+    priv status: Option<str> = .None
+}
+
+/// A hook at every occurrence of `event`. `run` is the words the agent runs the application with,
+/// such as `["guide", "--hook"]`.
+pub fn hook(event: Event, run: Vec<str>) -> Hook { Hook { event, matcher: .None, run: run.clone() } }
+
+/// A hook at the occurrences of `event` that `matcher` selects. Both agents receive the matcher as
+/// given, and its values are each agent's own, such as `startup` for a session's start.
+pub fn matching(event: Filtered, matcher: str, run: Vec<str>) -> Hook {
+    Hook { event: event.event(), matcher: .Some(matcher.clone()), run: run.clone() }
+}
+
+/// How long the agent lets the command run. The agent's own default when left out.
+pub fn Hook.timeout_seconds(move h: Hook, seconds: u64) -> Hook {
+    h.timeout = .Some(seconds)
+    h
+}
+
+/// What the agent shows while the command runs.
+pub fn Hook.status_message(move h: Hook, message: str) -> Hook {
+    h.status = .Some(message.clone())
+    h
+}

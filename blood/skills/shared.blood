@@ -1,0 +1,184 @@
+/// A folder the records of both targets list, as when `~/.claude/skills` links to `~/.agents/skills`.
+/// A Command deletes it only when it removes the skill for both, and otherwise releases it from the
+/// target it acts for, so a Command for one target never takes a skill from the other.
+namespace loom.skills
+
+/// What a Command does about the folders both targets record.
+priv struct Shared {
+    /// The targets the Command acts for.
+    targets: Vec<Plan>
+    /// What it removes and releases at a target it does not act for, once it acted for its own.
+    beside: Vec<Plan> = []
+    /// What it first records again at the other target.
+    again: Vec<(Target, loom.installation.RecordedFolder)> = []
+}
+
+priv fn again_of(f: loom.installation.RecordedFolder) -> loom.installation.Install { loom.installation.Install { record_again: [f.clone()] } }
+
+fn Shared.check_again(s: Shared, record: str) needs { std.sys.Fs } fails { loom.Failure } {
+    for (target, f) in s.again { target.record(record).check_install(again_of(f)) catch { e => fail e.failure() } }
+}
+
+/// Records, at the other target, the files the released folders hold.
+fn Shared.record_again(s: Shared, record: str) needs { std.sys.Fs, std.Log } fails { loom.Failure } {
+    for (target, f) in s.again { let _ = target.record(record).install(again_of(f)) catch { e => fail e.failure() } }
+}
+
+/// One folder both targets record, by the entry of each.
+priv struct Pair { own: loom.installation.RecordedFolder, other: loom.installation.RecordedFolder }
+
+/// Whether a record marks command references in a folder, and so can say whether they changed.
+priv fn marks(f: loom.installation.RecordedFolder) -> bool {
+    let .Some(files) = f.files else { return false }
+    files.any({ file => file.generated })
+}
+
+/// Whether somebody changed the folder: a record marks references in it, and every one that does
+/// finds them changed. A record that is only out of date is overruled.
+fn Pair.is_modified(p: Pair) -> bool needs { std.sys.Fs } fails { loom.Failure } {
+    if !marks(p.own) && !marks(p.other) { return false }
+    if marks(p.own) && !is_changed(p.own)? { return false }
+    !(marks(p.other) && !is_changed(p.other)?)
+}
+
+/// The release of a folder the Command leaves to the other target.
+fn Pair.left_to(p: Pair, target: Target) -> Releasing needs { std.sys.Fs } fails { loom.Failure } {
+    let said: Said = if !is_there(p.own.path)? { .Gone } else { .Kept { target, modified: p.is_modified()? } }
+    Releasing { path: p.own.path.clone(), said }
+}
+
+/// The entry a record holds of a folder, by the same path or another.
+priv fn same_entry(path: str, recorded: Vec<loom.installation.RecordedFolder>) -> Option<loom.installation.RecordedFolder> needs { std.sys.Fs } {
+    for f in recorded { if is_same(f.path, path) { return .Some(f.clone()) } }
+    .None
+}
+
+/// Takes out of `removing` each folder the other target's record lists too, with both entries.
+priv fn take_pairs(mut removing: Vec<Removing>, recorded: Vec<loom.installation.RecordedFolder>) -> Vec<Pair> needs { std.sys.Fs } {
+    let pairs: Vec<Pair> = []
+    let rest: Vec<Removing> = []
+    for r in removing {
+        match same_entry(r.folder.path, recorded) {
+            .Some(other) => pairs.push(Pair { own: r.folder.clone(), other: other.clone() })
+            .None => rest.push(r.clone())
+        }
+    }
+    removing = rest
+    pairs
+}
+
+/// What each target does with a folder removed for both: one deletes it, the first whose own record
+/// finds it unchanged, and the other releases it. Neither deletes one somebody changed. One line
+/// names it, by the first target's path.
+priv fn remove_for_both(p: Pair, mut first: Plan, mut second: Plan) needs { std.sys.Fs } fails { loom.Failure } {
+    let (own, other) = (p.own.path.clone(), p.other.path.clone())
+    if p.is_modified()? {
+        first.releasing.push(Releasing { path: own, said: .Modified })
+        second.releasing.push(Releasing { path: other, said: .Nothing })
+    } else if is_changed(p.own)? {
+        second.removing.push(Removing { folder: p.other.clone(), shown: own.clone() })
+        first.releasing.push(Releasing { path: own, said: .Nothing })
+    } else {
+        first.removing.push(Removing { folder: p.own.clone(), shown: own })
+        second.releasing.push(Releasing { path: other, said: .Nothing })
+    }
+}
+
+/// Drops from a target's record each entry a stopped run left there of a folder the other target
+/// deletes. Recovery would otherwise record it once it is gone.
+priv fn clear_named(mut p: Plan, deleted: Vec<str>) needs { std.sys.Fs } {
+    for path in p.recorded.named {
+        if p.recorded.folders.any({ f => f.path == path }) || p.releasing.any({ r => r.path == path }) { continue }
+        for d in deleted {
+            if !is_same(path, d) { continue }
+            p.releasing.push(Releasing { path: path.clone(), said: .Nothing })
+            break
+        }
+    }
+}
+
+/// Settles the folders both targets record, for a Command that acts for both. Both plans are settled
+/// from the removals as they were, because one record can list the folder by two paths.
+priv fn share_both(mut first: Plan, mut second: Plan) needs { std.sys.Fs } fails { loom.Failure } {
+    let removed_first = first.removed_paths()
+    let removed_second = second.removed_paths()
+    let both: Vec<Pair> = []
+    let left: Vec<Pair> = []
+    for p in take_pairs(mut first.removing, second.recorded.folders) {
+        if removed_second.contains(p.other.path) { both.push(p.clone()) } else { left.push(p.clone()) }
+    }
+    let kept: Vec<Pair> = []
+    let rest: Vec<Removing> = []
+    for r in second.removing {
+        if both.any({ p => p.other.path == r.folder.path }) { continue }
+        if same_entry(r.folder.path, first.recorded.folders) is .Some(other) && !removed_first.contains(other.path) {
+            kept.push(Pair { own: r.folder.clone(), other: other.clone() })
+        } else { rest.push(r.clone()) }
+    }
+    second.removing = rest
+    for p in both { remove_for_both(p, mut first, mut second)? }
+    for p in left { first.releasing.push(p.left_to(second.recorded.place.target)?) }
+    for p in kept { second.releasing.push(p.left_to(first.recorded.place.target)?) }
+    clear_named(mut first, second.removed_paths())
+    clear_named(mut second, first.removed_paths())
+}
+
+/// What the other target's record lists of the folders a Command removes, for one that acts for one
+/// target alone. A record it cannot read fails the run when the Command would remove a folder from
+/// that target's own skills folder, because the target may use it, and lists nothing otherwise.
+priv fn listed_by(r: Run, record: str, target: Target, removing: Vec<Removing>) -> loom.installation.ListedFolders
+    needs { std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let file = target.record(record)
+    let read = try file.listed_folders({ path => removing.any({ own => is_same(path, own.folder.path) }) })
+    if read is .Ok(.Found(listed)) { return listed.clone() }
+    let held: Option<str> = .None
+    let home: Option<str> = (try skills_folder(target, r.graph.name)).ok() ?? .None
+    if home is .Some(folder) && (try real(folder)) is .Ok(own) {
+        for x in removing { if held is .None && (try real(folder_above(x.folder.path))) is .Ok(above) && above == own { held = .Some(x.folder.path.clone()) } }
+    }
+    let .Some(folder) = held else { return loom.installation.ListedFolders {} }
+    match read {
+        .Err(e) => fail e.failure()
+        _ => fail loom.Failure.fatal(shared_record_unreadable(r.graph.name, file.path(), target, folder))
+    }
+}
+
+/// Plans what happens to the folders both targets record, before anything changes. A Command acts
+/// once when both targets reach one skills folder and it acts for the first alone.
+priv fn share_plans(r: Run, record: str, plans: Vec<Plan>, acts_once: bool) -> Shared needs { std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    if plans.len() == 2 {
+        let (first, second) = (plans[0].clone(), plans[1].clone())
+        share_both(mut first, mut second)?
+        return Shared { targets: [first, second] }
+    }
+    if plans.len() == 0 || plans[0].removing.len() == 0 { return Shared { targets: plans.clone() } }
+    let own = plans[0].clone()
+    let target = own.recorded.place.target.other()
+    let listed = listed_by(r, record, target, own.removing)?
+    if acts_once { return remove_beside(own, target, listed)? }
+    let again: Vec<(Target, loom.installation.RecordedFolder)> = []
+    for p in take_pairs(mut own.removing, listed.folders) {
+        own.releasing.push(p.left_to(target)?)
+        // The other record may be out of date, and the step this prints has to remove the folder.
+        if marks(p.own) && !is_changed(p.own)? && is_changed(p.other)? {
+            again.push((target, loom.installation.RecordedFolder { path: p.other.path.clone(), files: p.own.files.clone() }))
+        }
+    }
+    Shared { targets: [own], again }
+}
+
+/// Removes each folder at the other target too, when its record names it.
+priv fn remove_beside(move own: Plan, target: Target, listed: loom.installation.ListedFolders) -> Shared needs { std.sys.Fs } fails { loom.Failure } {
+    let folders: Vec<loom.installation.RecordedFolder> = []
+    for path in listed.named {
+        let held = loom.installation.RecordedFolder { path: path.clone(), files: .None }
+        for f in listed.folders { if f.path == path { held = f.clone() } }
+        folders.push(held)
+    }
+    let beside = Plan {
+        recorded: Recorded { place: Place { target, folder: own.recorded.place.folder.clone() }, folders: folders.clone(), pending: false, named: [] }
+        wanted: [], removing: [Removing { folder: f.clone(), shown: f.path.clone() } for f in folders]
+    }
+    share_both(mut own, mut beside)?
+    Shared { targets: [own], beside: if beside.is_idle() { [] } else { [beside] } }
+}

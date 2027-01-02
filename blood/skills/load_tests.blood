@@ -1,0 +1,138 @@
+/// Where a skill's files come from: data, a loader, the skills folder and its embedded copy.
+namespace loom.skills
+
+priv fn loaded(names: Vec<str>, answers: Vec<(str, Vec<SkillFile>)>) -> Version {
+    Version { settings: Settings { skills: [Skill { name: n.clone(), files: .Loaded } for n in names] }, answers: answers.clone() }
+}
+
+test "each loader is called once in declaration order, for the skills acted on alone" {
+    provide { Machine } {
+        fresh()?
+        let file = text_file("SKILL.md", "# Loaded\n")
+        let v = loaded(["second", "notes"], [("notes", [file.clone()]), ("second", [file.clone()])])
+        let _ = run(v, "install")
+        assert Stage.calls() == ["second", "notes"] && text_at("${folder("claude", "notes")}/SKILL.md") == "# Loaded\n"
+        let _ = run(v, "status notes")
+        assert Stage.calls() == ["notes"]
+        Stage.set(v)
+        assert loom.testing.run("ping").out == "pong\n" && Stage.calls() == []
+        // An uninstall calls none, so a broken loader never blocks it.
+        assert run(loaded(["second", "notes"], []), "uninstall").exit == 0 && Stage.calls() == []
+    }
+}
+
+test "a fault in a loader's files stops before the next loader and before any write" {
+    provide { Machine } {
+        let wrong: Vec<(Vec<SkillFile>, str)> = [
+            ([text_file("../notes.md", "x"), text_file("SKILL.md", "x")], "Skill \"notes\" lists a file path outside its folder: ../notes.md. Use a relative path with no .. part, such as references/commands.md.")
+            ([text_file("/SKILL.md", "x")], "Skill \"notes\" lists a file path outside its folder: /SKILL.md. Use a relative path with no .. part, such as references/commands.md.")
+            ([text_file("README.md", "x")], "Skill \"notes\" lists no SKILL.md. Add the skill's SKILL.md at the top of its files.")
+        ]
+        for (files, sentence) in wrong {
+            for line in ["install", "update", "install --project -C /repo", "status"] {
+                fresh()?
+                let r = run(loaded(["notes", "second"], [("notes", files.clone())]), line)
+                assert r.exit == 1 && r.err == "$sentence\n" && Stage.calls() == ["notes"]
+                assert snapshot("/")?.len() == 0
+            }
+        }
+        fresh()?
+        assert run(loaded(["notes"], []), "install").err == "The notes loader failed.\n"
+    }
+}
+
+test "settings that cannot be used fail every run with a sentence" {
+    provide { Machine } {
+        fresh()?
+        for (v, sentence) in [
+            (of([skill("My Notes", 1)]), "Plugin \"@loomcli/plugins/skills\" setting \"skills\" holds a name that is not a skill name: My Notes. Use lowercase letters, digits, and single hyphens, 64 characters at most, such as notes.")
+            (of([skill("a", 1), skill("a", 1)]), "Plugin \"@loomcli/plugins/skills\" setting \"skills\" holds the skill name a twice. Give each skill its own name.")
+            (of([Skill { commands: [["note", "show"]], ..skill("notes", 1) }]), "Skill \"notes\" selects the path [\"note\", \"show\"], which names no Command. Name each Command on the path from the root down, such as [\"note\", \"add\"], or select [] for the whole application.")
+        ] {
+            Stage.set(v)
+            assert loom.testing.run("ping") == loom.testing.Ran { exit: 1, out: "", err: "notes: $sentence\n" }
+        }
+        for name in ["a--b", "-a", "a-", "", "é", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] { assert !is_skill_name(name) }
+        assert is_skill_name("a-1-b")
+    }
+}
+
+test "the skills folder's skills come first in name order, and its dot entries are skipped" {
+    provide { Machine } {
+        fresh()?
+        put("/repo/skills/review/SKILL.md", "r")?
+        put("/repo/skills/notes/SKILL.md", "n")?
+        put("/repo/skills/notes/a/b.md", "b")?
+        put("/repo/skills/notes/.DS_Store", "x")?
+        put("/repo/skills/notes/a/.hidden/c.md", "x")?
+        put("/repo/skills/README.md", "x")?
+        put("/repo/shared.md", "shared")?
+        std.sys.Fs.symlink("/repo/shared.md", "/repo/skills/notes/shared.md")?
+        let v = Version { settings: Settings {
+            folder: "/repo/skills", skills: [skill("apart", 1), Skill { name: "review", files: .Folder, optional: true }]
+        } }
+        assert done(v, "install --agent claude") == [
+            "Installed notes for claude in /home/.claude/skills/notes.", "Installed apart for claude in /home/.claude/skills/apart."
+        ]
+        assert snapshot(folder("claude", "notes"))? == [
+            (folder("claude", "notes/SKILL.md"), "n"), (folder("claude", "notes/a/b.md"), "b"), (folder("claude", "notes/shared.md"), "shared")
+        ]
+        assert [f.name.clone() for f in skill_folders(loom.graph(), v.settings)?] == ["notes", "review", "apart"]
+        // A release reads the copy it carries, and never the folder.
+        let copy: Vec<Skill> = [optional(skill("review", 2)), skill("notes", 2)]
+        let release = Version { settings: Settings { embedded: .Some(copy), build: .Distributed, ..v.settings.clone() } }
+        std.sys.Fs.remove_tree("/repo/skills")?
+        assert done(release, "update") == ["Updated notes for claude in /home/.claude/skills/notes.", "Updated apart for claude in /home/.claude/skills/apart."]
+        assert held("claude") == ["# notes v2"]
+        assert run(Version { settings: Settings { embedded: .None, ..release.settings.clone() } }, "update").err
+            == "The build carried no skills folder, and /repo/skills is not a folder. Give the folder's skills as loom.skills.Settings.embedded, which a distributed build reads.\n"
+    }
+}
+
+test "each fault of the skills folder names what to correct" {
+    provide { Machine } {
+        let only = Settings { folder: "/repo/skills" }
+        let fault = run_folder(only)?
+        assert fault == "Plugin \"@loomcli/plugins/skills\" setting \"folder\" names /repo/skills, which is not a folder. Create the folder, or name the folder that holds the skills.\n"
+        std.sys.Fs.make_dir_all("/repo/skills")?
+        assert run(Version { settings: only.clone() }, "install").err == "The skills folder /repo/skills holds no skill. Add a folder for each skill, holding its SKILL.md, such as skills/notes/SKILL.md.\n"
+        std.sys.Fs.symlink("/nowhere", "/repo/skills/shared")?
+        assert run(Version { settings: only.clone() }, "install").err == "The skills folder /repo/skills holds shared, a link that names nothing. Point the link at the skill's folder, or remove it.\n"
+        std.sys.Fs.remove("/repo/skills/shared")?
+        put("/repo/skills/My Notes/SKILL.md", "x")?
+        assert run(Version { settings: only.clone() }, "install").err == "The skills folder /repo/skills holds a folder that is not a skill name: My Notes. Name each skill's folder with lowercase letters, digits, and single hyphens, such as notes.\n"
+        std.sys.Fs.remove_tree("/repo/skills/My Notes")?
+        put("/repo/skills/notes/SKILL.md", "x")?
+        std.sys.Fs.symlink("/home", "/repo/skills/notes/lib")?
+        assert run(Version { settings: only.clone() }, "install").err == "The skill notes holds lib, a link to a folder, which a skill cannot hold. Replace the link with the folder's files, or remove it.\n"
+        std.sys.Fs.remove("/repo/skills/notes/lib")?
+        std.sys.Fs.symlink("/nowhere", "/repo/skills/notes/old")?
+        assert run(Version { settings: only.clone() }, "install").err == "The skill notes holds old, which is not a file or a folder. Replace it with the file it stands for, or remove it.\n"
+        std.sys.Fs.remove("/repo/skills/notes/old")?
+        assert run(Version { settings: Settings { skills: [skill("notes", 1)], ..only.clone() } }, "install").err.starts_with("The skills setting lists the skill notes, which the skills folder /repo/skills holds too. ")
+        assert run(Version { settings: Settings { skills: [Skill { name: "digest", files: .Folder }], ..only.clone() } }, "install").err
+            == "The skills setting lists the skill digest without files, and the skills folder /repo/skills holds no skill digest. Add a folder named digest, holding its SKILL.md, to the skills folder, or give the entry its files.\n"
+        assert run(Version { settings: Settings { folder: "skills" } }, "install").err.contains("is the relative path skills, which no run resolves.")
+        assert snapshot("/home")?.len() == 0
+    }
+}
+
+priv fn run_folder(s: Settings) -> str needs { loom.App, loom.Host, Stage, std.sys.Stdio.CaptureControl, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    fresh()?
+    run(Version { settings: s.clone() }, "install").err
+}
+
+test "an author's file at a name the plugin owns is left out, and -vv says so" {
+    provide { Machine } {
+        fresh()?
+        let files: Vec<SkillFile> = [text_file("SKILL.md", "s"), text_file("references/commands/notes-gone.md", "x"), text_file("references/commands/overview.md", "o"), text_file("references/commands/sub/notes.md", "n")]
+        let v = of([Skill { name: "notes", files: .Listed(files), commands: [["ping"]] }])
+        let r = run(v, "install --agent claude -vv")
+        assert r.err.contains("Left out references/commands/notes-gone.md, which the skill notes supplies, because the plugin owns that name for its command references.")
+        assert [p.0.clone() for p in snapshot(folder("claude", "notes/references"))?] == [
+            folder("claude", "notes/references/commands/index.md"), folder("claude", "notes/references/commands/notes-ping.md")
+            folder("claude", "notes/references/commands/overview.md"), folder("claude", "notes/references/commands/sub/notes.md")
+        ]
+        for name in ["notesx.md", "notes-a.txt", "other.md"] { assert !owns_reference("references/commands/$name", "notes") }
+    }
+}

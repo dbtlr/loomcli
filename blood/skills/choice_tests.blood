@@ -1,0 +1,181 @@
+/// Which skills each Command acts on: those the operator names, or those it takes when none is.
+namespace loom.skills
+
+test "a plain install writes the default skills, and a named one those alone in install order" {
+    provide { Machine } {
+        fresh()?
+        assert done(shipped(1), "install") == [
+            "Installed notes for claude in /home/.claude/skills/notes.", "Installed review for claude in /home/.claude/skills/review."
+            "Installed notes for agents in /home/.agents/skills/notes.", "Installed review for agents in /home/.agents/skills/review."
+        ]
+        fresh()?
+        assert done(shipped(1), "install digest notes digest --agent claude") == [
+            "Installed notes for claude in /home/.claude/skills/notes.", "Installed digest for claude in /home/.claude/skills/digest."
+        ]
+        assert listed("claude") == [folder("claude", "notes"), folder("claude", "digest")]
+        assert !there(record("agents")) && !there("/home/.agents")
+    }
+}
+
+test "an install leaves every skill it does not act on as it is" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(shipped(1), "install notes digest --agent claude")
+        let _ = run(shipped(2), "install review --agent claude")
+        assert held("claude") == ["# notes v1", "# review v2", "# digest v1"]
+        let _ = run(shipped(2), "install --agent claude")
+        assert held("claude") == ["# notes v2", "# review v2", "# digest v1"]
+    }
+}
+
+test "only an install that names no skill removes one no longer declared" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(of([skill("notes", 1), skill("old", 1)]), "install --agent claude")
+        let _ = run(shipped(1), "install digest --agent claude")
+        assert held("claude") == ["# notes v1", "# digest v1", "# old v1"]
+        assert done(shipped(1), "install --agent claude").contains("Removed /home/.claude/skills/old.")
+        assert held("claude") == ["# notes v1", "# review v1", "# digest v1"]
+    }
+}
+
+test "a second install writes nothing and says so" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(referencing(), "install")
+        let before = snapshot("/home")?
+        let records = snapshot("/state")?
+        assert done(referencing(), "install notes") == ["/home/.claude/skills/notes is unchanged.", "/home/.agents/skills/notes is unchanged."]
+        assert done(referencing(), "update") == [
+            "/home/.claude/skills/notes is unchanged.", "/home/.claude/skills/review is unchanged."
+            "/home/.agents/skills/notes is unchanged.", "/home/.agents/skills/review is unchanged."
+        ]
+        assert snapshot("/home")? == before && snapshot("/state")? == records
+        // Each write and removal is one event, and an unchanged run has none.
+        assert done(referencing(), "install notes --agent claude -v") == ["/home/.claude/skills/notes is unchanged."]
+        assert done(referencing(), "uninstall notes review --agent claude -v")[0..3] == [
+            "File removed. path=/home/.claude/skills/notes", "File removed. path=/home/.claude/skills/review", "File removed. path=${record("claude")}"
+        ]
+    }
+}
+
+test "a plain install names the skills when every one is optional" {
+    provide { Machine } {
+        fresh()?
+        assert done(of([optional(skill("review", 1)), optional(skill("digest", 1))]), "install")
+            == ["Every skill of notes is optional, so none was installed. Name one to install it: review, digest."]
+        assert !there(record("claude"))
+    }
+}
+
+test "an update adds nothing and names each default skill that is not installed" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(shipped(1), "install notes digest")
+        assert done(shipped(2), "update") == [
+            "Updated notes for claude in /home/.claude/skills/notes.", "Updated digest for claude in /home/.claude/skills/digest."
+            "Updated notes for agents in /home/.agents/skills/notes.", "Updated digest for agents in /home/.agents/skills/digest."
+            "notes also has the skill review, which is not installed. Run notes skills install review to install it."
+        ]
+        fresh()?
+        let _ = run(shipped(1), "install notes --agent agents")
+        assert done(shipped(1), "update") == [
+            "/home/.agents/skills/notes is unchanged."
+            "notes also has the skill review, which is not installed. Run notes skills install review --agent agents to install it."
+        ]
+        fresh()?
+        assert done(shipped(1), "update") == ["notes has no skills installed in your home folder, so there is nothing to update. Run notes skills install to install them."]
+    }
+}
+
+test "an update removes a renamed skill, mentions its new name and drops the empty record" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(of([skill("old", 1)]), "install --agent claude")
+        assert done(of([skill("notes", 1)]), "update") == [
+            "Removed /home/.claude/skills/old."
+            "notes also has the skill notes, which is not installed. Run notes skills install notes --agent claude to install it."
+        ]
+        assert !there(record("claude")) && !there("/home/.claude")
+    }
+}
+
+test "a named update acts on that skill alone where it is recorded" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(shipped(1), "install notes review --agent claude")
+        let _ = run(shipped(1), "install notes --agent agents")
+        assert done(shipped(2), "update review digest") == [
+            "Updated review for claude in /home/.claude/skills/review."
+            "notes has not installed the skill digest in your home folder, so there is nothing to update. Run notes skills install digest to install it."
+        ]
+        assert held("claude") == ["# notes v1", "# review v2"] && held("agents") == ["# notes v1"]
+    }
+}
+
+test "an uninstall removes the named skills, one no longer declared included, and speaks for where it looked" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(of([skill("notes", 1), skill("old", 1), skill("review", 1)]), "install")
+        assert done(shipped(1), "uninstall review old digest") == [
+            "Removed /home/.claude/skills/old.", "Removed /home/.claude/skills/review."
+            "Removed /home/.agents/skills/old.", "Removed /home/.agents/skills/review."
+            "notes has not installed the skill digest in your home folder, so there is nothing to remove."
+        ]
+        assert held("claude") == ["# notes v1"]
+        std.sys.Fs.remove_tree(folder("claude", "notes"))?
+        assert done(shipped(1), "uninstall --agent claude") == ["/home/.claude/skills/notes was already gone."]
+        assert !there(record("claude")) && !there("/home/.claude")
+        assert done(shipped(1), "uninstall --agent claude") == ["notes has no skills installed for claude, so there is nothing to remove."]
+        assert done(shipped(1), "uninstall notes --agent claude") == ["notes has not installed the skill notes for claude, so there is nothing to remove."]
+        let _ = run(shipped(1), "uninstall")
+        assert done(shipped(1), "uninstall") == ["notes has no skills installed in your home folder, so there is nothing to remove."]
+        assert snapshot("/home")?.len() == 0 && snapshot("/state")?.len() == 0
+    }
+}
+
+test "an unknown name exits 2, lists every skill and calls no loader" {
+    provide { Machine } {
+        let v = Version { settings: Settings { skills: [Skill { name: "notes", files: .Loaded }, Skill { name: "digest", files: .Loaded, optional: true }] } }
+        for line in ["install", "update", "status", "install --project -C /repo", "status --project -C /repo"] {
+            fresh()?
+            let r = run(v, "$line notes reveiw nots reveiw")
+            assert r.exit == 2 && r.out == ""
+            assert r.err == "notes: Argument \"skill\" names reveiw, which is not a skill of notes. Name one of: notes, digest.\nnotes: Argument \"skill\" names nots, which is not a skill of notes. Name one of: notes, digest.\n"
+            assert Stage.calls() == [] && snapshot("/home")?.len() == 0
+        }
+    }
+}
+
+test "a skill recorded under an earlier folder moves" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(shipped(1), "install notes digest --agent claude")
+        std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", "/home/moved")
+        assert done(shipped(2), "update digest") == ["Updated digest for claude in /home/moved/skills/digest.", "Removed /home/.claude/skills/digest."]
+        assert held("claude") == ["# notes v1"] && text_at("/home/moved/skills/digest/SKILL.md") == "# digest v2\n"
+    }
+}
+
+test "a skill recorded through a link is reported and updated at that path" {
+    provide { Machine } {
+        fresh()?
+        std.sys.Fs.make_dir_all("/elsewhere/claude")?
+        std.sys.Fs.symlink("/elsewhere/claude", "/home/.claude")?
+        let _ = run(shipped(1), "install notes review --agent claude")
+        for spelled in ["/elsewhere/claude", "/home/../elsewhere/claude", "/home/.config/../.claude"] {
+            std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", spelled)
+            assert run(shipped(1), "status notes --agent claude").out == "notes for claude: current\n  folder  /home/.claude/skills/notes\n"
+            assert done(shipped(2), "install notes --agent claude --force") == ["Installed notes for claude in /home/.claude/skills/notes."]
+            assert held("claude") == ["# notes v2", "# review v1"]
+            let _ = run(shipped(1), "install notes --agent claude")
+        }
+        assert listed("claude") == [folder("claude", "notes"), folder("claude", "review")]
+        // Without the link the folder is one the record does not list.
+        std.sys.Fs.remove("/home/.claude")?
+        std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", "/elsewhere/claude")
+        assert run(shipped(2), "update").exit == 1
+        assert run(shipped(2), "install notes --agent claude --force").exit == 0
+        assert listed("claude").contains("/elsewhere/claude/skills/notes")
+    }
+}

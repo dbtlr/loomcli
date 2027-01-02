@@ -1,0 +1,110 @@
+/// What an author declares: the skills, where each one's files come from, and the Commands whose
+/// references the plugin generates for it.
+namespace loom.skills
+
+/// One file of a skill's folder, by its path from the folder, such as `references/workflow.md`.
+@derive(std.Eq)
+pub struct SkillFile {
+    pub path: str
+    pub content: Vec<u8>
+    /// Whether it is written with mode 755 in place of 644.
+    pub executable: bool = false
+}
+
+pub fn text_file(path: str, text: str) -> SkillFile { SkillFile { path: path.clone(), content: std.bytes.of_str(text) } }
+
+/// Where a skill's files come from.
+pub enum Files {
+    /// They are data the program holds.
+    Listed(Vec<SkillFile>)
+    /// The application's layer of [[Loader]] answers them when a Command needs them.
+    Loaded
+    /// The skills folder holds them, and the entry only says more about that skill.
+    Folder
+}
+
+pub struct Skill {
+    /// The name of its folder: runs of lowercase letters and digits joined by single hyphens.
+    pub name: str
+    pub files: Files
+    /// The Commands whose references the plugin generates, each by its names from the root down. An
+    /// empty path selects the whole application.
+    pub commands: Vec<Vec<str>> = []
+    /// Whether an install that names no skill leaves this one out.
+    pub optional: bool = false
+}
+
+pub struct Settings {
+    pub skills: Vec<Skill> = []
+    /// The absolute path of a folder whose subfolders are skills; empty for none.
+    pub folder: str = ""
+    /// The same folder's skills as data, which a distributed build installs in place of reading it.
+    /// Each entry's files are `.Listed` or `.Loaded`.
+    pub embedded: Option<Vec<Skill>> = .None
+    pub build: loom.version.Build = .Source
+}
+
+/// Answers the files of each skill declared as `.Loaded`. `install`, `update` and `status` call it
+/// once for each such skill they act on, before they read a record or write anything.
+pub service Loader default Loader.None {
+    fn files(skill: str) -> Vec<SkillFile> fails { loom.Failure }
+}
+
+/// For an application that declares no skill as `.Loaded`.
+pub layer Loader.None: Loader {
+    fn files(skill: str) -> Vec<SkillFile> fails { loom.Failure } {
+        fail defect("Skill ${loom.quoted(skill)} is loaded, and the application provides no loom.skills.Loader. Provide a layer that answers its files.")
+    }
+}
+
+/// An author's mistake a run finds, which ends it.
+priv fn defect(message: str) -> loom.Failure { loom.Failure.new("internal", loom.style.escape(message)) }
+
+priv const LONGEST_NAME: u64 = 64
+
+/// Whether a name follows the Agent Skills grammar, which also makes it safe as a folder's name.
+priv fn is_skill_name(name: str) -> bool {
+    if name.len() > LONGEST_NAME { return false }
+    for run in name.split("-") {
+        if run.is_empty() { return false }
+        for i in 0..run.len() { if !(std.text.is_ascii_lower(run.byte(i)) || std.text.is_ascii_digit(run.byte(i))) { return false } }
+    }
+    true
+}
+
+priv fn judge_names(list: Vec<Skill>, setting: str, mut faults: Vec<str>) {
+    let seen: Vec<str> = []
+    for s in list {
+        let lead = "Plugin \"$IDENTITY\" setting \"$setting\" holds"
+        if !is_skill_name(s.name) {
+            faults.push("$lead a name that is not a skill name: ${loom.escape_controls(s.name)}. Use lowercase letters, digits, and single hyphens, 64 characters at most, such as notes.")
+        } else if seen.contains(s.name) {
+            faults.push("$lead the skill name ${s.name} twice. Give each skill its own name.")
+        }
+        seen.push(s.name.clone())
+    }
+}
+
+/// What the settings get wrong by themselves. The Commands they select are judged on the whole graph.
+priv fn judge_settings(s: Settings, mut faults: Vec<str>) {
+    judge_names(s.skills, "skills", mut faults)
+    if s.embedded is .Some(copy) {
+        judge_names(copy, "embedded", mut faults)
+        if s.folder.is_empty() { faults.push("Plugin \"$IDENTITY\" setting \"embedded\" gives the skills of a folder, and the settings name no \"folder\". Name the folder too.") }
+    }
+    if s.folder.is_empty() {
+        for own in s.skills {
+            if own.files is .Folder {
+                faults.push("Plugin \"$IDENTITY\" setting \"skills\" lists the skill ${loom.escape_controls(own.name)} without files, and the settings name no \"folder\". Name the folder that holds the skill, or give the entry its files.")
+            }
+        }
+    }
+}
+
+/// The skills that supply their own files, which install after the folder's.
+fn Settings.listed(s: Settings) -> Vec<Skill> { [own.clone() for own in s.skills if !(own.files is .Folder)] }
+
+/// The names of the entries that only say more about a skill of the folder.
+fn Settings.described(s: Settings) -> Vec<str> { [own.name.clone() for own in s.skills if own.files is .Folder] }
+
+fn Settings.optional(s: Settings) -> Vec<str> { [own.name.clone() for own in s.skills if own.optional] }

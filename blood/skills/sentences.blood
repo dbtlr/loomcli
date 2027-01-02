@@ -1,0 +1,136 @@
+/// The lines the Commands print. Each is marked text, except the notes of a status row, which the view
+/// escapes whole.
+namespace loom.skills
+
+/// A path as a line repeats it.
+priv fn at(path: str) -> str { loom.shown_whole(path) }
+
+priv fn record_unreadable(name: str, record: str, verb: str) -> str {
+    let n = loom.shown(name)
+    "${at(record)} cannot be read, so $n will not change the folders it lists. Remove it and the folders it lists, then run $n skills $verb again."
+}
+
+priv fn status_record_unreadable(name: str, record: str) -> str {
+    let n = loom.shown(name)
+    "${at(record)} cannot be read, so $n cannot tell which skills it installed. Remove it and the folders it lists, then run $n skills install again."
+}
+
+/// The failure of a Command that cannot read whether the other target uses a folder it would remove.
+priv fn shared_record_unreadable(name: str, record: str, target: Target, folder: str) -> str {
+    "${at(record)} cannot be read, so ${loom.shown(name)} cannot tell whether ${target.text()} uses ${at(folder)}. Repair or remove that file, then run the command again."
+}
+
+priv fn in_the_way(name: str, verb: str, steps: Vec<str>) -> str {
+    let remedy = if steps.len() == 0 { "remove them." } else { "remove them or run ${loom.shown(std.text.join(steps, " and "))} to replace them." }
+    "${loom.shown(name)} skills $verb changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then $remedy"
+}
+
+priv fn same_folder(name: str, agents: str, claude: str, reports: bool) -> str {
+    "${at(agents)} is the same folder as ${at(claude)}, so ${loom.shown(name)} ${if reports { "reports" } else { "acts" }} on it once, for claude."
+}
+
+/// A project folder that is the folder a global install keeps.
+priv fn global_folder(r: Run, folder: str, reports: bool) -> str {
+    let n = loom.shown(r.graph.name)
+    if !r.own_directory.cli || !r.own_project.cli {
+        return "${at(folder)} is the folder $n skills install keeps for your home folder. Run the command inside a repository."
+    }
+    let project = loom.shown(r.own_project.text)
+    let verb = if reports { "status $project would read" } else { "install $project would write to" }
+    "$n skills $verb ${at(folder)}, the folder $n skills install keeps for your home folder. Run it inside a repository, name one with ${loom.shown(r.own_directory.text)}, or leave out $project."
+}
+
+priv fn placed(verb: str, skill: str, target: Target, folder: str) -> str { "$verb ${loom.shown(skill)} for ${target.text()} in ${at(folder)}" }
+
+priv fn gone(folder: str) -> str { "${at(folder)} was already gone." }
+priv fn removed(folder: str) -> str { "Removed ${at(folder)}." }
+priv fn unchanged(folder: str) -> str { "${at(folder)} is unchanged." }
+
+priv fn modified_kept(name: str, folder: str) -> str {
+    "${at(folder)} was left in place, because command references in it changed since ${loom.shown(name)} skills install wrote them. Copy what you want to keep, then remove the folder."
+}
+
+/// A folder left to the other target, with the step that removes it there when one can be typed.
+priv fn shared_kept(r: Run, folder: str, target: Target, modified: bool) -> str {
+    let out = "${at(folder)} was left in place, because it is the same folder as the skill installed for ${target.text()}"
+    if modified { out.push(", and command references in it changed since ${loom.shown(r.graph.name)} skills install wrote them") }
+    out.push(".")
+    let .Some(step) = r.uninstall_step(skill_of(folder), target) else { return out }
+    if modified { "$out Copy what you want to keep, then run ${loom.shown(step)}." } else { "$out Run ${loom.shown(step)} to remove it." }
+}
+
+priv fn replaced(name: str, folder: str, modified: bool) -> str {
+    let install = "${loom.shown(name)} skills install"
+    if modified { "Replaced ${at(folder)}, whose command references changed since $install wrote them." } else { "Replaced ${at(folder)}, which $install did not install." }
+}
+
+priv fn none_to_update(name: str) -> str {
+    let n = loom.shown(name)
+    "$n has no skills installed in your home folder, so there is nothing to update. Run $n skills install to install them."
+}
+
+/// Where an uninstall looked: the one target `--agent` gave, or the whole home folder.
+priv fn place_of(agent: Option<Target>) -> str { if agent is .Some(t) { "for ${t.text()}" } else { "in your home folder" } }
+
+priv fn none_to_remove(name: str, agent: Option<Target>) -> str {
+    "${loom.shown(name)} has no skills installed ${place_of(agent)}, so there is nothing to remove."
+}
+
+priv fn not_removed(name: str, skill: str, agent: Option<Target>) -> str {
+    "${loom.shown(name)} has not installed the skill ${loom.shown(skill)} ${place_of(agent)}, so there is nothing to remove."
+}
+
+priv fn not_updated(name: str, skill: str) -> str {
+    let (n, s) = (loom.shown(name), loom.shown(skill))
+    "$n has not installed the skill $s in your home folder, so there is nothing to update. Run $n skills install $s to install it."
+}
+
+priv fn also_available(name: str, skill: str, step: Option<str>) -> str {
+    let out = "${loom.shown(name)} also has the skill ${loom.shown(skill)}, which is not installed."
+    if step is .Some(s) { "$out Run ${loom.shown(s)} to install it." } else { out }
+}
+
+priv fn every_skill_optional(name: str, skills: Vec<str>) -> str {
+    "Every skill of ${loom.shown(name)} is optional, so none was installed. Name one to install it: ${loom.shown(std.text.join(skills, ", "))}."
+}
+
+/// A recorded skill this version no longer declares, with the step that removes it.
+priv fn obsolete(r: Run, folder: str, modified: bool, step: Option<str>) -> str {
+    let n = loom.shown(r.graph.name)
+    let lead = "$n skills install recorded ${at(folder)}, a skill this version no longer declares"
+    if modified { return "$lead, and command references in it changed, so $n skills update will leave it in place. Copy what you want to keep, then remove the folder." }
+    if step is .Some(s) { "$lead. Run ${loom.shown(s)} to remove it." } else { "$lead." }
+}
+
+/// The note of a global row, or `.None` when nothing is to do or the step cannot be typed.
+priv fn global_note(r: Run, skill: str, target: Target, state: State) -> Option<str> {
+    let n = loom.escape_controls(r.graph.name)
+    if state == .Current { return .None }
+    if state == .Stale { return .Some("Run $n skills update ${loom.escape_controls(skill)} to bring it up to date, once no copy of it reads modified.") }
+    let .Some(typed) = r.install_step(skill, .Some(target)) else { return .None }
+    let step = loom.escape_controls(typed)
+    if state == .Missing { return .Some("Run $step to install it.") }
+    if state == .Available { return .Some("Run $step to add it.") }
+    if !r.force.cli { return .None }
+    let force = "$step ${loom.escape_controls(r.force.text)}"
+    .Some(if state == .Unmanaged {
+        "The installation record does not list what is at this path. Remove it, or run $force to replace it."
+    } else {
+        "Its command references changed since $n skills install wrote them, so $n skills update will not replace it. Copy the changed files elsewhere to keep them, then run $force to replace the folder."
+    })
+}
+
+/// The note of a project row. `root` is the repository when the operator named a folder in it.
+priv fn project_note(r: Run, skill: str, target: Target, state: State, root: Option<str>) -> Option<str> {
+    if state == .Current || !r.project.cli || !r.agent.cli || (root.is_some() && !r.directory.cli) { return .None }
+    let n = loom.escape_controls(r.graph.name)
+    let step = "${r.graph.name} skills install $skill ${r.project.text} ${r.agent.text} ${target.text()}"
+    if root is .Some(given) { step.push(" ${r.directory.text} ${loom.installation.shell_word(given)}") }
+    let run = "Run ${loom.escape_controls(step)}"
+    .Some(match state {
+        .Missing => "$run to install it."
+        .Available => "$run to add it."
+        .Unmanaged => "$n skills install ${loom.escape_controls(r.project.text)} did not write this, because it is not a folder. $run to replace it."
+        _ => "$run to replace it with this version's."
+    })
+}

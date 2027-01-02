@@ -1,0 +1,49 @@
+/// An application that adds its own commands to the hooks Claude Code and Codex run.
+namespace agent_hooks
+
+/// Add its own commands to the hooks of a coding agent.
+@derive(loom.Command, Copy)
+enum App {
+    /// Print how to use the application.
+    Guide(Guide)
+    /// Save the session.
+    Save
+}
+
+@derive(loom.Command, Copy)
+struct Guide {
+    /// Print the short form a session starts with.
+    hook: bool
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "agent-hooks"
+        g.root.description = "Add its own commands to the hooks of a coding agent."
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Guide(a) => loom.print(if a.hook { "Short." } else { "Long." })?
+            .Save => loom.print("Saved.")?
+        }
+        .Done
+    }
+}
+
+fn hooks() -> loom.agent_hooks.Settings {
+    loom.agent_hooks.Settings { hooks: [
+        loom.agent_hooks.matching(.SessionStart, "startup", ["guide", "--hook"])
+        loom.agent_hooks.hook(.Stop, ["save"])
+    ] }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, std.sys.Clock.Live, std.sys.SystemProcess, Live
+        loom.agent_hooks.Plugin(hooks()), loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {})
+    } {
+        loom.main_with_args()
+    }
+}

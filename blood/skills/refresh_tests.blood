@@ -1,0 +1,26 @@
+/// The refresh after a self-update. No program runs: a layer answers for it.
+namespace loom.skills
+
+/// Answers a program named `gone` with a failure to start, `bad` with exit 3, and any other with 0.
+layer Programs: std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program.ends_with("gone") { fail std.sys.io(.NotFound, cmd.program) }
+        let code: u8 = if cmd.program.ends_with("bad") { 3 } else { 0 }
+        std.sys.Output { status: .Code { code }, stdout: "", stderr: "ran ${std.text.join(cmd.args, " ")}\n" }
+    }
+    ..
+}
+
+test "a refresh runs the new program only when something is installed, and never fails" {
+    provide { Machine, std.sys.Process.Test, Programs } {
+        fresh()?
+        refresh("notes", "/bin/notes")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        let _ = run(shipped(1), "install")
+        std.sys.Stdio.Capture.clear_stderr()
+        refresh("notes", "/bin/notes")
+        refresh("notes", "/bin/bad")
+        refresh("notes", "/bin/gone")
+        assert std.sys.Stdio.Capture.stderr_text()? == "ran skills update\nran skills update\nThe skills were not refreshed because /bin/gone could not start. Run gone skills update.\n"
+    }
+}

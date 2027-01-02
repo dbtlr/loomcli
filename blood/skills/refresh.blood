@@ -1,0 +1,45 @@
+/// Brings the installed skills along after a self-update, by running the new program.
+namespace loom.skills
+
+priv const NOT_REFRESHED: str = "Skills were not refreshed after the update."
+
+/// Runs the program at `path` with `skills update` and passes on what it writes. Call it from the
+/// application's `loom.self_update.AfterReplace`: the running process is the old version and holds the
+/// old skills. `name` is the application's, which finds the installation record. With nothing
+/// recorded, no program starts.
+///
+/// It never fails, because the update of the program stands. A program that fails or cannot start
+/// adds a warning to the log.
+pub fn refresh(name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if nothing_installed(name) {
+        std.Log.trace("Skipped the skills refresh: nothing is installed.")
+        return
+    }
+    let cmd = std.sys.command(path)
+    for word in [GROUP, "update"] { std.sys.arg(mut cmd, word) }
+    match (try std.sys.Process.run_status(cmd)) {
+        .Ok(done) => {
+            // What a child says is data, and a stream that closed is not the update's failure.
+            loom.Out.write(.Out, loom.style.escape(done.stdout)) ?? ()
+            loom.Out.write(.Err, loom.style.escape(done.stderr)) ?? ()
+            match done.status {
+                .Code { code: 0 } => std.Log.info("Program run.", [.Str("program", path), .Str("arguments", "skills update"), .Uint("code", 0)])
+                .Code { code } => std.Log.warn(NOT_REFRESHED, [.Uint("code", code.to_u64()), .Str("path", path)])
+                _ => std.Log.warn(NOT_REFRESHED, [.Str("path", path)])
+            }
+        }
+        .Err(e) => {
+            let line = "The skills were not refreshed because ${loom.escape_controls(path)} could not start. Run ${loom.escape_controls(skill_of(path))} skills update.\n"
+            loom.Out.write(.Err, loom.style.escape(line)) ?? ()
+            std.Log.warn(NOT_REFRESHED, [.Str("error", e.kind.message()), .Str("path", path)])
+        }
+    }
+}
+
+/// Whether neither target has a record. A folder that cannot be found or read says nothing, and the
+/// new program reports it.
+priv fn nothing_installed(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let folder = loom.installation.record_directory(name) ?? return false
+    for target in [Target.Claude, Target.Agents] { if loom.installation.exists(target.record(folder).path()) ?? true { return false } }
+    true
+}

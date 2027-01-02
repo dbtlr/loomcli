@@ -1,0 +1,166 @@
+/// A folder the records of both targets list, through a link.
+namespace loom.skills
+
+priv const STILL_USED: str = "/home/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents. Run notes skills uninstall notes --agent agents to remove it."
+priv const STILL_USED_EDITED: str = "/home/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents, and command references in it changed since notes skills install wrote them. Copy what you want to keep, then run notes skills uninstall notes --agent agents."
+priv const EDITED: str = "/home/.claude/skills/notes was left in place, because command references in it changed since notes skills install wrote them. Copy what you want to keep, then remove the folder."
+priv const SAME_FOLDER: str = "/home/.agents/skills is the same folder as /home/.claude/skills, so notes acts on it once, for claude."
+priv const REMOVED: str = "Removed /home/.claude/skills/notes."
+priv const ZEROS: str = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+/// Leaves a target's record with another digest for its references, as a write for the other target
+/// alone leaves it after an upgrade.
+priv fn outdate(target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    for part in text_at(record(target)).split("{\"path\":\"") {
+        let at = part.find("sha256:") ?? part.len()
+        let old = part.ends_with("\"generated\":true},") || part.contains("\"generated\":true}")
+        if !out.is_empty() { out.push("{\"path\":\"") }
+        out.push(if old && at < part.len() { "${part[0..at]}$ZEROS${part[at + 71..part.len()]}" } else { part.clone() })
+    }
+    put(record(target), out)?
+}
+
+/// Leaves a target's record as a stopped run does: its one folder pending, with `prior` and the digests
+/// it meant to write.
+priv fn stop(target: str, prior: str, never_written: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let v = std.json.Value.parse(text_at(record(target))) ?? .Null
+    let files = (v.get_view("folders") ?? return).at_view(0) ?? return
+    let held = (files.get_view("files") ?? return).encode()
+    let digest = held.find("sha256:") ?? 0
+    let intended = if never_written { held.replace(held[digest..digest + 71], ZEROS) } else { held.clone() }
+    let before = if prior.is_empty() { held } else { prior.clone() }
+    put(record(target), "{\"format\":2,\"state\":\"pending\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/home/.agents/skills/notes\",\"prior\":$before,\"intended\":$intended}]}\n")?
+}
+
+test "an uninstall for one target leaves a shared folder, and the step it prints removes it" {
+    provide { Machine } {
+        share(shipped(1))?
+        assert done(shipped(1), "uninstall --agent claude") == [STILL_USED]
+        assert held("agents") == ["# notes v1"] && !there(record("claude")) && listed("agents") == [folder("agents", "notes")]
+        assert done(shipped(1), "uninstall notes --agent agents") == ["Removed /home/.agents/skills/notes."]
+        assert held("agents") == []
+        share(shipped(1))?
+        assert done(shipped(1), "uninstall --agent agents") == [
+            "/home/.agents/skills/notes was left in place, because it is the same folder as the skill installed for claude. Run notes skills uninstall notes --agent claude to remove it."
+        ]
+    }
+}
+
+test "a plain uninstall deletes a shared folder once and clears both records" {
+    provide { Machine } {
+        share(shipped(1))?
+        assert done(shipped(1), "uninstall") == [SAME_FOLDER, REMOVED]
+        assert held("agents") == [] && !there(record("claude")) && !there(record("agents"))
+        fresh()?
+        link_skills()?
+        let _ = run(shipped(1), "install notes --agent agents")
+        assert done(shipped(1), "uninstall notes") == [SAME_FOLDER, "Removed /home/.agents/skills/notes."]
+        // One already gone is said to be gone once.
+        share(shipped(1))?
+        std.sys.Fs.remove_tree("/home/.agents/skills/notes")?
+        assert done(shipped(1), "uninstall") == [SAME_FOLDER, "/home/.claude/skills/notes was already gone."]
+        assert !there(record("agents"))
+    }
+}
+
+test "an install and an update act once on a shared folder, and delete a skill no longer declared for both" {
+    provide { Machine } {
+        fresh()?
+        link_skills()?
+        assert done(shipped(1), "install notes") == [SAME_FOLDER, "Installed notes for claude in /home/.claude/skills/notes."]
+        assert !there(record("agents"))
+        for line in ["install", "update"] {
+            share(shipped(1))?
+            let out: Vec<str> = [SAME_FOLDER.clone(), REMOVED.clone()]
+            if line == "install" { out.push("Every skill of notes is optional, so none was installed. Name one to install it: review.") }
+            assert done(of([optional(skill("review", 1))]), line) == out
+            assert held("agents") == [] && !there(record("claude")) && !there(record("agents"))
+        }
+    }
+}
+
+test "a shared folder stays after one target's folder moves" {
+    provide { Machine } {
+        for (line, verb, both) in [("install notes --agent claude", "Installed", false), ("install notes", "Installed", true), ("update notes", "Updated", true)] {
+            share(shipped(1))?
+            std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", "/home/moved")
+            let out: Vec<str> = ["$verb notes for claude in /home/moved/skills/notes.", STILL_USED.clone()]
+            if both { out.push("/home/.agents/skills/notes is unchanged.") }
+            assert done(shipped(1), line) == out
+            assert held("agents") == ["# notes v1"] && listed("claude") == ["/home/moved/skills/notes"]
+        }
+    }
+}
+
+test "an edit keeps a shared folder, and a record that is only out of date does not" {
+    provide { Machine } {
+        share(referencing())?
+        edit("agents", "notes")?
+        assert done(referencing(), "uninstall --agent claude") == [STILL_USED_EDITED]
+        share(referencing())?
+        edit("agents", "notes")?
+        assert done(referencing(), "uninstall") == [SAME_FOLDER, EDITED]
+        assert held("agents") == ["# notes v1"] && !there(record("claude")) && !there(record("agents"))
+        for target in ["claude", "agents"] {
+            share(referencing())?
+            outdate(target)?
+            assert text_at(record(target)).contains(ZEROS)
+            assert done(referencing(), "uninstall") == [SAME_FOLDER, REMOVED]
+            assert held("agents") == [] && !there(record("agents"))
+        }
+    }
+}
+
+test "a release brings the other record up to date, so the printed step removes the folder" {
+    provide { Machine } {
+        share(referencing())?
+        outdate("agents")?
+        assert done(referencing(), "uninstall --agent claude") == [STILL_USED]
+        assert !text_at(record("agents")).contains(ZEROS)
+        assert done(referencing(), "uninstall notes --agent agents") == ["Removed /home/.agents/skills/notes."]
+        // A record that marks no reference never replaces the one that sees an edit.
+        fresh()?
+        link_skills()?
+        let _ = run(shipped(1), "install notes --agent claude")
+        let _ = run(referencing(), "install notes --agent agents --force")
+        edit("agents", "notes")?
+        let before = text_at(record("agents"))
+        assert done(referencing(), "uninstall --agent claude") == [STILL_USED_EDITED]
+        assert text_at(record("agents")) == before
+    }
+}
+
+test "a stopped run of the other target counts when its folder is in place, and not when it never was" {
+    provide { Machine } {
+        share(shipped(1))?
+        stop("agents", "null", false)?
+        let pending = text_at(record("agents"))
+        assert done(shipped(1), "uninstall --agent claude") == [STILL_USED]
+        assert text_at(record("agents")) == pending
+        share(shipped(1))?
+        stop("agents", "null", true)?
+        assert done(shipped(1), "uninstall --agent claude") == [REMOVED]
+        for line in ["uninstall", "update"] {
+            share(shipped(1))?
+            stop("agents", "null", true)?
+            assert done(of([optional(skill("review", 1))]), line) == [SAME_FOLDER, REMOVED]
+            assert held("agents") == [] && !there(record("agents"))
+        }
+    }
+}
+
+test "a damaged record of the other target stops only a removal from its own folder" {
+    provide { Machine } {
+        share(shipped(1))?
+        put(record("agents"), "damaged")?
+        let before = snapshot("/home")?
+        let r = run(shipped(1), "uninstall --agent claude")
+        assert r.exit == 1 && r.err == "${record("agents")} cannot be read, so notes cannot tell whether agents uses /home/.claude/skills/notes. Repair or remove that file, then run the command again.\n"
+        assert snapshot("/home")? == before && listed("claude") == [folder("claude", "notes")]
+        fresh()?
+        let _ = run(shipped(1), "install notes")
+        put(record("agents"), "damaged")?
+        assert done(shipped(1), "uninstall --agent claude") == [REMOVED]
+    }
+}

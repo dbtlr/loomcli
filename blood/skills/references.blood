@@ -1,0 +1,195 @@
+/// The references of the selected Commands and their index, written from the graph. They read the
+/// facts the help page reads, through help's own cells.
+namespace loom.skills
+
+/// The identity of a Command's guidance among its extensions.
+pub const GUIDANCE: str = "@loomcli/plugins/skills/command"
+
+/// Markdown advice for an agent that uses the Command through a skill, to push onto the Command's
+/// `extensions`. It appears in every skill that selects the Command.
+pub fn guidance(markdown: str) -> loom.Extension {
+    let facts = std.json.object()
+    facts.push("guidance", .Str(markdown.clone()))
+    loom.Extension { identity: GUIDANCE.clone(), value: facts.finish() }
+}
+
+/// One generated Markdown file.
+@derive(std.Eq, std.Show)
+pub struct Reference { pub name: str, pub content: str }
+
+/// The index, and then the reference of each visible Command the paths select. `guided` says whether
+/// each carries its Command's guidance. It fails for a path that names nothing.
+pub fn command_references(g: loom.Graph, paths: Vec<Vec<str>>, guided: bool) -> Vec<Reference> fails { loom.Failure } {
+    render(g, paths, guided, .None)?
+}
+
+priv fn render(g: loom.Graph, paths: Vec<Vec<str>>, guided: bool, skill: Option<str>) -> Vec<Reference> fails { loom.Failure } {
+    let commands = selected_commands(g, paths, skill) catch { Unselectable { why } => fail defect(why) }
+    if commands.len() == 0 { return [] }
+    let out: Vec<Reference> = [Reference { name: INDEX.clone(), content: index(g, commands)? }]
+    for path in commands { out.push(Reference { name: reference_name(g, path), content: reference(g, path, guided)? }) }
+    out
+}
+
+/// Text as CommonMark shows it, on one line. `opens` when it begins a paragraph, where more
+/// characters would start a block.
+priv fn escaped(text: str, opens: bool) -> str {
+    let flat = loom.help.single_line(text)
+    let from: u64 = 0
+    let to = flat.len()
+    while from < to && is_blank(flat.byte(from)) { from += 1 }
+    while to > from && is_blank(flat.byte(to - 1)) { to -= 1 }
+    let out = ""
+    let digits = from
+    while digits < to && std.text.is_ascii_digit(flat.byte(digits)) { digits += 1 }
+    let last = from
+    for i in from..to {
+        let b = flat.byte(i)
+        let before = if i > from { flat.byte(i - 1) } else { ' ' }
+        let after = if i + 1 < to { flat.byte(i + 1) } else { ' ' }
+        let marks = b == '\\' || b == '`' || b == '*' || b == '[' || b == '<'
+            || (b == '_' && !(std.text.is_ascii_alnum(before) && std.text.is_ascii_alnum(after)))
+            || (b == '&' && (after == '#' || std.text.is_ascii_alpha(after)))
+        let starts = opens && i == from && (b == '#' || b == '>' || b == '+' || b == '-' || flat[i..to].starts_with("~~~"))
+        let ordered = opens && i == digits && digits > from && (b == '.' || b == ')')
+        if marks || starts || ordered {
+            out.push(flat[last..i])
+            out.push("\\")
+            last = i
+        }
+    }
+    out.push(flat[last..to])
+    out
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// Text as a code span, whose delimiters are longer than any run of backticks inside it.
+priv fn code(text: str) -> str {
+    let longest: u64 = 0
+    let held: u64 = 0
+    for i in 0..text.len() {
+        held = if text.byte(i) == '`' { held + 1 } else { 0 }
+        longest = std.num.max(longest, held)
+    }
+    let mark = std.text.repeat("`", longest + 1)
+    let pad = if text.starts_with("`") || text.ends_with("`") { " " } else { "" }
+    "$mark$pad$text$pad$mark"
+}
+
+/// An author's Markdown as written, with each line break as a line feed and no blank line around it.
+priv fn authored(source: str) -> str {
+    let text = ""
+    let after_return = false
+    for c in source.chars() {
+        let u: u32 = c
+        if !loom.help.is_break(u) { std.text.push_char(mut text, c) } else if !(u == 10 && after_return) { text.push("\n") }
+        after_return = u == 13
+    }
+    let lines = text.split("\n")
+    let from: u64 = 0
+    let to = lines.len()
+    while from < to && lines[from].replace("\t", " ").trim().is_empty() { from += 1 }
+    while to > from && lines[to - 1].replace("\t", " ").trim().is_empty() { to -= 1 }
+    std.text.join([lines[i].clone() for i in from..to], "\n")
+}
+
+priv fn item(label: str, text: str) -> str { if text.is_empty() { "- ${code(label)}" } else { "- ${code(label)}: ${escaped(text, false)}" } }
+
+priv fn items(cells: Vec<loom.help.Cell>) -> Vec<str> {
+    if cells.len() == 0 { [] } else { [std.text.join([item(c.label, c.text) for c in cells], "\n")] }
+}
+
+priv fn section(mut document: Vec<str>, heading: str, blocks: Vec<str>) {
+    if blocks.len() == 0 { return }
+    document.push("## $heading")
+    for b in blocks { document.push(b.clone()) }
+}
+
+priv fn aliases(c: loom.CommandNode, one: str, several: str) -> str { "${if c.visible_aliases.len() == 1 { one } else { several }}: ${std.text.join(c.visible_aliases, ", ")}" }
+
+priv fn words(g: loom.Graph, path: Vec<str>) -> str { if path.len() == 0 { g.name.clone() } else { "${g.name} ${std.text.join(path, " ")}" } }
+
+priv fn opening(g: loom.Graph, path: Vec<str>, c: loom.CommandNode) -> Vec<str> {
+    let out: Vec<str> = ["# ${escaped(words(g, path), false)}"]
+    if c.visible_aliases.len() > 0 { out.push(escaped(aliases(c, "Alias", "Aliases"), true)) }
+    if c.needs_terminal { out.push("Needs a terminal: stdin and stderr, outside CI.") }
+    if !c.deprecated.is_empty() { out.push("Deprecated: ${escaped(c.deprecated, false)}") }
+    if !c.description.is_empty() { out.push(escaped(c.description, true)) }
+    out
+}
+
+priv fn result_line(r: loom.ResultNode) -> str {
+    let split = r.piped != r.default
+    let views: Vec<str> = []
+    for v in r.views {
+        let mark = if v.name == r.default { if split { " (default on a terminal)" } else { " (default)" } }
+            else if split && v.name == r.piped { " (default otherwise)" }
+            else { "" }
+        views.push("${code(v.name)}$mark")
+    }
+    "Kind: ${code(if r.kind == .Rows { "rows" } else { "value" })}. Views: ${std.text.join(views, ", ")}."
+}
+
+/// The last guidance a Command carries; empty for none.
+priv fn guidance_of(c: loom.CommandNode) -> str fails { loom.Failure } {
+    let out = ""
+    for e in c.extensions {
+        if e.identity != GUIDANCE { continue }
+        let text: Option<str> = if e.value.get_view("guidance") is .Some(v) { v.as_str() } else { .None }
+        if text is .Some(t) && loom.help.has_content(t) { out = t.clone() } else {
+            fail defect("The value of \"$GUIDANCE\" on ${if c.name.is_empty() { "the root Command" } else { "Command ${loom.quoted(c.name)}" }} cannot be shown. Supply Markdown that holds a character other than whitespace.")
+        }
+    }
+    out
+}
+
+priv fn reference(g: loom.Graph, path: Vec<str>, guided: bool) -> str fails { loom.Failure } {
+    let c = (g.at(path) ?? fail defect(unknown_path(.None, path))).to_owned()
+    let page = loom.help.outline(g, path)?
+    let out = opening(g, path, c)
+    if page.usage.len() > 0 { section(mut out, "Usage", ["```text\n${std.text.join(page.usage, "\n")}\n```"]) }
+    section(mut out, "Arguments", items(page.arguments))
+    section(mut out, "Input", [escaped(line, true) for line in page.input])
+    let options = items(page.options)
+    for rule in page.rules { options.push(escaped(rule, true)) }
+    section(mut out, "Options", options)
+    if c.result is .Some(r) { section(mut out, "Result", [result_line(r)]) }
+    let advice = if guided { guidance_of(c)? } else { "" }
+    if !advice.is_empty() { section(mut out, "Guidance", [authored(advice)]) }
+    let details: Vec<str> = []
+    let examples: Vec<loom.help.Cell> = []
+    let failures: Vec<str> = []
+    for f in loom.manifest.facts_of(c)? {
+        if f.details is .Some(text) { details.push(authored(text)) }
+        for e in f.examples { examples.push(loom.help.Cell { label: "${g.name} ${e.command}", text: e.note.clone() ?? "" }) }
+        for d in f.failures { failures.push("- ${code(d.code)} (exit ${d.exitCode}): ${escaped(d.meaning, false)}") }
+    }
+    section(mut out, "Details", details)
+    section(mut out, "Examples", items(examples))
+    if failures.len() > 0 { section(mut out, "Failures", [std.text.join(failures, "\n")]) }
+    "${std.text.join(out, "\n\n")}\n"
+}
+
+priv fn index_entry(g: loom.Graph, path: Vec<str>) -> str {
+    let out = "- [${escaped(words(g, path), false)}](${reference_name(g, path)})"
+    let .Some(c) = g.at(path) else { return out }
+    if !c.description.is_empty() { out.push(": ${escaped(c.description, false)}") }
+    let facts: Vec<str> = []
+    if c.visible_aliases.len() > 0 { facts.push(aliases(c.to_owned(), "alias", "aliases")) }
+    if c.needs_terminal { facts.push("needs a terminal") }
+    if !c.deprecated.is_empty() { facts.push("deprecated") }
+    if facts.len() > 0 { out.push(" (${std.text.join(facts, "; ")})") }
+    out
+}
+
+priv fn index(g: loom.Graph, commands: Vec<Vec<str>>) -> str fails { loom.Failure } {
+    let version = if g.version.is_empty() { "0.0.0" } else { g.version.clone() }
+    let out: Vec<str> = [
+        "---\napplication: ${loom.views.stringify(.Str(g.name.clone()))}\nversion: ${loom.views.stringify(.Str(version))}\n---"
+        "# ${escaped(g.name, false)} commands"
+        std.text.join([index_entry(g, path) for path in commands], "\n")
+    ]
+    section(mut out, "Global options", items(loom.help.option_cells(g.globals)?))
+    "${std.text.join(out, "\n\n")}\n"
+}

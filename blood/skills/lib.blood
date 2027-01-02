@@ -1,0 +1,127 @@
+/// Installs the application's agent skills where coding agents read them, keeps them current with the
+/// program, reports on them, and removes them.
+///
+/// A skill goes to Claude Code's folder and to the one Codex and others share, and the installation
+/// record lists each, so an update or an uninstall touches nothing else. `--project` writes a copy
+/// into a repository and records nothing.
+namespace loom.skills
+
+pub const IDENTITY: str = "@loomcli/plugins/skills"
+
+priv const GROUP: str = "skills"
+
+@derive(loom.Command)
+priv enum Root {
+    /// Install this application's agent skills.
+    Skills(Group)
+}
+
+@derive(loom.Command)
+priv enum Group {
+    /// Install the skills for your coding agents.
+    Install(InstallArgs)
+    /// Bring installed skills up to date with this version.
+    Update(UpdateArgs)
+    /// Remove the skills from your coding agents.
+    Uninstall(UninstallArgs)
+    /// Report whether each skill is installed and up to date.
+    Status(StatusArgs)
+}
+
+@derive(loom.Command)
+priv struct InstallArgs {
+    /// The skills to install. The default ones when left out.
+    @loom.Command(positional: true) skill: Vec<str>
+    /// The agents to install for: claude, or agents for Codex and others. Both when left out.
+    agent: Option<Target>
+    /// Install into the current repository instead of your home folder.
+    project: bool
+    /// Find the repository from this directory instead of the current one.
+    @loom.Command(short: "C") directory: Option<Directory>
+    /// Replace skill files that something else wrote or that you changed.
+    force: bool
+}
+
+@derive(loom.Command)
+priv struct UpdateArgs {
+    /// The skills to update. Every installed one when left out.
+    @loom.Command(positional: true) skill: Vec<str>
+}
+
+@derive(loom.Command)
+priv struct UninstallArgs {
+    /// The skills to remove. Every installed one when left out.
+    @loom.Command(positional: true) skill: Vec<str>
+    /// The agents to remove the skills from: claude or agents. Both when left out.
+    agent: Option<Target>
+}
+
+@derive(loom.Command)
+priv struct StatusArgs {
+    /// The skills to report on. Every one when left out.
+    @loom.Command(positional: true) skill: Vec<str>
+    /// The agents to report on: claude or agents. Both when left out.
+    agent: Option<Target>
+    /// Report on the current repository's skills instead of your home folder's.
+    project: bool
+    /// Find the repository from this directory instead of the current one.
+    @loom.Command(short: "C") directory: Option<Directory>
+}
+
+/// Adds the `skills` Commands. An application whose skills are `.Loaded` provides its own [[Loader]]
+/// ahead of this, and any other [[Loader.None]].
+pub layer Plugin(settings: Settings): loom.App
+    needs { loom.App, loom.Out, Loader, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        add_commands(mut g, settings)
+    }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        loom.App.judge(g, mut faults)
+        judge_selections(g, settings, mut faults)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv)? }
+        act(inv, settings)?
+        .Done
+    }
+    ..
+}
+
+priv fn add_commands(mut g: loom.Graph, s: Settings) {
+    judge_settings(s, mut g.faults)
+    g.add_plugin_commands<Root>(IDENTITY)
+    let _ = g.command_mut([GROUP, "status"]) { mut c => c.result = .Some(loom.ResultNode {
+        kind: .Rows, default: "text", piped: "text"
+        views: [loom.ViewNode { name: "text" }, loom.ViewNode { name: "json", layout: .Json }]
+    }) }
+}
+
+/// Reports the first selection that cannot be written, so a wrong one fails every run and no install.
+priv fn judge_selections(g: loom.Graph, s: Settings, mut faults: Vec<str>) {
+    for own in s.skills {
+        if (try selected_commands(g, own.commands, .Some(own.name.clone()))) is .Err(e) {
+            faults.push(e.why.clone())
+            return
+        }
+    }
+}
+
+priv fn act(inv: loom.Invocation, s: Settings) needs { Loader, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let r = run_of(inv, s)
+    match loom.own_options<Root>(inv, IDENTITY)? {
+        .Skills(.Install(a)) => {
+            let choice = choice_of(a.skill, s.optional())
+            if a.project { return install_project(r, choice, a.agent, a.directory)? }
+            if a.directory is .Some(_) { fail directory_needs_project(r) }
+            install_global(r, .Install, choice, a.agent, a.force)?
+        }
+        .Skills(.Update(a)) => install_global(r, .Update, choice_of(a.skill, []), .None, false)?
+        .Skills(.Uninstall(a)) => uninstall_global(r, choice_of(a.skill, []), a.agent)?
+        .Skills(.Status(a)) => status(r, inv, a)?
+    }
+}

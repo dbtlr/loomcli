@@ -1,0 +1,193 @@
+/// `install`, `update` and `uninstall` on the skill folders under the operator's home, which the
+/// installation record lists, one file for each target.
+namespace loom.skills
+
+@derive(Copy, std.Eq)
+priv enum Verb { Install, Update }
+
+fn Verb.word(v: Verb) -> str { if v == .Install { "install" } else { "update" } }
+
+/// The places a Command acts on: each, or the first alone when a link makes the two one folder, which
+/// it states.
+priv fn acting_places(r: Run, places: Vec<Place>, reports: bool) -> Vec<Place> needs { loom.Out, std.sys.Fs } fails { loom.Failure } {
+    if places.len() < 2 || real(places[0].folder)? != real(places[1].folder)? { return places.clone() }
+    loom.info(same_folder(r.graph.name, places[1].folder, places[0].folder, reports))?
+    [places[0].clone()]
+}
+
+/// What each place's record lists, or the refusal of one that cannot be read.
+priv fn recorded_at(r: Run, record: str, places: Vec<Place>, verb: str) -> Vec<Recorded> needs { std.sys.Fs } fails { loom.Failure } {
+    let out: Vec<Recorded> = []
+    for place in places {
+        let file = place.target.record(record)
+        match (file.read() catch { e => fail e.failure() }) {
+            .Refused(refused) => fail loom.Failure.fatal(record_unreadable(r.graph.name, refused.path, verb))
+            .Found(found) => out.push(Recorded {
+                place: place.clone(), folders: found.folders.clone()
+                pending: file.has_pending() catch { e => fail e.failure() }
+                named: file.pending_folders() catch { e => fail e.failure() }
+            })
+        }
+    }
+    out
+}
+
+/// The targets an install or an update acts on, each with what it does there. An update writes only
+/// the skills a target records. A Command that names no skill removes those no longer declared.
+priv fn chosen_targets(r: Run, record: str, verb: Verb, choice: Choice, acting: Vec<Place>, acts_once: bool, loaded: LoadedSkills) -> Shared
+    needs { std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let plans: Vec<Plan> = []
+    for recorded in recorded_at(r, record, acting, "install")? {
+        let wanted: Vec<NamedFolder> = []
+        for s in loaded.skills {
+            if verb == .Update && !recorded.records(s.name) { continue }
+            let path = folder_path(recorded.place.folder, s.name, recorded.folders)?
+            wanted.push(NamedFolder { name: s.name.clone(), folder: loom.installation.Folder { path, files: s.files.clone() } })
+        }
+        plans.push(plan_of(recorded, wanted) { name =>
+            loaded.skills.any({ s => s.name == name }) || (choice.is_plain() && !loaded.declared.contains(name))
+        }?)
+    }
+    let out = share_plans(r, record, plans, acts_once)?
+    if verb == .Update { out.targets = [p.clone() for p in out.targets if !p.is_idle()] }
+    out
+}
+
+/// Refuses, before any write, every folder something else holds or somebody changed, stating each.
+priv fn refuse_unrecorded(r: Run, verb: Verb, plans: Vec<Plan>) needs { loom.Out, std.sys.Fs } fails { loom.Failure } {
+    let name = loom.shown(r.graph.name)
+    let refused: Vec<RefusedSkills> = []
+    for p in plans {
+        let refusals = loom.installation.folder_refusals([w.folder.path.clone() for w in p.wanted], p.recorded.folders) catch { e => fail e.failure() }
+        for x in refusals {
+            loom.warn(if x.file is .Some(file) {
+                "${at(std.path.join(x.path, file))} changed since $name skills install wrote it."
+            } else { "${at(x.path)} was not installed by $name skills install." })?
+        }
+        if refusals.len() > 0 { refused.push(p.refused_skills(refusals)) }
+    }
+    if refused.len() > 0 { fail loom.Failure.fatal(in_the_way(r.graph.name, verb.word(), force_steps(r, refused))) }
+}
+
+/// Reads and checks every target before any changes, so one that cannot be written fails the run with
+/// nothing changed.
+priv fn check_targets(record: str, plans: Vec<Plan>, force: bool) needs { std.sys.Fs } fails { loom.Failure } {
+    for p in plans {
+        if p.is_unchanged()? { continue }
+        let file = p.record(record)
+        if p.only_removes() { file.check_uninstall(p.uninstall()) catch { e => fail e.failure() } } else { file.check_install(p.install(force)) catch { e => fail e.failure() } }
+    }
+}
+
+/// Brings one target to its plan, or states that its skills are unchanged.
+priv fn write_target(r: Run, record: str, verb: Verb, p: Plan, force: bool) needs { loom.Out, std.Log, std.sys.Fs } fails { loom.Failure } {
+    if p.is_unchanged()? {
+        for w in p.wanted { loom.info(unchanged(w.folder.path))? }
+        return
+    }
+    if p.only_removes() { return remove_folders(r, record, p)? }
+    let modified: Vec<str> = []
+    for f in p.recorded.folders { if p.wanted.any({ w => w.folder.path == f.path }) && is_changed(f)? { modified.push(f.path.clone()) } }
+    let done = match (p.record(record).install(p.install(force)) catch { e => fail e.failure() }) {
+        .Installed(done) => done.clone()
+        .Refused(refused) => {
+            if refused[0].reason is .Damaged | .UnknownFormat { fail loom.Failure.fatal(record_unreadable(r.graph.name, refused[0].path, "install")) }
+            fail loom.Failure.fatal(in_the_way(r.graph.name, verb.word(), force_steps(r, [p.refused_skills(refused)])))
+        }
+    }
+    let name = r.graph.name
+    for path in done.replaced { loom.info(replaced(name, path, modified.contains(path)))? }
+    for w in p.wanted { loom.success("${placed(if verb == .Install { "Installed" } else { "Updated" }, w.name, p.recorded.place.target, w.folder.path)}.")? }
+    for x in p.removing { if done.kept.contains(x.folder.path) { loom.warn(modified_kept(name, x.shown))? } }
+    for x in p.removing { if done.removed.contains(x.folder.path) { loom.info(removed(x.shown))? } }
+    state_released(r, p)?
+}
+
+/// Removes and releases a target's folders, and states each. Once the target records none, the folders
+/// the library created and the record go too.
+priv fn remove_folders(r: Run, record: str, p: Plan) needs { loom.Out, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let done = match (p.record(record).uninstall(p.uninstall()) catch { e => fail e.failure() }) {
+        .Uninstalled(done) => done.clone()
+        .Refused(refused) => fail loom.Failure.fatal(record_unreadable(r.graph.name, refused[0].path, "uninstall"))
+    }
+    for x in p.removing {
+        if done.kept.contains(x.folder.path) { loom.warn(modified_kept(r.graph.name, x.shown))? } else {
+            loom.info(if done.removed.contains(x.folder.path) { removed(x.shown) } else { gone(x.shown) })?
+        }
+    }
+    state_released(r, p)?
+}
+
+/// States each folder that was dropped from the record and left on disk.
+priv fn state_released(r: Run, p: Plan) needs { loom.Out } fails { loom.Failure } {
+    for x in p.releasing {
+        match x.said {
+            .Nothing => ()
+            .Gone => loom.info(gone(x.path))?
+            .Kept { target, modified: false } => loom.info(shared_kept(r, x.path, target, false))?
+            .Kept { target, .. } => loom.warn(shared_kept(r, x.path, target, true))?
+            .Modified => loom.warn(modified_kept(r.graph.name, x.path))?
+        }
+    }
+}
+
+/// States that an install wrote nothing because every declared skill waits to be named.
+priv fn report_no_default(r: Run, choice: Choice, loaded: LoadedSkills) needs { loom.Out } fails { loom.Failure } {
+    if choice.is_plain() && loaded.declared.len() > 0 && loaded.skills.len() == 0 { loom.info(every_skill_optional(r.graph.name, loaded.declared))? }
+}
+
+/// The lines an update ends with: each named skill no target records, or, when none was named, each
+/// default skill none of them records.
+priv fn report_not_installed(r: Run, choice: Choice, plans: Vec<Plan>, loaded: LoadedSkills) needs { loom.Out } fails { loom.Failure } {
+    let target: Option<Target> = if plans.len() == 1 { .Some(plans[0].recorded.place.target) } else { .None }
+    let optional = r.settings.optional()
+    for s in loaded.skills {
+        if plans.any({ p => p.recorded.records(s.name) }) { continue }
+        if !choice.is_plain() { loom.success(not_updated(r.graph.name, s.name))? } else if !optional.contains(s.name) {
+            loom.info(also_available(r.graph.name, s.name, r.install_step(s.name, target)))?
+        }
+    }
+}
+
+/// `install` and `update` at global scope. Every refusal and every check comes before the first write.
+priv fn install_global(r: Run, verb: Verb, choice: Choice, agent: Option<Target>, force: bool)
+    needs { Loader, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let places = global_places(r.graph.name, agent)?
+    let record = loom.installation.record_directory(r.graph.name)?
+    let acting = acting_places(r, places, false)?
+    // A loader is the author's, so its time keeps no other command waiting.
+    let loaded = r.load(choice)?
+    let turn = loom.installation.take_turn(record, "skills")?
+    defer turn.end()
+    let shared = chosen_targets(r, record, verb, choice, acting, acting.len() < places.len(), loaded)?
+    if shared.targets.len() == 0 && choice.is_plain() { return loom.success(none_to_update(r.graph.name))? }
+    if !force { refuse_unrecorded(r, verb, shared.targets)? }
+    let plans = shared.targets.clone()
+    for p in shared.beside { plans.push(p.clone()) }
+    check_targets(record, plans, force)?
+    shared.check_again(record)?
+    shared.record_again(record)?
+    for p in plans { write_target(r, record, verb, p, force)? }
+    if verb == .Install { report_no_default(r, choice, loaded)? } else { report_not_installed(r, choice, shared.targets, loaded)? }
+}
+
+/// `uninstall`. It reads no skill, so a broken loader never blocks a removal.
+priv fn uninstall_global(r: Run, choice: Choice, agent: Option<Target>)
+    needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let places = global_places(r.graph.name, agent)?
+    let record = loom.installation.record_directory(r.graph.name)?
+    // One folder for both is stated, and both records are read and acted on all the same.
+    let _ = acting_places(r, places, false)?
+    let turn = loom.installation.take_turn(record, "skills")?
+    defer turn.end()
+    let plans: Vec<Plan> = []
+    for recorded in recorded_at(r, record, places, "uninstall")? { plans.push(plan_of(recorded, []) { name => choice.acts(name) }?) }
+    let shared = share_plans(r, record, plans, false)?
+    let acting: Vec<Plan> = [p.clone() for p in shared.targets if !p.is_idle()]
+    if acting.len() == 0 && choice.is_plain() { return loom.success(none_to_remove(r.graph.name, agent))? }
+    for p in acting { p.record(record).check_uninstall(p.uninstall()) catch { e => fail e.failure() } }
+    shared.check_again(record)?
+    shared.record_again(record)?
+    for p in acting { remove_folders(r, record, p)? }
+    for name in choice.named { if !acting.any({ p => p.recorded.records(name) }) { loom.success(not_removed(r.graph.name, name, agent))? } }
+}

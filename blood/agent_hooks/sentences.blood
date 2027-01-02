@@ -1,0 +1,135 @@
+/// The sentences of the `hooks` Commands. Each is marked text, except the notes of a status row,
+/// which the view escapes whole.
+namespace loom.agent_hooks
+
+/// The three Commands below `hooks`.
+@derive(Copy, std.Eq)
+priv enum Child { Install, Status, Uninstall }
+
+fn Child.word(c: Child) -> str { match c { .Install => "install", .Status => "status", .Uninstall => "uninstall" } }
+
+/// A Command's own words, such as `notes hooks install`.
+priv fn words(name: str, child: Child) -> str { "${loom.shown(name)} hooks ${child.word()}" }
+priv fn plain_words(name: str, child: Child) -> str { "${loom.escape_controls(name)} hooks ${child.word()}" }
+
+/// An entry's name: `SessionStart (startup)`, or the event alone.
+priv fn entry_name(event: Event, matcher: Option<str>) -> str {
+    if matcher is .Some(m) { "${event.text()} (${loom.shown(m)})" } else { event.text() }
+}
+
+priv fn an_entry(event: Event, matcher: Option<str>) -> str { "${if event == .Interrupt { "an" } else { "a" }} ${entry_name(event, matcher)}" }
+
+/// What a Command cannot do with a file it cannot use.
+priv fn cannot(name: str, child: Child) -> str {
+    "so ${loom.shown(name)} cannot ${if child == .Status { "report on" } else { "change" }} its agent hooks."
+}
+
+priv fn not_on_windows(name: str, child: Child) -> str {
+    "${words(name, child)} works with claude and codex on Linux and macOS. Add the hook to your agent's settings yourself."
+}
+
+/// `std` answers no bytes for a program path outside UTF-8, so the sentence cannot name it.
+priv fn program_unknown(name: str) -> str {
+    "${loom.shown(name)} cannot write the command that starts it, because the path of its program is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again."
+}
+
+priv fn record_unreadable(name: str, record: str, child: Child) -> str {
+    let lead = "${loom.shown_whole(record)} cannot be read, so ${loom.shown(name)}"
+    if child == .Status { return "$lead cannot tell which entries it added. Remove it, then run ${words(name, .Install)} again." }
+    "$lead will not change the entries it lists. Remove it, then run ${words(name, child)} again."
+}
+
+/// Why an agent's file cannot be used.
+@derive(Copy)
+priv enum FileFault {
+    NotFile
+    NotUtf8
+    Invalid { line: u64, column: u64 }
+    NotObject
+    HooksNotObject
+    EventNotArray { event: Event }
+}
+
+priv fn file_unusable(name: str, file: str, child: Child, fault: FileFault) -> str {
+    let path = loom.shown_whole(file)
+    let (what, step) = match fault {
+        .NotFile => ("$path is not a file", "Remove it")
+        .NotUtf8 => ("$path is not UTF-8", "Save it as UTF-8")
+        .Invalid { line, column } => ("$path is not valid JSON at line $line, column $column", "Correct its syntax")
+        .NotObject => ("$path does not hold a JSON object", "Write its settings as one JSON object")
+        .HooksNotObject => ("The hooks member of $path is not a JSON object", "Correct it")
+        .EventNotArray { event } => ("The hooks.${event.text()} member of $path is not an array", "Correct it")
+    }
+    "$what, ${cannot(name, child)} $step, then run ${words(name, child)} again."
+}
+
+priv fn agent_missing(name: str, agent: AgentName, directory: str, option: str) -> str {
+    let a = agent.text()
+    "${words(name, .Install)} cannot add its hooks for $a, because ${loom.shown_whole(directory)} does not exist. Install $a and start it once, or leave out ${loom.shown(option)}."
+}
+
+priv fn no_agent(name: str, claude: str, codex: str) -> str {
+    let install = words(name, .Install)
+    "$install found no agent to add its hooks to, because neither ${loom.shown_whole(claude)} nor ${loom.shown_whole(codex)} exists. Install claude or codex and start it once, then run $install again."
+}
+
+priv fn skipped_agent(agent: AgentName, directory: str) -> str {
+    "Skipped ${agent.text()}, because ${loom.shown_whole(directory)} does not exist."
+}
+
+priv const REVIEW_NEW_HOOK: str = "Codex runs a new or changed hook only after you review it. Start codex and open /hooks to review it."
+priv const REVIEW_AFTER_REMOVAL: str = "Codex keeps an approval by a hook's place in its file, so a hook listed after the one removed may need your review again. Start codex and open /hooks to check."
+priv const START_NEW_SESSION: str = "Start a new agent session to use it."
+priv const REVIEW_NOTE: str = "Codex runs a new or changed hook only after you review it. If this one has not run, start codex and open /hooks to review it."
+
+priv fn build_note(name: str, build: str) -> str {
+    let n = loom.shown(name)
+    "$n is a $build build, so the hooks run it from this checkout. Run hooks install from an installed $n to add that one instead."
+}
+
+priv fn nothing_to_remove(name: str, agent: Option<AgentName>) -> str {
+    "${words(name, .Install)} added no hook to ${if agent is .Some(a) { a.text() } else { "any agent" }}, so there is nothing to remove."
+}
+
+/// The line of one change. `left` marks a changed copy a run leaves for the operator to remove.
+priv fn change_line(name: str, c: Change, left: bool) -> str {
+    let entry = entry_name(c.event, c.matcher)
+    let file = loom.shown_whole(c.file)
+    let install = words(name, .Install)
+    match c.change {
+        .Added => "Added the $entry hook to $file for ${c.agent.text()}."
+        .Replaced => "Updated the $entry hook in $file for ${c.agent.text()}."
+        .Unchanged => "The $entry hook in $file is unchanged."
+        .Found => "$file already holds the $entry hook, which $install did not add, so it is left as it is."
+        .Kept => if left {
+            "The $entry hook in $file changed since $install added it, so it was left in place. Remove it from the file yourself."
+        } else {
+            "The $entry hook in $file changed since $install added it, so it is left as it is. Remove it from the file, then run $install again to add this version's."
+        }
+        .Removed => "Removed the $entry hook from $file."
+        .Gone => "$file no longer holds the $entry hook."
+    }
+}
+
+/// The line of a recorded entry this version does not write, after the rows of `status`.
+priv fn unwritten_line(name: str, agent: AgentName, e: HookEntry, file: str, changed: bool, option: Option<str>) -> str {
+    let install = words(name, .Install)
+    let lead = "$install added ${an_entry(e.event, e.matcher)} hook to ${loom.shown_whole(file)} that this version does not write"
+    if changed { return "$lead, and it changed since, so $install will leave it in place. Remove it from the file yourself." }
+    if option is .Some(o) { "$lead. Run $install ${loom.shown(o)} ${agent.text()} to remove it." } else { "$lead." }
+}
+
+/// The step an operator can take about a state, as a note of plain text.
+priv fn step_note(name: str, agent: AgentName, state: State, option: str) -> str {
+    let install = plain_words(name, .Install)
+    let run = "$install ${loom.escape_controls(option)} ${agent.text()}"
+    match state {
+        .Missing => "Run $run to add it."
+        .Stale => "Run $run to bring it up to date."
+        _ => "It changed since $install added it, so $install will leave it as it is. Remove it from the file, then run $run to add this version's."
+    }
+}
+
+priv fn unrecorded_note(name: str) -> str {
+    "${plain_words(name, .Install)} did not add it, so ${plain_words(name, .Uninstall)} will leave it in place."
+}

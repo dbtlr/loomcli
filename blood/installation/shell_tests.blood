@@ -1,0 +1,9 @@
+namespace loom.installation
+
+test "a shell word is quoted only when a shell would read it otherwise" {
+    assert shell_word("/home/me/.local/bin/notes") == "/home/me/.local/bin/notes"
+    assert shell_word("") == "''"
+    assert shell_word("it's") == "'it'\\''s'"
+    assert shell_word("$$HOME") == "'$$HOME'"
+    assert shell_word("é") == "'é'"
+}

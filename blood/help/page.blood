@@ -121,7 +121,7 @@ priv fn command_blocks(order: Vec<Vec<str>>, children: Vec<loom.CommandNode>, c:
     section_blocks(order, members, c)
 }
 
-priv fn argument_lines(command: loom.CommandNode, any_child: bool, c: loom.views.Context) -> Vec<str> fails { loom.Failure } {
+priv fn argument_rows(command: loom.CommandNode, any_child: bool, c: loom.views.Context) -> Vec<Row> fails { loom.Failure } {
     let rows: Vec<Row> = []
     for a in command.arguments {
         let accepts = accepted(argument_facts(a)?.accepts, a.schema)
@@ -132,6 +132,11 @@ priv fn argument_lines(command: loom.CommandNode, any_child: bool, c: loom.views
     } else if any_child && command.arguments.len() > 0 {
         rows.push(Row { left: "--", right: right_cell(CHILD_NAME_ESCAPE, "", [], c) })
     }
+    rows
+}
+
+priv fn argument_lines(command: loom.CommandNode, any_child: bool, c: loom.views.Context) -> Vec<str> fails { loom.Failure } {
+    let rows = argument_rows(command, any_child, c)?
     if rows.len() == 0 { return [] }
     let out: Vec<str> = [dim("ARGUMENTS")]
     out.append_move(column_lines(rows, ROW_INDENT, c))
@@ -154,12 +159,13 @@ priv fn option_blocks(order: Vec<Vec<str>>, locals: Vec<ReadOption>, globals: Ve
     section_blocks(order, members, c)
 }
 
-priv fn option_member(o: ReadOption, heading: str, c: loom.views.Context) -> Member {
+priv fn option_row(o: ReadOption, c: loom.views.Context) -> Row {
     let accepts = if takes_value(o.node) { accepted(o.facts.accepts, o.node.schema) } else { "" }
-    Member {
-        section: or_default(o.facts.section, heading)
-        row: Row { left: option_cell(o), right: right_cell(o.node.description, accepts, option_row_facts(o), c) }
-    }
+    Row { left: option_cell(o), right: right_cell(o.node.description, accepts, option_row_facts(o), c) }
+}
+
+priv fn option_member(o: ReadOption, heading: str, c: loom.views.Context) -> Member {
+    Member { section: or_default(o.facts.section, heading), row: option_row(o, c) }
 }
 
 /// A rule prints only when the page shows every option it names.

@@ -1,0 +1,137 @@
+/// `skills status`: what is installed beside what this version would write. It writes nothing.
+namespace loom.skills
+
+@derive(Copy, std.Eq, std.Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum State {
+    /// Not there: a default skill, or one the record lists.
+    Missing
+    /// Not there: an optional skill nobody installed.
+    Available
+    /// There, and not one an install of this application wrote.
+    Unmanaged
+    /// Its command references changed since an install wrote them.
+    Modified
+    /// This version writes it otherwise.
+    Stale
+    Current
+}
+
+pub fn State.text(s: State) -> str {
+    match s {
+        .Missing => "missing", .Available => "available", .Unmanaged => "unmanaged"
+        .Modified => "modified", .Stale => "stale", .Current => "current"
+    }
+}
+
+/// Where an install writes a skill.
+@derive(Copy, std.Eq, std.Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Scope { Global, Project }
+
+/// One row of `skills status`: one declared skill at one target.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Status {
+    pub skill: str
+    pub target: Target
+    pub scope: Scope
+    pub state: State
+    /// As configured, before any link is resolved.
+    pub folder: str
+    /// The relative paths that differ, in order; empty unless the state is `modified` or `stale`.
+    pub files: Vec<str>
+    /// What to do about the state; empty when it is `current`.
+    pub notes: Vec<str>
+}
+
+/// A status block: a headline and its padded rows, a blank line before each but the first.
+priv fn status_block(s: Status, first: bool) -> str {
+    let rows: Vec<(str, str)> = [("folder", loom.shown(s.folder))]
+    if s.state == .Modified { for f in s.files { rows.push(("changed", loom.shown(f))) } }
+    for n in s.notes { rows.push(("note", loom.shown(n))) }
+    "${if first { "" } else { "\n" }}${loom.shown(s.skill)} for ${s.target.text()}: ${s.state.text()}\n${loom.views.aligned_rows(rows)}"
+}
+
+/// The state of a skill's folder and the files that differ. `held` is the recorded folder at global
+/// scope, and `unasked` whether the skill is an optional one the target does not record.
+priv fn state_at(folder: str, files: Vec<loom.installation.FolderFile>, scope: Scope, held: Option<loom.installation.RecordedFolder>, unasked: bool) -> (State, Vec<str>)
+    needs { std.sys.Fs } fails { loom.Failure } {
+    let recorded: Vec<loom.installation.FolderFileDigest> = []
+    let modified: Vec<str> = []
+    if held is .Some(f) {
+        recorded = f.files.clone() ?? []
+        modified = changed_in(f)?
+        modified.sort()
+    }
+    let outdated = stale(folder, files, recorded)?
+    let found = loom.installation.observe(folder) catch { e => fail e.failure() }
+    if found is .Absent { return (if unasked { .Available } else { .Missing }, []) }
+    if if scope == .Global { held is .None } else { !(found is .Directory) } { return (.Unmanaged, []) }
+    if modified.len() > 0 { return (.Modified, modified) }
+    if outdated.len() > 0 { (.Stale, outdated) } else { (.Current, []) }
+}
+
+priv struct Report { rows: Vec<Status> = [], lines: Vec<str> = [] }
+
+priv fn global_report(r: Run, choice: Choice, agent: Option<Target>) -> Report
+    needs { Loader, loom.Out, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let places = global_places(r.graph.name, agent)?
+    let record = loom.installation.record_directory(r.graph.name)?
+    let acting = acting_places(r, places, true)?
+    let loaded = r.load(choice)?
+    let optional = r.settings.optional()
+    let out = Report {}
+    for place in acting {
+        let folders = match (place.target.record(record).read() catch { e => fail e.failure() }) {
+            .Refused(refused) => fail loom.Failure.fatal(status_record_unreadable(r.graph.name, refused.path))
+            .Found(found) => found.folders.clone()
+        }
+        for s in loaded.skills {
+            let folder = folder_path(place.folder, s.name, folders)?
+            let held: Option<loom.installation.RecordedFolder> = .None
+            for f in folders { if f.path == folder { held = .Some(f.clone()) } }
+            let unasked = optional.contains(s.name) && !folders.any({ f => skill_of(f.path) == s.name })
+            let (state, files) = state_at(folder, s.files, .Global, held, unasked)?
+            let note = global_note(r, s.name, place.target, state)
+            out.rows.push(Status {
+                skill: s.name.clone(), target: place.target, scope: .Global, state, folder, files, notes: if note is .Some(n) { [n.clone()] } else { [] }
+            })
+        }
+        if !choice.is_plain() { continue }
+        for f in folders {
+            let name = skill_of(f.path)
+            if !loaded.declared.contains(name) && is_there(f.path)? { out.lines.push(obsolete(r, f.path, is_changed(f)?, r.uninstall_step(name, place.target))) }
+        }
+    }
+    out
+}
+
+priv fn project_report(r: Run, choice: Choice, agent: Option<Target>, directory: Option<Directory>) -> Report
+    needs { Loader, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let (root, loaded) = project_skills(r, choice, agent, directory, true)?
+    let optional = r.settings.optional()
+    let named: Option<str> = if directory is .Some(_) { .Some(root.clone()) } else { .None }
+    let out = Report {}
+    for target in selected_targets(agent) {
+        for s in loaded.skills {
+            let folder = project_folder(root, target, s.name)
+            let (state, files) = state_at(folder, s.files, .Project, .None, optional.contains(s.name))?
+            let note = project_note(r, s.name, target, state, named)
+            out.rows.push(Status {
+                skill: s.name.clone(), target, scope: .Project, state, folder, files, notes: if note is .Some(n) { [n.clone()] } else { [] }
+            })
+        }
+    }
+    out
+}
+
+priv fn status(r: Run, inv: loom.Invocation, a: StatusArgs) needs { Loader, loom.Out, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let choice = choice_of(a.skill, [])
+    if !a.project && a.directory is .Some(_) { fail directory_needs_project(r) }
+    let report = if a.project { project_report(r, choice, a.agent, a.directory)? } else { global_report(r, choice, a.agent)? }
+    stop_if_cancelled()?
+    loom.rows<loom.Written<Status>>(inv) { mut out =>
+        for i in 0..report.rows.len() { out.push(loom.Written { text: status_block(report.rows[i], i == 0), data: report.rows[i].clone() })? }
+    }?
+    for line in report.lines { loom.info(line)? }
+}

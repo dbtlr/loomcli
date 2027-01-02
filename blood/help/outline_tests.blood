@@ -1,0 +1,24 @@
+/// The plain cells another document is written from.
+namespace loom.help_tests
+
+test "an outline holds the page's cells with no letter, alias, style or indent" {
+    let tag = loom.OptionNode { short: "t", visible_aliases: ["label"], env: ["NOTES_TAG"], ..option("tag", "Show only\nthis tag.") }
+    let level = loom.OptionNode { short: "m", short_only: true, ..option("metric", "A metric.") }
+    let hidden = loom.OptionNode { hidden: true, ..option("secret", "") }
+    let list = loom.CommandNode {
+        name: "list", action: true, options: [tag, level, hidden], stdin: .Some(loom.StdinNode { required: true, description: "The text." })
+        groups: [loom.OptionGroup { kind: .Exclusive, members: ["tag", "metric"] }]
+        arguments: [loom.ArgumentNode { name: "id", description: "An id." }]
+    }
+    let g = loom.Graph { name: "app", root: loom.CommandNode { name: "", children: [list] } }
+    let o = loom.help.outline(g, ["list"])?
+    assert o.usage == ["<producer> | app list <id> [options]"]
+    assert o.arguments == [loom.help.Cell { label: "id", text: "An id." }]
+    assert o.input == ["The text.", "Required. Reads piped or redirected stdin. Terminal input is not accepted.", "Example: <producer> | app list"]
+    assert o.options == [
+        loom.help.Cell { label: "--tag <tag>", text: "Show only this tag.  (env: NOTES_TAG)" }, loom.help.Cell { label: "-m <metric>", text: "A metric." }
+    ]
+    assert o.rules == ["Use at most one of --tag and -m."]
+    assert loom.help.outline(g, [])?.usage == ["app <command> [options]"]
+    assert (try loom.help.outline(g, ["nope"])).is_err()
+}

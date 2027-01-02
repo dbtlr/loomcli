@@ -1,0 +1,127 @@
+/// What a global Command does at one target: the skill folders it writes and the recorded ones it
+/// removes, planned from the record before anything changes.
+namespace loom.skills
+
+/// A folder an install writes, with the name of the skill it holds.
+priv struct NamedFolder { name: str, folder: loom.installation.Folder }
+
+/// A target with the folders its record lists. `named` holds every folder a pending record names,
+/// whatever recovery makes of it.
+priv struct Recorded { place: Place, folders: Vec<loom.installation.RecordedFolder>, pending: bool, named: Vec<str> }
+
+/// Whether the target records a skill, wherever agents read skills from when it was installed.
+fn Recorded.records(r: Recorded, name: str) -> bool { r.folders.any({ f => skill_of(f.path) == name }) }
+
+/// The path of a skill's folder at a target: the recorded one when the record lists the same folder by
+/// another path, as through a link, so no Command takes one folder for two and removes what it wrote.
+priv fn folder_path(folder: str, name: str, recorded: Vec<loom.installation.RecordedFolder>) -> str needs { std.sys.Fs } fails { loom.Failure } {
+    let current = std.path.join(folder, name)
+    if recorded.any({ f => f.path == current }) { return current }
+    for f in recorded {
+        if skill_of(f.path) == name && real_folder(f.path)? == real_folder(current)? { return f.path.clone() }
+    }
+    current
+}
+
+/// Whether a recorded path reaches a folder the Command writes, by the same path or another.
+priv fn is_written(recorded: str, wanted: Vec<NamedFolder>) -> bool needs { std.sys.Fs } fails { loom.Failure } {
+    for w in wanted {
+        if w.folder.path == recorded { return true }
+        if w.name == skill_of(recorded) && real_folder(w.folder.path)? == real_folder(recorded)? { return true }
+    }
+    false
+}
+
+/// A recorded folder a Command removes, and the path its line names, which is the first target's when
+/// both record it.
+priv struct Removing { folder: loom.installation.RecordedFolder, shown: str }
+
+/// The line a Command states about a folder it dropped from a record and left on disk.
+@derive(Copy)
+priv enum Said {
+    /// None, because the other target's plan states it.
+    Nothing
+    Gone
+    /// It was left to the other target.
+    Kept { target: Target, modified: bool }
+    /// It was removed for both and left in place, because its command references changed.
+    Modified
+}
+
+priv struct Releasing { path: str, said: Said }
+
+/// Every other recorded folder stays, one another run records after this plan included.
+priv struct Plan { recorded: Recorded, wanted: Vec<NamedFolder>, removing: Vec<Removing>, releasing: Vec<Releasing> = [] }
+
+/// A target with the folders it writes and the recorded ones among the rest that `removes` takes.
+priv fn plan_of(recorded: Recorded, wanted: Vec<NamedFolder>, removes: str -> bool) -> Plan needs { std.sys.Fs } fails { loom.Failure } {
+    let removing: Vec<Removing> = []
+    for f in recorded.folders {
+        if removes(skill_of(f.path)) && !is_written(f.path, wanted)? { removing.push(Removing { folder: f.clone(), shown: f.path.clone() }) }
+    }
+    Plan { recorded: recorded.clone(), wanted: wanted.clone(), removing }
+}
+
+/// Whether the Command removes or releases a folder here.
+fn Plan.takes_out(p: Plan) -> bool { p.removing.len() > 0 || p.releasing.len() > 0 }
+
+fn Plan.is_idle(p: Plan) -> bool { p.wanted.len() == 0 && !p.takes_out() }
+
+/// Whether the Command only removes and releases, which an uninstall does. One that does nothing here
+/// still installs, which recovers a pending record.
+fn Plan.only_removes(p: Plan) -> bool { p.wanted.len() == 0 && p.takes_out() }
+
+fn Plan.removed_paths(p: Plan) -> Vec<str> { [r.folder.path.clone() for r in p.removing] }
+
+fn Plan.record(p: Plan, folder: str) -> loom.installation.Record { p.recorded.place.target.record(folder) }
+
+fn Plan.install(p: Plan, force: bool) -> loom.installation.Install {
+    loom.installation.Install {
+        folders: [w.folder.clone() for w in p.wanted], remove: p.removed_paths()
+        release_folders: [r.path.clone() for r in p.releasing], force
+    }
+}
+
+fn Plan.uninstall(p: Plan) -> loom.installation.Uninstall {
+    loom.installation.Uninstall { remove: .Some(p.removed_paths()), release_folders: [r.path.clone() for r in p.releasing] }
+}
+
+/// Whether every wanted folder is recorded with digests and holds what this version writes, and none
+/// is taken out. A pending record is never unchanged, because the install has to resolve it.
+fn Plan.is_unchanged(p: Plan) -> bool needs { std.sys.Fs } fails { loom.Failure } {
+    if p.recorded.pending || p.takes_out() { return false }
+    for w in p.wanted {
+        let held: Option<loom.installation.RecordedFolder> = .None
+        for f in p.recorded.folders { if f.path == w.folder.path { held = .Some(f.clone()) } }
+        let .Some(f) = held else { return false }
+        let .Some(files) = f.files else { return false }
+        if is_changed(f)? || stale(w.folder.path, w.folder.files, files)?.len() > 0 { return false }
+    }
+    true
+}
+
+priv fn stale(path: str, files: Vec<loom.installation.FolderFile>, recorded: Vec<loom.installation.FolderFileDigest>) -> Vec<str> needs { std.sys.Fs } fails { loom.Failure } {
+    loom.installation.stale_files(path, files, recorded) catch { e => fail e.failure() }
+}
+
+/// The skills whose folders refused at one target, in install order.
+priv struct RefusedSkills { target: Target, skills: str }
+
+fn Plan.refused_skills(p: Plan, refusals: Vec<loom.installation.Refusal>) -> RefusedSkills {
+    let names = [w.name.clone() for w in p.wanted if refusals.any({ r => r.path == w.folder.path })]
+    RefusedSkills { target: p.recorded.place.target, skills: std.text.join(names, " ") }
+}
+
+/// The steps that force past the folders in the way. They reach no folder that did not refuse: one for
+/// both targets when they refused the same skills, or else one for each.
+priv fn force_steps(r: Run, refused: Vec<RefusedSkills>) -> Vec<str> {
+    let out: Vec<str> = []
+    if !r.force.cli { return out }
+    let together = refused.len() == 2 && refused[0].skills == refused[1].skills
+    for own in refused {
+        let step = r.install_step(own.skills, if together { .None } else { .Some(own.target) })
+        if step is .Some(s) { out.push("$s ${r.force.text}") }
+        if together { break }
+    }
+    out
+}
