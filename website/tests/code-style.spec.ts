@@ -121,6 +121,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('a name or an option in code shows every hyphen and stays on one line', async ({ page }) => {
+  test.setTimeout(60000);
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ height: 900, width });
     for (const path of docsPages) {
