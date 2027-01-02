@@ -2,6 +2,8 @@
 import { Icon } from '@astrojs/starlight/components';
 import Select from '@astrojs/starlight/components/Select.astro';
 
+import ThemeSync from './ThemeSync.astro';
+
 /**
  * Starlight's theme control without its script, which fails when storage is blocked and returns to
  * the saved choice when the system theme changes. ThemeProvider.astro does that work.
@@ -25,11 +27,7 @@ import Select from '@astrojs/starlight/components/Select.astro';
     </Fragment>
   </Select>
 </starlight-theme-select>
-{/* Shows the choice before the first paint. */}
-<script is:inline>
-  document.currentScript.previousElementSibling.querySelector('select').value =
-    document.documentElement.dataset.themeChoice;
-</script>
+<ThemeSync />
 
 <style is:global>
   /* Only offer a choice once the provider can apply it. */
