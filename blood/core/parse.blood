@@ -27,6 +27,10 @@ pub struct Held {
     pub origin: str = ""
     /// Whether `origin` is a configuration file, which every other source outranks.
     pub configured: bool = false
+    /// Whether a value of that file the option cannot read fails the run, rather than falling back.
+    pub strict: bool = false
+    /// The folder of that file, which a relative path in it starts from; empty for every other source.
+    pub directory: str = ""
     /// Why a source's value cannot be read; empty when it can.
     pub refused: str = ""
     pub problems: Vec<Problem> = []

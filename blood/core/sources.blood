@@ -142,7 +142,9 @@ priv fn refused_values(inv: Invocation, mut issues: Vec<Issue>) {
 }
 
 /// A value a configuration file gives an option. `label` names the place, as a sentence repeats it.
-pub struct Answer { pub option: str, pub value: std.json.Value, pub label: str }
+/// A value the option cannot read falls back to its default, unless `strict`, which fails the run.
+/// `directory` is the folder of the file, which a relative path in it starts from.
+pub struct Answer { pub option: str, pub value: std.json.Value, pub label: str, pub strict: bool = false, pub directory: str = "" }
 
 /// Asks the configuration plugin about every option that is still empty.
 priv fn fill_from_configuration(mut inv: Invocation) needs { App } fails { Failure } {
@@ -160,7 +162,38 @@ priv fn fill_from_configuration(mut inv: Invocation) needs { App } fails { Failu
             if o.name != a.option { continue }
             let p = Parsed { command: 0 }
             lower_option(mut p, o, global, a.value)
-            for h in p.options { inv.parsed.options.push(Held { origin: a.label.clone(), configured: true, ..h.clone() }) }
+            for h in p.options { inv.parsed.options.push(Held { origin: a.label.clone(), configured: true, strict: a.strict, directory: a.directory.clone(), ..h.clone() }) }
         }
     }
+}
+
+/// Takes back each value a configuration file gave that `issues` rejects, unless it is strict, so its
+/// option reads as one nobody supplied. Answers whether it took any back, and says so at `-v`.
+priv fn fall_back(mut inv: Invocation, issues: Vec<Issue>) -> bool needs { std.Log } {
+    let kept: Vec<Held> = []
+    for h in inv.parsed.options {
+        let rejection: Option<Issue> = .None
+        if h.configured && !h.strict {
+            let subject = h.subject()
+            for i in issues { if i.subject == subject || i.subject.starts_with("$subject at ") { rejection = .Some(i.clone()); break } }
+        }
+        let .Some(i) = rejection else {
+            kept.push(h.clone())
+            continue
+        }
+        let lead = h.subject().len()
+        if i.subject.len() > lead {
+            let place = i.subject[lead + " at ".len()..i.subject.len()].clone()
+            std.Log.debug("Ignored option \"{option}\" at {position} from {label}: {issue}", [
+                .Str("option", h.spelling), .Str("position", place), .Str("label", h.origin), .Str("issue", i.message)
+            ])
+        } else {
+            std.Log.debug("Ignored option \"{option}\" from {label}: {issue}", [
+                .Str("option", h.spelling), .Str("label", h.origin), .Str("issue", i.message)
+            ])
+        }
+    }
+    let took = kept.len() < inv.parsed.options.len()
+    inv.parsed.options = kept
+    took
 }

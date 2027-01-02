@@ -1,0 +1,259 @@
+/// What a published JSON Schema says about a path, for the checks of links, strict paths and keys.
+///
+/// The walk reads only the keywords named here. Where a schema leaves a key open, nothing is judged.
+namespace loom.config
+
+priv const ANNOTATIONS: [str; 10] = [
+    "$$comment", "$$id", "$$schema", "default", "deprecated", "description", "examples", "readOnly", "title", "writeOnly"
+]
+
+/// Where a key leads.
+priv enum Reached { Held { shapes: Vec<std.json.Value> }, Unchecked, Missing }
+
+priv fn referenced(root: std.json.Value, to: str) -> Option<std.json.Value> {
+    if to == "#" { return .Some(root.clone()) }
+    let prefix = "#/$$defs/"
+    if !to.starts_with(prefix) { return .None }
+    let .Some(defs) = root.get_view("$$defs") else { return .None }
+    if defs.get_view(to[prefix.len()..to.len()]) is .Some(found) && found.is_object() { .Some(found.to_owned()) } else { .None }
+}
+
+/// The shapes one stands for, with references followed and unions flattened. A cycle is entered once.
+priv fn leaves(shape: std.json.Value, root: std.json.Value) -> Vec<std.json.Value> {
+    let seen: Vec<str> = []
+    leaves_below(shape, root, mut seen)
+}
+
+priv fn leaves_below(shape: std.json.Value, root: std.json.Value, mut seen: Vec<str>) -> Vec<std.json.Value> {
+    // A schema that is no object constrains nothing.
+    if !shape.is_object() { return [std.json.ObjectBuilder.finish(std.json.object())] }
+    if text_at(shape, "$$ref") is .Some(to) {
+        if referenced(root, to) is .Some(next) {
+            if seen.contains(to) { return [] }
+            seen.push(to.clone())
+            return leaves_below(next, root, mut seen)
+        }
+    }
+    let out: Vec<std.json.Value> = []
+    let compound = false
+    for keyword in ["allOf", "anyOf", "oneOf"] {
+        let .Some(all) = shape.get_view(keyword) else { continue }
+        for i in 0..if all.is_array() { all.len() } else { 0 } {
+            compound = true
+            if all.at_view(i) is .Some(member) { out.append_move(leaves_below(member, root, mut seen)) }
+        }
+    }
+    if compound && out.len() > 0 { out } else { [shape.clone()] }
+}
+
+priv fn text_at(shape: std.json.Value, key: str) -> Option<str> {
+    if shape.get_view(key) is .Some(v) { v.as_str() } else { .None }
+}
+
+priv fn is_open(shape: std.json.Value) -> bool {
+    for keyword in ["additionalProperties", "patternProperties"] {
+        if shape.get_view(keyword) is .Some(v) { if !(v.as_bool() is .Some(false)) { return true } }
+    }
+    false
+}
+
+/// Whether a shape takes any value, because it only annotates.
+priv fn is_any(shape: std.json.Value) -> bool {
+    let .Object { keys, .. } = shape else { return true }
+    for i in 0..std.buf.len(keys) { if !ANNOTATIONS.any({ a => a == std.buf.get(keys, i) }) { return false } }
+    true
+}
+
+priv fn is_array_shape(shape: std.json.Value) -> bool {
+    text_at(shape, "type") is .Some("array") || shape.get_view("items").is_some() || shape.get_view("prefixItems").is_some()
+}
+
+priv fn step_into(shapes: Vec<std.json.Value>, key: str, root: std.json.Value) -> Reached {
+    let next: Vec<std.json.Value> = []
+    let held = false
+    for s in shapes {
+        if is_array_shape(s) || is_any(s) { return .Unchecked }
+        let listed: Option<std.json.Value> = .None
+        if s.get_view("properties") is .Some(all) { if all.get_view(key) is .Some(p) { listed = .Some(p.to_owned()) } }
+        if listed is .Some(p) {
+            held = true
+            next.append_move(leaves(p, root))
+        } else if is_open(s) {
+            return .Unchecked
+        }
+    }
+    if held && next.len() > 0 { .Held { shapes: next } } else { .Missing }
+}
+
+/// The JSON types a shape names, or `.None` when it names none.
+priv fn types_of(shape: std.json.Value) -> Option<Vec<str>> {
+    if shape.get_view("const") is .Some(v) { return .Some([type_of(v)]) }
+    if shape.get_view("enum") is .Some(all) && all.is_array() {
+        let out: Vec<str> = []
+        for i in 0..all.len() { if all.at_view(i) is .Some(v) { out.push(type_of(v)) } }
+        return .Some(out)
+    }
+    let .Some(t) = shape.get_view("type") else { return .None }
+    if t.as_str() is .Some(one) { return .Some([one]) }
+    if !t.is_array() { return .None }
+    let out: Vec<str> = []
+    for i in 0..t.len() { if t.at_view(i) is .Some(v) { if v.as_str() is .Some(name) { out.push(name) } } }
+    .Some(out)
+}
+
+priv fn type_of(v: std.json.Value) -> str {
+    match v {
+        .Null => "null"
+        .Bool { .. } => "boolean"
+        .Str { .. } => "string"
+        .List(_) => "array"
+        .Object { .. } => "object"
+        .Number { .. } => if v.as_f64() is .Some(n) && n != std.f64.floor(n) { "number" } else { "integer" }
+    }
+}
+
+// ── Links ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn taken_types(o: loom.OptionNode) -> Vec<str> {
+    match o.kind {
+        .Boolean { .. } => ["boolean"]
+        .Count => ["integer", "number"]
+        .Text { words } => if o.multiple || words > 1 { ["array"] } else { ["integer", "number", "string"] }
+        .Content { .. } => if o.multiple { ["array"] } else { ["integer", "number", "string"] }
+    }
+}
+
+priv fn described(shapes: Vec<std.json.Value>) -> str {
+    let out: Vec<str> = []
+    for s in shapes {
+        for t in types_of(s) ?? [] {
+            let name = match t {
+                "array" => "an array", "boolean" => "a Boolean", "integer" | "number" => "a number"
+                "object" => "an object", "string" => "a string", _ => t.clone()
+            }
+            if !out.contains(name) { out.push(name) }
+        }
+    }
+    std.text.join(out, " or ")
+}
+
+priv fn link_fault(o: loom.OptionNode, who: str, schema: Option<std.json.Value>) -> Option<str> {
+    let .Some(path) = linked_path(o) else { return .None }
+    if !loom.formats.is_dotted_path(path) { return .Some("$who links to a path that is not valid. Supply a dotted path of nonempty keys.") }
+    let .Some(root) = schema else { return .None }
+    let shapes = leaves(root, root)
+    for key in path.split(".") {
+        match step_into(shapes, key, root) {
+            .Held { shapes: next } => { shapes = next.clone() }
+            .Unchecked => return .None
+            .Missing => return .Some("$who links to ${loom.escape_controls(path)}, which the configuration schema does not hold.")
+        }
+    }
+    let takes = taken_types(o)
+    for s in shapes { if types_of(s) is .Some(types) { if types.any({ t => takes.contains(t) }) { return .None } } else { return .None } }
+    .Some("$who links to ${loom.escape_controls(path)}, which holds ${described(shapes)}.")
+}
+
+/// The first option linked to something the schema cannot give it.
+priv fn first_link_fault(g: loom.Graph, schema: Option<std.json.Value>) -> Option<str> {
+    for o in g.globals { if link_fault(o, "Global option ${loom.quoted(o.name)}", schema) is .Some(f) { return .Some(f.clone()) } }
+    command_fault(g.root, "", schema)
+}
+
+priv fn command_fault(c: loom.CommandNode, path: str, schema: Option<std.json.Value>) -> Option<str> {
+    let who = if path.is_empty() { "The root Command" } else { "Command ${loom.quoted(path)}" }
+    for o in c.options { if link_fault(o, "$who option ${loom.quoted(o.name)}", schema) is .Some(f) { return .Some(f.clone()) } }
+    for child in c.children {
+        let below = if path.is_empty() { child.name.clone() } else { "$path ${child.name}" }
+        if command_fault(child, below, schema) is .Some(f) { return .Some(f.clone()) }
+    }
+    .None
+}
+
+// ── Strict paths ────────────────────────────────────────────────────────────────────────────
+
+priv fn strict_fault(s: loom.formats.Strict, schema: Option<std.json.Value>) -> Option<str> {
+    let .Some(root) = schema else { return .None }
+    let .Paths { listed } = s else { return .None }
+    for path in listed { if listed_fault(path, root) is .Some(f) { return .Some(f.clone()) } }
+    .None
+}
+
+/// A listed path crosses an array only through a member of the same union that is not one.
+priv fn listed_fault(path: str, root: std.json.Value) -> Option<str> {
+    let shapes = leaves(root, root)
+    let prefix: Vec<str> = []
+    let lead = "Plugin \"$IDENTITY\" strict lists ${loom.escape_controls(path)}, which"
+    for key in path.split(".") {
+        let rest = [s.clone() for s in shapes if !is_array_shape(s)]
+        let crossed = rest.len() < shapes.len()
+        match step_into(rest, key, root) {
+            .Held { shapes: next } => { shapes = next.clone() }
+            .Unchecked => return .None
+            .Missing => return .Some(if crossed {
+                "$lead passes through the array at ${loom.escape_controls(std.text.join(prefix, "."))}."
+            } else { "$lead the configuration schema does not hold." })
+        }
+        prefix.push(key.clone())
+    }
+    .None
+}
+
+/// An object's own declaration, when following it there loses no requirement.
+priv fn declaration(shape: std.json.Value, root: std.json.Value) -> Option<std.json.Value> {
+    let at = shape.clone()
+    for _ in 0..64 {
+        let .Object { keys, .. } = at else { return .None }
+        let told: Vec<str> = []
+        for i in 0..std.buf.len(keys) {
+            let k = std.buf.get(keys, i)
+            if k != "$$defs" && !ANNOTATIONS.any({ a => a == k }) { told.push(k.clone()) }
+        }
+        if !told.any({ k => !(k == "type" || k == "properties" || k == "required" || k == "additionalProperties") }) { return .Some(at) }
+        if told.len() != 1 { return .None }
+        let next: Option<std.json.Value> = match told[0] {
+            "$$ref" => if text_at(at, "$$ref") is .Some(to) { referenced(root, to) } else { .None }
+            "anyOf" | "oneOf" => if at.get_view(told[0]) is .Some(all) { sole_object(all) } else { .None }
+            "allOf" => if at.get_view("allOf") is .Some(all) && all.len() == 1 { try all.at(0) } else { .None }
+            _ => .None
+        }
+        let .Some(n) = next else { return .None }
+        at = n.clone()
+    }
+    .None
+}
+
+/// The one member of a union that can describe an object.
+priv fn sole_object(all: std.json.Value) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = .None
+    for i in 0..all.len() {
+        let .Some(v) = all.at_view(i) else { continue }
+        if v.as_bool() is .Some(false) { continue }
+        if types_of(v) is .Some(types) { if !types.contains("object") { continue } }
+        if found.is_some() { return .None }
+        found = .Some(v.to_owned())
+    }
+    found
+}
+
+/// Whether the schema declares the key at a dotted path and lets a file leave it out.
+priv fn is_optional(path: str, root: std.json.Value) -> bool {
+    let at = root.clone()
+    let keys = path.split(".")
+    for i in 0..keys.len() {
+        let .Some(d) = declaration(at, root) else { return false }
+        let .Some(properties) = d.get_view("properties") else { return false }
+        let .Some(next) = properties.get_view(keys[i]) else { return false }
+        if i + 1 == keys.len() {
+            let .Some(required) = d.get_view("required") else { return true }
+            if !required.is_array() { return false }
+            for n in 0..required.len() {
+                let .Some(name) = required.at_view(n) else { return false }
+                if !name.is_str() || name.as_str() is .Some(text) && text == keys[i] { return false }
+            }
+            return true
+        }
+        at = next.to_owned()
+    }
+    false
+}

@@ -1,0 +1,72 @@
+/// The file of records: one append for each, and a rotation before one that would pass the size.
+///
+/// Nothing is locked. The system places each append at the end of the file, so the records of several
+/// processes land whole, and a process that finds the file gone writes to the one now at the path.
+namespace loom.logging
+
+priv struct Outcome { appended: bool = false, rotated: bool = false, trouble: Option<Trouble> = .None }
+
+/// The name of a rotated copy: its number goes before the last extension, `app.1.jsonl`, or after a
+/// name that has none, `app.1`.
+priv fn copy_name(path: str, number: u64) -> str {
+    let folder = std.path.parent(path) ?? ""
+    let name = std.path.file_name(path) ?? path.clone()
+    let dot: u64 = 0
+    for i in 1..std.num.max(name.len(), 1) { if name.byte(i) == '.' { dot = i } }
+    std.path.join(folder, if dot == 0 { "$name.$number" } else { "${name[0..dot]}.$number${name[dot..name.len()]}" })
+}
+
+/// Runs one step of a rotation. What is missing was never there, or another process moved it first.
+priv fn unless_missing(done: Result<(), std.sys.IoError>) -> bool fails { std.sys.IoError } {
+    match done { .Ok(_) => true, .Err(e) => if e.kind is .NotFound { false } else { fail e.clone() } }
+}
+
+priv fn rotate(path: str, keep: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if keep == 0 { return unless_missing(try std.sys.Fs.remove(path))? }
+    let _ = unless_missing(try std.sys.Fs.remove(copy_name(path, keep)))?
+    let n = keep
+    while n > 1 {
+        n -= 1
+        let _ = unless_missing(try std.sys.Fs.rename(copy_name(path, n), copy_name(path, n + 1)))?
+    }
+    unless_missing(try std.sys.Fs.rename(path, copy_name(path, 1)))?
+}
+
+/// Writes one record. Every failure is answered, and none is raised.
+priv fn write_record(path: str, f: LogFile, mode: Option<u32>, record: str) -> Outcome needs { std.sys.Fs } {
+    let out = Outcome {}
+    // A link at the path stays, and the file it leads to rotates beside itself.
+    let real = path.clone()
+    if (try std.sys.Fs.stat(path)) is .Ok(st) && st.kind is .Symlink { real = std.sys.Fs.resolve(path) ?? path.clone() }
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(real))) is .Ok(st) && st.kind is .File && st.len > 0 {
+        if st.len.saturating_add(record.len()) > f.max_bytes {
+            match (try rotate(real, f.keep)) {
+                .Ok(moved) => { out.rotated = moved }
+                // The file keeps growing, and the record is not lost.
+                .Err(_) => { out.trouble = .Some(.Rotate { path: path.clone() }) }
+            }
+        }
+    }
+    let first = try append(real, mode, record)
+    if first is .Err(e) && e.kind is .NotFound {
+        let folder = std.path.parent(real) ?? "/"
+        if (try std.sys.Fs.make_dir_all(folder)).is_err() {
+            out.trouble = .Some(.CreateFolder { path: folder })
+            return out
+        }
+        first = try append(real, mode, record)
+    }
+    if first.is_err() { out.trouble = .Some(.Append { path: path.clone() }) } else { out.appended = true }
+    out
+}
+
+priv fn append(path: str, mode: Option<u32>, record: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = std.path.OsPath.from_str(path)
+    let existed = (try std.sys.Fs.stat_follow_os(at)).is_ok()
+    // The file never starts with more bits than asked for. Only the umask can have taken some.
+    let fd = std.sys.Fs.open_mode_os(at, .Append, mode ?? 0o666)?
+    if mode is .Some(m) && !existed && std.sys.Fs.native_fd(fd).is_some() { std.sys.set_file_mode(fd, m) ?? () }
+    let wrote = try std.sys.Fs.write_all(fd, record)
+    std.sys.Fs.close_quiet(move fd)
+    if wrote is .Err(e) { fail e.clone() }
+}

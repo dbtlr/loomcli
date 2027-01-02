@@ -1,0 +1,157 @@
+/// Removes what the application's type rejects, one value at a time, until the file passes.
+///
+/// The type reads JSON, so the document is written as JSON with a note of where each value starts.
+/// `std.json.Bad` names the byte it stopped at, and the note turns that into a path in the file.
+namespace loom.config
+
+/// A value of the written text: its place there, the value it came from, and the step that led to it.
+priv struct Span { at: u64, end: u64, node: u64, up: Option<u64>, step: Option<loom.formats.Step> }
+
+priv struct Written { out: std.bytes.Bytes, spans: Vec<Span>, most: u64 }
+
+/// std reads no deeper than this, so what is below fails there and is removed.
+priv const TOO_DEEP: u64 = 132
+/// A YAML file can name one value many times. Past this many bytes each further value reads as null.
+priv const LONGEST: u64 = 16_777_216
+
+priv fn write_document(d: loom.formats.Document) -> Written {
+    let w = Written { out: std.bytes.Bytes.new(), spans: [], most: std.num.max(LONGEST, d.text.len().saturating_mul(8)) }
+    write_value(mut w, d, d.root, .None, .None, 0)
+    w
+}
+
+priv fn write_value(mut w: Written, d: loom.formats.Document, node: u64, up: Option<u64>, step: Option<loom.formats.Step>, depth: u64) {
+    let index = w.spans.len()
+    w.spans.push(Span { at: w.out.len(), end: 0, node, up, step: step.clone() })
+    let full = depth >= TOO_DEEP || w.out.len() > w.most
+    match d.value(node) {
+        .Null => w.out.push_str("null")
+        .Bool { value } => w.out.push_str(if value { "true" } else { "false" })
+        // JSON has no infinity, and a type that reads a number rejects null.
+        .Number { value } => w.out.push_str(if std.f64.is_finite(value) { loom.formats.js_number_text(value) } else { "null" })
+        .Integer { digits } => w.out.push_str(digits)
+        .Text { text } => w.out.push_str(std.json.encode<str>(text))
+        .Array { items, .. } => if full { w.out.push_str("null") } else {
+            w.out.push_str("[")
+            for i in 0..items.len() {
+                if i > 0 { w.out.push_str(",") }
+                write_value(mut w, d, items[i].node, .Some(index), .Some(.Index { index: items[i].index }), depth + 1)
+            }
+            w.out.push_str("]")
+        }
+        .Object { entries } => if full { w.out.push_str("null") } else {
+            w.out.push_str("{")
+            for i in 0..entries.len() {
+                if i > 0 { w.out.push_str(",") }
+                w.out.push_str(std.json.encode<str>(entries[i].key))
+                w.out.push_str(":")
+                write_value(mut w, d, entries[i].node, .Some(index), .Some(.Key { key: entries[i].key.clone() }), depth + 1)
+            }
+            w.out.push_str("}")
+        }
+    }
+    w.spans[index].end = w.out.len()
+}
+
+/// The document as JSON text.
+priv fn json_of(d: loom.formats.Document) -> str { write_document(d).out.to_str() ?? "{}" }
+
+/// One value the type rejects: what goes, what the issue is about, and why.
+priv struct Removal { path: Vec<loom.formats.Step>, about: Vec<loom.formats.Step>, message: str }
+
+priv fn removal_of(d: loom.formats.Document, w: Written, bad: std.json.Bad, schema: Option<std.json.Value>) -> Removal {
+    // A value starts after the one that holds it, so the last span around the byte is the innermost.
+    let at: u64 = 0
+    for i in 0..w.spans.len() { if w.spans[i].at <= bad.at && bad.at < w.spans[i].end { at = i } }
+    let about: Vec<loom.formats.Step> = []
+    let up: Option<u64> = .Some(at)
+    while up is .Some(i) {
+        if w.spans[i].step is .Some(s) { about.push(s.clone()) }
+        up = w.spans[i].up
+    }
+    about.reverse()
+    let message = if bad.found is .Missing && bad.field is .Some(key) {
+        about.push(.Key { key: key.clone() })
+        "Missing key: \"$key\""
+    } else if bad.expected == "a known field" {
+        "Unrecognized key: \"${bad.field ?? ""}\""
+    } else {
+        issue_text(bad.expected, d.value(w.spans[at].node), shapes_at(about, schema))
+    }
+    Removal { path: held_part(d, about), about, message }
+}
+
+/// As far as the file holds a path. It ends at the first array item, because an item goes whole.
+priv fn held_part(d: loom.formats.Document, path: Vec<loom.formats.Step>) -> Vec<loom.formats.Step> {
+    let out: Vec<loom.formats.Step> = []
+    let node = d.root
+    for s in path {
+        let .Some(next) = d.child(node, s) else { break }
+        out.push(s.clone())
+        if s is .Index { .. } { break }
+        node = next
+    }
+    out
+}
+
+priv fn shapes_at(path: Vec<loom.formats.Step>, schema: Option<std.json.Value>) -> Vec<std.json.Value> {
+    let .Some(root) = schema else { return [] }
+    let shapes = leaves(root, root)
+    for s in path {
+        match s {
+            .Key { key } => if step_into(shapes, key, root) is .Held { shapes: next } { shapes = next.clone() } else { return [] }
+            .Index { index } => if item_shapes(shapes, index, root) is .Some(next) { shapes = next.clone() } else { return [] }
+        }
+    }
+    shapes
+}
+
+/// The reference's words for a wrong value. They name what the file held by its kind and never repeat it.
+priv fn issue_text(expected: str, held: loom.formats.Value, shapes: Vec<std.json.Value>) -> str {
+    let received = match held {
+        .Null => "null", .Bool { .. } => "boolean", .Number { .. } | .Integer { .. } => "number"
+        .Text { .. } => "string", .Array { .. } => "array", .Object { .. } => "object"
+    }
+    let noun = match expected {
+        "str" => "string", "bool" => "boolean", "f32" | "f64" | "Number" => "number"
+        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" => "int"
+        "a list" | "an array" => "array", "an object" => "object", _ => ""
+    }
+    if noun == "int" && is_whole(held) { return "Invalid value: expected int" }
+    if !noun.is_empty() { return "Invalid input: expected $noun, received $received" }
+    // What is left is the name of one of the author's types, or a sentence of their own.
+    for s in shapes {
+        let names = loom.closed_set(.Some(s.clone()))
+        if names.len() > 0 { return "Invalid option: expected one of ${std.text.join(["\"$n\"" for n in names], "|")}" }
+        if types_of(s) is .Some(types) && types.contains("object") { return "Invalid input: expected object, received $received" }
+    }
+    "Invalid input: expected $expected, received $received"
+}
+
+priv fn is_whole(v: loom.formats.Value) -> bool {
+    match v { .Integer { .. } => true, .Number { value } => value == std.f64.floor(value), _ => false }
+}
+
+priv fn is_empty(d: loom.formats.Document) -> bool { d.value(d.root) is .Object { entries } && entries.len() == 0 }
+
+priv fn empty_document() -> loom.formats.Document {
+    loom.formats.Document { text: "{}", nodes: [loom.formats.Node { at: 0, value: .Object { entries: [] } }] }
+}
+
+/// Drops what `Schema` rejects from `d` and answers each removal beside the file it was made from, or
+/// fails when the type rejects an empty file too, which is its author's mistake.
+priv fn drop_rejected(mut d: loom.formats.Document, schema: Option<std.json.Value>, removed: (Removal, loom.formats.Document) -> () from { removed }) -> () needs { Schema } fails { loom.Failure } {
+    loop {
+        let w = write_document(d)
+        let .Some(bad) = Schema.reject(w.out.to_str() ?? "{}") else { return }
+        let r = removal_of(d, w, bad, schema)
+        if is_empty(d) {
+            fail loom.Failure.new("internal", loom.style.escape("The configuration schema rejects an empty file: ${ended(loom.escape_controls(r.message))} Make every key optional, and keep every refinement true for an empty file."))
+        }
+        removed(r, d)
+        if r.path.len() == 0 { d = empty_document() } else { d.remove(r.path) }
+    }
+}
+
+/// The text with a period, unless it ends a sentence already.
+priv fn ended(text: str) -> str { if text.ends_with(".") || text.ends_with("!") || text.ends_with("?") { text.clone() } else { "$text." } }

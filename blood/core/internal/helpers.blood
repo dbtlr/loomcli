@@ -48,18 +48,21 @@ priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need,
 pub fn content(mut c: loom.CommandNode, f: Facts, amount: str) {
     let several = amount == "many"
     let a = f.attrs
-    let needed: loom.Need = if amount == "one" { .Required } else { .Optional }
+    let needed: loom.Need = if amount == "one" || a.required { .Required } else { .Optional }
     let most: Option<u64> = if a.max >= 0 { .Some(a.max.to_u64()) } else { .None }
     let least: Option<u64> = if a.min >= 0 { .Some(a.min.to_u64()) } else { .None }
     if a.positional {
         c.arguments.push(loom.ArgumentNode {
             name: f.name.clone(), description: f.doc.clone(), need: needed, variadic: several
-            content: true, stdin: a.stdin, min: least, max: most
+            content: true, stdin: a.stdin, min: least, max: most, schema: source_schema()
         })
     } else {
-        c.options.push(loom.OptionNode { need: needed, multiple: several, min: least, max: most, ..option(f, .Content { stdin: a.stdin }) })
+        c.options.push(loom.OptionNode { need: needed, multiple: several, min: least, max: most, schema: source_schema(), ..option(f, .Content { stdin: a.stdin }) })
     }
 }
+
+/// The word that names a source: a path, or `-`.
+priv fn source_schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"minLength":1,"type":"string"}"#) }
 
 /// A field that always holds a value. One with a default is optional to an operator.
 pub fn required<T: loom.Value>(mut c: loom.CommandNode, f: Facts) {
@@ -163,14 +166,20 @@ pub fn read_flag(inv: loom.Invocation, f: Facts) -> bool {
 /// The sources the run prepared, or what it found wrong with them.
 pub fn read_contents(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<loom.Content> {
     let problems: Vec<loom.Problem> = []
+    let from = ""
     if f.attrs.positional {
         for b in inv.parsed.arguments { if b.name == f.name { problems = b.problems.clone() } }
-    } else if held(inv, f.name) is .Some(i) { problems = inv.parsed.options[i].problems.clone() }
+    } else if held(inv, f.name) is .Some(i) {
+        problems = inv.parsed.options[i].problems.clone()
+        from = inv.parsed.options[i].directory.clone()
+    }
     for p in problems {
         let place = if p.at is .Some(n) { " at $n" } else { "" }
         issues.all.push(loom.Issue { message: p.message.clone(), subject: "${called(inv, f)}$place" })
     }
-    [loom.Content.of_word(w) for w in words_of(inv, f)]
+    let words = words_of(inv, f)
+    if words.len() == 0 && problems.len() == 0 && f.attrs.required { missing(inv, f, mut issues) }
+    [loom.Content.of_word(w, from) for w in words]
 }
 
 pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {

@@ -1,0 +1,137 @@
+/// The keys of a file its published schema does not describe, and how a line shows one.
+namespace loom.config
+
+/// Deeper than any schema describes, and shallow enough for the stack.
+priv const DEEPEST: u64 = 200
+
+/// The path of each unknown key, in the order the file holds them.
+priv fn unknown_keys(d: loom.formats.Document, root: std.json.Value) -> Vec<Vec<loom.formats.Step>> {
+    let out: Vec<Vec<loom.formats.Step>> = []
+    let path: Vec<loom.formats.Step> = []
+    let above: Vec<u64> = []
+    visit(d, d.root, leaves(root, root), root, mut path, mut above, mut out)
+    out
+}
+
+priv fn visit(d: loom.formats.Document, node: u64, shapes: Vec<std.json.Value>, root: std.json.Value, mut path: Vec<loom.formats.Step>, mut above: Vec<u64>, mut out: Vec<Vec<loom.formats.Step>>) {
+    // A YAML alias can put a value inside itself.
+    if above.contains(node) || above.len() >= DEEPEST { return }
+    above.push(node)
+    match d.value(node) {
+        .Object { entries } => for e in entries {
+            let reached = step_into(shapes, e.key, root)
+            if reached is .Unchecked { continue }
+            path.push(.Key { key: e.key.clone() })
+            if reached is .Held { shapes: next } {
+                visit(d, e.node, next, root, mut path, mut above, mut out)
+            } else {
+                out.push(path.clone())
+            }
+            path.truncate(path.len() - 1)
+        }
+        .Array { items, .. } => if !shapes.any({ s => is_any(s) }) {
+            for i in items {
+                let .Some(next) = item_shapes(shapes, i.index, root) else { continue }
+                path.push(.Index { index: i.index })
+                visit(d, i.node, next, root, mut path, mut above, mut out)
+                path.truncate(path.len() - 1)
+            }
+        }
+        _ => ()
+    }
+    above.truncate(above.len() - 1)
+}
+
+/// The shapes of an array's item, or `.None` when one takes anything there.
+priv fn item_shapes(shapes: Vec<std.json.Value>, index: u64, root: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let out: Vec<std.json.Value> = []
+    let arrays = false
+    for s in shapes {
+        if !is_array_shape(s) { continue }
+        arrays = true
+        let item: Option<std.json.Value> = .None
+        if s.get_view("prefixItems") is .Some(all) && all.is_array() { item = try all.at(index) }
+        if item is .None && s.get_view("items") is .Some(each) { item = .Some(each.to_owned()) }
+        let .Some(found) = item else { return .None }
+        if !found.is_object() { return .None }
+        out.append_move(leaves(found, root))
+    }
+    if arrays { .Some(out) } else { .None }
+}
+
+/// A path as a line shows it: keys joined by dots, and an item by its place in the file.
+priv fn shown_path(path: [loom.formats.Step]) -> str { path_text(path, false) }
+
+/// The same for an unknown key, where a character nobody sees shows as its code point.
+priv fn shown_unknown(path: [loom.formats.Step]) -> str { path_text(path, true) }
+
+priv fn path_text(path: [loom.formats.Step], unknown: bool) -> str {
+    let out = ""
+    for i in 0..path.len {
+        match path[i] {
+            .Index { index } => out.push("[$index]")
+            .Key { key } => {
+                if i > 0 { out.push(".") }
+                out.push(if unknown { visible_key(key) } else { key.clone() })
+            }
+        }
+    }
+    out
+}
+
+priv fn visible_key(key: str) -> str {
+    let all: Vec<u32> = []
+    for c in key.chars() {
+        let u: u32 = c
+        all.push(u)
+    }
+    let first: u64 = 0
+    while first < all.len() && is_space(all[first]) { first += 1 }
+    let last = all.len()
+    while last > first && is_space(all[last - 1]) { last -= 1 }
+    let plain = all.len() > 0 && first == 0 && last == all.len()
+    if plain && !all.any({ u => is_unseen(u, false) }) { return key.clone() }
+    let out = "\""
+    let at: u64 = 0
+    for c in key.chars() {
+        let u: u32 = c
+        if u == '"' || u == '\\' {
+            out.push("\\")
+            std.text.push_char(mut out, c)
+        } else if is_unseen(u, at < first || at >= last) {
+            let digits = std.text.Builder.with_capacity(8)
+            digits.push_hex(u.to_u64(), 4, .Upper)
+            out.push("U+${digits.finish()}")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+        at += 1
+    }
+    out.push("\"")
+    out
+}
+
+/// Whether a reader cannot see a character. One that prints as an escape anyway keeps its escape.
+priv fn is_unseen(u: u32, edge: bool) -> bool {
+    let escaped = u < 0x20 || (u >= 0x7f && u <= 0x9f) || u == 0x2028 || u == 0x2029 || (u >= 0x202a && u <= 0x202e)
+        || (u >= 0x2066 && u <= 0x2069) || u == 0x200e || u == 0x200f || u == 0x61c
+    !escaped && ((u != 0x20 && (is_space_separator(u) || is_format(u))) || (edge && is_space(u)))
+}
+
+priv fn is_space_separator(u: u32) -> bool {
+    u == 0x20 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a) || u == 0x202f || u == 0x205f || u == 0x3000
+}
+
+/// Whitespace as JavaScript counts it.
+priv fn is_space(u: u32) -> bool {
+    (u >= 0x09 && u <= 0x0d) || u == 0x2028 || u == 0x2029 || u == 0xfeff || is_space_separator(u)
+}
+
+/// Unicode's format characters, which std has no table of.
+priv fn is_format(u: u32) -> bool {
+    u == 0xad || (u >= 0x600 && u <= 0x605) || u == 0x61c || u == 0x6dd || u == 0x70f || u == 0x890 || u == 0x891
+        || u == 0x8e2 || u == 0x180e || (u >= 0x200b && u <= 0x200f) || (u >= 0x202a && u <= 0x202e)
+        || (u >= 0x2060 && u <= 0x2064) || (u >= 0x2066 && u <= 0x206f) || u == 0xfeff || (u >= 0xfff9 && u <= 0xfffb)
+        || u == 0x110bd || u == 0x110cd || (u >= 0x13430 && u <= 0x1343f) || (u >= 0x1bca0 && u <= 0x1bca3)
+        || (u >= 0x1d173 && u <= 0x1d17a) || u == 0xe0001 || (u >= 0xe0020 && u <= 0xe007f)
+}

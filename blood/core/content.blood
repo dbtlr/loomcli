@@ -56,14 +56,16 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio 
         if inv.parsed.faulted.contains(o.name) { continue }
         let words: Vec<Vec<u8>> = []
         let at: Option<u64> = .None
+        let from = ""
         for i in 0..inv.parsed.options.len() {
             let h = inv.parsed.options[i]
             if h.name != o.name || h.global { continue }
             at = .Some(i)
+            from = h.directory.clone()
             for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
         }
         let least = if o.need == .Required { std.num.max(o.min ?? 0, 1) } else { o.min ?? 0 }
-        let problems = sources(mut words, Wanted { stdin, several: o.multiple, min: least, max: o.max })
+        let problems = sources(mut words, Wanted { stdin, several: o.multiple, min: least, max: o.max }, from)
         if words.len() == 0 && problems.len() == 0 { continue }
         let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]
         if at is .Some(i) {
@@ -76,7 +78,8 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio 
 }
 
 /// Adds stdin where the input takes it and nobody named it, then says what is wrong with the sources.
-priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted) -> Vec<Problem> needs { std.sys.Fs, std.sys.Stdio } {
+/// A relative path starts from `from`, or from the working folder when it is empty.
+priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted, from: str = "") -> Vec<Problem> needs { std.sys.Fs, std.sys.Stdio } {
     let piped = !std.sys.Stdio.is_tty(0)
     let named = words.any({ x => is_stdin_word(x) })
     if w.stdin && piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
@@ -91,7 +94,7 @@ priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted) -> Vec<Problem> needs { std.
         if is_stdin_word(words[i]) {
             if !w.stdin { out.push(Problem { at, message: "This input accepts file paths only. Use ./- for a file named -." }) }
                 else if !piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
-        } else if !readable(words[i]) {
+        } else if !readable(path_from(from, words[i])) {
             out.push(Problem { at, message: UNREADABLE.clone() })
         }
     }
@@ -120,9 +123,13 @@ priv fn readable(word: [u8]) -> bool needs { std.sys.Fs } {
     }
 }
 
-/// The source a prepared word names.
-pub fn Content.of_word(word: [u8]) -> Content {
+priv fn path_from(from: str, word: [u8]) -> Vec<u8> {
+    if from.is_empty() || word.len == 0 { return word.to_vec() }
+    std.path.OsPath.from_str(from).join(word).view_of().to_vec()
+}
+
+/// The source a prepared word names, whose relative path starts from `from` when that is not empty.
+pub fn Content.of_word(word: [u8], from: str = "") -> Content {
     if is_stdin_word(word) { return Content { name: "stdin" } }
-    let name = display_word(word)
-    Content { path: .Some(name.clone()), name }
+    Content { path: .Some(display_word(path_from(from, word))), name: display_word(word) }
 }

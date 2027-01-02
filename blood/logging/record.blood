@@ -1,0 +1,79 @@
+/// One event as a line of JSON.
+namespace loom.logging
+
+/// An event as it was logged, before the run it belongs to is known.
+priv struct Event {
+    time: std.time.Timestamp
+    /// `.None` is above every level: a mistake of the application's author.
+    level: Option<std.log.Level>
+    message: str
+    fields: Vec<std.log.OwnedField>
+    plugin: str = ""
+    failure: Option<loom.FailureForm> = .None
+}
+
+/// What every record of one run repeats.
+priv struct Run { id: str, application: str, version: str, path: Vec<str> }
+
+/// A whole number past this is written as text, because a JSON reader may round it.
+priv const EXACT: u64 = 9_007_199_254_740_991
+
+priv fn value_of(v: std.log.Value) -> std.json.Value {
+    match v {
+        .Str(s) => .Str(s.clone())
+        .Bool(b) => .Bool { value: b }
+        .Uint(n) => if n > EXACT { .Str("$n") } else { std.json.Value.from_u64(n) }
+        .Int(n) => if n > EXACT.to_i64() || n < 0 - EXACT.to_i64() { .Str("$n") } else { std.json.Value.from_i64(n) }
+        .Float(x) => if std.f64.is_finite(x) { std.json.Value.from_f64(x) } else { .Null }
+    }
+}
+
+priv fn strings(all: Vec<str>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for s in all { out.push(.Str(s.clone())) }
+    .List(out)
+}
+
+/// UTC with three digits of a second, whatever the clock gives.
+priv fn time_text(t: std.time.Timestamp) -> str {
+    let second: i64 = 1_000_000_000
+    let rest = ((t.ns % second) + second) % second
+    // The first second of the range has none before it.
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: t.ns.saturating_sub(rest) })
+    let ms = (rest / 1_000_000).to_u64()
+    let head = if whole.ends_with("Z") { whole[0..whole.len() - 1].clone() } else { whole }
+    "$head.${ms / 100}${ms / 10 % 10}${ms % 10}Z"
+}
+
+/// The record's keys keep one order, so that lines can be compared. It ends with a line break.
+priv fn record_of(e: Event, run: Run) -> str {
+    let o = std.json.object()
+    o.push("time", .Str(time_text(e.time)))
+    o.push("level", .Str(if e.level is .Some(l) { level_name(l) } else { "fatal" }))
+    o.push("message", .Str(e.message.clone()))
+    let fields = std.json.object()
+    for f in e.fields { fields.push(f.key, value_of(f.value)) }
+    o.push("fields", std.json.ObjectBuilder.finish(move fields))
+    let app = std.json.object()
+    app.push("name", .Str(run.application.clone()))
+    app.push("version", .Str(run.version.clone()))
+    o.push("application", std.json.ObjectBuilder.finish(move app))
+    o.push("run", .Str(run.id.clone()))
+    o.push("path", strings(run.path))
+    o.push("plugin", if e.plugin.is_empty() { .Null } else { .Str(e.plugin.clone()) })
+    if e.failure is .Some(f) {
+        let form = std.json.object()
+        form.push("code", .Str(f.code.clone()))
+        form.push("exitCode", std.json.Value.from_u64(f.exit.to_u64()))
+        form.push("message", .Str(f.message.clone()))
+        form.push("hints", strings(f.hints))
+        o.push("failure", std.json.ObjectBuilder.finish(move form))
+        if e.level.is_none() {
+            let defect = std.json.object()
+            defect.push("name", .Str("InternalError"))
+            defect.push("message", .Str(f.message.clone()))
+            o.push("defect", std.json.ObjectBuilder.finish(move defect))
+        }
+    }
+    "${loom.views.stringify(std.json.ObjectBuilder.finish(move o))}\n"
+}

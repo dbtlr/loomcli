@@ -1,0 +1,247 @@
+namespace loom.logging.lib_tests
+
+@derive(loom.Command, Copy)
+enum App {
+    /// Log at every level.
+    Log(Nothing)
+    /// Log fields of every kind.
+    Odd(Nothing)
+    /// Fail with a sentence.
+    Fail(Nothing)
+    /// Fail as a defect.
+    Broken(Nothing)
+    /// Log one long event many times.
+    Fill(Nothing)
+    /// Log nothing.
+    Quiet(Nothing)
+}
+
+@derive(loom.Command, Copy)
+struct Nothing { plain: bool }
+
+layer Live: loom.App needs { loom.Out, std.Log } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "my-tool"
+        g.version = "1.2.0"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Log(_) => {
+                std.Log.trace("One.")
+                std.Log.debug("Two.")
+                std.Log.info("Three {n}.", [.Uint("n", 3)])
+                std.Log.warn("Four.")
+                std.Log.error("Five.")
+            }
+            .Odd(_) => std.Log.log(.Info, "@acme/plugin", "Odd \u{e9} \u{1}", [
+                .Str("text", "caf\u{e9} \u{2028}\"\\\n\u{7f}"), .Float("ratio", 1.5), .Float("none", std.f64.NAN), .Bool("on", true)
+                .Int("low", -4), .Uint("big", 18_446_744_073_709_551_615), .Str("password", "hunter2"), .Str("session.token", "abc")
+            ])
+            .Fail(_) => fail loom.Failure.fatal("The run failed.")
+            .Broken(_) => fail loom.Failure.new("internal", "The action broke.")
+            .Fill(_) => for i in 0..6 { std.Log.info("Event {i} ......................................................", [.Uint("i", i)]) }
+            .Quiet(_) => ()
+        }
+        .Done
+    }
+}
+
+layer Installed = { std.sys.Clock.Fixed, std.sys.Random.Fixed, loom.logging.Log, Live, loom.logging.Plugin, loom.display.Verbose }
+
+const FILE: str = "/h/.local/state/my-tool/my-tool.jsonl"
+
+fn run(line: str, env: Vec<(str, str)> = []) -> loom.testing.Ran needs { loom.App, loom.Host, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    std.sys.Env.Test.set("HOME", "/h")
+    for (name, value) in env { std.sys.Env.Test.set(name, value) }
+    loom.testing.run(line)
+}
+
+fn records(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    [std.json.Value.parse(l) ?? .Null for l in (std.sys.Fs.read_text(path) ?? "").split("\n") if !l.is_empty()]
+}
+
+fn levels(path: str) -> str needs { std.sys.Fs } { std.text.join([text(r, "level") for r in records(path)], " ") }
+
+fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+fn hint(path: str) -> str needs { std.sys.Fs } {
+    let all = records(path)
+    "Read the log of this run in $path (run ${text(all[all.len() - 1], "run")}).\n"
+}
+
+test "each event at or above the level is one line of JSON" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed } {
+        let r = run("log")
+        assert r.exit == 0 && r.out == "" && r.err == ""
+        assert levels(FILE) == "info warn error"
+        let first = std.sys.Fs.read_text(FILE)?.split("\n")[0].clone()
+        let id = text(records(FILE)[0], "run")
+        assert id.len() == 32
+        assert first == "{\"time\":\"1970-01-01T00:00:00.000Z\",\"level\":\"info\",\"message\":\"Three {n}.\",\"fields\":{\"n\":3},\"application\":{\"name\":\"my-tool\",\"version\":\"1.2.0\"},\"run\":\"$id\",\"path\":[\"log\"],\"plugin\":null}"
+    }
+}
+
+test "a field keeps its value, and a redacted one shows nowhere" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { redact: ["password", "session"] }), Installed } {
+        let r = run("odd -v")
+        let line = std.sys.Fs.read_text(FILE)?
+        assert line.contains("\"message\":\"Odd \u{e9} \\u0001\",\"fields\":{\"text\":\"caf\u{e9} \u{2028}\\\"\\\\\\n\u{7f}\",\"ratio\":1.5,\"none\":null,\"on\":true,\"low\":-4,\"big\":\"18446744073709551615\",\"password\":\"[Redacted]\",\"session.token\":\"[Redacted]\"}")
+        assert line.contains("\"plugin\":\"@acme/plugin\"")
+        for secret in ["hunter2", "abc"] { assert !line.contains(secret) && !r.err.contains(secret) }
+        assert r.err.contains("password=[Redacted]")
+    }
+}
+
+test "a failure is recorded and points at its file" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed } {
+        let r = run("fail")
+        assert r.exit == 1 && r.err == "The run failed.\n${hint(FILE)}"
+        let all = records(FILE)
+        assert all.len() == 1 && text(all[0], "level") == "error" && text(all[0], "message") == "The run failed."
+        assert std.sys.Fs.read_text(FILE)?.ends_with("\"plugin\":null,\"failure\":{\"code\":\"fatal\",\"exitCode\":1,\"message\":\"The run failed.\",\"hints\":[]}}\n")
+        // A mistake on the command line is recorded, and its own sentence is enough.
+        let usage = run("fail --nope")
+        assert usage.exit == 2 && !usage.err.contains("Read the log") && records(FILE).len() == 2
+    }
+}
+
+test "a defect is written whatever the level" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { level: .Error })], failure_hint: .Defects }), Installed } {
+        assert run("fail").err == "The run failed.\n"
+        assert run("broken").err == "The action broke.\n${hint(FILE)}"
+        assert levels(FILE) == "error fatal"
+        assert std.sys.Fs.read_text(FILE)?.ends_with("\"defect\":{\"name\":\"InternalError\",\"message\":\"The action broke.\"}}\n")
+    }
+}
+
+test "the variables change the files' level and the first file" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile {}), .File(loom.logging.LogFile { file: "audit" })] }), Installed } {
+        let r = run("log", [("MY_TOOL_LOG_LEVEL", " Trace "), ("MY_TOOL_LOG_FILE", "~/out/report.jsonl")])
+        assert r.exit == 0 && r.err == ""
+        assert levels("/h/out/report.jsonl") == "trace debug info warn error"
+        assert levels("/h/.local/state/my-tool/audit") == "trace debug info warn error"
+        assert !std.sys.Fs.exists(FILE)?
+    }
+}
+
+test "a variable that cannot be used warns once and changes nothing" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed } {
+        std.sys.Fs.make_dir_all("/h/folder")?
+        let r = run("log", [("MY_TOOL_LOG_LEVEL", "verbose"), ("MY_TOOL_LOG_FILE", "/h/folder")])
+        assert r.exit == 0 && levels(FILE) == "info warn error"
+        assert r.err == "\u{26a0} Cannot use MY_TOOL_LOG_LEVEL=verbose as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n\u{26a0} Cannot append to the log file /h/folder named by MY_TOOL_LOG_FILE. Set it to a writable file path; using the application's log file for this run.\n"
+        assert run("quiet").err == ""
+    }
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { level_env: .Named { name: "DETAIL" }, file_env: .Off }), Installed } {
+        assert run("log", [("DETAIL", "error"), ("MY_TOOL_LOG_FILE", "/h/folder")]).err == ""
+        assert levels(FILE) == "error"
+    }
+}
+
+test "the lines about the log show at -v and are not recorded" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { level: .Trace, max_bytes: 400, keep: 1 })] }), Installed } {
+        let r = run("log -vv")
+        assert r.err.contains("  \u{2506} One.\n\u{203a} Logging to $FILE.\n\u{203a} Two.\n")
+        assert r.err.contains("  \u{2506} Rotated $FILE.\n")
+        assert !std.sys.Fs.read_text(FILE)?.contains("Rotated")
+    }
+}
+
+test "a full file moves to its copies, and the oldest goes" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { max_bytes: 300, keep: 2 })] }), Installed } {
+        assert run("fill").exit == 0
+        let kept = [text(records("/h/.local/state/my-tool/my-tool$n.jsonl")[0], "message") for n in ["", ".1", ".2"]]
+        assert kept.len() == 3 && !std.sys.Fs.exists("/h/.local/state/my-tool/my-tool.3.jsonl")?
+        for (n, i) in [("", "5"), (".1", "4"), (".2", "3")] {
+            assert std.sys.Fs.read_text("/h/.local/state/my-tool/my-tool$n.jsonl")?.contains("{\"i\":$i}")
+        }
+    }
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { max_bytes: 300, keep: 0 })] }), Installed } {
+        assert run("fill").exit == 0 && records(FILE).len() == 1
+        assert !std.sys.Fs.exists("/h/.local/state/my-tool/my-tool.1.jsonl")?
+    }
+}
+
+test "a log that cannot be written never fails the run" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed } {
+        std.sys.write_text("/h", "a file where home should be")?
+        let r = run("log")
+        assert r.exit == 0 && r.err == ""
+        assert loom.logging.Records.trouble() is .Some(t) && t.message() == "Cannot append to the log file \"$FILE\"."
+        // A failure that was not recorded names no file.
+        assert run("fail").err == "The run failed.\n"
+        std.sys.Env.Test.set("HOME", "relative")
+        assert loom.testing.run("log").exit == 0
+        assert loom.logging.Records.trouble() is .Some(t) && t.message() == "Cannot resolve the log directory because HOME is not set."
+    }
+}
+
+test "the console takes the same bytes and keeps stdout clean" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.Console { level: .Warn }, .File(loom.logging.LogFile { level: .Warn })] }), Installed } {
+        let r = run("log")
+        assert r.out == "" && r.err == std.sys.Fs.read_text(FILE)?
+        assert levels(FILE) == "warn error"
+    }
+}
+
+test "a system service logs in its account's folder" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed } {
+        let r = run("log", [("MY_TOOL_SYSTEM_SERVICE", "{\"account\":\"web\",\"uid\":7,\"home\":\"/srv/web\"}")])
+        let logs = if std.os.target() is .MacOs { "/Library/Logs" } else { "/var/log" }
+        assert r.exit == 0 && levels("$logs/my-tool/web/my-tool.jsonl") == "info warn error"
+    }
+}
+
+/// An action that runs another Command by name between two events of its own.
+layer Nesting: loom.App needs { loom.App, loom.Host, std.Log } {
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if inv.by_name || inv.path != ["quiet"] { return loom.App.dispatch(inv)? }
+        std.Log.info("Before.")
+        for path in ["log", "fail"] { let _ = loom.call(inv.graph, inv.env, loom.Call { path: [path.clone()] }) }
+        std.Log.info("After.")
+        .Done
+    }
+    ..
+}
+
+/// Names each run apart, where the fixed source gives every one the same bytes.
+layer Counting: std.sys.Random {
+    let n: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn bytes(count: u64) -> Vec<u8> fails { std.os.Errno } {
+        let now = std.sync.Shared.with_mutex(n) { mut x => x += 1; x }
+        Vec.filled(count, now.to_u8())
+    }
+}
+
+test "a call by name is a run of its own inside the one around it" {
+    provide {
+        loom.testing.World, std.sys.Clock.Fixed, Counting, loom.logging.Live(loom.logging.Settings {}), loom.logging.Log, Live, loom.logging.Plugin, Nesting
+    } {
+        assert run("quiet").exit == 0
+        let seen = ["${text(r, "run")[0..2]} ${text(r, "message")}" for r in records(FILE)]
+        assert seen == ["01 Before.", "02 Three {n}.", "02 Four.", "02 Five.", "03 The run failed.", "01 After."]
+    }
+}
+
+test "the dotenv files decide where a run logs, from its first event" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed, loom.dotenv.Plugin(.All) } {
+        std.sys.write_text(".env", "MY_TOOL_LOG_FILE=/h/env.jsonl\nMY_TOOL_LOG_LEVEL=debug\n")?
+        assert run("log").exit == 0
+        let all = records("/h/env.jsonl")
+        assert text(all[0], "message") == "Imported {count} variables from {file}." && all.len() == 5
+        assert !std.sys.Fs.exists(FILE)?
+    }
+}
+
+test "the root Command says which files it writes" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "a", level: .Debug, mode: .Some(0o640) })], file_env: .Off }), Installed } {
+        let found = [std.json.encode<std.json.Value>(e.value) for e in loom.graph().root.extensions if e.identity == loom.logging.FILES]
+        assert found == ["{\"fileEnv\":false,\"files\":[{\"file\":\"a\",\"level\":\"debug\",\"mode\":416}]}"]
+    }
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings { redact: [".password"] }), Installed } {
+        let r = run("log")
+        assert r.exit == 1 && r.err == "my-tool: The Application redacts \".password\", which is not a dotted path of nonempty keys.\n"
+    }
+}

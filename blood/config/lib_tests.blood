@@ -1,0 +1,290 @@
+namespace loom.config.lib_tests
+
+@derive(std.Json, std.JsonSchema)
+struct Hook { retries: Option<u64>, url: Option<str> }
+
+@derive(std.Json, std.JsonSchema)
+struct Source { harness: str, dir: Option<str> }
+
+@derive(std.Json, std.JsonSchema, Copy)
+enum Mode { Fast, Slow }
+
+@derive(std.Json, std.JsonSchema)
+struct Collector {
+    minBytes: Option<str>
+    wide: Option<bool>
+    tags: Vec<str> = []
+    size: Vec<u64> = []
+    level: Option<u64>
+    delivery: Option<Hook>
+    sources: Vec<Source> = []
+    mode: Option<Mode>
+    extras: Option<std.json.Value>
+}
+
+@derive(loom.Command)
+enum App {
+    /// Show the linked options.
+    Show(ShowArgs)
+    /// Show the rest of the file.
+    Rest(RestArgs)
+}
+
+@derive(loom.Command)
+struct ShowArgs {
+    @loom.Command(default: "0") min_bytes: str
+    wide: bool
+    tag: Vec<str>
+    @loom.Command(count: true) level: u64
+    hook: Option<str>
+}
+
+@derive(loom.Command, Copy)
+struct RestArgs { plain: bool }
+
+layer Holds: loom.config.Schema {
+    fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<Collector>(json) }
+    fn schema() -> Option<std.json.Value> { loom.config.schema_of<Collector>() }
+}
+
+layer Live: loom.App needs { loom.Out, loom.config.File } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+        let _ = g.command_mut(["show"]) { mut c =>
+            for (name, path) in [("min-bytes", "minBytes"), ("wide", "wide"), ("tag", "tags"), ("level", "level"), ("hook", "delivery.url")] {
+                assert loom.config.link_option(mut c, name, path)
+            }
+        }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Show(a) => loom.print("${a.min_bytes} ${a.wide} [${std.text.join(a.tag, ",")}] ${a.level} ${a.hook ?? "-"}")?
+            .Rest(_) => loom.print(loom.style.escape(std.json.encode<Collector>(loom.config.read<Collector>(inv)?)))?
+        }
+        .Done
+    }
+}
+
+layer Installed = { Holds, Live, loom.config.Plugin, loom.display.Verbose }
+
+
+
+fn all() -> loom.config.Settings { loom.config.Settings { file: ".app.{toml,yaml,json}", formats: [.Toml, .Yaml], short: "c" } }
+
+fn write(path: str, text: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/") ?? ()
+    std.sys.write_text(path, text) ?? ()
+}
+
+/// Runs a line with `.app.json` holding `json`.
+fn with_file(json: str, line: str) -> loom.testing.Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+    write(".app.json", json)
+    loom.testing.run(line)
+}
+
+const READ: str = "\u{203a} Read configuration from .app.json.\n"
+
+test "a file fills the options linked to its keys" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let r = with_file(r#"{"minBytes":"5","wide":true,"tags":["a","b"],"level":3,"delivery":{"url":"x"}}"#, "show")
+        assert r.exit == 0 && r.err == "" && r.out == "5 true [a,b] 3 x\n"
+        // The command line wins, one option at a time.
+        assert with_file(r#"{"minBytes":"5","wide":true}"#, "show --min-bytes 7").out == "7 true [] 0 -\n"
+        assert with_file(r#"{"minBytes":"5"}"#, "show --no-config").out == "0 false [] 0 -\n"
+    }
+}
+
+test "every format gives an option the same words" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        write("/a.toml", "minBytes = \"9\"\ntags = [\"x\"]\n[delivery]\nurl = \"u\"\n")
+        write("/a.yaml", "minBytes: '9'\ntags: [x]\ndelivery: {url: u}\n")
+        for file in ["/a.toml", "/a.yaml"] { assert loom.testing.run("show -c $file").out == "9 false [x] 0 u\n" }
+    }
+}
+
+test "an action reads the rest of the file through its type" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let none = loom.testing.run("rest")
+        assert none.exit == 0 && none.err == "" && none.out.contains("\"delivery\":null")
+        assert with_file(r#"{"$schema":"u","delivery":{"retries":2},"extras":{"a":[1]},"mode":"Slow"}"#, "rest").out
+            == "{\"minBytes\":null,\"wide\":null,\"tags\":[],\"size\":[],\"level\":null,\"delivery\":{\"retries\":2,\"url\":null},\"sources\":[],\"mode\":\"Slow\",\"extras\":{\"a\":[1]}}\n"
+    }
+}
+
+test "a rejected value goes and the rest stays" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let r = with_file(r#"{"minBytes":"5","delivery":{"retries":"three","url":"x"},"mode":"Other"}"#, "show -v")
+        assert r.exit == 0 && r.out == "5 false [] 0 x\n"
+        assert r.err == "$READ\u{203a} Ignored delivery.retries in .app.json: Invalid input: expected int, received string\n\u{203a} Ignored mode in .app.json: Invalid option: expected one of \"Fast\"|\"Slow\"\n"
+        // Nothing shows without -v.
+        assert with_file(r#"{"delivery":{"retries":"three"}}"#, "show").err == ""
+    }
+}
+
+test "an array item goes whole, under its place in the file" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let r = with_file(r#"{"sources":[{"dir":"a"},{"harness":"b"},{"harness":2},{"harness":"d"}]}"#, "rest -v")
+        assert r.out.contains("\"sources\":[{\"harness\":\"b\",\"dir\":null},{\"harness\":\"d\",\"dir\":null}]")
+        assert r.err == "$READ\u{203a} Ignored sources[0] in .app.json: Missing key: \"harness\"\n\u{203a} Ignored sources[2] in .app.json: Invalid input: expected string, received number\n"
+    }
+}
+
+test "an unknown key is named where no reader would see it" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let r = with_file("{\"min_bytes\":1,\"delivery\":{\"state\u{200b}Dir\":1,\" x\":2},\"extras\":{\"free\":1},\"\":0}", "rest -v")
+        let tail = "in .app.json: Unknown key. Check its spelling, or remove it.\n"
+        assert r.exit == 0
+        assert r.err == "$READ\u{203a} Ignored min_bytes $tail\u{203a} Ignored delivery.\"stateU+200BDir\" $tail\u{203a} Ignored delivery.\"U+0020x\" $tail\u{203a} Ignored \"\" $tail"
+    }
+}
+
+test "a value of another kind leaves its option alone" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings {}) } {
+        let r = with_file(r#"{"wide":null,"level":null,"tags":["a"],"delivery":{"url":null}}"#, "show -v")
+        assert r.exit == 0 && r.out == "0 false [a] 0 -\n"
+        assert r.err.contains("\u{203a} Ignored option \"--wide\" from wide in .app.json: Use true or false.\n")
+        assert r.err.contains("\u{203a} Ignored option \"--level\" from level in .app.json: Use a whole number of 0 or more.\n")
+        assert r.err.contains("\u{203a} Ignored option \"--hook\" from delivery.url in .app.json: Use a string or a number.\n")
+    }
+}
+
+test "strict settings fail the run with every problem" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings { strict: .All }) } {
+        let r = with_file(r#"{"delivery":{"retries":"three","webhok":"x"},"state":1,"sources":[{"dir":"a"}]}"#, "show -v")
+        assert r.exit == 2 && r.out == ""
+        assert r.err == "${READ}app: Configuration value delivery.retries in .app.json: Invalid input: expected int, received string. Correct the value, or remove it.\napp: Configuration value sources[0].harness in .app.json: Missing key: \"harness\". Correct the value, or remove it.\napp: Unknown key delivery.webhok in .app.json. Check its spelling, or remove it.\napp: Unknown key state in .app.json. Check its spelling, or remove it.\n"
+        // An action that reads the file first fails the same way.
+        let first = with_file(r#"{"state":1}"#, "rest")
+        assert first.exit == 2 && first.err == "app: Unknown key state in .app.json. Check its spelling, or remove it.\n"
+    }
+}
+
+test "a strict list covers what is under its paths" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings { strict: .Paths { listed: ["delivery"] } }) } {
+        let outside = with_file(r#"{"state":1,"mode":3}"#, "show")
+        assert outside.exit == 0 && outside.err == ""
+        let linked = with_file(r#"{"delivery":{"url":null}}"#, "show")
+        assert linked.exit == 2 && linked.err == "app: Option \"--hook\" (from delivery.url in .app.json): Use a string or a number.\n"
+    }
+}
+
+test "a named file that cannot be used fails the run" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings { short: "c", formats: [.Yaml] }) } {
+        write("bad.json", "{ x")
+        write("list.json", "[]")
+        write("dir.json/inside", "")
+        for (file, rest) in [
+            ("nope.json", "does not exist. Supply the path of an existing file.")
+            ("bad.json", "is not valid JSON at line 1, column 3. Correct its syntax, or supply another file.")
+            ("list.json", "does not hold a JSON object. Write its settings as one JSON object.")
+            ("dir.json", "could not be read. Supply a file this process can read.")
+            ("a.toml", "is TOML, which this application does not read. Supply a JSON or YAML file.")
+        ] {
+            let r = loom.testing.run("show -c $file")
+            assert r.exit == 2 && r.err == "app: Option \"--config\": File \"$file\" $rest\n"
+        }
+        let both = loom.testing.run("show -c bad.json --no-config")
+        assert both.exit == 2 && both.err == "app: Options \"--config\" and \"--no-config\" cannot be used together. Supply only one of them.\n"
+    }
+}
+
+test "a found file that cannot be used warns once, or fails a strict run" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let r = with_file("{ x", "show")
+        assert r.exit == 0 && r.out == "0 false [] 0 -\n"
+        assert r.err == "\u{26a0} Skipped .app.json: the file is not valid JSON at line 1, column 3, so this run reads no configuration. Correct its syntax, or remove it.\n"
+        let strict = (provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings { strict: .All }) } { with_file("{ x", "show") })
+        assert strict.exit == 2 && strict.err == "app: Configuration file .app.json is not valid JSON at line 1, column 3. Correct its syntax, or remove it.\n"
+    }
+}
+
+test "a command line that is already wrong reads no file for its own options" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let r = with_file("{ x", "show --nope")
+        assert r.exit == 2 && !r.err.contains("Skipped")
+        assert !with_file("{ x", "gone").err.contains("Skipped")
+    }
+}
+
+test "a mistake in the settings or a link ends every run" {
+    for (s, sentence) in [
+        (loom.config.Settings { file: "../x.json" }, "Plugin \"@loomcli/plugins/config\" file is not a relative path.")
+        (loom.config.Settings { file: ".t*" }, "Plugin \"@loomcli/plugins/config\" file holds glob syntax other than an extension of * or a brace list.")
+        (loom.config.Settings { file: ".a.{json,ini}" }, "Plugin \"@loomcli/plugins/config\" file lists an extension the plugin cannot read.")
+        (loom.config.Settings { file: ".a.toml" }, "Plugin \"@loomcli/plugins/config\" file names toml files, and formats holds no reader for them.")
+        (loom.config.Settings { env: "1X" }, "Plugin \"@loomcli/plugins/config\" env is not a variable name.")
+        (loom.config.Settings { scopes: [.Project { root: ["a/b"] }] }, "Plugin \"@loomcli/plugins/config\" root is not a file name.")
+        (loom.config.Settings { strict: .Paths { listed: ["a..b"] } }, "Plugin \"@loomcli/plugins/config\" strict lists a path that is not a dotted path of nonempty keys.")
+        (loom.config.Settings { strict: .Paths { listed: ["delivry"] } }, "Plugin \"@loomcli/plugins/config\" strict lists delivry, which the configuration schema does not hold.")
+        (loom.config.Settings { strict: .Paths { listed: ["sources.harness"] } }, "Plugin \"@loomcli/plugins/config\" strict lists sources.harness, which passes through the array at sources.")
+    ] {
+        provide { loom.testing.World, Installed, loom.config.Live(s) } {
+            let r = with_file("{}", "show")
+            assert r.exit == 1 && r.err == "app: $sentence\n"
+        }
+    }
+}
+
+layer Linked(path: str): loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(loom.OptionNode { name: "extra", kind: .Text { words: 1 }, extensions: [loom.config.link(path)] })
+    }
+    ..
+}
+
+test "a link the schema cannot fill ends every run" {
+    for (path, rest) in [("minBites", "minBites, which the configuration schema does not hold."), ("delivery", "delivery, which holds an object or null.")] {
+        provide { loom.testing.World, Holds, loom.config.Live(loom.config.Settings {}), Live, Linked(path), loom.config.Plugin } {
+            let r = loom.testing.run("show")
+            assert r.exit == 1 && r.err == "app: Global option \"extra\" links to $rest\n"
+        }
+    }
+    provide { loom.testing.World, Holds, loom.config.Live(loom.config.Settings {}), Live, Linked("extras.any"), loom.config.Plugin } {
+        assert loom.testing.run("show").exit == 0
+    }
+}
+
+test "the graph publishes the schema with its editor pointer" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let g = loom.graph()
+        let .Some(c) = g.configuration else { assert false; return }
+        let .Some(schema) = c.schema else { assert false; return }
+        assert std.json.encode<std.json.Value>(schema).starts_with("{\"$$schema\":\"${loom.DIALECT}\",\"type\":\"object\"")
+        assert schema.get("properties")?.get("$$schema")?.get("type")?.as_str() == .Some("string")
+    }
+}
+
+/// Aliases that share, nest and repeat values. None of them may stop the run.
+test "no file ends the process" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let deep = "extras: "
+        for _ in 0..400 { deep.push("[") }
+        for _ in 0..400 { deep.push("]") }
+        let wide = "a0: &a0 [x,x,x,x,x,x,x,x]\n"
+        for i in 1..9 { wide.push("a$i: &a$i [*a${i - 1},*a${i - 1},*a${i - 1},*a${i - 1},*a${i - 1},*a${i - 1},*a${i - 1},*a${i - 1}]\n") }
+        for text in [deep, wide, "delivery: &d {url: *d}\n", "sources: &s [*s]\n", "level: 1e400\n", "level: .nan\n", "size: [-1, 99999999999999999999999]\n", "\"\\0\": 1\n"] {
+            write(".app.yaml", text)
+            for line in ["show -vv", "rest -vv"] { assert loom.testing.run(line).exit == 0 }
+        }
+    }
+}
+
+/// A file that holds `url` and anything else, which an empty one does not.
+@derive(std.Json)
+struct Needy { url: str }
+
+layer Needs: loom.config.Schema { fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<Needy>(json) } }
+
+test "a type that rejects an empty file is its author's mistake" {
+    provide { loom.testing.World, Needs, loom.config.Live(loom.config.Settings {}), Live, loom.config.Plugin, loom.display.Verbose } {
+        assert with_file("{\"url\":\"x\"}", "show").exit == 0
+        // A missing key at the top removes every key before the type is blamed.
+        let r = with_file("{\"other\":1}", "show")
+        assert r.exit == 1 && r.out == ""
+        assert r.err == "The configuration schema rejects an empty file: Missing key: \"url\". Make every key optional, and keep every refinement true for an empty file.\n"
+        assert loom.testing.run("show --no-config").exit == 1
+    }
+}

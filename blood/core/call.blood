@@ -39,7 +39,7 @@ pub fn call(g: Graph, env: Environment, c: Call) -> Reply needs { App, Host } {
     let withdrawn = settle(mut inv, false)
     if !c.view.is_empty() && inv.view == piped_view(inv) { inv.view = c.view.clone() }
     let failure: Option<FailureForm> = .None
-    let exit = match move (try execute(grammar, inv, withdrawn)) {
+    let exit = match move (try execute(grammar, mut inv, withdrawn)) {
         .Ok(.Done) => 0
         .Ok(.Answered { exit }) => exit
         .Err(f) => {

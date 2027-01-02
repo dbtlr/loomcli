@@ -31,6 +31,12 @@ binds: blood
 | Self-update | The application's `main` supplies the HTTPS client and a TLS backend. The package itself lists the host access that Blood's `http` package asks for, which is the one exception to `caps: []`. | Blood refuses a dependency whose access exceeds the package's own, and its libraries never choose a TLS backend. |
 | Self-update | A page of text may hold 16 MiB and a program 1 GiB. More reads as no response. | A response without end would use all memory, and an allocation failure in Blood ends the process. |
 | Self-update | Checking that a folder can be written creates an empty file there and removes it, under `--check` too. | Asking the system directly, with `access(2)`, needs native code in Blood. |
+| Configuration | The application says what its file holds with a layer of `loom.config.Schema`, and an action reads the rest with `loom.config.read<T>`, so a wrong file is reported when the action asks for it. | A plugin is a layer, and a layer cannot be generic over the application's type. |
+| Configuration | A link to a key is checked only against the plugins inside `loom.config.Plugin`. | A layer does not see the layers that wrap it. |
+| Configuration | A YAML file whose aliases expand past 16 MiB reads the excess as null. | A small file could otherwise use all memory, and an allocation failure in Blood ends the process. |
+| Logging | `Records.trouble()` holds why the last lost record could not be written, in place of an `onError` callback. | Blood does not store functions. |
+| Logging | There is no OpenTelemetry destination. An application adds its own layer of `std.Log`. | Any layer of `std.Log` already sees every event. |
+| Logging | A record names a plugin by the event's `target`. | That is `std.Log`'s own field for who speaks. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -54,3 +60,8 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - Prompts have no view overrides and no translations, progress sends no events to an MCP client, and a child program's output cannot stream into a progress log.
 - There is no `onSuspend` or `onResume`. Questions handle Ctrl-Z themselves.
 - Reading piped input does not end when the run is cancelled, so Ctrl-C there waits out the 500 ms.
+- A log that a first run under `sudo` creates belongs to root, and the operator's later runs cannot append to it. Logging has no `user` and `group` settings. `std` can neither read nor change a file's owner.
+- A log file variable that names a file in a folder nobody may write to is found out at the first record, not at the start.
+- A relative path in a configuration file starts from that file's folder only for an input that reads the file's content, not for the path validators.
+- An empty list in a configuration file does not replace an option's default.
+- Dotenv and self-update log without a target, so their records name no plugin.
