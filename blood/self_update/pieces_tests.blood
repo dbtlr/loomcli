@@ -1,0 +1,63 @@
+/// The parts that need no machine: versions, tags, sums, the feed and a cache's times.
+namespace loom.self_update
+
+priv fn v(text: str) -> Version { parse_version(text) ?? Version { text: "unread", core: ["0", "0", "0"], prerelease: [] } }
+
+test "versions sort by SemVer precedence, whatever their size" {
+    let ordered = [
+        "1.0.0-0", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.2", "1.0.0-alpha.10", "1.0.0-alpha.beta", "1.0.0-beta"
+        "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.1.0", "2.0.0", "18446744073709551616.0.0", "18446744073709551617.0.0"
+    ]
+    for i in 1..ordered.len() {
+        assert v(ordered[i]).outranks(v(ordered[i - 1])) && !v(ordered[i - 1]).outranks(v(ordered[i]))
+    }
+    assert v("1.0.0+linux").equals(v("1.0.0"))
+    for bad in ["", "01.0.0", "1.0.0-01", "1.0", "1.0.0.0", "v1.0.0", "1.0.0+", "1.0.0-", "1.0.0-a..b", "1.0.0-é", "1.x.0", "+1.0.0"] { assert parse_version(bad).is_none() }
+}
+
+test "a version states its channel, and a channel is one identifier" {
+    for (text, channel) in [("1.6.0-next.2", "next"), ("1.0.0", "stable"), ("1.0.0-rc.1+build.5", "rc"), ("2.0.0-1", "1")] { assert v(text).channel() == channel }
+    for good in ["stable", "next", "1", "0", "beta-2"] { assert is_channel(good) }
+    for bad in ["", "01", "next.1", "a_b", "é"] { assert !is_channel(bad) }
+    assert version_of_tag("V1.0.0", "").is_none() && version_of_tag("notes/v1.0.0", "").is_none() && version_of_tag("notes/v1.0.0", "notes/").is_some()
+}
+
+test "SHA256SUMS lists an asset by its exact name" {
+    let (a, b) = (sha("a"), sha("b"))
+    assert listing_of("$a  notes-linux-x64\r\n$b *notes\n", "notes") == .Digest { hex: b.clone() }
+    assert listing_of("$a  notes\n$a *notes\n", "notes") == .Digest { hex: a.clone() }
+    assert listing_of("$a  notes\n$b  notes", "notes") == .Conflict
+    for line in ["", "${std.text.ascii_upper_str(a)}  notes", "$a notes", "$a\tnotes", "$a  no\rtes", "${a[1..]}  notes", "$a   notes", "$a  ./notes"] {
+        assert listing_of(line, "notes") == .Missing
+    }
+}
+
+test "a tag is decoded from a link and encoded once as a query" {
+    for (link, tag) in [("notes%2Fv1.5.0", "notes/v1.5.0"), ("v1.5.0%", "v1.5.0%"), ("v1%zz", "v1%zz"), ("%E2%82%AC", "€"), ("%FF", "%FF"), ("a+b", "a+b")] { assert decoded_tag(link) == tag }
+    assert encoded_query("notes/v1.5.0") == "notes%2Fv1.5.0" && encoded_query("v1+b~(x)*'!") == "v1%2Bb~(x)*'!" && encoded_query("%21") == "%2521"
+}
+
+test "the feed gives each tag of its own repository and no other link" {
+    let feed = "<link href=\"$ACME/releases\"/><link href=\"$ACME/releases/tag/v1.0.0\"/><content>&lt;a href=&quot;$ACME/releases/tag/v9.0.0&quot;&gt;</content><link href=\"https://github.com/other/repo/releases/tag/v2.0.0\"/><link href=\"https://github.com/Acme/Notes/releases/tag/sync/v3.0.0\"/><link href=\"$ACME/releases/tag/v4"
+    assert feed_tags(feed, "acme/notes") == ["v1.0.0", "sync/v3.0.0"]
+    assert tag_page("/acme/tools/releases/tag/").is_none() && tag_page("/acme/tools/releases").is_none() && tag_page("//tools/releases/tag/v1").is_none()
+}
+
+test "a cache's time is written and read in one form" {
+    let times: Vec<(i64, str)> = [(0, "1970-01-01T00:00:00.000Z"), (NOW, "2026-08-18T12:00:00.000Z"), (NOW + 120_999_999, "2026-08-18T12:00:00.120Z"), (NOW + 7_000_000, "2026-08-18T12:00:00.007Z")]
+    for (ns, text) in times {
+        let t = std.time.Timestamp { ns }
+        assert iso_time(t) == text && time_of(text) is .Some(read) && read.ns == ns - ns % 1_000_000
+    }
+    for bad in ["", "2026-08-18T12:00:00Z", "2026-08-18T14:00:00.000+02:00", "yesterday"] { assert time_of(bad).is_none() }
+}
+
+test "a formula comes from the nearest Cellar with a version below it" {
+    assert brew_formula("/opt/homebrew/Cellar/notes/1.0/bin/notes") == .Some("notes")
+    assert brew_formula("/a/Cellar/b/Cellar/c/1/notes") == .Some("c")
+    for path in ["/Cellar/notes/notes", "/opt/cellar/notes/1.0/notes", "/home/me/bin/notes", "/notes"] { assert brew_formula(path).is_none() }
+}
+
+test "a crate's file lies under folders its name gives" {
+    for (name, path) in [("a", "1/a"), ("Ab", "2/ab"), ("abc", "3/a/abc"), ("cargo", "ca/rg/cargo")] { assert index_path(name) == path }
+}

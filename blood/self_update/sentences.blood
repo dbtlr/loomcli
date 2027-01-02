@@ -1,0 +1,142 @@
+/// What an operator reads. Each sentence is the reference's, and each value it repeats is escaped.
+namespace loom.self_update
+
+priv const VERSION_ISSUE: str = "Supply a semantic version, such as 1.4.0."
+priv const CHANNEL_ISSUE: str = "Supply stable or a prerelease identifier, such as next."
+
+priv fn not_built(name: str) -> str {
+    "${loom.shown(name)} was not built as a release binary, so it cannot update itself. Update it the way you installed it."
+}
+
+priv fn no_release_facts(name: str) -> str {
+    let n = loom.shown(name)
+    "$n has no release facts, so it cannot check for updates. Install a release build of $n, then try again."
+}
+
+priv fn record_unresolved(name: str, variable: str) -> str {
+    let v = loom.shown(variable)
+    "${loom.shown(name)} cannot find its installation record because $v is not an absolute path. Set $v to an absolute path, then run self-update again."
+}
+
+priv fn cache_unresolved(name: str, variable: str) -> str {
+    let v = loom.shown(variable)
+    "${loom.shown(name)} cannot find its cache directory because $v is not an absolute path. Set $v to an absolute path."
+}
+
+priv fn other_installer(name: str) -> str {
+    "${loom.shown(name)} was installed some other way, so self-update cannot replace it. Update it the way you installed it."
+}
+
+priv fn managed(name: str, manager: str, command: Option<str>) -> str {
+    let m = loom.shown(manager)
+    let step = if command is .Some(c) { "Run ${loom.shown(c)}." } else { "Update it with $m." }
+    "${loom.shown(name)} was installed with $m, so self-update cannot replace it. $step"
+}
+
+priv fn missing(name: str, path: str) -> str {
+    "${loom.shown(name)} cannot find its binary at ${loom.shown_whole(path)}. Install it again with install.sh."
+}
+
+priv fn linked(name: str, path: str) -> str {
+    "${loom.shown(name)} at ${loom.shown_whole(path)} is a symbolic link, so self-update will not replace what it points to. Install it again with install.sh."
+}
+
+priv fn changed(name: str, path: str) -> str {
+    "${loom.shown(name)} at ${loom.shown_whole(path)} changed since it was installed, so self-update will not replace it. Install it again with install.sh."
+}
+
+priv fn unwritable(name: str, folder: str) -> str {
+    let n = loom.shown(name)
+    "$n cannot write to ${loom.shown_whole(folder)}. Run self-update as the user who installed $n."
+}
+
+/// `named` is the tag of a version the operator asked for, which a 404 tells them to check.
+priv fn request_failed(name: str, m: Missed, named: Option<str>) -> str {
+    let n = loom.shown(name)
+    let url = loom.shown_whole(m.url)
+    let again = "Run self-update again later."
+    match m.why {
+        .Insecure => "$n was redirected away from HTTPS while downloading $url. $again"
+        .TooMany => "$n was redirected too many times while downloading $url. $again"
+        .NoResponse => "$n could not download $url (no response). $again"
+        .Status { code } => {
+            if code == NOT_FOUND && named is .Some(tag) {
+                "$n could not download $url (404). Check that release ${loom.shown(tag)} exists, then run self-update again."
+            } else {
+                "$n could not download $url ($code). $again"
+            }
+        }
+    }
+}
+
+/// `option` is how an operator types the refresh, or `.None` when the application left it no spelling.
+priv fn cache_write(name: str, folder: str, option: Option<str>) -> str {
+    let step = if option is .Some(o) { ", then run self-update ${loom.shown(o)} again." } else { "." }
+    "${loom.shown(name)} could not write its update cache to ${loom.shown_whole(folder)}. Free space there or check its permissions$step"
+}
+
+priv fn conflict(asset: str, tag: str, repository: str) -> str {
+    "Release ${loom.shown(tag)} of ${loom.shown(repository)} lists ${loom.shown(asset)} twice in its SHA256SUMS with different digests. Run self-update again once the release is fixed."
+}
+
+priv fn mismatch(asset: str, tag: str, repository: str) -> str {
+    "${loom.shown(asset)} from ${loom.shown(tag)} of ${loom.shown(repository)} does not match its SHA256SUMS digest. Run self-update again later."
+}
+
+priv fn no_release(name: str, channel: str, repository: str) -> str {
+    let n = loom.shown(name)
+    "$n found no release on the ${loom.shown(channel)} channel of ${loom.shown(repository)}. Name a version to install, such as $n self-update 1.4.0."
+}
+
+priv fn not_listed(asset: str, tag: str, repository: str) -> str {
+    "Release ${loom.shown(tag)} of ${loom.shown(repository)} has no ${loom.shown(asset)} in its SHA256SUMS. Install a release that lists it, or ask its maintainers to publish one."
+}
+
+priv fn record_write(name: str, version: str) -> str {
+    "${loom.shown(name)} was updated to ${loom.shown(version)}, but its installation record could not be written. Install it again with install.sh."
+}
+
+priv fn binary_write(name: str, folder: str) -> str {
+    "${loom.shown(name)} could not write the new binary to ${loom.shown_whole(folder)}. Free space there or check its permissions, then run self-update again."
+}
+
+priv fn installed_line(name: str, running: str) -> str { "${loom.shown(name)} ${loom.shown(running)} is already installed." }
+
+priv fn newest_line(name: str, running: str, channel: str) -> str {
+    "${loom.shown(name)} ${loom.shown(running)} is the newest release on the ${loom.shown(channel)} channel."
+}
+
+priv fn newer_than_newest_line(r: Ready, found: str) -> str {
+    let n = loom.shown(r.name)
+    let f = loom.shown(found)
+    "$n ${loom.shown(r.running.text)} is newer than the newest release on the ${loom.shown(r.channel)} channel, $f. Name that version to install it: $n self-update $f."
+}
+
+priv fn can_install_line(name: str, named: str, running: str) -> str {
+    "${loom.shown(name)} can install ${loom.shown(named)} in place of ${loom.shown(running)}."
+}
+
+priv fn can_update_line(r: Ready, found: str) -> str {
+    "${loom.shown(r.name)} can update from ${loom.shown(r.running.text)} to ${loom.shown(found)} on the ${loom.shown(r.channel)} channel."
+}
+
+priv fn downloading_line(asset: str, tag: str, repository: str) -> str {
+    "Downloading ${loom.shown(asset)} from ${loom.shown(tag)} of ${loom.shown(repository)}."
+}
+
+priv fn updated_line(name: str, from: str, to: str) -> str { "Updated ${loom.shown(name)} from ${loom.shown(from)} to ${loom.shown(to)}." }
+
+priv struct Notice { name: str, newer: str, channel: str, running: str, command: str }
+
+priv fn notice_line(n: Notice) -> str {
+    "${loom.shown(n.name)} ${loom.shown(n.newer)} is available on the ${loom.shown(n.channel)} channel. Run ${loom.shown(n.command)} to update from ${loom.shown(n.running)}."
+}
+
+/// The two usage errors are escaped as a whole when the run reports them.
+priv fn refresh_conflict(option: str) -> str { "Option ${loom.quoted(option)} cannot be given with other inputs. Leave out the other inputs." }
+
+priv fn channel_conflict(option: str) -> str {
+    "Option ${loom.quoted(option)} cannot be given with a version. Leave out ${loom.escape_controls(option)}, or the version."
+}
+
+priv const NOTICE_ENV: str = "Plugin \"@loomcli/plugins/self-update\" setting \"notices.env\" is not an environment variable name. Name it with letters, digits, and underscores, not starting with a digit."

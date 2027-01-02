@@ -1,0 +1,195 @@
+/// How the running copy was installed, which decides whether it may be replaced and which command an
+/// operator is told to run.
+///
+/// The installer script records what it placed in `install.json`. A copy inside a Homebrew Cellar or
+/// Cargo's root belongs to that package manager, whatever a record says.
+namespace loom.self_update
+
+/// The largest record read.
+priv const MAX_RECORD: u64 = 1_048_576
+
+/// A crate as Cargo recorded it.
+@derive(std.Eq, std.Show)
+priv struct Crate { name: str, version: str, source: str }
+
+@derive(std.Eq, std.Show)
+priv enum Installed {
+    /// `digest` is `sha256:` and 64 hexadecimal digits.
+    Script { path: str, digest: str }
+    Brew { formula: Option<str> }
+    Cargo { crate: Option<Crate> }
+    Other { method: str }
+}
+
+@derive(Copy)
+priv enum Folder { Record, Cache }
+
+/// The application's folder of `kind`, or `.None` when it needs a `HOME` that is not an absolute
+/// path. It creates nothing.
+priv fn application_folder(name: str, kind: Folder) -> Option<str> needs { std.sys.Env } fails { loom.Failure } {
+    let mac = std.os.target() is .MacOs
+    let (variable, below) = match kind {
+        .Record => ("XDG_STATE_HOME", if mac { "Library/Application Support" } else { ".local/state" })
+        .Cache => ("XDG_CACHE_HOME", if mac { "Library/Caches" } else { ".cache" })
+    }
+    let base: Option<str> = if mac { .None } else { loom.installation.absolute_variable(name, variable)? }
+    if base.is_none() {
+        let .Some(home) = loom.installation.absolute_variable(name, "HOME")? else { return .None }
+        base = .Some(std.path.join(home, below))
+    }
+    let whole = std.path.join(base ?? "", name)
+    .Some(std.path.normalize(if kind is .Record { std.path.join(whole, "installation") } else { whole }))
+}
+
+/// What `path` is through every link, or `.None` when it is nothing. `std.sys.Fs.resolve` alone
+/// answers a path for a missing file too.
+priv fn real(path: str) -> Option<str> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_err() { return .None }
+    try std.sys.Fs.resolve(path)
+}
+
+priv fn read_record(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX_RECORD) ?? return .None
+    try std.json.Value.parse_bytes(bytes)
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(member) = v.get_view(key) else { return .None }
+    member.as_str()
+}
+
+priv fn is_digest(text: str) -> bool {
+    let hex = std.text.strip_prefix(text, "sha256:") ?? return false
+    if hex.len() != 64 { return false }
+    for i in 0..64 {
+        let b = hex.byte(i)
+        if !(std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// What the record in `folder` says about the copy at `running`. A record that is missing, broken or
+/// about another file says nothing.
+priv fn recorded(folder: str, running: str) -> Option<Installed> needs { std.sys.Fs } {
+    let .Some(v) = read_record(std.path.join(folder, RECORD_FILE)) else { return .None }
+    if !is_format_1(v) { return .None }
+    let .Some(method) = text_of(v, "method") else { return .None }
+    let .Some(path) = text_of(v, "path") else { return .None }
+    let .Some(digest) = text_of(v, "digest") else { return .None }
+    if method.is_empty() || !std.path.is_abs_in(std.path.host_flavor(), path) || !is_digest(digest) { return .None }
+    let .Some(there) = real(path) else { return .None }
+    if there != running { return .None }
+    .Some(match method {
+        "script" => .Script { path, digest }
+        "brew" => .Brew { formula: .None }
+        "cargo" => .Cargo { crate: .None }
+        _ => .Other { method }
+    })
+}
+
+priv fn is_format_1(v: std.json.Value) -> bool {
+    let .Some(format) = v.get_view("format") else { return false }
+    format.as_f64() == .Some(1.0)
+}
+
+/// The formula of a file in a Homebrew Cellar, `.../Cellar/<formula>/<version>/...`. The nearest
+/// Cellar counts.
+priv fn brew_formula(running: str) -> Option<str> {
+    if std.os.target() is .Windows { return .None }
+    let parts = running.split("/")
+    for back in 4..parts.len() + 1 {
+        let at = parts.len() - back
+        if parts[at] == "Cellar" { return .Some(parts[at + 1].clone()) }
+    }
+    .None
+}
+
+/// The crate that Cargo's `.crates2.json` under `root` lists `running` for, when exactly one does.
+/// Cargo writes each key as `<crate> <version> (<source>)`.
+priv fn crate_at(root: str, running: str) -> Option<Crate> needs { std.sys.Fs } {
+    let bin = real(std.path.join(root, "bin"))
+    if bin != (try std.path.parent(running)) || bin.is_none() { return .None }
+    let .Some(v) = read_record(std.path.join(root, ".crates2.json")) else { return .None }
+    let .Some(installs) = v.get_view("installs") else { return .None }
+    let .Object { keys, values } = installs else { return .None }
+    let file = std.path.file_name_in(std.path.host_flavor(), running) ?? ""
+    let owner: Option<str> = .None
+    for i in 0..keys.len() {
+        let .Some(bins) = values[i].get_view("bins") else { continue }
+        for j in 0..if bins.is_array() { bins.len() } else { 0 } {
+            if bins.at_view(j) is .Some(b) && (b.as_str() ?? "") == file {
+                if owner.is_some() { return .None }
+                owner = .Some(keys[i].clone())
+                break
+            }
+        }
+    }
+    let .Some(key) = owner else { return .None }
+    let named = std.text.split_once(key, " (") ?? return .None
+    let crate = std.text.split_once(named.before, " ") ?? return .None
+    let source = std.text.strip_suffix(named.after, ")") ?? return .None
+    .Some(Crate { name: crate.before.clone(), version: crate.after.clone(), source })
+}
+
+/// The package manager that owns the file at `running`, by where it is.
+priv fn manager_of(name: str, running: str) -> Option<Installed> needs { std.sys.Env, std.sys.Fs } {
+    if brew_formula(running) is .Some(f) { return .Some(.Brew { formula: .Some(f.clone()) }) }
+    let roots: Vec<str> = []
+    if (loom.installation.absolute_variable(name, "CARGO_INSTALL_ROOT") ?? .None) is .Some(r) { roots.push(r.clone()) }
+    let home = loom.installation.absolute_variable(name, "HOME") ?? .None
+    if (loom.installation.absolute_variable(name, "CARGO_HOME") ?? .None) is .Some(r) { roots.push(r.clone()) } else if home is .Some(h) {
+        roots.push(std.path.join(h, ".cargo"))
+    }
+    for root in roots { if crate_at(root, running) is .Some(c) { return .Some(.Cargo { crate: .Some(c.clone()) }) } }
+    .None
+}
+
+/// How the running copy was installed, or `.None` when nothing says. Only a release that carries an
+/// asset has a record.
+priv fn installation(name: str, release: Option<Release>) -> Option<Installed> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Process.self_path() ?? return .None
+    let .Some(running) = real(program) else { return .None }
+    let record: Option<Installed> = .None
+    if release is .Some(r) && r.asset.is_some() {
+        if (application_folder(name, .Record) ?? .None) is .Some(folder) { record = recorded(folder, running) }
+    }
+    if record.is_some() && !(record is .Some(.Script { .. })) { return record }
+    let manager = manager_of(name, running)
+    if manager.is_some() { manager } else { record }
+}
+
+/// The manager's name as a sentence spells it, or `.None` for a copy no manager owns.
+fn Installed.manager(i: Installed) -> Option<str> {
+    match i { .Brew { .. } => .Some("Homebrew"), .Cargo { .. } => .Some("Cargo"), _ => .None }
+}
+
+fn Installed.method(i: Installed) -> str {
+    match i { .Script { .. } => "script", .Brew { .. } => "brew", .Cargo { .. } => "cargo", .Other { method } => method.clone() }
+}
+
+/// Whether `text` can stand in a command as one unquoted word: its first character passes `first`
+/// and the rest pass it or are one of `marks`.
+priv fn is_plain_word(text: str, marks: str, first: u8 -> bool) -> bool {
+    for i in 0..text.len() { if !first(text.byte(i)) && (i == 0 || !marks.contains(text[i..i + 1])) { return false } }
+    !text.is_empty()
+}
+
+priv fn is_formula(text: str) -> bool {
+    std.text.is_ascii(text) && is_plain_word(text, "+-.@_") { b => std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) }
+}
+
+/// The crate, when it came from crates.io under a name a command can hold.
+fn Installed.crates_io(i: Installed) -> Option<Crate> {
+    let .Cargo { crate: .Some(c) } = i else { return .None }
+    let known = c.source == "registry+https://github.com/rust-lang/crates.io-index" || c.source == "sparse+https://index.crates.io/"
+    let plain = std.text.is_ascii(c.name) && is_plain_word(c.name, "-") { b => std.text.is_ascii_alnum(b) || b == '_' }
+    if known && plain { .Some(c.clone()) } else { .None }
+}
+
+/// The command that updates a copy a manager owns, to `version` when the manager takes one, or
+/// `.None` when its facts give none.
+fn Installed.upgrade(i: Installed, version: Option<str>) -> Option<str> {
+    if i is .Brew { formula: .Some(f) } && is_formula(f) { return .Some("brew upgrade $f") }
+    let .Some(c) = i.crates_io() else { return .None }
+    .Some(if version is .Some(v) { "cargo install ${c.name}@$v" } else { "cargo install ${c.name}" })
+}

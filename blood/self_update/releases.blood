@@ -1,0 +1,178 @@
+/// Finds a release: the one a version names, or the newest on a channel.
+///
+/// Every tag is the application's prefix, `v` and a version, and any other tag is another package's.
+/// A redirect GitHub answers for a renamed repository names the one later requests use.
+namespace loom.self_update
+
+/// Where a copy's releases are.
+priv struct Source { repository: str, tag_prefix: str }
+
+priv struct Found {
+    /// After any rename.
+    repository: str
+    version: Version
+    tag: str
+    /// Its `SHA256SUMS`, when finding it already downloaded them.
+    sums: Option<str> = .None
+}
+
+/// The most pages of the release feed one lookup reads.
+priv const FEED_PAGES: u64 = 10
+
+/// A tag as a link writes it, decoded, or as it is when it does not decode.
+priv fn decoded_tag(text: str) -> str {
+    let out = ""
+    std.url.decode_segment(text, mut out) catch { std.Malformed { .. } => return text.clone() }
+    out
+}
+
+/// A tag as a query value, which keeps the five marks JavaScript's `encodeURIComponent` keeps.
+priv fn encoded_query(tag: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, tag)
+    for (code, mark) in [("%21", "!"), ("%27", "'"), ("%28", "("), ("%29", ")"), ("%2A", "*")] { out = out.replace(code, mark) }
+    out
+}
+
+priv struct TagPage { repository: str, tag: str }
+
+/// What the path of a tag's page names: an owner, a name, and a tag, which may hold a `/`.
+priv fn tag_page(path: str) -> Option<TagPage> {
+    let parts = path.split("/")
+    if parts.len() < 6 || !parts[0].is_empty() || parts[1].is_empty() || parts[2].is_empty() { return .None }
+    if parts[3] != "releases" || parts[4] != "tag" { return .None }
+    let tag = std.text.join(parts.slice(5, parts.len()), "/")
+    if tag.is_empty() { return .None }
+    .Some(TagPage { repository: "${parts[1]}/${parts[2]}", tag })
+}
+
+/// The repository a github.com address names, or `fallback` for another page.
+priv fn repository_of(u: std.url.Url, fallback: str) -> str {
+    let parts = u.path.split("/")
+    if parts.len() < 3 || parts[1].is_empty() || parts[2].is_empty() { return fallback.clone() }
+    "${parts[1]}/${parts[2]}"
+}
+
+priv fn download_url(repository: str, tag: str, file: str) -> str { "$GITHUB/$repository/releases/download/$tag/$file" }
+
+/// A release's `SHA256SUMS`, and the repository they came from.
+priv fn fetch_sums(repository: str, tag: str) -> (str, str) needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let (text, github) = fetch_text(download_url(repository, tag, "SHA256SUMS"))?
+    (repository_of(github, repository), text)
+}
+
+/// The release of `version`, which fails with a 404 when there is none.
+priv fn named_release(from: Source, version: Version) -> Found needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let tag = tag_of(from.tag_prefix, version)
+    let (repository, sums) = fetch_sums(from.repository, tag)?
+    Found { repository, version: version.clone(), tag, sums: .Some(sums) }
+}
+
+/// [[named_release]], or `.None` for a tag that has no release.
+priv fn released(from: Source, version: Version) -> Option<Found> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    .Some(named_release(from, version) catch {
+        Missed { why: .Status { code }, .. } if code == NOT_FOUND => return .None
+        _ => ?
+    })
+}
+
+/// The stable release of the application that a tag's page names.
+priv fn stable_at(page: std.url.Url, tag_prefix: str) -> Option<Found> {
+    if !is_github(page) { return .None }
+    let .Some(TagPage { repository, tag }) = tag_page(page.path) else { return .None }
+    let .Some(version) = version_of_tag(decoded_tag(tag), tag_prefix) else { return .None }
+    if version.channel() != STABLE { return .None }
+    .Some(Found { repository, tag: tag_of(tag_prefix, version), version })
+}
+
+priv const FEED_LINK: str = "href=\"https://github.com/"
+
+/// The tags of the feed's links to `repository`'s tag pages, decoded, in order.
+priv fn feed_tags(feed: str, repository: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let wanted = std.text.lower(repository)
+    let pieces = feed.split(FEED_LINK)
+    for i in 1..pieces.len() {
+        let end = pieces[i].find("\"") ?? continue
+        let .Some(page) = tag_page("/${pieces[i][..end]}") else { continue }
+        if std.text.lower(page.repository) == wanted { out.push(decoded_tag(page.tag)) }
+    }
+    out
+}
+
+/// The application's versions among `tags` that a copy on `channel` takes, highest first.
+priv fn candidates(tags: Vec<str>, tag_prefix: str, channel: str) -> Vec<Version> {
+    let out: Vec<Version> = []
+    for tag in tags { if version_of_tag(tag, tag_prefix) is .Some(v) && v.follows(channel) { out.push(v.clone()) } }
+    out.sort_by { a, b => b.compare(a) }
+    out
+}
+
+/// The newest release on `channel` in the feed, page by page. A page that gives none leads to the
+/// page after its last link, whichever package that is, until a page holds no link.
+priv fn latest_in_feed(from: Source, channel: str) -> Option<Found> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let here = from.clone()
+    let query = ""
+    for _ in 0..FEED_PAGES {
+        let (feed, github) = fetch_text("$GITHUB/${here.repository}/releases.atom$query")?
+        here.repository = repository_of(github, here.repository)
+        let tags = feed_tags(feed, here.repository)
+        for v in candidates(tags, here.tag_prefix, channel) {
+            if released(here, v)? is .Some(found) { return .Some(found.clone()) }
+        }
+        if tags.len() == 0 { return .None }
+        query = "?after=${encoded_query(tags[tags.len() - 1])}"
+    }
+    .None
+}
+
+/// The newest release on `channel`, or `.None` when it has none.
+///
+/// GitHub resolves `releases/latest` to one release of the repository. An application with a tag
+/// prefix shares that repository, so when the page names another package it reads the feed instead.
+priv fn latest_release(from: Source, channel: str) -> Option<Found> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    if channel != STABLE { return latest_in_feed(from, channel)? }
+    let ended = walk("$GITHUB/${from.repository}/releases/latest", .None) { u => !is_github(u) || tag_page(u.path).is_some() }?
+    if ended.stopped is .Some(page) {
+        if stable_at(page, from.tag_prefix) is .Some(found) { return .Some(found.clone()) }
+    }
+    if from.tag_prefix.is_empty() { return .None }
+    latest_in_feed(Source { repository: repository_of(ended.github, from.repository), tag_prefix: from.tag_prefix.clone() }, channel)?
+}
+
+priv const INDEX: str = "https://index.crates.io"
+
+/// The path of a crate's file in the crates.io index, which its first letters divide.
+priv fn index_path(crate: str) -> str {
+    let n = std.text.ascii_lower_str(crate)
+    match n.len() {
+        0 | 1 | 2 => "${n.len()}/$n"
+        3 => "3/${n[..1]}/$n"
+        _ => "${n[..2]}/${n[2..4]}/$n"
+    }
+}
+
+/// The version a line of the index publishes, or `.None` for a yanked one.
+priv fn published(line: str) -> Option<Version> {
+    let entry = std.json.Value.parse(line) ?? return .None
+    if entry.get_view("yanked") is .Some(y) && y.as_bool() == .Some(true) { return .None }
+    let .Some(v) = entry.get_view("vers") else { return .None }
+    let .Some(text) = v.as_str() else { return .None }
+    parse_version(text)
+}
+
+/// The highest version of a crate that a copy on `channel` takes, or `.None` when there is none.
+priv fn latest_crate(crate: str, channel: str) -> Option<Version> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let (file, _) = fetch_text("$INDEX/${index_path(crate)}") catch {
+        Missed { why: .Status { code }, .. } if code == NOT_FOUND => return .None
+        _ => ?
+    }
+    let best: Option<Version> = .None
+    for line in file.lines() {
+        let .Some(v) = published(line) else { continue }
+        if !v.follows(channel) { continue }
+        if best is .Some(b) && b.outranks(v) { continue }
+        best = .Some(v)
+    }
+    best
+}

@@ -1,0 +1,104 @@
+/// `update.json` in the application's cache folder: one line that says when the newest version on a
+/// channel was last looked up, where, and what it was.
+namespace loom.self_update
+
+priv const CACHE_FILE: str = "update.json"
+
+/// How long a lookup stays fresh.
+priv const FRESH_NS: i64 = 86_400_000_000_000
+
+/// The place a lookup reads.
+priv enum Origin {
+    GitHub { source: Source }
+    CratesIo { crate: str }
+}
+
+/// The place a copy looks for a newer version, and the channel it follows. A cache answers for one.
+priv struct Lookup { origin: Origin, channel: str }
+
+/// What the cache says for a lookup. `latest` is `.None` for a channel with no version, and for a cache
+/// that belongs to another lookup.
+@derive(std.Eq, std.Show)
+priv struct Reading { fresh: bool = false, latest: Option<str> = .None }
+
+priv enum Cache {
+    Missing
+    /// Something is there that this version does not read.
+    Ignored
+    Read { reading: Reading }
+}
+
+/// A time as JavaScript's `toISOString()` writes it: UTC, with milliseconds.
+priv fn iso_time(t: std.time.Timestamp) -> str {
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: t.ns - t.ns % 1_000_000 })
+    let out = std.text.strip_suffix(whole, "Z") ?? whole
+    if !out.contains(".") { out.push(".") }
+    while out.len() < 23 { out.push("0") }
+    out.push("Z")
+    out
+}
+
+/// The time `text` names in exactly that form.
+priv fn time_of(text: str) -> Option<std.time.Timestamp> {
+    let t = std.time.parse_rfc3339(text) ?? return .None
+    if iso_time(t) == text { .Some(t) } else { .None }
+}
+
+priv fn is_fresh(checked: str, now: std.time.Timestamp) -> bool {
+    let .Some(t) = time_of(checked) else { return false }
+    t.ns <= now.ns && now.ns - t.ns < FRESH_NS
+}
+
+/// Whether the member `key` holds exactly `value`.
+priv fn holds(v: std.json.Value, key: str, value: str) -> bool { text_of(v, key) == .Some(value.clone()) }
+
+/// Whether the cache's members name the place `origin` reads. A cache with no `tagPrefix` was written
+/// for an application that has none.
+priv fn answers_for(v: std.json.Value, origin: Origin) -> bool {
+    match origin {
+        .GitHub { source } => {
+            let prefixed = if v.get_view("tagPrefix").is_some() { holds(v, "tagPrefix", source.tag_prefix) } else { source.tag_prefix.is_empty() }
+            prefixed && holds(v, "repository", source.repository)
+        }
+        .CratesIo { crate } => holds(v, "crate", crate)
+    }
+}
+
+priv fn judge(v: std.json.Value, lookup: Lookup, now: std.time.Timestamp) -> Reading {
+    if !answers_for(v, lookup.origin) || !holds(v, "channel", lookup.channel) { return Reading {} }
+    let .Some(latest) = v.get_view("latest") else { return Reading {} }
+    let version = latest.as_str()
+    if !latest.is_null() && (version is .None || parse_version(version ?? "") is .None) { return Reading {} }
+    Reading { fresh: is_fresh(text_of(v, "checked") ?? "", now), latest: version }
+}
+
+priv fn read_cache(path: str, lookup: Lookup, now: std.time.Timestamp) -> Cache needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Err(e) { return if e.kind is .NotFound { .Missing } else { .Ignored } }
+    let .Some(v) = read_record(path) else { return .Ignored }
+    if !v.is_object() || !is_format_1(v) { return .Ignored }
+    .Read { reading: judge(v, lookup, now) }
+}
+
+priv fn json_text(text: str) -> str { std.json.encode<str>(text) }
+
+priv fn cache_line(lookup: Lookup, checked: std.time.Timestamp, latest: Option<str>) -> str {
+    let (place, prefix) = match lookup.origin {
+        .GitHub { source } => (
+            "\"repository\":${json_text(source.repository)}",
+            if source.tag_prefix.is_empty() { "" } else { ",\"tagPrefix\":${json_text(source.tag_prefix)}" }
+        )
+        .CratesIo { crate } => ("\"crate\":${json_text(crate)}", "")
+    }
+    let version = if latest is .Some(l) { json_text(l) } else { "null" }
+    "{\"format\":1,\"checked\":\"${iso_time(checked)}\",$place,\"channel\":${json_text(lookup.channel)},\"latest\":$version$prefix}\n"
+}
+
+/// Replaces the cache whole and answers its path. It is not flushed: an operator's command does not
+/// wait for the disk, and a cache a power cut loses is looked up again.
+priv fn write_cache(folder: str, line: str) -> str needs { std.sys.Fs, std.Log } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let path = std.path.join(folder, CACHE_FILE)
+    std.sys.Fs.write_atomic(path, line)?
+    std.Log.info("File written.", [.Str("path", path)])
+    path
+}

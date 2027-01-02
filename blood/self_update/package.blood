@@ -1,0 +1,15 @@
+/// `loom.self_update`: the `self-update` Command and the notice that a newer version exists.
+Package {
+    name: "loom.self_update"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    test_deps: [Dep { name: "loom.testing", caps: [] }, Dep { name: "loom.display", caps: [] }]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.installation", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+        Dep { name: "loom.version", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
