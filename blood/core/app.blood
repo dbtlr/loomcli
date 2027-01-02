@@ -113,7 +113,8 @@ pub service App {
     fn check(inv: Invocation, mut issues: Vec<Issue>) -> () { () }
     /// Runs the routed Command, or answers in its place. Core calls it only when nothing is wrong.
     fn dispatch(inv: Invocation) -> Outcome fails { Failure }
-    /// Answers before dispatch even when the command line has a fault, as help does.
+    /// Answers before dispatch even when the command line has a fault, as help does. A plugin that can
+    /// answer does so before it asks the layers inside it, so the outermost one wins.
     fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
     /// A better sentence for a failure, in place of its own.
     fn explain(f: Failure, inv: Invocation) -> Option<str> { .None }

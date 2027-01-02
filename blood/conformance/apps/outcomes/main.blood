@@ -211,6 +211,7 @@ pub fn main() -> u8 {
         loom.Host, Live
         loom.display.Verbose, loom.display.Color, loom.display.Theme(loom.style.Theme.new())
         loom.manifest.Plugin(loom.manifest.Settings {}), loom.format.Plugin(loom.format.Settings { short: "o" }), loom.suggestions.Plugin
+        loom.help.Plugin(loom.help.Settings {})
     } {
         loom.main_with_args()
     }

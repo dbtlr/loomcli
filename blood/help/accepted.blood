@@ -1,0 +1,78 @@
+/// The sentence a row prints for the values its input accepts.
+namespace loom.help
+
+/// A longer list is for the author to state with `accepts`.
+priv const MOST_VALUES: u64 = 8
+
+/// What an author wrote with `accepts`, or the list of a closed set read from the schema; empty
+/// when neither says anything.
+priv fn accepted(authored: str, schema: Option<std.json.Value>) -> str {
+    if !authored.is_empty() { return authored.clone() }
+    let .Some(s) = schema else { return "" }
+    let values = closed_set(s) ?? []
+    if values.len() == 0 || values.len() > MOST_VALUES { return "" }
+    "One of: ${std.text.join([listed_value(v) for v in values], ", ")}."
+}
+
+/// A value as written, or as its JSON string when it would not read as one word of a list.
+priv fn listed_value(value: str) -> str {
+    let plain = !value.is_empty()
+    for c in value.chars() {
+        let u: u32 = c
+        if is_space(u) || is_break(u) || u == ',' || u == '"' || u < 0x20 || (u >= 0x7f && u <= 0x9f) { plain = false }
+    }
+    if plain { return value.clone() }
+    one_line(loom.escape_controls(loom.views.stringify(std.json.Value.Str { value: value.clone() })))
+}
+
+/// Keywords that describe a schema and leave every value it lists accepted.
+priv fn is_annotation(key: str) -> bool {
+    match key {
+        "$$comment" | "$$id" | "$$schema" | "default" | "deprecated" => true
+        "description" | "examples" | "readOnly" | "title" | "writeOnly" => true
+        _ => false
+    }
+}
+
+/// The one keyword that names a closed set at this level, unless another could narrow it.
+priv fn closed_keyword(schema: std.json.Value) -> Option<str> {
+    let .Object { keys, values } = schema else { return .None }
+    let found: Option<str> = .None
+    for i in 0..keys.len() {
+        let key = keys.get(i).clone()
+        if key == "anyOf" || key == "const" || key == "enum" {
+            if found.is_some() { return .None }
+            found = .Some(key)
+        } else if !(key == "type" && values.get(i).as_str() == .Some("string")) && !is_annotation(key) {
+            return .None
+        }
+    }
+    found
+}
+
+/// The values an `enum` or a `const` names, when every one is a string.
+priv fn member(schema: std.json.Value) -> Option<Vec<str>> {
+    let key = closed_keyword(schema)?
+    if key == "anyOf" { return .None }
+    let .Some(named) = schema.get_view(key) else { return .None }
+    if key == "const" { return .Some([named.as_str()?]) }
+    let .List { items } = named else { return .None }
+    let out: Vec<str> = []
+    for item in items.view_of() { out.push(item.as_str()?) }
+    .Some(out)
+}
+
+/// The distinct values a schema names, in order: an `enum`, a `const`, or an `anyOf` of those.
+priv fn closed_set(schema: std.json.Value) -> Option<Vec<str>> {
+    let named: Vec<str> = []
+    if closed_keyword(schema) == .Some("anyOf") {
+        let .Some(any) = schema.get_view("anyOf") else { return .None }
+        let .List { items } = any else { return .None }
+        for item in items.view_of() { for v in member(item)? { named.push(v.clone()) } }
+    } else {
+        named = member(schema)?
+    }
+    let out: Vec<str> = []
+    for v in named { if !out.contains(v) { out.push(v.clone()) } }
+    .Some(out)
+}

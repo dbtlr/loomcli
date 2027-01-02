@@ -66,8 +66,10 @@ pub trait Command {
     fn read(inv: Invocation, depth: u64) -> Self from {} fails { Issues }
 }
 
-/// What one application's `check` layer operation does for its root type.
+/// What one application's `check` layer operation does for its root type. A Command a plugin added is
+/// that plugin's to check, because the application's types do not know it.
 pub fn check<T: Command>(inv: Invocation, mut issues: Vec<Issue>) {
+    if inv.graph.at(inv.path) is .Some(c) { if !c.plugin.is_empty() { return } }
     if (try Command.read<T>(inv, 0)) is .Err(found) {
         for i in found.all { issues.push(i.clone()) }
     }

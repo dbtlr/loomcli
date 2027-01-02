@@ -1,0 +1,32 @@
+/// The sentences and labels a page prints.
+namespace loom.help
+
+priv const CHILD_NAME_ESCAPE: str = "Read every later word as an argument, even a command name."
+priv const STDIN_REQUIRED: str = "Required. Reads piped or redirected stdin. Terminal input is not accepted."
+priv const STDIN_OPTIONAL: str = "Optional. Reads piped or redirected stdin. Terminal input is not accepted."
+
+/// The line under a failure that sends its reader to the page.
+priv fn usage_hint(words: Vec<str>) -> str { "Run \"${loom.shown(std.text.join(words, " "))}\" to see the usage." }
+
+/// The command is already styled and kept whole.
+priv fn run_hint(command: str, tail: str) -> str { "${dim("Run")} $command ${dim(tail)}" }
+
+priv fn sources(label: str, count: u64) -> str { "$label: $count ${if count == 1 { "source" } else { "sources" }}" }
+
+priv fn listed(names: Vec<str>) -> str {
+    let all = [loom.escape_controls(n) for n in names]
+    let n = all.len()
+    if n <= 2 { return std.text.join(all, " and ") }
+    "${std.text.join([all[i].clone() for i in 0..n - 1], ", ")}, and ${all[n - 1]}"
+}
+
+priv fn group_sentence(kind: loom.GroupKind, names: Vec<str>, accepts_stdin: bool) -> str {
+    let caveat = if accepts_stdin { " (piped stdin does not count)" } else { "" }
+    match kind {
+        .Exclusive => "Use at most one of ${listed(names)}$caveat."
+        // A group that one of its members left can hold one option.
+        .OneRequired => "Supply ${if names.len() == 1 { "" } else { "at least one of " }}${listed(names)}$caveat."
+        .RequiredTogether => "Use ${listed(names)} together$caveat."
+        .Requires => "Use ${loom.escape_controls(names[0])} only with ${listed([names[i].clone() for i in 1..names.len()])}$caveat."
+    }
+}

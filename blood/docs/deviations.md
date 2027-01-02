@@ -24,6 +24,8 @@ binds: blood
 | Installation | Checking that a folder can be written creates an empty file there and removes it. A kill between the two leaves the empty file. | Asking the system directly, with `access(2)`, needs native code in Blood. |
 | Installation | JSON nested more than 500 levels deep counts as broken. | Reading it deeper could overflow the stack. |
 | Markdown | Lists, quotes and emphasis nest at most 64 deep, and a marker past that is text. | Reading deeper could overflow the stack. |
+| Help | Opening a long page in a pager is a layer of its own, `loom.help.Paging`. | It starts programs, and an application that does not page should not have to grant that. |
+| Help | A fact with the wrong shape, such as an example with no command, fails when the page is asked for. The reference rejects it at the declaration. | Facts are plain data on the graph until something reads them. |
 
 ## Gaps
 
@@ -32,5 +34,6 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - A path that is not valid UTF-8 is refused. Rust keeps the original bytes, as [its principles](../../rust/docs/principles.md#2-preserve-the-operators-input) require. `loom.Value` reads text, so it needs a second way in for native words.
 - An issue carries its sentence, its input and the values that were accepted, and no code, so a program cannot tell one kind of rejection from another.
 - There is no time zone validator.
+- A page and a table wrap to the terminal only when `COLUMNS` is set. Blood's `std` reads a terminal's size from a descriptor it opened by path, and core does not do that yet.
 - Installation refuses a state folder whose path is not valid UTF-8, for the same reason.
 - A power cut while a line is added to a startup file can leave part of that line. The next install adds the whole one, and nothing else in the file changes.

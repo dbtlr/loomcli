@@ -1,0 +1,94 @@
+/// Rows grouped under one or two uppercase headings, in the order the page's Command lists and then
+/// by each heading's first row.
+namespace loom.help
+
+priv struct Member { section: Vec<str>, row: Row }
+
+priv struct Section { heading: str, rows: Vec<Row>, below: Vec<Section> }
+
+priv fn position(all: [Section], heading: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i].heading == heading { return .Some(i) } }
+    .None
+}
+
+/// Where a heading's section sits, added when it is new.
+priv fn place(mut all: Vec<Section>, heading: str) -> u64 {
+    if position(all, heading) is .Some(i) { return i }
+    all.push(Section { heading: heading.clone(), rows: [], below: [] })
+    all.len() - 1
+}
+
+/// Headings match and print in uppercase.
+priv fn collect(members: Vec<Member>) -> Vec<Section> {
+    let out: Vec<Section> = []
+    for m in members {
+        let i = place(mut out, heading_of(m.section[0]))
+        if m.section.len() == 1 {
+            out[i].rows.push(m.row.clone())
+        } else {
+            let j = place(mut out[i].below, heading_of(m.section[1]))
+            out[i].below[j].rows.push(m.row.clone())
+        }
+    }
+    out
+}
+
+/// Sections with the listed headings first. Names no section has are passed over.
+priv fn arranged(all: Vec<Section>, listed: Vec<str>) -> Vec<Section> {
+    let out: Vec<Section> = []
+    for name in listed {
+        if position(out, name).is_some() { continue }
+        if position(all, name) is .Some(i) { out.push(all[i].clone()) }
+    }
+    for s in all { if position(out, s.heading).is_none() { out.push(s.clone()) } }
+    out
+}
+
+/// One block of lines for each outer section. A listed path whose inner heading is missing orders
+/// nothing, not even its outer heading.
+priv fn section_blocks(order: Vec<Vec<str>>, members: Vec<Member>, c: loom.views.Context) -> Vec<Vec<str>> {
+    let all = collect(members)
+    let outer: Vec<str> = []
+    for s in mut all {
+        let inner: Vec<str> = []
+        for path in order {
+            if path.len() == 2 && heading_of(path[0]) == s.heading { inner.push(heading_of(path[1])) }
+        }
+        s.below = arranged(s.below, inner)
+    }
+    for path in order {
+        let heading = heading_of(path[0])
+        let .Some(i) = position(all, heading) else { continue }
+        if path.len() == 1 || position(all[i].below, heading_of(path[1])).is_some() { outer.push(heading) }
+    }
+    let out: Vec<Vec<str>> = []
+    for s in arranged(all, outer) {
+        let lines: Vec<str> = [dim(s.heading)]
+        lines.append_move(column_lines(s.rows, ROW_INDENT, c))
+        for below in s.below {
+            lines.push("$ROW_INDENT${dim(below.heading)}")
+            lines.append_move(column_lines(below.rows, "$ROW_INDENT$ROW_INDENT", c))
+        }
+        out.push(lines)
+    }
+    out
+}
+
+/// A heading in uppercase. `std` maps one character to one, so the letters of living alphabets that
+/// become several are written out here. Ligatures and ancient Greek accents keep their form.
+priv fn heading_of(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        match u {
+            0xdf => out.push("SS")
+            0x149 => out.push("\u{2bc}N")
+            0x1f0 => out.push("J\u{30c}")
+            0x390 => out.push("\u{399}\u{308}\u{301}")
+            0x3b0 => out.push("\u{3a5}\u{308}\u{301}")
+            0x587 => out.push("\u{535}\u{552}")
+            _ => std.text.push_char(mut out, c)
+        }
+    }
+    std.text.upper(out)
+}
