@@ -32,6 +32,11 @@ import Select from '@astrojs/starlight/components/Select.astro';
 </script>
 
 <style is:global>
+  /* Only offer a choice once the provider can apply it. */
+  :root:not([data-theme-choice]) starlight-theme-select {
+    display: none;
+  }
+
   starlight-theme-select:has([value='dark']:not(:checked)) .theme-dark,
   starlight-theme-select:has([value='light']:not(:checked)) .theme-light,
   starlight-theme-select:has([value='auto']:not(:checked)) .theme-auto {

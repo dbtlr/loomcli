@@ -203,6 +203,7 @@ test.describe('with JavaScript off', () => {
       for (const path of sitePages.slice(1)) {
         await page.goto(path);
         await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+        await expect(themeControl(page)).toHaveCount(0);
       }
     });
   }
