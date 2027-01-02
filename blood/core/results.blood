@@ -116,8 +116,6 @@ priv fn keys_of(data: std.json.Value) -> Vec<str> {
     out
 }
 
-priv fn shown(text: str) -> str { loom.style.escape(escape_controls(text)) }
-
 /// Warns once about the fields nothing holds. The action has already run, so this never fails it.
 priv fn judge(s: Selection, held: Vec<str>, rows: bool) -> () needs { Out } fails { Failure } {
     let unknown = [f.clone() for f in s.fields if !held.contains(f)]

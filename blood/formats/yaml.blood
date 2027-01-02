@@ -1,0 +1,331 @@
+/// One YAML 1.2 document under the core schema, with unique keys and aliases resolved.
+///
+/// A file is refused at the place of its first error, or else of a tag outside the core schema, or
+/// else of an alias that names no anchor before it.
+namespace loom.formats
+
+/// One open collection.
+priv struct Frame {
+    mapping: bool
+    node: u64
+    anchor: u64
+    start: u64
+    /// The column of a block collection.
+    column: Option<u64>
+    items: Vec<Item> = []
+    entries: Vec<Entry> = []
+    /// The keys written as scalars, which a later scalar may not repeat. An alias used as a key is
+    /// compared with none of them, as in the reference.
+    keys: Vec<u64> = []
+    /// A key whose value comes next.
+    key: Option<Entry> = .None
+}
+
+priv struct Yaml {
+    chars: Vec<u32>
+    /// The byte offset of each character, and the length after them.
+    offsets: Vec<u64>
+    d: Document
+    frames: Vec<Frame> = []
+    /// The node of each anchor by its number. `.None` while its collection is open.
+    anchors: Map<u64, Option<u64>>
+    found: bool = false
+    documents: u64 = 0
+    /// Where the last event read starts and ends.
+    last_start: u64 = 0
+    last_end: u64 = 0
+    tag_fault: Option<u64> = .None
+}
+
+/// Where a text breaks, by character. An unknown alias yields to a bad tag before it.
+@derive(Copy)
+priv struct Broken { at: u64, alias: bool = false }
+
+/// The document, or `.None` for a text that holds none.
+priv fn parse_yaml(text: str) -> Option<Document> fails { Break } {
+    let chars: Vec<u32> = []
+    let offsets: Vec<u64> = []
+    let at: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        chars.push(u)
+        offsets.push(at)
+        at += if u < 0x80 { 1 } else if u < 0x800 { 2 } else if u < 0x10000 { 3 } else { 4 }
+    }
+    offsets.push(at)
+    // YAML takes a tab after a colon as white space, and the scanner stops at one before a value,
+    // so each is read as a space. One that turns out to stand in a quoted or block scalar is put
+    // back, and the text is read again.
+    let spaced = tabs_after_colons(chars)
+    loop {
+        let y = Yaml { chars: chars.clone(), offsets: offsets.clone(), d: Document { text: text.clone() }, anchors: Map.new() }
+        for t in spaced { y.chars[t] = ' ' }
+        let stopped = try read_events(mut y, spaced)
+        let again: Vec<u64> = []
+        let fault = y.tag_fault
+        match stopped {
+            .Ok(kept) => { again = kept.clone() }
+            .Err(Broken { at, alias }) => if !alias || fault.is_none() { fault = .Some(at) }
+        }
+        if again.len() > 0 {
+            spaced.retain { t => !again.contains(t) }
+            continue
+        }
+        if fault is .Some(i) { fail break_at(offsets[std.num.min(i, chars.len())]) }
+        return if y.found { .Some(move y.d) } else { .None }
+    }
+}
+
+priv fn tabs_after_colons(chars: [u32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let after = false
+    for i in 0..chars.len {
+        if chars[i] == '\t' && after { out.push(i) }
+        after = chars[i] == ':' || (after && is_blank(chars[i]))
+    }
+    out
+}
+
+/// Reads every event into the document. Answers the spaced tabs to put back, when a scalar that
+/// keeps its tabs holds any.
+priv fn read_events(mut y: Yaml, spaced: Vec<u64>) -> Vec<u64> fails { Broken } {
+    let e = Events { scan: Scan { chars: y.chars.clone() }, anchors: Map.new() }
+    loop {
+        let v = next_event(mut e) catch {
+            Stop { mark, why } => fail Broken { at: place_of(y, mark.index, why), alias: why == .UnknownAnchor }
+        }
+        if v.kind == .StreamEnd { return [] }
+        if v.kind == .Scalar && v.style != .Plain {
+            let kept: Vec<u64> = [t for t in spaced if t >= v.start && t < v.end]
+            if kept.len() > 0 { return kept }
+        }
+        read_event(mut y, v)?
+        y.last_start = v.start
+        y.last_end = v.end
+    }
+}
+
+priv fn read_event(mut y: Yaml, v: YamlEvent) fails { Broken } {
+    match v.kind {
+        .Nothing | .StreamEnd => ()
+        .DocumentStart => {
+            y.documents += 1
+            if y.documents > 1 { fail Broken { at: v.start } }
+        }
+        .Alias => {
+            let .Some(named) = y.anchors.lookup(v.anchor) else { fail Broken { at: v.start, alias: true } }
+            // An alias inside the collection its anchor names would hold itself.
+            let .Some(node) = named else { fail Broken { at: v.start } }
+            place_node(mut y, node, v.start, true)?
+        }
+        .Scalar => {
+            if v.style is .Single | .Double {
+                let .Some(at) = quoted_break(y.chars, v.start, indent_next(y)) else { return read_scalar(mut y, v)? }
+                if at < y.chars.len() { fail Broken { at } }
+            }
+            read_scalar(mut y, v)?
+        }
+        .SequenceStart | .MappingStart => {
+            let mapping = v.kind == .MappingStart
+            if v.tag is .Some(t) && !is_plain_tag(t) && !(t.prefix == CORE_TAG && t.suffix == (if mapping { "map" } else { "seq" })) {
+                fault_tag(mut y, v.start)
+            }
+            open_frame(mut y, v, mapping)?
+        }
+        .CollectionEnd => close_frame(mut y)?
+    }
+}
+
+priv fn read_scalar(mut y: Yaml, v: YamlEvent) fails { Broken } {
+    let value = scalar_value(v) ?? {
+        fault_tag(mut y, v.start)
+        Value.Text { text: v.text.clone() }
+    }
+    let node = add_yaml(mut y, v.start, value)
+    name_node(mut y, v.anchor, .Some(node))
+    place_node(mut y, node, v.start, false)?
+}
+
+priv fn fault_tag(mut y: Yaml, at: u64) { if y.tag_fault.is_none() { y.tag_fault = .Some(at) } }
+
+priv fn byte_offset(y: Yaml, at: u64) -> u64 { y.offsets[std.num.min(at, y.chars.len())] }
+
+priv fn add_yaml(mut y: Yaml, at: u64, move value: Value) -> u64 {
+    let offset = byte_offset(y, at)
+    add(mut y.d, offset, value)
+}
+
+priv fn name_node(mut y: Yaml, anchor: u64, node: Option<u64>) {
+    if anchor > 0 { let _ = y.anchors.insert(anchor, node) }
+}
+
+/// Places a finished value as a key, a value, an item or the whole document.
+priv fn place_node(mut y: Yaml, node: u64, start: u64, alias: bool) fails { Broken } {
+    let offset = byte_offset(y, start)
+    let depth = y.frames.len()
+    if depth == 0 {
+        y.d.root = node
+        y.found = true
+        return
+    }
+    let last = depth - 1
+    if !y.frames[last].mapping {
+        push_item(mut y.frames[last].items, offset, node)
+        return
+    }
+    if std.mem.replace(mut y.frames[last].key, .None) is .Some(k) {
+        put(mut y.frames[last].entries, k.key.clone(), k.at, node)
+        return
+    }
+    let .Some(key) = key_text(y.d.nodes[node].value) else { fail Broken { at: start } }
+    if !alias {
+        for k in y.frames[last].keys {
+            if y.d.nodes[k].value == y.d.nodes[node].value { fail Broken { at: start } }
+        }
+        y.frames[last].keys.push(node)
+    }
+    y.frames[last].key = .Some(Entry { key, at: offset, node })
+}
+
+priv fn open_frame(mut y: Yaml, v: YamlEvent, mapping: bool) fails { Broken } {
+    let c = char_at(y.chars, v.start)
+    let column: Option<u64> = .None
+    if c != '[' && c != '{' {
+        let from = line_start(y.chars, v.start)
+        column = .Some(v.start - from)
+        let i = from
+        let tab: Option<u64> = .None
+        while i < v.start && is_blank(y.chars[i]) {
+            if y.chars[i] == '\t' && tab.is_none() { tab = .Some(i) }
+            i += 1
+        }
+        if i == v.start && tab is .Some(at) { fail Broken { at } }
+    }
+    let node = add_yaml(mut y, v.start, .Null)
+    name_node(mut y, v.anchor, .None)
+    y.frames.push(Frame { mapping, node, anchor: v.anchor, start: v.start, column })
+}
+
+priv fn close_frame(mut y: Yaml) fails { Broken } {
+    let .Ok(f) = move (try y.frames.pop()) else { return }
+    y.d.nodes[f.node].value = if f.mapping { .Object { entries: move f.entries } } else { array_of(move f.items) }
+    name_node(mut y, f.anchor, .Some(f.node))
+    place_node(mut y, f.node, f.start, false)?
+}
+
+/// The spaces a quoted scalar's later lines need: one more than the innermost block collection.
+priv fn indent_next(y: Yaml) -> u64 {
+    for back in 0..y.frames.len() {
+        if y.frames[y.frames.len() - 1 - back].column is .Some(c) { return c + 1 }
+    }
+    0
+}
+
+// The core schema
+
+/// The tag `!`, which reads a scalar as a string and says nothing of a collection.
+priv fn is_plain_tag(t: YamlTag) -> bool { t.prefix.is_empty() && t.suffix == "!" }
+
+/// A scalar under its tag, or `.None` for a tag outside the core schema or one that does not hold
+/// the value.
+priv fn scalar_value(v: YamlEvent) -> Option<Value> {
+    let text: Value = .Text { text: v.text.clone() }
+    let .Some(t) = v.tag else { return .Some(if v.style == .Plain { plain_value(v.text) } else { text }) }
+    if is_plain_tag(t) { return .Some(text) }
+    if t.prefix != CORE_TAG { return .None }
+    match t.suffix {
+        "str" => .Some(text)
+        "null" => if is_core_null(v.text) { .Some(.Null) } else { .None }
+        "bool" => if core_bool(v.text) is .Some(value) { .Some(.Bool { value }) } else { .None }
+        "int" => if core_int(v.text) is .Some(value) { .Some(.Number { value }) } else { .None }
+        "float" => if core_float(v.text) is .Some(value) { .Some(.Number { value }) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn plain_value(text: str) -> Value {
+    if is_core_null(text) { return .Null }
+    if core_bool(text) is .Some(value) { return .Bool { value } }
+    if core_int(text) is .Some(value) { return .Number { value } }
+    if core_float(text) is .Some(value) { return .Number { value } }
+    .Text { text: text.clone() }
+}
+
+priv fn is_core_null(text: str) -> bool {
+    match text { "" | "~" | "null" | "Null" | "NULL" => true, _ => false }
+}
+
+priv fn core_bool(text: str) -> Option<bool> {
+    match text {
+        "true" | "True" | "TRUE" => .Some(true)
+        "false" | "False" | "FALSE" => .Some(false)
+        _ => .None
+    }
+}
+
+/// The value of digits in a radix, as the nearest float at each step.
+priv fn radix_number(bytes: [u8], radix: u8) -> Option<f64> {
+    if bytes.len == 0 { return .None }
+    let v = 0.0
+    for b in bytes {
+        let digit = std.num.digit_value(b)
+        if digit >= radix { return .None }
+        v = v * radix.to_f64() + digit.to_f64()
+    }
+    .Some(v)
+}
+
+priv fn core_int(text: str) -> Option<f64> {
+    let bytes: [u8] = text
+    if text.starts_with("0o") { return radix_number(bytes[2..bytes.len], 8) }
+    if text.starts_with("0x") { return radix_number(bytes[2..bytes.len], 16) }
+    let from: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    if from == bytes.len || digits_end(bytes, from) < bytes.len { return .None }
+    .Some(decimal(text))
+}
+
+/// A number with a point or an exponent, an infinity or a NaN. A plain integer is none of them.
+priv fn core_float(text: str) -> Option<f64> {
+    match text {
+        ".nan" | ".NaN" | ".NAN" => return .Some(std.f64.NAN)
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => return .Some(std.f64.INFINITY)
+        "-.inf" | "-.Inf" | "-.INF" => return .Some(std.f64.NEG_INFINITY)
+        _ => ()
+    }
+    let bytes: [u8] = text
+    let from: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    let i = digits_end(bytes, from)
+    let count = i - from
+    let fractional = false
+    if i < bytes.len && bytes[i] == '.' {
+        let end = digits_end(bytes, i + 1)
+        count += end - i - 1
+        i = end
+        fractional = true
+    }
+    if count == 0 { return .None }
+    if i < bytes.len && (bytes[i] == 'e' || bytes[i] == 'E') {
+        i += 1
+        if i < bytes.len && (bytes[i] == '+' || bytes[i] == '-') { i += 1 }
+        let end = digits_end(bytes, i)
+        if end == i { return .None }
+        i = end
+        fractional = true
+    }
+    if !fractional || i < bytes.len { return .None }
+    .Some(decimal(text))
+}
+
+/// A key's text as the reference's runtime writes the value. A collection has none.
+priv fn key_text(key: Value) -> Option<str> {
+    match key {
+        .Text { text } => .Some(text.clone())
+        .Integer { digits } => .Some(digits.clone())
+        .Null => .Some("")
+        .Bool { value } => .Some(if value { "true" } else { "false" })
+        .Number { value } => .Some(
+            if std.f64.is_nan(value) { "NaN" } else if !std.f64.is_infinite(value) { js_number_text(value) } else if value < 0.0 { "-Infinity" } else { "Infinity" }
+        )
+        .Array { .. } | .Object { .. } => .None
+    }
+}

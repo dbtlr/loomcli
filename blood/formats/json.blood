@@ -1,0 +1,245 @@
+/// JSON with comments: `//` and `/* */` comments wherever JSON allows white space, and one comma
+/// after the last item of an object or an array. Nothing else of JSON5 is read.
+///
+/// std.json refuses comments and trailing commas, stops at a fixed depth and keeps no positions, so
+/// this scans the text itself. A text that does not parse names the first character it cannot
+/// accept, or the end of a text that ends early.
+namespace loom.formats
+
+@derive(Copy, std.Eq)
+priv enum Expect { Value, Item, Member, Colon, After, End }
+
+/// One open container, with what it holds so far.
+priv struct Open {
+    object: bool
+    at: u64
+    items: Vec<Item> = []
+    entries: Vec<Entry> = []
+    key: str = ""
+    key_at: u64 = 0
+}
+
+/// Where a text breaks: a byte offset, or `.None` when its parser names no place.
+@derive(Copy)
+priv struct Break { at: Option<u64> }
+
+priv fn break_at(at: u64) -> Break { Break { at: .Some(at) } }
+
+/// Places a finished value in the innermost container, or as the whole document.
+priv fn place_json(mut d: Document, mut open: Vec<Open>, at: u64, node: u64) {
+    let depth = open.len()
+    if depth == 0 {
+        d.root = node
+    } else if open[depth - 1].object {
+        let key = std.mem.take(mut open[depth - 1].key)
+        let key_at = open[depth - 1].key_at
+        put(mut open[depth - 1].entries, key, key_at, node)
+    } else {
+        push_item(mut open[depth - 1].items, at, node)
+    }
+}
+
+/// The value a text holds.
+priv fn parse_json(text: str) -> Document fails { Break } {
+    let bytes: [u8] = text
+    let d = Document { text: text.clone() }
+    let open: Vec<Open> = []
+    let expect: Expect = .Value
+    let at: u64 = 0
+    while at < bytes.len {
+        let b = bytes[at]
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            at += 1
+            continue
+        }
+        if b == '/' {
+            let .Some(end) = comment_end(bytes, at) else { fail break_at(at) }
+            at = end
+            continue
+        }
+        let takes_value = expect == .Value || expect == .Item
+        let after: Expect = if open.len() == 0 { .End } else { .After }
+        match b {
+            '[' | '{' => {
+                if !takes_value { fail break_at(at) }
+                open.push(Open { object: b == '{', at })
+                expect = if b == '{' { .Member } else { .Item }
+                at += 1
+            }
+            ']' | '}' => {
+                let depth = open.len()
+                let closes = depth > 0 && open[depth - 1].object == (b == '}')
+                if !closes || !(expect is .After | .Item | .Member) { fail break_at(at) }
+                let o = open.pop() ?? Open { object: false, at }
+                let value: Value = if o.object { .Object { entries: move o.entries } } else { array_of(move o.items) }
+                let node = add(mut d, o.at, value)
+                place_json(mut d, mut open, o.at, node)
+                expect = if open.len() == 0 { .End } else { .After }
+                at += 1
+            }
+            ',' => {
+                if expect != .After { fail break_at(at) }
+                expect = if open[open.len() - 1].object { .Member } else { .Item }
+                at += 1
+            }
+            ':' => {
+                if expect != .Colon { fail break_at(at) }
+                expect = .Value
+                at += 1
+            }
+            '"' => {
+                let end = string_body(bytes, at)
+                if end >= bytes.len || bytes[end] != '"' { fail break_at(end) }
+                if expect == .Member {
+                    let depth = open.len()
+                    open[depth - 1].key = decode_json_string(bytes, at + 1, end)
+                    open[depth - 1].key_at = at
+                    expect = .Colon
+                } else {
+                    if !takes_value { fail break_at(at) }
+                    let node = add(mut d, at, .Text { text: decode_json_string(bytes, at + 1, end) })
+                    place_json(mut d, mut open, at, node)
+                    expect = after
+                }
+                at = end + 1
+            }
+            _ => {
+                let end = json_number_end(bytes, at)
+                let value: Value = .Null
+                if end > at {
+                    value = .Number { value: decimal(text[at..end]) }
+                } else if matches_at(bytes, at, "true") {
+                    value = .Bool { value: true }
+                    end = at + 4
+                } else if matches_at(bytes, at, "false") {
+                    value = .Bool { value: false }
+                    end = at + 5
+                } else if matches_at(bytes, at, "null") {
+                    end = at + 4
+                }
+                if end == at || !takes_value { fail break_at(at) }
+                let node = add(mut d, at, value)
+                place_json(mut d, mut open, at, node)
+                expect = after
+                at = end
+            }
+        }
+    }
+    if expect != .End { fail break_at(bytes.len) }
+    d
+}
+
+priv fn matches_at(bytes: [u8], at: u64, word: str) -> bool {
+    at <= bytes.len && word.len() <= bytes.len - at && std.slice.eq(bytes[at..at + word.len()], word)
+}
+
+/// Where the comment that starts at `at` ends, or `.None` when none does or it is never closed.
+priv fn comment_end(bytes: [u8], at: u64) -> Option<u64> {
+    let i = at + 2
+    if matches_at(bytes, at, "//") {
+        while i < bytes.len && bytes[i] != '\n' && bytes[i] != '\r' { i += 1 }
+        return .Some(i)
+    }
+    if !matches_at(bytes, at, "/*") { return .None }
+    while i < bytes.len {
+        if matches_at(bytes, i, "*/") { return .Some(i + 2) }
+        i += 1
+    }
+    .None
+}
+
+/// Where a string's valid start ends: at its closing quote, or at what breaks it.
+priv fn string_body(bytes: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == '"' || b < 0x20 { return i }
+        if b != '\\' {
+            i += 1
+            continue
+        }
+        if i + 1 >= bytes.len { return i }
+        match bytes[i + 1] {
+            '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => { i += 2 }
+            'u' => {
+                if hex_digits(bytes, i + 2, 4) < 4 { return i }
+                i += 6
+            }
+            _ => return i
+        }
+    }
+    i
+}
+
+/// How many hexadecimal digits stand at `at`, up to `most`.
+priv fn hex_digits(bytes: [u8], at: u64, most: u64) -> u64 {
+    let n: u64 = 0
+    while n < most && at + n < bytes.len && std.num.digit_value(bytes[at + n]) < 16 { n += 1 }
+    n
+}
+
+priv fn hex_value(bytes: [u8], from: u64, to: u64) -> u32 {
+    let v: u32 = 0
+    for i in from..to { v = (v << 4) | std.num.digit_value(bytes[i]).to_u32() }
+    v
+}
+
+priv fn digits_end(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len && bytes[i] >= '0' && bytes[i] <= '9' { i += 1 }
+    i
+}
+
+/// Where a number ends, each optional part taken only when whole, or `at` when none starts there.
+priv fn json_number_end(bytes: [u8], at: u64) -> u64 {
+    let i = at
+    if i < bytes.len && bytes[i] == '-' { i += 1 }
+    if i >= bytes.len || bytes[i] < '0' || bytes[i] > '9' { return at }
+    i = if bytes[i] == '0' { i + 1 } else { digits_end(bytes, i) }
+    if i < bytes.len && bytes[i] == '.' {
+        let end = digits_end(bytes, i + 1)
+        if end > i + 1 { i = end }
+    }
+    if i < bytes.len && (bytes[i] == 'e' || bytes[i] == 'E') {
+        let sign = i + 1
+        if sign < bytes.len && (bytes[sign] == '+' || bytes[sign] == '-') { sign += 1 }
+        let end = digits_end(bytes, sign)
+        if end > sign { i = end }
+    }
+    i
+}
+
+/// The character of a code point, or U+FFFD for a value that is none.
+priv fn char_or_mark(code: u32) -> std.text.Char { std.text.Char.check(code) ?? '\u{fffd}' }
+
+/// The text between a string's quotes, its escapes decoded. A lone surrogate reads as U+FFFD.
+priv fn decode_json_string(bytes: [u8], from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    let i = from
+    while i < to {
+        if bytes[i] != '\\' || i + 1 >= to {
+            out.push_byte(bytes[i])
+            i += 1
+            continue
+        }
+        let e = bytes[i + 1]
+        if e != 'u' {
+            out.push_byte(match e { 'b' => 8, 'f' => 12, 'n' => 10, 'r' => 13, 't' => 9, _ => e })
+            i += 2
+            continue
+        }
+        let unit = hex_value(bytes, i + 2, i + 6)
+        i += 6
+        if unit >= 0xd800 && unit < 0xdc00 && i + 6 <= to && matches_at(bytes, i, "\\u") {
+            let low = hex_value(bytes, i + 2, i + 6)
+            if low >= 0xdc00 && low < 0xe000 {
+                unit = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00)
+                i += 6
+            }
+        }
+        let c = ""
+        std.text.push_char(mut c, char_or_mark(unit))
+        out.push_str(c)
+    }
+    out.to_str() ?? ""
+}

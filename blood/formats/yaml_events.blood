@@ -1,0 +1,399 @@
+/// Turns YAML tokens into the events of one document after another, by the same source as the
+/// scanner. The open collections are a list of states, so nesting uses no stack.
+namespace loom.formats
+
+@derive(Copy, std.Eq)
+priv enum YamlKind { Nothing, DocumentStart, Alias, Scalar, SequenceStart, MappingStart, CollectionEnd, StreamEnd }
+
+priv struct YamlTag { prefix: str, suffix: str }
+
+/// One event. `anchor` numbers the anchors from 1 and is 0 for none.
+priv struct YamlEvent {
+    kind: YamlKind
+    start: u64
+    end: u64
+    anchor: u64 = 0
+    style: Style = .Plain
+    text: str = ""
+    tag: Option<YamlTag> = .None
+}
+
+@derive(Copy, std.Eq)
+priv enum At {
+    StreamStart, ImplicitDocument, Document, DocumentContent, DocumentEnd, End
+    BlockNode
+    SequenceFirst, SequenceEntry, LooseEntry
+    MappingFirst, MappingKey, MappingValue
+    FlowSequenceFirst, FlowSequenceEntry
+    PairKey, PairValue, PairEnd { at: u64 }
+    FlowMappingFirst, FlowMappingKey, FlowMappingValue, FlowMappingEmpty
+}
+
+priv struct Named { name: str, number: u64 }
+
+priv struct Prefix { handle: str, prefix: str }
+
+priv struct Events {
+    scan: Scan
+    at: At = .StreamStart
+    outer: Vec<At> = []
+    /// The next token, when it is read.
+    held: Option<Lexeme> = .None
+    anchors: Map<str, u64>
+    numbered: u64 = 0
+    prefixes: Vec<Prefix> = []
+}
+
+/// A token without its text.
+@derive(Copy)
+priv struct Seen { token: YamlToken, start: Mark, end: Mark }
+
+priv const CORE_TAG: str = "tag:yaml.org,2002:"
+
+priv fn see(mut e: Events) -> Seen fails { Stop } {
+    if e.held is .Some(l) { return Seen { token: l.token, start: l.start, end: l.end } }
+    let l = next_lexeme(mut e.scan)?
+    let seen = Seen { token: l.token, start: l.start, end: l.end }
+    e.held = .Some(l)
+    seen
+}
+
+priv fn take_lexeme(mut e: Events) -> Lexeme fails { Stop } {
+    match move std.mem.replace(mut e.held, .None) {
+        .Some(l) => l
+        .None => next_lexeme(mut e.scan)?
+    }
+}
+
+priv fn drop_lexeme(mut e: Events) { e.held = .None }
+
+priv fn leave(mut e: Events) { e.at = (try e.outer.pop()).ok() ?? .End }
+
+priv fn event(kind: YamlKind, s: Seen) -> YamlEvent { YamlEvent { kind, start: s.start.index, end: s.end.index } }
+
+/// Goes on to `next`, and gives the null that stands where a node is missing.
+priv fn missing(mut e: Events, next: At, s: Seen) -> YamlEvent {
+    e.at = next
+    event(.Scalar, s)
+}
+
+priv fn node_then(mut e: Events, next: At, block: bool, loose: bool) -> YamlEvent fails { Stop } {
+    e.outer.push(next)
+    yaml_node(mut e, block, loose)?
+}
+
+priv fn closing(mut e: Events, s: Seen) -> YamlEvent {
+    leave(mut e)
+    drop_lexeme(mut e)
+    event(.CollectionEnd, s)
+}
+
+priv fn next_event(mut e: Events) -> YamlEvent fails { Stop } {
+    match e.at {
+        .StreamStart => {
+            let s = see(mut e)?
+            drop_lexeme(mut e)
+            e.at = .ImplicitDocument
+            event(.Nothing, s)
+        }
+        .ImplicitDocument => document_start(mut e, true)?
+        .Document => document_start(mut e, false)?
+        .DocumentContent => {
+            let s = see(mut e)?
+            if s.token is .VersionDirective | .TagDirective | .OtherDirective | .DocumentStart | .DocumentEnd | .ByteOrderMark | .StreamEnd {
+                leave(mut e)
+                event(.Scalar, s)
+            } else {
+                yaml_node(mut e, true, false)?
+            }
+        }
+        .DocumentEnd => document_end(mut e)?
+        .End => {
+            let at = e.scan.mark.index
+            YamlEvent { kind: .StreamEnd, start: at, end: at }
+        }
+        .BlockNode => yaml_node(mut e, true, false)?
+        .SequenceFirst | .SequenceEntry => {
+            if e.at == .SequenceFirst { skip_first(mut e)? }
+            let s = see(mut e)?
+            if s.token == .BlockEnd { return closing(mut e, s) }
+            if s.token != .BlockEntry { fail stop(s.start, .NoDash) }
+            drop_lexeme(mut e)
+            let n = see(mut e)?
+            if n.token is .BlockEntry | .BlockEnd { return missing(mut e, .SequenceEntry, s) }
+            node_then(mut e, .SequenceEntry, true, false)?
+        }
+        .LooseEntry => {
+            let s = see(mut e)?
+            if s.token != .BlockEntry {
+                leave(mut e)
+                return event(.CollectionEnd, s)
+            }
+            drop_lexeme(mut e)
+            let n = see(mut e)?
+            if n.token is .BlockEntry | .Key | .Value | .BlockEnd { return missing(mut e, .LooseEntry, s) }
+            node_then(mut e, .LooseEntry, true, false)?
+        }
+        .MappingFirst | .MappingKey => {
+            if e.at == .MappingFirst { skip_first(mut e)? }
+            let s = see(mut e)?
+            match s.token {
+                .Key => {
+                    drop_lexeme(mut e)
+                    let n = see(mut e)?
+                    if n.token is .Key | .Value | .BlockEnd { return missing(mut e, .MappingValue, n) }
+                    node_then(mut e, .MappingValue, true, true)?
+                }
+                .Value => missing(mut e, .MappingValue, s)
+                .BlockEnd => closing(mut e, s)
+                _ => fail stop(s.start, .NoKey)
+            }
+        }
+        .MappingValue => {
+            let s = see(mut e)?
+            if s.token != .Value { return missing(mut e, .MappingKey, s) }
+            drop_lexeme(mut e)
+            let n = see(mut e)?
+            if n.token is .Key | .Value | .BlockEnd { return missing(mut e, .MappingKey, s) }
+            node_then(mut e, .MappingKey, true, true)?
+        }
+        .FlowSequenceFirst | .FlowSequenceEntry => flow_entry(mut e)?
+        .PairKey => {
+            let s = see(mut e)?
+            if s.token is .Value | .FlowEntry | .FlowSequenceEnd {
+                drop_lexeme(mut e)
+                return missing(mut e, .PairValue, s)
+            }
+            node_then(mut e, .PairValue, false, false)?
+        }
+        .PairValue => {
+            let s = see(mut e)?
+            if s.token != .Value { return missing(mut e, .PairEnd { at: s.end.index }, s) }
+            drop_lexeme(mut e)
+            let n = see(mut e)?
+            let end: At = .PairEnd { at: n.end.index }
+            if n.token is .FlowEntry | .FlowSequenceEnd { return missing(mut e, end, n) }
+            node_then(mut e, end, false, false)?
+        }
+        .PairEnd { at } => {
+            e.at = .FlowSequenceEntry
+            YamlEvent { kind: .CollectionEnd, start: at, end: at }
+        }
+        .FlowMappingFirst | .FlowMappingKey => flow_key(mut e)?
+        .FlowMappingValue => {
+            let s = see(mut e)?
+            if s.token == .Value {
+                drop_lexeme(mut e)
+                let n = see(mut e)?
+                if !(n.token is .FlowEntry | .FlowMappingEnd) { return node_then(mut e, .FlowMappingKey, false, false)? }
+            }
+            missing(mut e, .FlowMappingKey, s)
+        }
+        .FlowMappingEmpty => {
+            let s = see(mut e)?
+            missing(mut e, .FlowMappingKey, s)
+        }
+    }
+}
+
+/// Drops the token that opened a collection.
+priv fn skip_first(mut e: Events) fails { Stop } {
+    let _ = see(mut e)?
+    drop_lexeme(mut e)
+}
+
+priv fn flow_entry(mut e: Events) -> YamlEvent fails { Stop } {
+    let first = e.at == .FlowSequenceFirst
+    if first { skip_first(mut e)? }
+    let s = see(mut e)?
+    if s.token == .FlowSequenceEnd { return closing(mut e, s) }
+    if !first {
+        if s.token != .FlowEntry { fail stop(s.start, .OpenFlow) }
+        drop_lexeme(mut e)
+    }
+    let n = see(mut e)?
+    if n.token == .FlowSequenceEnd { return closing(mut e, n) }
+    if n.token == .Key {
+        drop_lexeme(mut e)
+        e.at = .PairKey
+        return event(.MappingStart, n)
+    }
+    node_then(mut e, .FlowSequenceEntry, false, false)?
+}
+
+priv fn flow_key(mut e: Events) -> YamlEvent fails { Stop } {
+    let first = e.at == .FlowMappingFirst
+    if first { skip_first(mut e)? }
+    let s = see(mut e)?
+    if s.token == .FlowMappingEnd { return closing(mut e, s) }
+    if !first {
+        if s.token != .FlowEntry { fail stop(s.start, .OpenFlow) }
+        drop_lexeme(mut e)
+    }
+    let n = see(mut e)?
+    match n.token {
+        .Key => {
+            drop_lexeme(mut e)
+            let k = see(mut e)?
+            if k.token is .Value | .FlowEntry | .FlowMappingEnd { return missing(mut e, .FlowMappingValue, k) }
+            node_then(mut e, .FlowMappingValue, false, false)?
+        }
+        .Value => missing(mut e, .FlowMappingValue, n)
+        .FlowMappingEnd => closing(mut e, s)
+        _ => node_then(mut e, .FlowMappingEmpty, false, false)?
+    }
+}
+
+priv fn document_start(mut e: Events, implicit: bool) -> YamlEvent fails { Stop } {
+    let s = see(mut e)?
+    while s.token is .DocumentEnd | .ByteOrderMark {
+        drop_lexeme(mut e)
+        s = see(mut e)?
+    }
+    if s.token == .StreamEnd {
+        drop_lexeme(mut e)
+        e.at = .End
+        return event(.StreamEnd, s)
+    }
+    let explicit = s.token is .VersionDirective | .TagDirective | .OtherDirective | .DocumentStart
+    read_directives(mut e)?
+    if implicit && !explicit {
+        e.outer.push(.DocumentEnd)
+        e.at = .BlockNode
+        return event(.DocumentStart, s)
+    }
+    let d = see(mut e)?
+    if d.token != .DocumentStart { fail stop(d.start, .Here) }
+    drop_lexeme(mut e)
+    e.outer.push(.DocumentEnd)
+    e.at = .DocumentContent
+    event(.DocumentStart, d)
+}
+
+priv fn read_directives(mut e: Events) fails { Stop } {
+    let versioned = false
+    let found: Vec<Prefix> = []
+    loop {
+        let s = see(mut e)?
+        if !(s.token is .VersionDirective | .TagDirective | .OtherDirective) { break }
+        let l = take_lexeme(mut e)?
+        if s.token == .VersionDirective {
+            if versioned { fail stop(s.start, .Here) }
+            versioned = true
+        } else if s.token == .TagDirective {
+            for p in found { if p.handle == l.text { fail stop(s.start, .Here) } }
+            found.push(Prefix { handle: l.text.clone(), prefix: l.suffix.clone() })
+        }
+    }
+    for p in found { e.prefixes.push(p.clone()) }
+}
+
+priv fn document_end(mut e: Events) -> YamlEvent fails { Stop } {
+    let s = see(mut e)?
+    if s.token == .ByteOrderMark {
+        let n = s
+        while n.token == .ByteOrderMark {
+            drop_lexeme(mut e)
+            n = see(mut e)?
+        }
+        if !(n.token is .DocumentStart | .DocumentEnd | .StreamEnd) { fail stop(s.start, .Here) }
+        s = n
+    }
+    e.prefixes.clear()
+    if s.token == .DocumentEnd {
+        drop_lexeme(mut e)
+        e.at = .ImplicitDocument
+    } else {
+        if !(s.token is .DocumentStart | .StreamEnd) { fail stop(s.start, .Here) }
+        e.at = .Document
+    }
+    event(.Nothing, s)
+}
+
+priv fn number_anchor(mut e: Events, move name: str) -> u64 {
+    e.numbered += 1
+    let number = e.numbered
+    let _ = e.anchors.insert(name, number)
+    number
+}
+
+priv fn yaml_node(mut e: Events, block: bool, loose: bool) -> YamlEvent fails { Stop } {
+    let first = see(mut e)?
+    let start = first.start.index
+    let out = YamlEvent { kind: .Scalar, start, end: start }
+    if first.token == .Alias {
+        leave(mut e)
+        let l = take_lexeme(mut e)?
+        out.kind = .Alias
+        out.end = l.end.index
+        out.anchor = e.anchors.lookup(l.text) ?? { fail stop(l.start, .UnknownAnchor) }
+        return out
+    }
+    // An anchor and a tag may stand in either order, each once.
+    if first.token is .Anchor | .Tag {
+        let other: YamlToken = if first.token == .Anchor { .Tag } else { .Anchor }
+        read_property(mut e, first.start, mut out)?
+        if see(mut e)?.token == other { read_property(mut e, first.start, mut out)? }
+    }
+    let s = see(mut e)?
+    match s.token {
+        .BlockEntry if loose => {
+            e.at = .LooseEntry
+            out.kind = .SequenceStart
+        }
+        .Scalar => {
+            leave(mut e)
+            let l = take_lexeme(mut e)?
+            out.style = l.style
+            out.text = l.text.clone()
+        }
+        .FlowSequence => {
+            e.at = .FlowSequenceFirst
+            out.kind = .SequenceStart
+        }
+        .FlowMapping => {
+            e.at = .FlowMappingFirst
+            out.kind = .MappingStart
+        }
+        .BlockSequence if block => {
+            e.at = .SequenceFirst
+            out.kind = .SequenceStart
+        }
+        .BlockMapping if block => {
+            e.at = .MappingFirst
+            out.kind = .MappingStart
+        }
+        _ => {
+            // A property with no node after it holds a null, which ends where the property does.
+            if out.tag.is_none() && out.anchor == 0 { fail stop(s.start, .Here) }
+            leave(mut e)
+            return out
+        }
+    }
+    out.end = s.end.index
+    out
+}
+
+priv fn read_property(mut e: Events, first: Mark, mut out: YamlEvent) fails { Stop } {
+    let l = take_lexeme(mut e)?
+    out.end = l.end.index
+    if l.token == .Anchor {
+        out.anchor = number_anchor(mut e, l.text.clone())
+    } else {
+        out.tag = .Some(resolve_tag(e, first, l)?)
+    }
+}
+
+priv fn prefix_of(e: Events, handle: str) -> Option<str> {
+    let found: Option<str> = .None
+    for p in e.prefixes { if p.handle == handle { found = .Some(p.prefix.clone()) } }
+    found
+}
+
+priv fn resolve_tag(e: Events, first: Mark, l: Lexeme) -> YamlTag fails { Stop } {
+    let suffix = l.suffix.clone()
+    if prefix_of(e, l.text) is .Some(prefix) { return YamlTag { prefix: prefix.clone(), suffix } }
+    if l.text == "!!" { return YamlTag { prefix: CORE_TAG, suffix } }
+    if l.text.len() >= 2 && l.text.starts_with("!") && l.text.ends_with("!") { fail stop(first, .Here) }
+    YamlTag { prefix: l.text.clone(), suffix }
+}

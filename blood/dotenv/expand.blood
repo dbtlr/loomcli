@@ -1,0 +1,93 @@
+/// How a value reads `$NAME`, `${NAME}`, `${NAME:-default}` and `\$`.
+namespace loom.dotenv
+
+/// A value's text with its escapes and references read. `lookup` answers what a name holds, or
+/// `.None` when nothing set it. A single-quoted value is literal, and a value a reference gives is
+/// never scanned again.
+///
+/// A default is read where it stands, up to its closing brace, rather than by a call for each: a
+/// value may nest as many as it likes.
+priv fn expand(text: str, quote: Quote, lookup: str -> Option<str>) -> str {
+    if quote == .Single { return text.clone() }
+    let bytes: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(bytes.len)
+    // The closing brace of each default being read.
+    let closing: Vec<u64> = []
+    let i: u64 = 0
+    while i < bytes.len {
+        let depth = closing.len()
+        let limit = if depth > 0 { closing[depth - 1] } else { bytes.len }
+        if i >= limit {
+            closing.truncate(depth - 1)
+            i = limit + 1
+            continue
+        }
+        let next: u8 = if i + 1 < limit { bytes[i + 1] } else { 0 }
+        if bytes[i] == '\\' && escaped(next, quote) is .Some(b) {
+            out.push_byte(b)
+            i += 2
+        } else if bytes[i] == '$' && is_name_byte(next) {
+            let end = name_end(bytes[0..limit], i + 1)
+            let name = text[i + 1..end].clone()
+            out.push_str(lookup(name) ?? "")
+            i = end
+        } else if bytes[i] == '$' && next == '{' {
+            let close = closing_brace(bytes[0..limit], i + 2)
+            let end = name_end(bytes[0..close], i + 2)
+            let name = text[i + 2..end].clone()
+            let plain = end == close
+            let defaulted = end + 1 < close && bytes[end] == ':' && bytes[end + 1] == '-'
+            if close == limit || end == i + 2 || !(plain || defaulted) {
+                // Neither form, or never closed: all of it is text, references inside it included.
+                let stop = std.num.min(close + 1, limit)
+                out.push_bytes(bytes[i..stop])
+                i = stop
+            } else if lookup(name) is .Some(value) {
+                out.push_str(value)
+                i = close + 1
+            } else if plain {
+                i = close + 1
+            } else {
+                closing.push(close)
+                i = end + 2
+            }
+        } else {
+            out.push_byte(bytes[i])
+            i += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// What a backslash before `next` reads as, or `.None` for a plain backslash.
+priv fn escaped(next: u8, quote: Quote) -> Option<u8> {
+    if next == '$' { return .Some('$') }
+    if quote != .Double { return .None }
+    match next {
+        'n' => .Some('\n')
+        'r' => .Some('\r')
+        't' => .Some('\t')
+        '"' | '\\' => .Some(next)
+        _ => .None
+    }
+}
+
+/// The brace that closes the `${` before `from`, past each nested one, or the end.
+priv fn closing_brace(bytes: [u8], from: u64) -> u64 {
+    let depth: u64 = 1
+    let i = from
+    while i < bytes.len {
+        let pair = if i + 1 < bytes.len { bytes[i + 1] } else { 0 }
+        if bytes[i] == '\\' && pair == '$' {
+            i += 1
+        } else if bytes[i] == '$' && pair == '{' {
+            depth += 1
+            i += 1
+        } else if bytes[i] == '}' {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    i
+}

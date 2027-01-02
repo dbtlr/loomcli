@@ -50,6 +50,14 @@ priv fn is_control(u: u32) -> bool {
         || u == 0x200e || u == 0x200f || u == 0x61c
 }
 
+/// A name repeated inside marked text, such as a warning or a hint: it can neither move the cursor nor
+/// be read as Loom's own styling.
+pub fn shown(text: str) -> str { loom.style.escape(escape_controls(text)) }
+
+/// A path in marked text, which no line break divides.
+pub fn shown_whole(text: str) -> str { loom.style.nowrap(shown(text)) }
+
+/// A name in a plain sentence, which the run escapes as a whole when it reports it.
 pub fn quoted(text: str) -> str { "\"${escape_controls(text)}\"" }
 
 /// The Command a sentence opens with. An empty path is the root, which has no name.

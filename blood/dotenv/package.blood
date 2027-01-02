@@ -1,0 +1,8 @@
+/// `loom.dotenv`: the variables the dotenv files of a directory set for a run.
+Package {
+    name: "loom.dotenv"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "loom", caps: [] }]
+}

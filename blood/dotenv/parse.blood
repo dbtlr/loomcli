@@ -1,0 +1,125 @@
+/// The dotenv file format: lines, quotes, `export`, comments, and the lines that are malformed.
+///
+/// Blood's `config.dotenv` does not fit. Its package asks for the file system and the environment,
+/// which a package with `caps: []` may not depend on. It also drops how a value was quoted, which
+/// decides whether its references expand.
+namespace loom.dotenv
+
+/// How a value was written, which decides what `$` and a backslash in it mean.
+@derive(Copy, std.Eq, std.Show)
+priv enum Quote { Double, Single, Unquoted }
+
+/// A valid assignment. `value` is its text before any reference or escape is read.
+@derive(std.Eq)
+priv struct Assignment { name: str, value: str, quote: Quote }
+
+/// A malformed assignment's name and the line it starts on, from 1.
+@derive(std.Eq, std.Show)
+priv struct Malformed { name: str, line: u64 }
+
+priv struct Parsed { assignments: Vec<Assignment> = [], malformed: Vec<Malformed> = [] }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_name_byte(b: u8) -> bool {
+    is_digit(b) || b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+priv fn name_end(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len && is_name_byte(bytes[i]) { i += 1 }
+    i
+}
+
+priv fn skip_blanks(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len && (bytes[i] == ' ' || bytes[i] == '\t') { i += 1 }
+    i
+}
+
+priv fn line_end(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len && bytes[i] != '\n' { i += 1 }
+    i
+}
+
+/// Reads a file's text. A leading byte order mark is skipped, and CRLF reads as LF.
+priv fn parse(text: str) -> Parsed {
+    let whole = text.replace("\r\n", "\n")
+    let bytes: [u8] = whole
+    let out = Parsed {}
+    let at: u64 = if whole.starts_with("\u{feff}") { 3 } else { 0 }
+    let line: u64 = 1
+    while at < bytes.len {
+        let end = line_end(bytes, at)
+        let start = line
+        line += 1
+        let .Some(h) = header(bytes[0..end], at) else {
+            at = end + 1
+            continue
+        }
+        let name = whole[h.0..h.1].clone()
+        let value = skip_blanks(bytes, h.1)
+        if value >= end || bytes[value] != '=' {
+            out.malformed.push(Malformed { name, line: start })
+            at = end + 1
+            continue
+        }
+        value = skip_blanks(bytes, value + 1)
+        let quoted = value < end && (bytes[value] == '"' || bytes[value] == '\'')
+        let from = if quoted { value + 1 } else { value }
+        let to = if quoted { closing_quote(bytes, value) } else { unquoted_end(bytes[0..end], value) }
+        let good = true
+        if quoted {
+            // A quoted value is read to its end whatever its name, so no line inside it is ever an
+            // assignment. One that never closes takes the rest of the file.
+            end = line_end(bytes, to)
+            for i in from..to { if bytes[i] == '\n' { line += 1 } }
+            let tail = skip_blanks(bytes, to + 1)
+            good = to < bytes.len && (tail >= end || bytes[tail] == '#')
+        }
+        for i in from..to { if bytes[i] == 0 { good = false } }
+        if good {
+            let quote: Quote = if !quoted { .Unquoted } else if bytes[value] == '"' { .Double } else { .Single }
+            out.assignments.push(Assignment { name, value: whole[from..to].clone(), quote })
+        } else {
+            out.malformed.push(Malformed { name, line: start })
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// Where the name of the assignment on a line starts and ends, after an optional `export`.
+priv fn header(line: [u8], from: u64) -> Option<(u64, u64)> {
+    let at = skip_blanks(line, from)
+    let word = name_end(line, at)
+    if std.slice.eq(line[at..word], "export") {
+        let next = skip_blanks(line, word)
+        if next > word && name_at(line, next) is .Some(end) { return .Some((next, end)) }
+    }
+    if name_at(line, at) is .Some(end) { .Some((at, end)) } else { .None }
+}
+
+/// The end of a name that white space, `=` or the end of the line follows.
+priv fn name_at(line: [u8], at: u64) -> Option<u64> {
+    let end = name_end(line, at)
+    if end == at || is_digit(line[at]) { return .None }
+    let ends = end == line.len || line[end] == ' ' || line[end] == '\t' || line[end] == '='
+    if ends { .Some(end) } else { .None }
+}
+
+/// The quote that closes the one at `at`, or the end of the text. In double quotes a backslash
+/// takes the character after it along.
+priv fn closing_quote(bytes: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < bytes.len && bytes[i] != bytes[at] { i += if bytes[at] == '"' && bytes[i] == '\\' { 2 } else { 1 } }
+    std.num.min(i, bytes.len)
+}
+
+priv fn unquoted_end(line: [u8], from: u64) -> u64 {
+    let i = from
+    while i < line.len && line[i] != '#' { i += 1 }
+    while i > from && (line[i - 1] == ' ' || line[i - 1] == '\t') { i -= 1 }
+    i
+}

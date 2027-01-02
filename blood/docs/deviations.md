@@ -15,6 +15,7 @@ binds: blood
 | Validators | `DateTime` keeps the date, the time and the offset that were written, and `instant_in` applies a time zone. | Reading a value is pure, so it cannot ask the host for its zone. |
 | Validators | A `text` pattern takes no backreference and no lookaround. | Blood's `regex` package has neither, and matches in linear time. |
 | Styles | One padded frame adds at most 1,048,576 columns to a line. | A mistaken width would otherwise use all memory, and an allocation failure in Blood ends the process. |
+| Configuration | A YAML directive with a non-ASCII name reports its column in characters. | The Rust reader counts bytes there, and an editor counts characters. |
 
 ## Gaps
 
