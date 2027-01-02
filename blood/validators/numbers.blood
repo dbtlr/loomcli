@@ -1,0 +1,109 @@
+/// Whole numbers, decimal numbers, multiples and ports.
+namespace loom.validators
+
+/// The largest whole number a JSON reader holds exactly, 2^53 - 1. No whole number is read past it.
+priv const MAX_SAFE: u64 = 9_007_199_254_740_991
+
+/// The safe integer `word` spells in decimal digits, with an optional `-`.
+priv fn read_integer(word: str) -> Option<i64> {
+    let b: [u8] = word
+    let negative: bool = b.len() > 0 && b[0] == '-'
+    let digits: [u8] = if negative { b[1..] } else { b }
+    if !is_digits(digits) { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64_bytes(digits)
+    let .Some(size) = parsed else { return .None }
+    if size > MAX_SAFE { return .None }
+    let n: i64 = size.to_i64()
+    .Some(if negative { 0 - n } else { n })
+}
+
+/// Reads a whole number: an optional `-` and decimal digits, a safe integer within `bounds`.
+/// Leading zeros are accepted, so `007` is 7.
+pub fn integer(word: str, bounds: Bounds<i64>) -> i64 fails { loom.Issues } {
+    assert bounds.ordered()
+    if read_integer(word) is .Some(n) && within(bounds, n) { return n }
+    fail loom.Issues.one(bounded_sentence("Expected a whole number.", "a whole number", shown(bounds.min), shown(bounds.max)))
+}
+
+pub fn integer_schema(bounds: Bounds<i64>) -> Option<std.json.Value> {
+    schema_of(number_members("integer", shown(bounds.min), shown(bounds.max)))
+}
+
+priv fn shown(n: Option<i64>) -> Option<str> { if n is .Some(v) { .Some("$v") } else { .None } }
+
+priv fn number_members(kind: str, min: Option<str>, max: Option<str>) -> str {
+    let out: str = "\"type\":\"$kind\""
+    if min is .Some(lo) { out.push(",\"minimum\":$lo") }
+    if max is .Some(hi) { out.push(",\"maximum\":$hi") }
+    out
+}
+
+/// Reads a whole number that `divisor` divides, as [[integer]] reads one.
+pub fn multiple_of(word: str, divisor: i64) -> i64 fails { loom.Issues } requires divisor > 0 {
+    if read_integer(word) is .Some(n) && n % divisor == 0 { return n }
+    fail loom.Issues.one("Expected a multiple of $divisor.")
+}
+
+pub fn multiple_of_schema(divisor: i64) -> Option<std.json.Value> requires divisor > 0 {
+    schema_of("\"type\":\"integer\",\"multipleOf\":$divisor")
+}
+
+/// Whether `bounds` are finite and in order, which [[number]] requires.
+pub fn number_bounds_valid(bounds: Bounds<f64>) -> bool {
+    if bounds.min is .Some(lo) && !lo.is_finite() { return false }
+    if bounds.max is .Some(hi) && !hi.is_finite() { return false }
+    bounds.ordered()
+}
+
+/// Reads a decimal number: an optional `-`, digits, an optional fraction and an optional exponent,
+/// finite and within `bounds`. `-0` reads as `0`.
+pub fn number(word: str, bounds: Bounds<f64>) -> f64 fails { loom.Issues } {
+    assert number_bounds_valid(bounds)
+    if read_number(word) is .Some(n) && within(bounds, n) { return n }
+    fail loom.Issues.one(bounded_sentence("Expected a number.", "a number", printed(bounds.min), printed(bounds.max)))
+}
+
+pub fn number_schema(bounds: Bounds<f64>) -> Option<std.json.Value> {
+    assert number_bounds_valid(bounds)
+    schema_of(number_members("number", printed(bounds.min), printed(bounds.max)))
+}
+
+priv fn printed(n: Option<f64>) -> Option<str> { if n is .Some(v) { .Some(js_number(v)) } else { .None } }
+
+/// `std.num.parse_f64` also takes forms the reference refuses, such as `.5`, so the word is checked
+/// first.
+priv fn read_number(word: str) -> Option<f64> {
+    let b: [u8] = word
+    let start: u64 = if b.len() > 0 && b[0] == '-' { 1 } else { 0 }
+    let i: u64 = skip_digits(b, start)
+    if i == start { return .None }
+    if i < b.len() && b[i] == '.' {
+        let from: u64 = i + 1
+        i = skip_digits(b, from)
+        if i == from { return .None }
+    }
+    if i < b.len() && (b[i] == 'e' || b[i] == 'E') {
+        i += 1
+        if i < b.len() && (b[i] == '+' || b[i] == '-') { i += 1 }
+        let from: u64 = i
+        i = skip_digits(b, from)
+        if i == from { return .None }
+    }
+    if i != b.len() { return .None }
+    let parsed: Option<f64> = try std.num.parse_f64(word)
+    let .Some(n) = parsed else { return .None }
+    if !n.is_finite() { return .None }
+    .Some(if n == 0.0 { 0.0 } else { n })
+}
+
+/// A port an operator names, 1 through 65535. Port 0 is left to [[integer]].
+@derive(Copy, std.Eq, std.Show)
+pub struct Port { pub number: u16 }
+
+impl loom.Value for Port {
+    fn read(word: str) -> Port fails { loom.Issues } {
+        if read_integer(word) is .Some(n) && n >= 1 && n <= 65535 { return Port { number: n.to_u16() } }
+        fail loom.Issues.one("Expected a port number from 1 through 65535.")
+    }
+    fn schema() -> Option<std.json.Value> { integer_schema(Bounds { min: .Some(1), max: .Some(65535) }) }
+}

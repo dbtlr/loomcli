@@ -1,0 +1,280 @@
+/// Lengths of time in the spellings of systemd.time(7) without a sign, and sizes in the units of IEC
+/// 80000-13.
+namespace loom.validators
+
+priv const SECOND: u64 = 1000
+priv const MINUTE: u64 = 60_000
+priv const HOUR: u64 = 3_600_000
+priv const DAY: u64 = 86_400_000
+priv const WEEK: u64 = 604_800_000
+
+/// A length of time such as `90s`, `2h30m` or `1 hour 30 min`. A bare number counts seconds.
+/// [[duration]] takes bounds.
+@derive(Copy, std.Eq, std.Show)
+pub struct Duration {
+    /// Its length in milliseconds, which may hold a fraction, as `0.5ms` does.
+    pub milliseconds: f64
+}
+
+/// The same length as `std` holds one, or `.None` past the 292 years it holds.
+pub fn Duration.to_std(d: Duration) -> Option<std.time.Duration> {
+    let whole: f64 = d.milliseconds.floor()
+    if !(whole >= 0.0 && whole < 9_223_372_036_854.0) { return .None }
+    let rest: i64 = ((d.milliseconds - whole) * 1_000_000.0).round().to_i64()
+    .Some(std.time.Duration { ns: whole.to_i64() * 1_000_000 + rest })
+}
+
+impl loom.Value for Duration {
+    fn read(word: str) -> Duration fails { loom.Issues } { duration(word, Bounds {})? }
+    fn schema() -> Option<std.json.Value> { duration_schema() }
+}
+
+/// Whether each bound is itself a duration, and the two are in order. [[duration]] requires it.
+pub fn duration_bounds_valid(bounds: Bounds<str>) -> bool {
+    let read: Bounds<f64> = duration_bounds(bounds)
+    read.min.is_some() == bounds.min.is_some() && read.max.is_some() == bounds.max.is_some() && read.ordered()
+}
+
+priv fn duration_bounds(bounds: Bounds<str>) -> Bounds<f64> {
+    Bounds {
+        min: if bounds.min is .Some(lo) { read_duration(lo) } else { .None },
+        max: if bounds.max is .Some(hi) { read_duration(hi) } else { .None },
+    }
+}
+
+/// Reads a length of time within `bounds`, which are spelled in the same grammar, such as `"30"` or
+/// `"1 day"`.
+pub fn duration(word: str, bounds: Bounds<str>) -> Duration fails { loom.Issues } {
+    assert duration_bounds_valid(bounds)
+    let limits: Bounds<f64> = duration_bounds(bounds)
+    if read_duration(word) is .Some(milliseconds) {
+        if within(limits, milliseconds) { return Duration { milliseconds } }
+    } else if word.contains("M") && scan_duration(word, true) is .Some(_) {
+        fail loom.Issues.one("Expected a duration; write minutes as m or min, because M is ambiguous.")
+    }
+    fail loom.Issues.one(bounded_sentence(
+        "Expected a duration, such as 90s, 2h30m, or 1.5h.",
+        "a duration",
+        if limits.min is .Some(lo) { .Some(format_duration(lo)) } else { .None },
+        if limits.max is .Some(hi) { .Some(format_duration(hi)) } else { .None },
+    ))
+}
+
+priv const DECIMAL: str = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+
+/// The bounds are not stated, because a pattern cannot carry them.
+pub fn duration_schema() -> Option<std.json.Value> {
+    let unit: str = "(?:minutes|seconds|minute|second|hours|weeks|days|hour|msec|week|day|min|sec|hr|ms|d|h|m|s|w)"
+    string_schema(pattern_member("^\\s*$DECIMAL(?:\\s*$unit(?:\\s*$DECIMAL\\s*$unit)*)?\\s*$"))
+}
+
+priv fn unit_length(unit: str) -> Option<u64> {
+    match unit {
+        "ms" | "msec" => .Some(1),
+        "s" | "sec" | "second" | "seconds" => .Some(SECOND),
+        "m" | "min" | "minute" | "minutes" => .Some(MINUTE),
+        "h" | "hr" | "hour" | "hours" => .Some(HOUR),
+        "d" | "day" | "days" => .Some(DAY),
+        "w" | "week" | "weeks" => .Some(WEEK),
+        _ => .None,
+    }
+}
+
+/// The milliseconds `word` spells, or `.None` outside the grammar or past the safe integers.
+priv fn read_duration(word: str) -> Option<f64> {
+    let total: f64 = scan_duration(word, false)?
+    if total.is_finite() && total <= MAX_SAFE.to_f64() { .Some(total) } else { .None }
+}
+
+/// The sum of the parts `word` spells. With `capital_m`, `M` is a unit as well, which tells a word
+/// that is wrong in that alone.
+priv fn scan_duration(word: str, capital_m: bool) -> Option<f64> {
+    let b: [u8] = word
+    let total: f64 = 0.0
+    let parts: u64 = 0
+    let i: u64 = skip_space(word, 0)
+    while i < b.len() {
+        let end: u64 = decimal_end(b, i)
+        if end == i { return .None }
+        let unit: u64 = skip_space(word, end)
+        let stop: u64 = unit
+        while stop < b.len() && is_alnum(b[stop]) && !is_digit(b[stop]) { stop += 1 }
+        let length: u64 = 0
+        if stop == unit {
+            // Only a number that stands alone goes without a unit.
+            if parts > 0 || unit != b.len() { return .None }
+            length = SECOND
+        } else if capital_m && word[unit..stop] == "M" {
+            length = MINUTE
+        } else {
+            length = unit_length(word[unit..stop])?
+        }
+        total = total + scaled(word[i..end], length)
+        parts += 1
+        i = skip_space(word, stop)
+    }
+    if parts == 0 { .None } else { .Some(total) }
+}
+
+/// Where the decimal number at `from` ends: digits with an optional fraction, either side of the
+/// point possibly empty but not both. It answers `from` when there is none.
+priv fn decimal_end(b: [u8], from: u64) -> u64 {
+    let whole: u64 = skip_digits(b, from)
+    if whole >= b.len() || b[whole] != '.' { return whole }
+    let end: u64 = skip_digits(b, whole + 1)
+    if end - from == 1 { from } else { end }
+}
+
+/// A decimal number split into its digits without the point, and how many follow the point.
+priv fn split_decimal(spelled: str) -> (str, u64) {
+    let at: u64 = spelled.find(".") ?? spelled.len()
+    let digits: str = spelled[0..at].clone()
+    if at == spelled.len() { return (digits, 0) }
+    digits.push(spelled[at + 1..])
+    (digits, spelled.len() - at - 1)
+}
+
+/// The milliseconds `spelled` counts in a unit. The digits are scaled as a whole number first, so
+/// `1.1s` is 1100 and not 1100.0000000000002.
+priv fn scaled(spelled: str, length: u64) -> f64 {
+    let (digits, places) = split_decimal(spelled)
+    let number: f64 = std.num.parse_f64(digits) ?? 0.0
+    let divisor: f64 = std.num.parse_f64("1e$places") ?? 1.0
+    number * length.to_f64() / divisor
+}
+
+/// A count of milliseconds in the grammar's largest units, such as `1h30m`.
+priv fn format_duration(milliseconds: f64) -> str {
+    if milliseconds == 0.0 { return "0s" }
+    if milliseconds.fract() != 0.0 { return "${js_number(milliseconds)}ms" }
+    let rest: u64 = milliseconds.to_u64()
+    let out: str = ""
+    for (name, length) in [("d", DAY), ("h", HOUR), ("m", MINUTE), ("s", SECOND), ("ms", 1)] {
+        let count: u64 = rest / length
+        if count > 0 { out.push("$count$name") }
+        rest = rest % length
+    }
+    out
+}
+
+/// A size such as `512`, `10MB` or `1.5 GiB`, a whole number of bytes. [[bytes]] takes bounds.
+@derive(Copy, std.Eq, std.Ord, std.Show)
+pub struct ByteSize { pub bytes: u64 }
+
+impl loom.Value for ByteSize {
+    fn read(word: str) -> ByteSize fails { loom.Issues } { bytes(word, Bounds {})? }
+    fn schema() -> Option<std.json.Value> { bytes_schema() }
+}
+
+/// Whether each bound is itself a size, and the two are in order. [[bytes]] requires it.
+pub fn bytes_bounds_valid(bounds: Bounds<str>) -> bool {
+    let read: Bounds<u64> = bytes_bounds(bounds)
+    read.min.is_some() == bounds.min.is_some() && read.max.is_some() == bounds.max.is_some() && read.ordered()
+}
+
+priv fn bytes_bounds(bounds: Bounds<str>) -> Bounds<u64> {
+    Bounds {
+        min: if bounds.min is .Some(lo) { read_bytes(lo) } else { .None },
+        max: if bounds.max is .Some(hi) { read_bytes(hi) } else { .None },
+    }
+}
+
+/// Reads a size within `bounds`, which are spelled in the same grammar, such as `"1MB"`. `kB`
+/// through `PB` are powers of 1000, and `KiB` through `PiB`, or `Ki` through `Pi`, powers of 1024.
+pub fn bytes(word: str, bounds: Bounds<str>) -> ByteSize fails { loom.Issues } {
+    assert bytes_bounds_valid(bounds)
+    let limits: Bounds<u64> = bytes_bounds(bounds)
+    if read_bytes(word) is .Some(n) && within(limits, n) { return ByteSize { bytes: n } }
+    fail loom.Issues.one(bounded_sentence(
+        "Expected a size, such as 512KiB, 10MB, or 1.5GB.",
+        "a size",
+        if limits.min is .Some(lo) { .Some(format_bytes(lo)) } else { .None },
+        if limits.max is .Some(hi) { .Some(format_bytes(hi)) } else { .None },
+    ))
+}
+
+/// The bounds are not stated, because a pattern cannot carry them.
+pub fn bytes_schema() -> Option<std.json.Value> {
+    let unit: str = "(?:KiB|MiB|GiB|TiB|PiB|Ki|Mi|Gi|Ti|Pi|[kK]B|MB|GB|TB|PB|B)"
+    string_schema(pattern_member("^\\s*$DECIMAL\\s*$unit?\\s*$"))
+}
+
+priv fn size_length(unit: str) -> Option<u64> {
+    match unit {
+        "" | "B" => .Some(1),
+        "kB" | "KB" => .Some(1_000),
+        "MB" => .Some(1_000_000),
+        "GB" => .Some(1_000_000_000),
+        "TB" => .Some(1_000_000_000_000),
+        "PB" => .Some(1_000_000_000_000_000),
+        "KiB" | "Ki" => .Some(1_024),
+        "MiB" | "Mi" => .Some(1_048_576),
+        "GiB" | "Gi" => .Some(1_073_741_824),
+        "TiB" | "Ti" => .Some(1_099_511_627_776),
+        "PiB" | "Pi" => .Some(1_125_899_906_842_624),
+        _ => .None,
+    }
+}
+
+priv fn read_bytes(word: str) -> Option<u64> {
+    let b: [u8] = word
+    let from: u64 = skip_space(word, 0)
+    let end: u64 = decimal_end(b, from)
+    if end == from { return .None }
+    let unit: u64 = skip_space(word, end)
+    let stop: u64 = unit
+    while stop < b.len() && is_alnum(b[stop]) && !is_digit(b[stop]) { stop += 1 }
+    if skip_space(word, stop) != b.len() { return .None }
+    whole_bytes(word[from..end], size_length(word[unit..stop])?)
+}
+
+/// The whole bytes `spelled` counts in a unit of `length` bytes, or `.None` for a fraction of a byte
+/// or a count past the safe integers.
+///
+/// The product is worked out digit by digit, because a fraction is exact only in decimal and a word
+/// may hold more digits than any integer Blood has.
+priv fn whole_bytes(spelled: str, length: u64) -> Option<u64> {
+    let (digits, places) = split_decimal(spelled)
+    let product: Vec<u8> = []
+    // A digit times the largest unit, 2^50, with its carry stays far below 2^64.
+    let carry: u64 = 0
+    for i in 0..digits.len() {
+        let digit: u8 = digits.byte(digits.len() - 1 - i) - '0'
+        carry += digit.to_u64() * length
+        product.push((carry % 10).to_u8())
+        carry = carry / 10
+    }
+    while carry > 0 {
+        product.push((carry % 10).to_u8())
+        carry = carry / 10
+    }
+    let total: u64 = 0
+    for i in 0..product.len() {
+        let at: u64 = product.len() - 1 - i
+        let digit: u64 = product[at].to_u64()
+        if at < places {
+            if digit != 0 { return .None }
+        } else {
+            total = total * 10 + digit
+            if total > MAX_SAFE { return .None }
+        }
+    }
+    .Some(total)
+}
+
+/// A byte count in the whole-number spelling with the fewest digits, a decimal unit on a tie.
+priv fn format_bytes(n: u64) -> str {
+    let best: str = "${n}B"
+    let fewest: u64 = best.len() - 1
+    for unit in ["kB", "MB", "GB", "TB", "PB", "KiB", "MiB", "GiB", "TiB", "PiB"] {
+        let length: u64 = size_length(unit) ?? 1
+        if n % length == 0 {
+            let count: str = "${n / length}"
+            if count.len() < fewest {
+                fewest = count.len()
+                best = "$count$unit"
+            }
+        }
+    }
+    best
+}

@@ -1,0 +1,71 @@
+/// Paths. Reading one never touches the file system: [[loom.PathCheck]] names what core asks it.
+///
+/// A readable entry of any kind, and a writable directory or a writable entry of any kind, have no
+/// `PathCheck`, so the reference's `path` validators for those have no type here.
+namespace loom.validators
+
+/// Any path that is not empty and holds no NUL.
+@derive(std.Eq, std.Show)
+pub struct Path { pub text: str }
+
+/// The path against the run's working directory, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn Path.resolve(p: Path, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for Path {
+    fn read(word: str) -> Path fails { loom.Issues } {
+        Path { text: read_path(word, "Expected a nonempty path with no NUL character.")? }
+    }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+}
+
+/// A file that exists and the process can read.
+@derive(std.Eq, std.Show)
+pub struct ReadableFile { pub text: str }
+
+pub fn ReadableFile.resolve(p: ReadableFile, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for ReadableFile {
+    fn read(word: str) -> ReadableFile fails { loom.Issues } {
+        ReadableFile { text: read_path(word, "Expected a readable file that exists.")? }
+    }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .ReadableFile }
+}
+
+/// A directory that exists and the process can read.
+@derive(std.Eq, std.Show)
+pub struct ReadableFolder { pub text: str }
+
+pub fn ReadableFolder.resolve(p: ReadableFolder, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for ReadableFolder {
+    fn read(word: str) -> ReadableFolder fails { loom.Issues } {
+        ReadableFolder { text: read_path(word, "Expected a readable directory that exists.")? }
+    }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Folder }
+}
+
+/// A file the process can write, or a new one in a directory it can write.
+@derive(std.Eq, std.Show)
+pub struct WritableFile { pub text: str }
+
+pub fn WritableFile.resolve(p: WritableFile, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for WritableFile {
+    fn read(word: str) -> WritableFile fails { loom.Issues } {
+        WritableFile { text: read_path(word, "Expected a writable file, or a new file in a writable directory.")? }
+    }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Creatable }
+}
+
+priv fn read_path(word: str, sentence: str) -> str fails { loom.Issues } {
+    if word.is_empty() || word.contains("\0") { fail loom.Issues.one(sentence.clone()) }
+    word.clone()
+}
+
+priv fn path_schema() -> Option<std.json.Value> { string_schema(r#""minLength":1"#) }
+
+priv fn resolve_path(text: str, cwd: str) -> str { std.path.normalize(std.path.join(cwd, text)) }

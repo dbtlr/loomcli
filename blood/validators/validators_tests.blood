@@ -1,0 +1,374 @@
+/// The sentences, and most of the words, are those of `rust/crates/loomcli-validators/tests`.
+namespace loom.validators
+
+/// The sentence `r` rejects with, or `accepted`.
+priv fn said<T>(r: Result<T, loom.Issues>) -> str {
+    match r {
+        .Ok(_) => "accepted",
+        .Err(issues) => if issues.all.len() == 1 { issues.all[0].message.clone() } else { "not one issue" },
+    }
+}
+
+priv fn sentence<T: loom.Value>(word: str) -> str {
+    let r: Result<T, loom.Issues> = try loom.Value.read<T>(word)
+    said(r)
+}
+
+/// Asserts that `T` rejects each of `words` with `want` alone.
+priv fn rejects<T: loom.Value>(want: str, words: [str]) needs { std.test.Asserts } {
+    for i in 0..words.len() { std.test.assert_eq_str("<${words[i]}>", sentence<T>(words[i]), want) }
+}
+
+/// The published schema as its text, without the dialect it has to open with.
+priv fn published(schema: Option<std.json.Value>) -> str {
+    let .Some(v) = schema else { return "no schema" }
+    let text: str = v.encode()
+    let head: str = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","#
+    if text.starts_with(head) { text[head.len()..].clone() } else { "no dialect" }
+}
+
+priv fn nines() -> str { std.text.repeat("9", 400) }
+
+test "integer reads each whole number spelling" {
+    let any: Bounds<i64> = Bounds {}
+    for (word, want) in [("0", 0i64), ("-5", -5), ("-0", 0), ("007", 7), ("-007", -7), ("9007199254740991", 9007199254740991), ("-9007199254740991", -9007199254740991), ("0009007199254740991", 9007199254740991)] {
+        assert integer(word, any)? == want
+    }
+    let ten: Bounds<i64> = Bounds { min: .Some(1), max: .Some(10) }
+    assert integer("1", ten)? == 1 && integer("10", ten)? == 10 && integer("01", ten)? == 1
+}
+
+test "integer rejects with the sentence of its bounds" {
+    let any: Bounds<i64> = Bounds {}
+    for word in ["abc", "", " 1", "1 ", "+1", "1_000", "3.0", "1e3", "0x10", "9007199254740992", "-9007199254740992", "\u{661}\u{662}", "--1", "-", nines()] {
+        std.test.assert_eq_str("<$word>", said(try integer(word, any)), "Expected a whole number.")
+    }
+    let both: Bounds<i64> = Bounds { min: .Some(2), max: .Some(9) }
+    for word in ["1", "10", "-3", "abc"] { assert said(try integer(word, both)) == "Expected a whole number from 2 through 9." }
+    assert said(try integer("0", Bounds { min: .Some(1) })) == "Expected a whole number of at least 1."
+    assert said(try integer("11", Bounds { max: .Some(10) })) == "Expected a whole number of at most 10."
+}
+
+test "the number kinds publish their type and bounds" {
+    assert published(integer_schema(Bounds {})) == r#""type":"integer"}"#
+    assert published(integer_schema(Bounds { min: .Some(1), max: .Some(10) })) == r#""type":"integer","minimum":1,"maximum":10}"#
+    assert published(number_schema(Bounds {})) == r#""type":"number"}"#
+    assert published(number_schema(Bounds { min: .Some(0.0), max: .Some(1.0) })) == r#""type":"number","minimum":0,"maximum":1}"#
+    assert published(number_schema(Bounds { min: .Some(0.5) })) == r#""type":"number","minimum":0.5}"#
+    assert published(multiple_of_schema(4)) == r#""type":"integer","multipleOf":4}"#
+    assert published(loom.Value.schema<Port>()) == r#""type":"integer","minimum":1,"maximum":65535}"#
+}
+
+test "number reads each decimal spelling" {
+    let any: Bounds<f64> = Bounds {}
+    for (word, want) in [("1", 1.0f64), ("-2.5", -2.5), ("0.5", 0.5), ("1E3", 1000.0), ("1e-3", 0.001), ("1e+3", 1000.0), ("007.5", 7.5), ("1.7976931348623157e308", std.f64.MAX), ("5e-324", 5e-324), ("9007199254740993", 9007199254740992.0)] {
+        assert number(word, any)? == want
+    }
+    for word in ["-0", "-0.0"] { assert "${number(word, any)?}" == "0.0" }
+}
+
+test "number rejects with the sentence of its bounds" {
+    let any: Bounds<f64> = Bounds {}
+    for word in [".5", "5.", "Infinity", "NaN", " 1", "1 ", "+1", "1_0", "0x1", "", "1e", "1e+", "e3", "1e999", "-"] {
+        std.test.assert_eq_str("<$word>", said(try number(word, any)), "Expected a number.")
+    }
+    let unit: Bounds<f64> = Bounds { min: .Some(0.0), max: .Some(1.0) }
+    for word in ["2", "-0.5", "1.5"] { assert said(try number(word, unit)) == "Expected a number from 0 through 1." }
+    assert said(try number("0.25", Bounds { min: .Some(0.5) })) == "Expected a number of at least 0.5."
+    assert said(try number("2e21", Bounds { max: .Some(1e21) })) == "Expected a number of at most 1e+21."
+}
+
+test "a number prints as JavaScript prints it" {
+    for (x, want) in [(1.0f64, "1"), (-2.5, "-2.5"), (0.5, "0.5"), (1e21, "1e+21"), (1e20, "100000000000000000000"), (1.5e-7, "1.5e-7"), (0.000001, "0.000001"), (0.00012, "0.00012"), (123456.789, "123456.789"), (-0.0, "0"), (65535.0, "65535"), (100.0, "100"), (1.25e30, "1.25e+30"), (5e-324, "5e-324")] {
+        std.test.assert_eq_str("$x", js_number(x), want)
+    }
+}
+
+test "multiple_of reads what its divisor divides" {
+    assert multiple_of("12", 4)? == 12 && multiple_of("-8", 4)? == -8 && multiple_of("0", 4)? == 0
+    for word in ["3", "abc", ""] { assert said(try multiple_of(word, 4)) == "Expected a multiple of 4." }
+}
+
+test "a port is 1 through 65535" {
+    for (word, want) in [("1", 1u16), ("65535", 65535), ("08080", 8080)] { assert loom.Value.read<Port>(word)?.number == want }
+    rejects<Port>("Expected a port number from 1 through 65535.", ["0", "65536", "-1", "abc", "80.0", ""])
+}
+
+test "text counts code points and matches its pattern" {
+    assert text("\u{1F600}\u{1F600}", TextRules { max_length: .Some(2) })? == "\u{1F600}\u{1F600}"
+    assert text("", TextRules { min_length: 0 })? == ""
+    for (pattern, word) in [("^[a-z]+$", "abc"), (r"^\p{L}+$", "\u{e9}\u{df}"), ("^.$", "\u{1F600}"), ("b", "abc"), (r"^\s$", "\u{feff}"), (r"^[a\-b&&]+$", "a-b&"), (r"^a\/b$", "a/b")] {
+        std.test.assert_eq_str(pattern, said(try text(word, TextRules { pattern: pattern.clone(), message: "Expected x." })), "accepted")
+    }
+    for (pattern, word) in [("^[a-z]+$", "ABC"), ("^.$", "ab"), ("^.$", "\u{2028}"), (r"^\d+$", "\u{663}\u{664}"), (r"^\w+$", "caf\u{e9}"), (r"^[^\d]+$", "a1")] {
+        std.test.assert_eq_str(pattern, said(try text(word, TextRules { pattern: pattern.clone(), message: "Expected x." })), "Expected x.")
+    }
+}
+
+test "text rejects with the sentence of its lengths" {
+    let any: TextRules = TextRules {}
+    assert said(try text("", any)) == "Expected a nonempty value."
+    assert said(try text("z", TextRules { min_length: 2 })) == "Expected at least 2 characters."
+    assert said(try text("abcd", TextRules { min_length: 0, max_length: .Some(3) })) == "Expected at most 3 characters."
+    assert said(try text("ab", TextRules { min_length: 0, max_length: .Some(1) })) == "Expected at most 1 character."
+    assert said(try text("short", TextRules { min_length: 8, max_length: .Some(8) })) == "Expected exactly 8 characters."
+    assert said(try text("ab", TextRules { max_length: .Some(1) })) == "Expected exactly 1 character."
+    assert said(try text("", TextRules { max_length: .Some(32) })) == "Expected from 1 through 32 characters."
+    assert said(try text("ABCDE", TextRules { max_length: .Some(3), pattern: "^[a-z]+$", message: "Expected x." })) == "Expected from 1 through 3 characters."
+}
+
+test "text publishes its rules and names a fault in them" {
+    assert published(text_schema(TextRules {})) == r#""type":"string","minLength":1}"#
+    assert published(text_schema(TextRules { min_length: 0, max_length: .Some(32), pattern: r"^\d+$", message: "x" })) == r#""type":"string","minLength":0,"maxLength":32,"pattern":"^\\d+$"}"#
+    assert (text_fault(TextRules { max_length: .Some(0) }) ?? "") == "text() min_length 1 is above max_length 0. Supply a min_length at or below max_length."
+    for pattern in ["(?i)a", "(?P<n>a)", r"\Aa", r"a\z", "[[:alpha:]]x[]", r"\pL", r"a\-", "^(?=a)a$", r"(a)\1", "(", "\\"] {
+        std.test.assert_msg(text_fault(TextRules { pattern: pattern.clone(), message: "x" }).is_some(), pattern)
+    }
+    assert (text_fault(TextRules { pattern: "a" }) ?? "") == "text() pattern message is empty. Supply the one sentence that says what the pattern accepts."
+}
+
+test "one_of reads a declared value alone" {
+    let units = ["bytes", "words", "lines"]
+    assert one_of("words", units)? == "words"
+    for word in ["Bytes", "", "chars", "bytes "] { assert said(try one_of(word, units)) == "Expected one of: bytes, words, lines." }
+    assert said(try one_of("other", ["a\u{1b}[31mb", "c\u{202e}d"])) == r"Expected one of: a\u001b[31mb, c\u202ed."
+    assert published(one_of_schema(units)) == r#""type":"string","enum":["bytes","words","lines"]}"#
+    assert !one_of_valid([]) && !one_of_valid(["dev", "prod", "dev"])
+}
+
+test "a key and a value split at the first separator" {
+    assert loom.Value.read<KeyValue>("a=b=c")? == KeyValue { key: "a", value: "b=c" }
+    assert key_value("k::", "::")? == KeyValue { key: "k", value: "" }
+    rejects<KeyValue>("Expected a key and a value as key=value.", ["", "=", "=v", "key"])
+    assert said(try key_value("k=v", "::")) == "Expected a key and a value as key::value."
+    assert published(key_value_schema(".")) == r#""type":"string","pattern":"^[\\s\\S]+\\."}"#
+    assert !separator_valid("") && !separator_valid("\u{feff}")
+}
+
+test "a URL is a strict URI the WHATWG parser reads" {
+    for (word, want) in [("https://example.com", "https://example.com/"), ("http://user:pass@example.com:8080/path?q=1#frag", "http://user:pass@example.com:8080/path?q=1#frag"), ("mailto:someone@example.com", "mailto:someone@example.com"), ("urn:isbn:0451450523", "urn:isbn:0451450523"), ("file:///etc/hosts", "file:///etc/hosts"), ("http://[::1]:3000/", "http://[::1]:3000/"), ("HTTPS://EXAMPLE.COM", "https://example.com/"), ("https://example.com/a%20b", "https://example.com/a%20b"), ("x-y.z:opaque", "x-y.z:opaque"), ("http://xn--bcher-kva.example/", "http://xn--bcher-kva.example/"), ("foo://xn--bcher-ka/", "foo://xn--bcher-ka/"), ("http://example.com/?a=b/c?d", "http://example.com/?a=b/c?d")] {
+        std.test.assert_eq_str(word, loom.Value.read<Url>(word)?.text(), want)
+    }
+    rejects<Url>("Expected an absolute URL, such as https://example.com.", ["example.org", "/relative/path", "", ":", "mailto:", "x:?q=1", "x:#top", "https://example.org/a b", r"https://example.org\path", " https://example.org", "https://example.org/%zz", "https://example.org/%", "https://example.org/\u{e4}", "1http://example.org", "https://example.org:port", "https://a@b@c/", "http://[v1.x]/", "http://[::1", "http://", "x:#a#b", "http://xn--bcher-ka.example/", "http://xn--bcher-kvahosts", "http://xn--bcher-va.example/"])
+}
+
+test "url accepts the schemes it lists" {
+    assert url("HtTpS://example.com", ["https"])?.text() == "https://example.com/"
+    assert url("SVN+SSH://host/repo", ["svn+ssh", "a.b"])?.text() == "svn+ssh://host/repo"
+    assert said(try url("http://example.org", ["https"])) == "Expected an absolute URL with the scheme https."
+    assert said(try url("ftp://example.org", ["https", "http"])) == "Expected an absolute URL with the scheme https or http."
+    assert said(try url("no", ["https", "http", "ftp"])) == "Expected an absolute URL with the scheme https, http, or ftp."
+    assert published(url_schema(["git-lfs", "a.b", "x2"])) == r#""type":"string","format":"uri","pattern":"^(?:[gG][iI][tT]-[lL][fF][sS]|[aA]\\.[bB]|[xX]2):"}"#
+    assert !url_schemes_valid([]) && !url_schemes_valid(["https:"]) && !url_schemes_valid(["2x"])
+}
+
+test "an email address follows the WHATWG rule" {
+    let label: str = std.text.repeat("a", 63)
+    for word in ["name@example.com", "a.b+c@localhost", "x@$label.co"] { assert loom.Value.read<Email>(word)?.address == word }
+    rejects<Email>("Expected an email address, such as name@example.com.", ["", "name", "@example.com", "name@", "a b@c.d", "a@-b.c", "a@b-.c", "a@b..c", "a@b.", "a@${label}a", "a@b@c", "\u{e9}@b.c", "a@b.c\n"])
+    assert published(loom.Value.schema<Email>()) == r#""type":"string","pattern":"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"}"#
+}
+
+test "a UUID reads as lowercase" {
+    assert loom.Value.read<Uuid>("AbCdEf01-2345-6789-aBcD-eF0123456789")?.text == "abcdef01-2345-6789-abcd-ef0123456789"
+    rejects<Uuid>("Expected a UUID, such as 123e4567-e89b-12d3-a456-426614174000.", ["", "9f1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f", "{9f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f}", "9f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5g", "9f1c2d3e-4a5b-6c7d-8e9f0-a1b2c3d4e5f", "9f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f0"])
+    assert published(loom.Value.schema<Uuid>()) == r#""type":"string","format":"uuid"}"#
+}
+
+priv const NOT_NAMES: [str; 20] = ["", "example.org.", "\u{212A}.example", ".example.org", "example..org", "-example.org", "example-.org", "exa_mple.org", "ex ample.org", "example.org:80", "0x7f000001", "127.0.0.0x1", "foo.0x", "foo.0X1F", "123", "192.0.2.01", "1.2.3", "[example.org]", "[]", "["]
+
+test "a host is a name whose last label is no number" {
+    let label: str = std.text.repeat("a", 63)
+    let longest: str = "$label.$label.$label.${std.text.repeat("b", 61)}"
+    for (word, want) in [("EXAMPLE.COM", "example.com"), ("localhost", "localhost"), ("a--b.example", "a--b.example"), ("1.2.3.example", "1.2.3.example"), ("foo.0xg", "foo.0xg"), (longest.clone(), longest.clone())] {
+        assert loom.Value.read<Host>(word)?.name == want
+        assert loom.Value.read<HostOrIp>(word)?.text() == want
+    }
+    rejects<Host>("Expected a host name, such as example.com.", NOT_NAMES)
+    rejects<Host>("Expected a host name, such as example.com.", ["1.2.3.4", "::1", "[::1]", "${longest}c", "${label}a"])
+}
+
+test "a host or an address takes IPv6 in brackets alone" {
+    for (word, want) in [("192.0.2.1", "192.0.2.1"), ("[2001:DB8::1]", "2001:db8::1"), ("[::]", "::"), ("[::ffff:c000:201]", "::ffff:192.0.2.1")] {
+        assert loom.Value.read<HostOrIp>(word)?.text() == want
+    }
+    let want: str = "Expected a host name or an IP address, such as example.com, 192.0.2.1, or [2001:db8::1]."
+    rejects<HostOrIp>(want, NOT_NAMES)
+    rejects<HostOrIp>(want, ["2001:db8::2", "[192.0.2.10]", "[::1]:80", "x[::1]", "[[::1]]", "[fe80::1%eth0]"])
+}
+
+test "an IP address reads in every text form and prints in one" {
+    for (word, want) in [("192.0.2.1", "192.0.2.1"), ("255.255.255.255", "255.255.255.255"), ("2001:DB8:0:0:0:0:0:1", "2001:db8::1"), ("::", "::"), ("1:0:0:2:0:0:3:4", "1::2:0:0:3:4"), ("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7"), ("1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0"), ("::192.0.2.1", "::c000:201"), ("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304")] {
+        assert loom.Value.read<Ip>(word)?.text() == want
+    }
+    let bad: Vec<str> = ["", "abc", "192.0.2.01", "192.0.2.256", "192.0.3", "192.0.2.1.5", "1.2.3.+4", " 192.0.2.10", "3232235777", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8::", "1::2::3", ":::", ":1:2:3:4:5:6:7", "12345::", "g::", "fe80::1%eth0", "[::1]", "::ffff:192.0.2.256", "1.2.3.4::", "1:2:3:4:5:6:7::1.2.3.4", "::1.2.3"]
+    rejects<Ip>("Expected an IP address, such as 192.0.2.1 or 2001:db8::1.", bad)
+    rejects<Ipv4>("Expected an IPv4 address, such as 192.0.2.1.", bad)
+    rejects<Ipv6>("Expected an IPv6 address, such as 2001:db8::1.", bad)
+    rejects<Ipv4>("Expected an IPv4 address, such as 192.0.2.1.", ["::ffff:192.0.2.10"])
+    rejects<Ipv6>("Expected an IPv6 address, such as 2001:db8::1.", ["192.0.2.10"])
+    assert loom.Value.read<Ipv4>("10.0.0.1")?.address.text() == "10.0.0.1"
+    assert loom.Value.read<Ipv6>("::1")?.address.text() == "::1"
+}
+
+test "a CIDR block is a network address and a prefix" {
+    for (word, address, prefix) in [("10.0.0.0/8", "10.0.0.0", 8u8), ("0.0.0.0/0", "0.0.0.0", 0), ("192.0.2.1/32", "192.0.2.1", 32), ("2001:DB8:0:0::/64", "2001:db8::", 64), ("::/0", "::", 0), ("::1/128", "::1", 128), ("fe80::/10", "fe80::", 10), ("2001:db8::8000/113", "2001:db8::8000", 113)] {
+        let block: Cidr = loom.Value.read<Cidr>(word)?
+        assert block.address.text() == address && block.prefix == prefix
+    }
+    let bad: Vec<str> = ["", "10.0.0.0", "10.0.0.0/", "10.0.0.0/33", "10.0.0.0/08", "10.0.0.0/-1", "10.0.0.0/8 ", "10.0.0.0/1000", "10.0.0.0/8/8", "/8", "2001:db8::/129", "[2001:db8::]/32"]
+    rejects<Cidr>("Expected a CIDR block, such as 192.0.2.0/24 or 2001:db8::/32.", bad)
+    rejects<CidrV4>("Expected an IPv4 CIDR block, such as 192.0.2.0/24.", bad)
+    rejects<CidrV6>("Expected an IPv6 CIDR block, such as 2001:db8::/32.", bad)
+    rejects<CidrV4>("Expected an IPv4 CIDR block, such as 192.0.2.0/24.", ["2001:db8::1/32"])
+    rejects<CidrV6>("Expected an IPv6 CIDR block, such as 2001:db8::/32.", ["10.0.0.1/8"])
+    rejects<Cidr>("Expected a network address with no bits set below the prefix.", ["10.0.0.1/8", "0.0.0.1/0", "10.0.0.0/6", "2001:db8::1/32", "::1/127", "::1/0", "2001:db8::8000/112", "1::/8"])
+}
+
+test "the network kinds publish their formats" {
+    assert published(loom.Value.schema<Host>()) == r#""type":"string","format":"hostname"}"#
+    assert published(loom.Value.schema<HostOrIp>()) == r#""type":"string","anyOf":[{"format":"hostname"},{"format":"ipv4"},{"pattern":"^\\[[0-9A-Fa-f:.]+\\]$"}]}"#
+    assert published(loom.Value.schema<Ip>()) == r#""type":"string","anyOf":[{"format":"ipv4"},{"format":"ipv6"}]}"#
+    assert published(loom.Value.schema<Ipv4>()) == r#""type":"string","format":"ipv4"}"#
+    assert published(loom.Value.schema<Ipv6>()) == r#""type":"string","format":"ipv6"}"#
+    assert published(loom.Value.schema<CidrV6>()) == r#""type":"string","pattern":"^[0-9A-Fa-f:.]+/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9])$"}"#
+}
+
+test "a duration reads in milliseconds" {
+    for (word, want) in [("90s", 90000.0f64), ("2h30m", 9000000.0), ("1.5h", 5400000.0), ("1w", 604800000.0), ("0", 0.0), ("30", 30000.0), (".5", 500.0), ("1.s", 1000.0), ("1.1s", 1100.0), ("2.3h", 8280000.0), ("0.5ms", 0.5), ("1h1h", 7200000.0), ("1w2d3h4m5s6ms", 788645006.0), ("250msec", 250.0), ("  1 hour 30 min  ", 5400000.0), ("1 \t h", 3600000.0), ("\u{feff}2 weeks", 1209600000.0)] {
+        std.test.assert_eq("<$word>", loom.Value.read<Duration>(word)?.milliseconds, want)
+    }
+    assert loom.Value.read<Duration>("0.5ms")?.to_std() == .Some(std.time.nanos(500000))
+    assert loom.Value.read<Duration>("9007199254740991ms")?.to_std() == .None
+}
+
+test "a duration rejects with the sentence of its bounds" {
+    rejects<Duration>("Expected a duration, such as 90s, 2h30m, or 1.5h.", ["", " ", "-1s", "+1s", "1 2h", "1h 30", "1h, 30m", "1 month", "1 Hour", "1H", "h", ".", "1.5.2s", "1h30", "1e3s", "1y", "1\u{b5}s", "9999999999999999999w", nines(), "M", "5MS", "5M5", "5M x"])
+    rejects<Duration>("Expected a duration; write minutes as m or min, because M is ambiguous.", ["5M", "1 M", "1h 5M", " 5M ", "1.5M"])
+    let day: Bounds<str> = Bounds { min: .Some("30"), max: .Some("24 hours") }
+    assert duration("1d", day)?.milliseconds == 86400000.0 && duration("30s", day)?.milliseconds == 30000.0
+    for word in ["29999ms", "24h1ms", "abc"] { assert said(try duration(word, day)) == "Expected a duration from 30s through 1d." }
+    assert said(try duration("5M", day)) == "Expected a duration; write minutes as m or min, because M is ambiguous."
+    assert said(try duration("1h", Bounds { min: .Some("90m") })) == "Expected a duration of at least 1h30m."
+    assert said(try duration("1s", Bounds { max: .Some("250ms") })) == "Expected a duration of at most 250ms."
+    assert said(try duration("1s", Bounds { max: .Some("0.5ms") })) == "Expected a duration of at most 0.5ms."
+    assert !duration_bounds_valid(Bounds { min: .Some("1H") }) && !duration_bounds_valid(Bounds { min: .Some("1h"), max: .Some("1m") })
+    assert published(duration_schema()) == r#""type":"string","pattern":"^\\s*(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:\\s*(?:minutes|seconds|minute|second|hours|weeks|days|hour|msec|week|day|min|sec|hr|ms|d|h|m|s|w)(?:\\s*(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*(?:minutes|seconds|minute|second|hours|weeks|days|hour|msec|week|day|min|sec|hr|ms|d|h|m|s|w))*)?\\s*$"}"#
+}
+
+test "a size reads as whole bytes" {
+    for (word, want) in [("512", 512u64), ("0B", 0), ("007", 7), ("1.000B", 1), ("1kB", 1000), ("1KB", 1000), ("1.5 GB", 1500000000), ("2.01kB", 2010), ("0.001kB", 1), ("1PB", 1000000000000000), (".5KiB", 512), ("1.KiB", 1024), ("512Mi", 536870912), ("7PiB", 7881299347898368), ("9007199254740991", 9007199254740991), ("\n10MB\r\n", 10000000), ("\u{a0}10 \u{2003} MB", 10000000)] {
+        std.test.assert_eq("<$word>", loom.Value.read<ByteSize>(word)?.bytes, want)
+    }
+}
+
+test "a size rejects with the sentence of its bounds" {
+    rejects<ByteSize>("Expected a size, such as 512KiB, 10MB, or 1.5GB.", ["", " ", ".", ".5", "B", "abc", "10K", "10M", "1kiB", "1mb", "1EB", "1GB 500MB", "-1", "+1", "1.5B", "0.1KiB", "8PiB", "9007199254740992", "1e3", "1..5MB", "1 B B", "\u{ff11}MB", nines()])
+    let range: Bounds<str> = Bounds { min: .Some("1MB"), max: .Some("10GiB") }
+    assert bytes("1000kB", range)?.bytes == 1000000 && bytes("10240Mi", range)?.bytes == 10737418240
+    for word in ["999999", "10737418241", "abc"] { assert said(try bytes(word, range)) == "Expected a size from 1MB through 10GiB." }
+    assert said(try bytes("1kB", Bounds { min: .Some("1MB") })) == "Expected a size of at least 1MB."
+    for (bound, want) in [("1048576", "1MiB"), ("1000", "1kB"), ("1500", "1500B"), ("1.5KiB", "1536B"), ("1000KiB", "1024kB"), ("1.5GB", "1500MB"), ("7PiB", "7PiB"), ("0KiB", "0B")] {
+        assert said(try bytes("8PiB", Bounds { max: .Some(bound.clone()) })) == "Expected a size of at most $want."
+    }
+    assert !bytes_bounds_valid(Bounds { max: .Some("8PiB") }) && !bytes_bounds_valid(Bounds { min: .Some("10GiB"), max: .Some("1MB") })
+    assert published(bytes_schema()) == r#""type":"string","pattern":"^\\s*(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*(?:KiB|MiB|GiB|TiB|PiB|Ki|Mi|Gi|Ti|Pi|[kK]B|MB|GB|TB|PB|B)?\\s*$"}"#
+}
+
+test "a path is read without the file system" {
+    let p: Path = loom.Value.read<Path>("a/../b/./c")?
+    assert p.text == "a/../b/./c" && p.resolve("/loom/work") == "/loom/work/b/c"
+    assert loom.Value.read<Path>("/etc//hosts")?.resolve("/loom/work") == "/etc/hosts"
+    rejects<Path>("Expected a nonempty path with no NUL character.", ["", "a\0b"])
+    rejects<ReadableFile>("Expected a readable file that exists.", ["", "a\0b"])
+    rejects<ReadableFolder>("Expected a readable directory that exists.", ["", "a\0b"])
+    rejects<WritableFile>("Expected a writable file, or a new file in a writable directory.", ["", "a\0b"])
+    assert loom.Value.path_check<Path>() == .None
+    assert loom.Value.path_check<ReadableFile>() == .ReadableFile
+    assert loom.Value.path_check<ReadableFolder>() == .Folder
+    assert loom.Value.path_check<WritableFile>() == .Creatable
+    assert published(loom.Value.schema<WritableFile>()) == r#""type":"string","minLength":1}"#
+}
+
+test "a date is a real day" {
+    for word in ["2024-02-29", "0000-02-29", "0400-02-29", "9999-12-31", "1900-02-28"] { assert loom.Value.read<Date>(word)?.text() == word }
+    rejects<Date>("Expected a date as YYYY-MM-DD, such as 2026-09-25.", ["2026-02-29", "2026-13-01", "0100-02-29", "2026-00-10", "2026-01-00", "2026-04-31", "26-01-01", "2026-1-01", "20260101", "", "2026-01-01T00:00", "+2026-01-01", "\u{661}\u{662}\u{663}\u{664}-01-01", "2026/01/01"])
+    assert published(loom.Value.schema<Date>()) == r#""type":"string","format":"date"}"#
+}
+
+test "a layout reads one or two digits and the first that fits wins" {
+    let both = ["%d/%m/%Y", "%m/%d/%Y", "%Y%m%d"]
+    for (word, want) in [("2026-09-25", "2026-09-25"), ("25/9/2026", "2026-09-25"), ("03/04/2026", "2026-04-03"), ("03/25/2026", "2026-03-25"), ("20260304", "2026-03-04")] {
+        std.test.assert_eq_str(word, date(word, both)?.text(), want)
+    }
+    for word in ["", "31/02/2026", "202634", "25/09/2026 ", "025/09/2026"] {
+        assert said(try date(word, both)) == "Expected a date as YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, or YYYYMMDD, such as 2026-09-25."
+    }
+    assert said(try date("x", ["%d/%m/%Y"])) == "Expected a date as YYYY-MM-DD or DD/MM/YYYY, such as 2026-09-25."
+    assert published(date_schema(["%d.%m.%Y", "%Y%m%d"])) == r#""type":"string","anyOf":[{"format":"date"},{"pattern":"^[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{4}$"},{"pattern":"^[0-9]{4}[0-9]{2}[0-9]{1,2}$"}]}"#
+}
+
+test "a layout that cannot be read names its fault" {
+    for (layout, want) in [
+        ("", "date() layouts lists an empty layout. Supply a layout such as \"%d/%m/%Y\"."),
+        ("%d/%m/%", "date() layout \"%d/%m/%\" ends with a lone %. Write %% for a percent sign."),
+        ("%d/%m/%y", "date() layout \"%d/%m/%y\" holds %y, which no layout reads. Use only %Y, %m, and %d, with %% for a percent sign."),
+        ("%H", "date() layout \"%H\" holds %H, which date() does not read. Use only %Y, %m, and %d, with %% for a percent sign."),
+        ("%d%d", "date() layout \"%d%d\" holds the day twice. Write each field once."),
+        ("%d/%m", "date() layout \"%d/%m\" holds no year. Add %Y."),
+    ] { std.test.assert_eq_str(layout, layouts_fault(.Date, [layout.clone()]) ?? "", want) }
+    assert (layouts_fault(.Date, []) ?? "") == "date() layouts lists no layout. Supply a layout such as \"%d/%m/%Y\"."
+    assert (layouts_fault(.Time, ["%I:%M"]) ?? "") == "time() layout \"%I:%M\" holds %I without %p. Add %p, or write %H for an hour from 0 through 23."
+    assert (layouts_fault(.Time, ["%H:%M%p"]) ?? "") == "time() layout \"%H:%M%p\" holds %p without %I. Write %I for an hour from 1 through 12, or leave out %p."
+    assert (layouts_fault(.DateTime, ["%Y%m%dT%H%MZ"]) ?? "") == "date_time() layout \"%Y%m%dT%H%MZ\" holds a literal Z, which would read a UTC time as local time. Write %z, which reads Z as UTC and every other offset as that offset."
+}
+
+test "a time of day is milliseconds since midnight" {
+    for (word, want) in [("00:00", 0u64), ("09:30", 34200000), ("17:45:30", 63930000), ("23:59:59.5", 86399500), ("09:00:00.9999", 32400999)] {
+        assert loom.Value.read<Time>(word)?.milliseconds == want
+    }
+    rejects<Time>("Expected a time of day, such as 09:30 or 17:45:30.", ["", "9:30", "24:00", "09:60", "23:59:60", "09:30Z", "09:30:", "09:30:00.", "09:30.5", " 09:30", "09"])
+    for (word, want) in [("9:30pm", 77400000u64), ("12:00AM", 0), ("12:00PM", 43200000), ("21:30", 77400000)] { assert time(word, Bounds {}, ["%I:%M%p"])?.milliseconds == want }
+    for word in ["13:00PM", "0:30AM", "9:30", "9:30p"] { assert said(try time(word, Bounds {}, ["%I:%M%p"])) == "Expected a time of day as hh:mm or hh:mmAM, such as 09:30." }
+}
+
+test "a time rejects with the sentence of its bounds" {
+    let work: Bounds<str> = Bounds { min: .Some("09:00"), max: .Some("17:00") }
+    assert time("17:00", work, [])?.text() == "17:00"
+    for word in ["08:59", "17:00:01", "abc"] { assert said(try time(word, work, [])) == "Expected a time from 09:00 through 17:00." }
+    assert said(try time("08:00", Bounds { min: .Some("09:00:00.50") }, [])) == "Expected a time of at least 09:00:00.5."
+    assert said(try time("18:00", Bounds { max: .Some("17:00:05.007") }, ["%H.%M"])) == "Expected a time of at most 17:00:05.007."
+    assert !time_bounds_valid(Bounds { min: .Some("9:00") }) && !time_bounds_valid(Bounds { min: .Some("10:00"), max: .Some("09:00") })
+    assert published(time_schema([])) == r#""type":"string","pattern":"^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\\.[0-9]+)?)?$"}"#
+}
+
+/// An instant as RFC 3339, for the years `std.time.Timestamp` holds.
+priv fn iso(ms: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 }) }
+
+test "a date and time with an offset is that instant" {
+    for (word, want) in [("2026-09-25t14:30:00z", "2026-09-25T14:30:00Z"), ("2026-09-25 14:30-05:00", "2026-09-25T19:30:00Z"), ("2026-09-25T14:30:00+0530", "2026-09-25T09:00:00Z"), ("2026-10-13T14:00:00+05", "2026-10-13T09:00:00Z"), ("2026-09-25T14:30:00.123999Z", "2026-09-25T14:30:00.123Z"), ("2026-01-01T00:00:00+14:00", "2025-12-31T10:00:00Z")] {
+        std.test.assert_eq_str(word, iso(loom.Value.read<DateTime>(word)?.instant() ?? 0), want)
+    }
+    assert loom.Value.read<DateTime>("0000-01-01T00:00:00Z")?.instant() == .Some(-62167219200000)
+    assert loom.Value.read<DateTime>("9999-12-31T23:59:59.999Z")?.instant() == .Some(253402300799999)
+    assert loom.Value.read<DateTime>("2026-09-25 14:30")?.instant() == .None
+}
+
+test "a word that is no date and time is rejected" {
+    rejects<DateTime>("Expected a date and time, such as 2026-09-25T14:30:00Z or 2026-09-25 14:30.", ["", "2026-09-25", "2026-09-25T", "2026-09-25T14", "2026-09-25T14:3", "2026-09-25T24:00:00Z", "2026-09-25T14:30:60Z", "2026-02-29T10:00:00Z", "2026-00-10T10:00:00Z", "2026-09-25T14:30:00+24:00", "2026-09-25T14:30:00+05:60", "2026-09-25T14:30:00+5", "2026-09-25T14:30:00+005", "2026-09-25T14:30:00+05:", "2026-09-25T14:30:00.Z", "2026-09-25T14:30.5Z", "2026-09-25  14:30:00Z", "2026-09-25T14:30:00Z ", "20260925T143000Z", "2026-09-25T14:30:00ZZ", "now", "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}"])
+    let layouts = ["%d/%m/%Y %H:%M%z"]
+    for word in ["25/9/2026 14:30Z", "25/9/2026 14:30+02:00"] { assert date_time(word, layouts)?.instant().is_some() }
+    for word in ["25/9/2026 14:30", "25/9/2026 14:30+24:00", "x"] {
+        assert said(try date_time(word, layouts)) == "Expected a date and time as YYYY-MM-DDThh:mm or DD/MM/YYYY hh:mm\u{b1}hh:mm, such as 2026-09-25T14:30:00Z."
+    }
+    assert published(loom.Value.schema<DateTime>()) == r#""type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\\.[0-9]+)?)?(?:[Zz]|[+-][0-9]{2}(?::?[0-9]{2})?)?$"}"#
+}
+
+/// New York in 2026: five hours behind UTC, and four between its two changes.
+priv fn new_york(at: i64) -> i64 { if at >= 1772953200 && at < 1793512800 { -14400 } else { -18000 } }
+
+test "a time with no offset is read in the zone it is given" {
+    for (word, want) in [("2026-09-25T14:30:00", "2026-09-25T18:30:00Z"), ("2026-03-08T01:59:00", "2026-03-08T06:59:00Z"), ("2026-03-08T02:30:00", "2026-03-08T07:30:00Z"), ("2026-03-08T03:00:00", "2026-03-08T07:00:00Z"), ("2026-11-01T00:59:00", "2026-11-01T04:59:00Z"), ("2026-11-01T01:30:00", "2026-11-01T05:30:00Z"), ("2026-11-01T02:00:00", "2026-11-01T07:00:00Z"), ("2026-09-25T14:30:00Z", "2026-09-25T14:30:00Z")] {
+        std.test.assert_eq_str(word, iso(loom.Value.read<DateTime>(word)?.instant_in { at => new_york(at) }), want)
+    }
+}

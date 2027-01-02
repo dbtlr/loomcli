@@ -1,0 +1,12 @@
+/// `loom.validators`: the catalog of types and functions that read one word of common input shapes.
+Package {
+    name: "loom.validators"
+    version: "0.1.0"
+    // Nothing here uses the host. A package has to cover what its dependencies declare, so this
+    // list is `loom`'s own, and it becomes `[]` once `loom.Value` lives in a package that is pure.
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "loom", caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty] }
+        Dep { name: "regex", source: .Blood }
+    ]
+}
