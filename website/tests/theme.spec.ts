@@ -249,6 +249,7 @@ for (const { index, name, path, width } of [
       });
       expect(pending).toEqual({ clickable: false, focused: false, visible: 0 });
       await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+      await page.evaluate(() => document.fonts.load('560 15px "Onest Variable"'));
       const reserved = await control.locator('label').boundingBox();
       expect(reserved?.width).toBeGreaterThanOrEqual(44);
 
