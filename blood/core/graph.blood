@@ -150,6 +150,8 @@ pub struct CommandNode {
     pub action: bool = false
     pub passthrough: bool = false
     pub passthrough_description: str = ""
+    /// Whether its passthrough words may be bytes that are not UTF-8, which its action then reads.
+    pub native: bool = false
     pub stdin: Option<StdinNode> = .None
     pub needs_terminal: bool = false
     pub extensions: Vec<Extension> = []

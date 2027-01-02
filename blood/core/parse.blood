@@ -198,7 +198,7 @@ priv fn read_tail(g: Grammar, mut s: State, tail: [Vec<u8>]) {
         return
     }
     for word in tail {
-        if (try std.text.from_utf8_slice(word)).is_err() {
+        if !g.commands[s.out.command].native && (try std.text.from_utf8_slice(word)).is_err() {
             stamp(mut s)
             keep(mut s, .NotText)
             s.out.passthrough = []

@@ -123,3 +123,13 @@ test "no command line traps" (seed: u64, mut t: std.Tape) {
     let b = parse(forms(), line)
     assert a.command < 9 && b.command == 0
 }
+
+test "a passthrough word that is not text is a fault unless its Command reads bytes" {
+    for native in [false, true] {
+        let c = CommandNode { passthrough: true, native, ..cmd("run", []) }
+        let g = Grammar.of(Graph { name: "app", root: CommandNode { name: "", children: [c] } })
+        let p = parse(g, [std.bytes.of_str("run"), std.bytes.of_str("--"), std.bytes.of_str("a"), [0xff]])
+        assert p.fault.is_none() == native
+        assert p.passthrough.len() == if native { 2 } else { 0 }
+    }
+}

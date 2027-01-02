@@ -37,6 +37,8 @@ pub struct GrammarCommand {
     pub slots: Vec<Slot>
     pub action: bool
     pub passthrough: bool
+    /// Whether a passthrough word may be other than text.
+    pub native: bool
     /// Neither hidden nor deprecated.
     pub listed: bool
 }
@@ -69,6 +71,7 @@ priv fn add_command(mut out: Grammar, c: CommandNode, path: Vec<str>) -> u64 {
         slots: [Slot { name: a.name.clone(), variadic: a.variadic } for a in c.arguments]
         action: c.action
         passthrough: c.passthrough
+        native: c.native
         listed: !c.hidden && c.deprecated.is_empty()
     })
     for child in c.children {
