@@ -1,0 +1,334 @@
+/// The ANSI scanner: it classifies decoded characters into text, styling, hyperlinks and controls,
+/// and folds embedded styling into Loom's scoped attributes.
+namespace loom.style
+
+@derive(Copy, std.Eq)
+priv enum CommandKind { Sgr, Osc, Control, Incomplete }
+
+/// One ANSI command: what it is, where it ends, and the span of its body.
+@derive(Copy)
+priv struct Command { kind: CommandKind, end: u64, from: u64 = 0, to: u64 = 0 }
+
+/// Whether the character at `at` exists and is `c`.
+priv fn is_at(text: [u32], at: u64, c: u32) -> bool { at < text.len() && text[at] == c }
+
+/// A control string, opaque through its terminator.
+priv fn control_string(text: [u32], from: u64, osc: bool) -> Command {
+    let kind: CommandKind = if osc { .Osc } else { .Control }
+    for to in from..text.len() {
+        let c = text[to]
+        if osc && c == 7 || c == 0x9c { return Command { kind, end: to + 1, from, to } }
+        if c == 0x1b && is_at(text, to + 1, '\\') { return Command { kind, end: to + 2, from, to } }
+    }
+    Command { kind: .Incomplete, end: text.len() }
+}
+
+priv fn control_sequence(text: [u32], from: u64) -> Command {
+    for to in from..text.len() {
+        let c = text[to]
+        if c >= 0x40 && c <= 0x7e {
+            return Command { kind: if c == 'm' { .Sgr } else { .Control }, end: to + 1, from, to }
+        }
+        if c < 0x20 || c > 0x3f { return Command { kind: .Incomplete, end: to } }
+    }
+    Command { kind: .Incomplete, end: text.len() }
+}
+
+/// Whether a character is a C0 control, DEL or a C1 control.
+priv fn is_control(c: u32) -> bool { c < 0x20 || c >= 0x7f && c <= 0x9f }
+
+/// The command that starts at `at`, or `.None` when the character there is text. A tab, LF and
+/// CRLF are text; every other control is a command of its own.
+priv fn command(text: [u32], at: u64) -> Option<Command> {
+    let c = text[at]
+    if !is_control(c) { return .None }
+    if c == 0x1b {
+        if at + 1 < text.len() {
+            let next = text[at + 1]
+            if next == '[' { return .Some(control_sequence(text, at + 2)) }
+            if next == ']' { return .Some(control_string(text, at + 2, true)) }
+            if next == 'P' || next == 'X' || next == '^' || next == '_' {
+                return .Some(control_string(text, at + 2, false))
+            }
+        }
+        for end in at + 1..text.len() {
+            if text[end] >= 0x30 && text[end] <= 0x7e { return .Some(Command { kind: .Control, end: end + 1 }) }
+            if text[end] < 0x20 || text[end] > 0x2f { return .Some(Command { kind: .Incomplete, end }) }
+        }
+        return .Some(Command { kind: .Incomplete, end: text.len() })
+    }
+    if c == 0x9b { return .Some(control_sequence(text, at + 1)) }
+    if c == 0x9d { return .Some(control_string(text, at + 1, true)) }
+    if c == 0x90 || c == 0x98 || c == 0x9e || c == 0x9f { return .Some(control_string(text, at + 1, false)) }
+    if c == '\t' || c == '\n' || c == '\r' && is_at(text, at + 1, '\n') { return .None }
+    .Some(Command { kind: .Control, end: at + 1 })
+}
+
+/// Whether an OSC 8 command opens a hyperlink or closes one, or `.None` for any other command.
+priv fn opens_link(text: [u32], found: Command) -> Option<bool> {
+    if found.kind != .Osc || found.to - found.from < 2 { return .None }
+    if text[found.from] != '8' || text[found.from + 1] != ';' { return .None }
+    for at in found.from + 2..found.to { if text[at] == ';' { return .Some(at + 1 < found.to) } }
+    .None
+}
+
+/// One unit of output, in stream order.
+@derive(Copy)
+priv enum What {
+    /// Characters `from..to` of the decoded text, with no tab, line ending or control among them.
+    Text { from: u64, to: u64 }
+    Tab
+    Feed { crlf: bool }
+    Spaces { count: u64 }
+    /// A hyperlink or control command, `from..to` of the decoded text.
+    Link { from: u64, to: u64 }
+    Control { from: u64, to: u64 }
+    /// SGR parameters Loom does not model, `from..to` of [[Scanned.kept]].
+    Kept { from: u64, to: u64 }
+    LinkEnd
+    Open { padding: Padding }
+    Close
+}
+
+@derive(Copy)
+priv struct Unit { what: What, attributes: Attributes = Attributes {} }
+
+priv struct Scanned { units: Vec<Unit> = [], kept: Vec<u32> = [] }
+
+@derive(Copy)
+priv struct Override { modifier: Modifier, on: bool }
+
+/// What raw ANSI changed over the attributes of the scope it runs in.
+priv struct Raw {
+    scope: u64 = 0
+    base: Attributes = Attributes {}
+    foreground: Option<Color> = .None
+    background: Option<Color> = .None
+    modifiers: Vec<Override> = []
+    /// The attributes each scope was left with, which the frames inside it inherit.
+    saved: Vec<Option<Attributes>>
+}
+
+priv fn effective(r: Raw) -> Attributes {
+    let modifiers = r.base.modifiers
+    for o in r.modifiers {
+        modifiers = if o.on { with_modifier(modifiers, o.modifier) } else { without_modifier(modifiers, o.modifier) }
+    }
+    Attributes {
+        foreground: if r.foreground.is_some() { r.foreground } else { r.base.foreground },
+        background: if r.background.is_some() { r.background } else { r.base.background },
+        modifiers,
+    }
+}
+
+priv fn override_modifier(mut r: Raw, modifier: Modifier, on: bool) {
+    for i in 0..r.modifiers.len() {
+        if r.modifiers[i].modifier == modifier {
+            r.modifiers[i].on = on
+            return
+        }
+    }
+    r.modifiers.push(Override { modifier, on })
+}
+
+priv fn restore_modifier(mut r: Raw, modifier: Modifier) {
+    r.modifiers.retain { o => o.modifier != modifier }
+}
+
+/// Moves to another scope. A scope entered for the first time applies its operations to what the
+/// scopes around it were left with, so raw ANSI set outside a frame reaches into it.
+priv fn enter(mut r: Raw, scope: u64, arena: [Scope]) {
+    if scope == r.scope { return }
+    r.saved[r.scope] = .Some(effective(r))
+    let entering: Vec<u64> = []
+    let ancestor = scope
+    // Scope 0 is saved from the start, so the walk ends there at the latest.
+    while r.saved[ancestor].is_none() {
+        entering.push(ancestor)
+        ancestor = arena[ancestor].parent
+    }
+    let now = r.saved[ancestor] ?? Attributes {}
+    entering.reverse()
+    for id in entering {
+        now = applied(now, arena[id].operations)
+        r.saved[id] = .Some(now)
+    }
+    r.scope = scope
+    r.base = arena[scope].attributes
+    r.foreground = now.foreground
+    r.background = now.background
+    r.modifiers = []
+    for m in listed(r.base.modifiers) { override_modifier(mut r, m, false) }
+    for m in listed(now.modifiers) { override_modifier(mut r, m, true) }
+}
+
+priv fn set_color(mut r: Raw, background: bool, color: Option<Color>) {
+    if background { r.background = color } else { r.foreground = color }
+}
+
+/// An SGR parameter's value, where an empty one is zero.
+priv fn parameter(text: str) -> u64 { decimal(text) ?? 0 }
+
+/// The color a 38 or 48 selects from its mode and the values after it.
+priv fn extended_color(mode: u64, values: [str]) -> Option<Color> {
+    let bytes: Vec<u8> = []
+    for value in values {
+        let n = parameter(value)
+        if n > 255 { return .None }
+        bytes.push(n.to_u8())
+    }
+    if mode == 5 && bytes.len() == 1 { return .Some(.Ansi256 { index: bytes[0], ansi16: .None }) }
+    if mode == 2 && bytes.len() == 3 {
+        return .Some(.Rgb { red: bytes[0], green: bytes[1], blue: bytes[2], fallbacks: Fallbacks {} })
+    }
+    .None
+}
+
+/// Applies one SGR body, and answers the parameters it does not model as a sequence of their own.
+priv fn apply_sgr(mut r: Raw, body: str) -> str {
+    for i in 0..body.len() {
+        let b = body.byte(i)
+        if !is_digit(b) && b != ';' && b != ':' { return "" }
+    }
+    let parameters = body.split(";")
+    let kept: Vec<str> = []
+    let i: u64 = 0
+    while i < parameters.len() {
+        let from = i
+        let parts = parameters[i].split(":")
+        let code = parameter(parts[0])
+        i += 1
+        if code == 38 || code == 48 || code == 58 {
+            let joined = parts.len() > 1
+            let mode = if joined { parameter(parts[1]) } else if i < parameters.len() { parameter(parameters[i]) } else { 0 }
+            let count: u64 = match mode { 2 => 3, 5 => 1, _ => 0 }
+            let start = std.num.min(i + 1, parameters.len())
+            let end = std.num.min(i + 1 + count, parameters.len())
+            if !joined { i = end }
+            if code == 58 {
+                // The underline color is not modeled, but its parameters belong to one command.
+                for k in from..i { kept.push(parameters[k].clone()) }
+                continue
+            }
+            let color: Option<Color> = if !joined {
+                extended_color(mode, parameters[start..end])
+            } else if count <= parts.len() {
+                extended_color(mode, parts[parts.len() - count..parts.len()])
+            } else { .None }
+            if color.is_some() { set_color(mut r, code == 48, color) }
+        } else if !apply_parameter(mut r, code, parts) {
+            kept.push(parameters[from].clone())
+        }
+    }
+    if kept.is_empty() { "" } else { "\u{1b}[${std.text.join(kept, ";")}m" }
+}
+
+/// Applies a parameter that stands alone, or answers false when Loom does not model it.
+priv fn apply_parameter(mut r: Raw, code: u64, parts: [str]) -> bool {
+    if code == 0 {
+        r.foreground = .None
+        r.background = .None
+        r.modifiers = []
+        return true
+    }
+    if code == 39 || code == 49 {
+        set_color(mut r, code == 49, .None)
+        return true
+    }
+    // `4:0` is the colon spelling of no underline.
+    if code == 4 && parts.len() == 2 && !parts[1].is_empty() && parameter(parts[1]) == 0 {
+        restore_modifier(mut r, .Underline)
+        return true
+    }
+    let known = false
+    for m in MODIFIERS {
+        if on_code(m) == code {
+            override_modifier(mut r, m, true)
+            return true
+        }
+        if off_code(m) == code {
+            restore_modifier(mut r, m)
+            known = true
+        }
+    }
+    if known { return true }
+    let named: Option<u64> = if code >= 30 && code <= 37 { .Some(code - 30) }
+        else if code >= 40 && code <= 47 { .Some(code - 40) }
+        else if code >= 90 && code <= 97 { .Some(code - 82) }
+        else if code >= 100 && code <= 107 { .Some(code - 92) }
+        else { .None }
+    let .Some(index) = named else { return false }
+    set_color(mut r, code >= 40 && code <= 47 || code >= 100, .Some(.Named(ANSI16[index])))
+    true
+}
+
+/// Emits the boundaries before the character at `before`, from the one at `next` on, and answers
+/// the next one.
+priv fn emit_boundaries(mut out: Vec<Unit>, mut r: Raw, boundaries: [Boundary], arena: [Scope], next: u64, before: u64) -> u64 {
+    let i = next
+    while i < boundaries.len() && boundaries[i].at < before {
+        match boundaries[i].edge {
+            .Close => out.push(Unit { what: .Close })
+            .Open { padding, scope } => {
+                enter(mut r, scope, arena)
+                out.push(Unit { what: .Open { padding }, attributes: effective(r) })
+            }
+        }
+        i += 1
+    }
+    i
+}
+
+/// The output units of decoded text, classified before any padding or terminal byte is added, with
+/// an open hyperlink closed at the end.
+priv fn scan(text: [u32], scopes: [u64], arena: [Scope], boundaries: [Boundary], caps: Capabilities) -> Scanned {
+    let out = Scanned {}
+    let r = Raw { saved: Vec.filled(arena.len(), .None) }
+    r.saved[0] = .Some(Attributes {})
+    let linked = false
+    let next: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        enter(mut r, scopes[at], arena)
+        if command(text, at) is .Some(found) {
+            next = emit_boundaries(mut out.units, mut r, boundaries, arena, next, found.end)
+            enter(mut r, scopes[found.end - 1], arena)
+            if found.kind == .Sgr {
+                let kept = characters(apply_sgr(mut r, text_of(text[found.from..found.to])))
+                if caps.terminal_controls && !kept.is_empty() {
+                    let from = out.kept.len()
+                    out.kept.append_copy(kept)
+                    out.units.push(Unit { what: .Kept { from, to: out.kept.len() }, attributes: effective(r) })
+                }
+            } else if opens_link(text, found) is .Some(opens) {
+                if caps.hyperlinks {
+                    linked = opens
+                    out.units.push(Unit { what: .Link { from: at, to: found.end }, attributes: effective(r) })
+                }
+            } else if found.kind != .Incomplete && caps.terminal_controls {
+                out.units.push(Unit { what: .Control { from: at, to: found.end }, attributes: effective(r) })
+            }
+            at = found.end
+            continue
+        }
+        next = emit_boundaries(mut out.units, mut r, boundaries, arena, next, at + 1)
+        enter(mut r, scopes[at], arena)
+        let from = at
+        at += 1
+        // The LF owns the whole line ending, so padding cannot split a CRLF.
+        if text[from] == '\r' { continue }
+        let what: What = if text[from] == '\n' {
+            .Feed { crlf: from > 0 && text[from - 1] == '\r' }
+        } else if text[from] == '\t' {
+            .Tab
+        } else {
+            let limit = if next < boundaries.len() { std.num.min(boundaries[next].at, text.len()) } else { text.len() }
+            while at < limit && !is_control(text[at]) && scopes[at] == scopes[from] { at += 1 }
+            .Text { from, to: at }
+        }
+        out.units.push(Unit { what, attributes: effective(r) })
+    }
+    let _ = emit_boundaries(mut out.units, mut r, boundaries, arena, next, text.len() + 1)
+    if linked { out.units.push(Unit { what: .LinkEnd }) }
+    out
+}

@@ -1,0 +1,182 @@
+/// Terminal colors: the sixteen named ones, RGB and palette values with their explicit fallbacks,
+/// and the SGR parameters each writes at the depth a destination renders.
+namespace loom.style
+
+/// One of the sixteen terminal colors. The terminal's own palette decides how it looks.
+@derive(Copy, std.Eq, std.Show)
+pub enum Ansi16 {
+    Black, Red, Green, Yellow, Blue, Magenta, Cyan, White
+    BrightBlack, BrightRed, BrightGreen, BrightYellow
+    BrightBlue, BrightMagenta, BrightCyan, BrightWhite
+}
+
+/// Every named color, in palette order.
+pub const ANSI16: [Ansi16; 16] = [
+    .Black, .Red, .Green, .Yellow, .Blue, .Magenta, .Cyan, .White,
+    .BrightBlack, .BrightRed, .BrightGreen, .BrightYellow,
+    .BrightBlue, .BrightMagenta, .BrightCyan, .BrightWhite,
+]
+
+/// The name the wire spells, such as `brightBlack`.
+pub fn Ansi16.name(c: Ansi16) -> str {
+    match c {
+        .Black => "black"
+        .Red => "red"
+        .Green => "green"
+        .Yellow => "yellow"
+        .Blue => "blue"
+        .Magenta => "magenta"
+        .Cyan => "cyan"
+        .White => "white"
+        .BrightBlack => "brightBlack"
+        .BrightRed => "brightRed"
+        .BrightGreen => "brightGreen"
+        .BrightYellow => "brightYellow"
+        .BrightBlue => "brightBlue"
+        .BrightMagenta => "brightMagenta"
+        .BrightCyan => "brightCyan"
+        .BrightWhite => "brightWhite"
+    }
+}
+
+/// The color a name spells, case-sensitively.
+pub fn Ansi16.from_name(name: str) -> Option<Ansi16> {
+    for c in ANSI16 { if c.name() == name { return .Some(c) } }
+    .None
+}
+
+/// The color's terminal palette index, 0 through 15.
+pub fn Ansi16.index(c: Ansi16) -> u8 {
+    for i in 0..ANSI16.len() { if ANSI16[i] == c { return i.to_u8() } }
+    0
+}
+
+/// What an RGB or hex color uses at a lower depth instead of the nearest approximation.
+@derive(Copy, std.Eq, std.Show)
+pub struct Fallbacks {
+    /// The palette index at 256 colors.
+    pub ansi256: Option<u8> = .None
+    /// The named color at 16 colors.
+    pub ansi16: Option<Ansi16> = .None
+}
+
+/// One foreground or background color.
+@derive(Copy, std.Eq, std.Show)
+pub enum Color {
+    Named(Ansi16)
+    Rgb { red: u8, green: u8, blue: u8, fallbacks: Fallbacks }
+    /// A palette index, with the named color it uses at 16 colors.
+    Ansi256 { index: u8, ansi16: Option<Ansi16> }
+}
+
+/// The color depth a destination renders.
+@derive(Copy, std.Eq, std.Show)
+pub enum Depth { Ansi16, Ansi256, Truecolor }
+
+/// Appends the color as the wire spells it.
+priv fn push_color(mut out: str, color: Color) {
+    match color {
+        .Named(c) => out.push("\"${c.name()}\"")
+        .Rgb { red, green, blue, fallbacks } => {
+            out.push("[\"rgb\",$red,$green,$blue")
+            if fallbacks.ansi16 is .Some(c) {
+                out.push(",{\"ansi16\":\"${c.name()}\"")
+                if fallbacks.ansi256 is .Some(index) { out.push(",\"ansi256\":$index") }
+                out.push("}")
+            } else if fallbacks.ansi256 is .Some(index) {
+                out.push(",{\"ansi256\":$index}")
+            }
+            out.push("]")
+        }
+        .Ansi256 { index, ansi16 } => {
+            out.push("[\"ansi256\",$index")
+            if ansi16 is .Some(c) { out.push(",{\"ansi16\":\"${c.name()}\"}") }
+            out.push("]")
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Rgb { red: i64, green: i64, blue: i64 }
+
+/// The first sixteen entries of the conventional xterm palette.
+priv const BASIC: [Rgb; 16] = [
+    Rgb { red: 0, green: 0, blue: 0 },
+    Rgb { red: 128, green: 0, blue: 0 },
+    Rgb { red: 0, green: 128, blue: 0 },
+    Rgb { red: 128, green: 128, blue: 0 },
+    Rgb { red: 0, green: 0, blue: 128 },
+    Rgb { red: 128, green: 0, blue: 128 },
+    Rgb { red: 0, green: 128, blue: 128 },
+    Rgb { red: 192, green: 192, blue: 192 },
+    Rgb { red: 128, green: 128, blue: 128 },
+    Rgb { red: 255, green: 0, blue: 0 },
+    Rgb { red: 0, green: 255, blue: 0 },
+    Rgb { red: 255, green: 255, blue: 0 },
+    Rgb { red: 0, green: 0, blue: 255 },
+    Rgb { red: 255, green: 0, blue: 255 },
+    Rgb { red: 0, green: 255, blue: 255 },
+    Rgb { red: 255, green: 255, blue: 255 },
+]
+
+priv fn cube_channel(step: u8) -> i64 { if step == 0 { 0 } else { 55 + step.to_i64() * 40 } }
+
+/// The RGB value of one xterm palette index.
+priv fn palette_rgb(index: u8) -> Rgb {
+    if index < 16 { return BASIC[index.to_u64()] }
+    if index >= 232 {
+        let gray = 8 + (index - 232).to_i64() * 10
+        return Rgb { red: gray, green: gray, blue: gray }
+    }
+    let cube = index - 16
+    Rgb { red: cube_channel(cube / 36), green: cube_channel(cube / 6 % 6), blue: cube_channel(cube % 6) }
+}
+
+/// The palette index through `last` closest to a color by squared distance, the lower one on a tie.
+priv fn nearest(to: Rgb, last: u8) -> u8 {
+    let closest: u8 = 0
+    let distance = std.i64.MAX
+    for i in 0..=last.to_u64() {
+        let c = palette_rgb(i.to_u8())
+        let red = to.red - c.red
+        let green = to.green - c.green
+        let blue = to.blue - c.blue
+        let next = red * red + green * green + blue * blue
+        if next < distance {
+            distance = next
+            closest = i.to_u8()
+        }
+    }
+    closest
+}
+
+/// The palette index a color takes at a depth below truecolor.
+priv fn palette_index(color: Color, depth: Depth) -> u8 {
+    match color {
+        .Named(c) => c.index()
+        .Ansi256 { index, ansi16 } => {
+            if depth != .Ansi16 { return index }
+            if ansi16 is .Some(c) { c.index() } else { nearest(palette_rgb(index), 15) }
+        }
+        .Rgb { red, green, blue, fallbacks } => {
+            let exact = Rgb { red: red.to_i64(), green: green.to_i64(), blue: blue.to_i64() }
+            if depth == .Ansi16 {
+                return if fallbacks.ansi16 is .Some(c) { c.index() } else { nearest(exact, 15) }
+            }
+            fallbacks.ansi256 ?? nearest(exact, 255)
+        }
+    }
+}
+
+/// The SGR parameters that set a color at a depth, or restore the terminal's default for `.None`.
+priv fn color_code(color: Option<Color>, background: bool, depth: Depth) -> str {
+    let offset: u64 = if background { 10 } else { 0 }
+    let .Some(c) = color else { return "${39 + offset}" }
+    if depth == .Truecolor && c is .Rgb { red, green, blue, .. } {
+        return "${38 + offset};2;$red;$green;$blue"
+    }
+    let index = palette_index(c, depth).to_u64()
+    if index < 8 { return "${30 + index + offset}" }
+    if index < 16 { return "${82 + index + offset}" }
+    "${38 + offset};5;$index"
+}

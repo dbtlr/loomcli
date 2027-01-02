@@ -1,0 +1,349 @@
+/// Marked strings: style chains, padding and no-wrap frames, and the escapes that keep raw text
+/// literal.
+///
+/// A helper returns an ordinary `str` holding private-use framing, so styled text interpolates,
+/// joins and nests like any other. Nothing is resolved until a [[Renderer]] writes it for one
+/// destination.
+///
+/// ```blood
+/// let ready = loom.style.new().yellow().bold().apply("Ready")
+/// let line = "${loom.style.Glyph.Success} $ready"
+/// ```
+namespace loom.style
+
+/// Begins a frame header.
+priv const OPEN: u32 = 0xe000
+/// Ends a frame header and begins its body.
+priv const HEADER_END: u32 = 0xe001
+/// Closes the innermost open frame.
+priv const CLOSE: u32 = 0xe002
+/// Introduces one escaped delimiter.
+priv const ESCAPE: u32 = 0xe003
+
+/// The largest integer a JavaScript number holds exactly, which bounds every width on the wire.
+priv const MAX_SAFE: u64 = 9_007_199_254_740_991
+
+/// The semantic names every application knows. A theme decides how each looks.
+pub const CORE_TOKENS: [str; 7] = ["dim", "primary", "highlight", "success", "warning", "error", "info"]
+
+/// What a helper's arguments got wrong. Showing it writes the sentence an author reads.
+@derive(std.Eq)
+pub enum Error {
+    /// A hex color that is not `#RGB` or `#RRGGBB`.
+    InvalidHex
+    /// A padding width above `2^53 - 1`.
+    PaddingWidth
+    /// A wrap width that is zero or above `2^53 - 1`.
+    WrapWidth
+    /// A side of an adaptive theme entry that holds a semantic token.
+    AdaptiveSide
+    /// A theme entry that holds a semantic token.
+    ThemeEntry { name: str }
+}
+
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .InvalidHex => s.push("Hex colors must use #RGB or #RRGGBB.")
+            .PaddingWidth => s.push("Padding width must be a nonnegative safe integer.")
+            .WrapWidth => s.push("Wrap width must be a positive safe integer.")
+            .AdaptiveSide => s.push("Adaptive styles take an unapplied concrete style chain for dark and for light.")
+            .ThemeEntry { name } => s.push("Theme entry \"$name\" is not an unapplied concrete style chain.")
+        }
+    }
+}
+
+/// A terminal modifier. `faint` is the modifier; `dim` is a semantic token.
+@derive(Copy, std.Eq, std.Show)
+pub enum Modifier { Bold, Faint, Italic, Underline, Inverse, Hidden, Strikethrough, Overline }
+
+/// Every modifier, in catalog order.
+pub const MODIFIERS: [Modifier; 8] = [
+    .Bold, .Faint, .Italic, .Underline, .Inverse, .Hidden, .Strikethrough, .Overline,
+]
+
+/// The name the wire spells, such as `strikethrough`.
+pub fn Modifier.name(m: Modifier) -> str {
+    match m {
+        .Bold => "bold"
+        .Faint => "faint"
+        .Italic => "italic"
+        .Underline => "underline"
+        .Inverse => "inverse"
+        .Hidden => "hidden"
+        .Strikethrough => "strikethrough"
+        .Overline => "overline"
+    }
+}
+
+/// The modifier a name spells, case-sensitively.
+pub fn Modifier.from_name(name: str) -> Option<Modifier> {
+    for m in MODIFIERS { if m.name() == name { return .Some(m) } }
+    .None
+}
+
+/// One step of a style chain, applied in order to the attributes around it.
+@derive(std.Eq, std.Show)
+pub enum Operation {
+    /// Apply the theme's mapping for a semantic name; a name with no mapping applies nothing.
+    Token { name: str }
+    Foreground { color: Color }
+    Background { color: Color }
+    Modifier { modifier: Modifier }
+    /// Clear colors and modifiers.
+    Reset
+    /// Restore the terminal's foreground default.
+    ResetForeground
+    /// Restore the terminal's background default.
+    ResetBackground
+}
+
+/// Appends the operation as the wire spells it, which is how `JSON.stringify` does.
+priv fn push_operation(mut out: str, operation: Operation) {
+    match operation {
+        .Token { name } => out.push("[\"token\",${std.json.encode(name)}]")
+        .Foreground { color } => {
+            out.push("[\"foreground\",")
+            push_color(mut out, color)
+            out.push("]")
+        }
+        .Background { color } => {
+            out.push("[\"background\",")
+            push_color(mut out, color)
+            out.push("]")
+        }
+        .Modifier { modifier } => out.push("[\"modifier\",\"${modifier.name()}\"]")
+        .Reset => out.push("[\"reset\"]")
+        .ResetForeground => out.push("[\"resetForeground\"]")
+        .ResetBackground => out.push("[\"resetBackground\"]")
+    }
+}
+
+/// Whether text may hold a delimiter. Every one starts with the byte 0xEE in UTF-8.
+priv fn may_hold_delimiter(text: str) -> bool {
+    let bytes: [u8] = text
+    for b in bytes { if b == 0xee { return true } }
+    false
+}
+
+/// `text` with each delimiter spelled by `prefix` and its four hex digits.
+priv fn replace_delimiters(text: str, prefix: str, upper: bool) -> str {
+    if !may_hold_delimiter(text) { return text.clone() }
+    let out = std.text.Builder.with_capacity(text.len() + 16)
+    for c in text.chars() {
+        if c >= OPEN && c <= ESCAPE {
+            out.push_str(prefix)
+            out.push_hex(c.to_u64(), 4, if upper { .Upper } else { .Lower })
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+/// A frame. A header is JSON, so a delimiter inside one is written as a `\u` escape.
+priv fn frame(header: str, body: str) -> str {
+    "\u{e000}${replace_delimiters(header, "\\u", false)}\u{e001}$body\u{e002}"
+}
+
+/// `text` with Loom's delimiters escaped, so it displays literally. Pass raw data through it
+/// before styling. It keeps every other character, ANSI sequences included, and it is not
+/// idempotent: escaping twice displays the first escape.
+pub fn escape(text: str) -> str { replace_delimiters(text, "\u{e003}", true) }
+
+/// Whether a character could break a line, control a terminal or reorder the text around it.
+priv fn is_unsafe(c: u32) -> bool {
+    c < 0x20 || c >= 0x7f && c <= 0x9f || c == 0x061c || c == 0x200e || c == 0x200f
+        || c >= 0x2028 && c <= 0x202e || c >= 0x2066 && c <= 0x2069
+}
+
+/// `text` with every control character, line separator and bidirectional control written as its
+/// four-digit lowercase `\uXXXX` escape, so raw text stays on one line and cannot reorder it.
+/// It escapes no markup; text a message styles passes through [[escape]] as well.
+pub fn escape_controls(text: str) -> str {
+    let out = std.text.Builder.with_capacity(text.len())
+    for c in text.chars() {
+        if is_unsafe(c) {
+            out.push_str("\\u")
+            out.push_hex(c.to_u64(), 4, .Lower)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+/// Where padding places its text.
+@derive(Copy, std.Eq, std.Show)
+pub enum Alignment {
+    Left
+    Right
+    /// Spaces on both sides, the odd one on the right.
+    Center
+}
+
+pub fn Alignment.name(a: Alignment) -> str {
+    match a { .Left => "left", .Right => "right", .Center => "center" }
+}
+
+/// Marked text that pads each line of `text` to at least `width` columns once the destination's
+/// glyphs are known. It never truncates, expands tabs within each line first, and adds no padded
+/// line after a trailing newline.
+pub fn pad(text: str, width: u64, align: Alignment = .Left) -> str fails { Error } {
+    if width > MAX_SAFE { fail .PaddingWidth }
+    frame("[\"pad\",$width,\"${align.name()}\"]", text)
+}
+
+/// Marked text that line breaking keeps whole, such as a path that holds spaces.
+pub fn nowrap(text: str) -> str { frame("[\"nowrap\"]", text) }
+
+/// A style chain: operations [[Style.apply]] wraps around text. A later color replaces an earlier
+/// one, and modifiers accumulate. Each step consumes its receiver, so `.clone()` a chain to branch
+/// from it.
+@derive(std.Eq, std.Show)
+pub struct Style { priv operations: Vec<Operation> }
+
+/// The chain every style starts from, with no operation.
+pub fn new() -> Style { Style { operations: [] } }
+
+/// The chain's operations, in order.
+pub fn Style.operations(s: Style) -> [Operation] { s.operations }
+
+pub fn Style.then(move s: Style, move operation: Operation) -> Style {
+    s.operations.push(move operation)
+    s
+}
+
+/// `text` in a style frame. Markup in `text` is kept, so styles nest; [[escape]] raw data first.
+pub fn Style.apply(s: Style, text: str) -> str {
+    let header = "[\"style\",["
+    for i in 0..s.operations.len() {
+        if i > 0 { header.push(",") }
+        push_operation(mut header, s.operations[i])
+    }
+    header.push("]]")
+    frame(header, text)
+}
+
+/// Whether the chain names no semantic token, so a theme may map a token to it.
+pub fn Style.is_concrete(s: Style) -> bool {
+    for operation in s.operations { if operation is .Token { .. } { return false } }
+    true
+}
+
+/// A semantic name, a core one or one the theme declares. A name no theme declares leaves its
+/// frame literal; a declared name with no mapping leaves the surrounding style unchanged.
+pub fn Style.token(move s: Style, name: str) -> Style { s.then(.Token { name: name.clone() }) }
+
+pub fn Style.foreground(move s: Style, color: Color) -> Style { s.then(.Foreground { color }) }
+pub fn Style.background(move s: Style, color: Color) -> Style { s.then(.Background { color }) }
+pub fn Style.modifier(move s: Style, modifier: Modifier) -> Style { s.then(.Modifier { modifier }) }
+
+/// Clears inherited colors and modifiers inside the span.
+pub fn Style.reset(move s: Style) -> Style { s.then(.Reset) }
+/// The terminal's default foreground inside the span.
+pub fn Style.reset_foreground(move s: Style) -> Style { s.then(.ResetForeground) }
+/// The terminal's default background inside the span.
+pub fn Style.reset_background(move s: Style) -> Style { s.then(.ResetBackground) }
+
+/// An RGB foreground, approximated at a lower depth that has no fallback.
+pub fn Style.rgb(move s: Style, red: u8, green: u8, blue: u8, fallbacks: Fallbacks = Fallbacks {}) -> Style {
+    s.foreground(.Rgb { red, green, blue, fallbacks })
+}
+
+pub fn Style.bg_rgb(move s: Style, red: u8, green: u8, blue: u8, fallbacks: Fallbacks = Fallbacks {}) -> Style {
+    s.background(.Rgb { red, green, blue, fallbacks })
+}
+
+/// A `#RGB` or `#RRGGBB` foreground, in either case.
+pub fn Style.hex(move s: Style, color: str, fallbacks: Fallbacks = Fallbacks {}) -> Style fails { Error } {
+    let parsed = hex_color(color, fallbacks)?
+    s.foreground(parsed)
+}
+
+pub fn Style.bg_hex(move s: Style, color: str, fallbacks: Fallbacks = Fallbacks {}) -> Style fails { Error } {
+    let parsed = hex_color(color, fallbacks)?
+    s.background(parsed)
+}
+
+/// A 256-color palette foreground, with the named color it uses at 16 colors.
+pub fn Style.ansi256(move s: Style, index: u8, ansi16: Option<Ansi16> = .None) -> Style {
+    s.foreground(.Ansi256 { index, ansi16 })
+}
+
+pub fn Style.bg_ansi256(move s: Style, index: u8, ansi16: Option<Ansi16> = .None) -> Style {
+    s.background(.Ansi256 { index, ansi16 })
+}
+
+priv fn hex_color(text: str, fallbacks: Fallbacks) -> Color fails { Error } {
+    let short = text.len() == 4
+    if !(short || text.len() == 7) || text.byte(0) != '#' { fail .InvalidHex }
+    let digits: [u8; 6] = [0; 6]
+    for i in 0..6 {
+        let .Some(digit) = hex_digit(text.byte(1 + if short { i / 2 } else { i })) else { fail .InvalidHex }
+        digits[i] = digit
+    }
+    .Rgb {
+        red: digits[0] * 16 + digits[1],
+        green: digits[2] * 16 + digits[3],
+        blue: digits[4] * 16 + digits[5],
+        fallbacks,
+    }
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    let lower = b | 32
+    if lower >= 'a' && lower <= 'f' { .Some(lower - 'a' + 10) } else { .None }
+}
+
+// The named steps of a chain.
+pub fn Style.black(move s: Style) -> Style { s.foreground(.Named(.Black)) }
+pub fn Style.red(move s: Style) -> Style { s.foreground(.Named(.Red)) }
+pub fn Style.green(move s: Style) -> Style { s.foreground(.Named(.Green)) }
+pub fn Style.yellow(move s: Style) -> Style { s.foreground(.Named(.Yellow)) }
+pub fn Style.blue(move s: Style) -> Style { s.foreground(.Named(.Blue)) }
+pub fn Style.magenta(move s: Style) -> Style { s.foreground(.Named(.Magenta)) }
+pub fn Style.cyan(move s: Style) -> Style { s.foreground(.Named(.Cyan)) }
+pub fn Style.white(move s: Style) -> Style { s.foreground(.Named(.White)) }
+pub fn Style.bright_black(move s: Style) -> Style { s.foreground(.Named(.BrightBlack)) }
+pub fn Style.bright_red(move s: Style) -> Style { s.foreground(.Named(.BrightRed)) }
+pub fn Style.bright_green(move s: Style) -> Style { s.foreground(.Named(.BrightGreen)) }
+pub fn Style.bright_yellow(move s: Style) -> Style { s.foreground(.Named(.BrightYellow)) }
+pub fn Style.bright_blue(move s: Style) -> Style { s.foreground(.Named(.BrightBlue)) }
+pub fn Style.bright_magenta(move s: Style) -> Style { s.foreground(.Named(.BrightMagenta)) }
+pub fn Style.bright_cyan(move s: Style) -> Style { s.foreground(.Named(.BrightCyan)) }
+pub fn Style.bright_white(move s: Style) -> Style { s.foreground(.Named(.BrightWhite)) }
+pub fn Style.bg_black(move s: Style) -> Style { s.background(.Named(.Black)) }
+pub fn Style.bg_red(move s: Style) -> Style { s.background(.Named(.Red)) }
+pub fn Style.bg_green(move s: Style) -> Style { s.background(.Named(.Green)) }
+pub fn Style.bg_yellow(move s: Style) -> Style { s.background(.Named(.Yellow)) }
+pub fn Style.bg_blue(move s: Style) -> Style { s.background(.Named(.Blue)) }
+pub fn Style.bg_magenta(move s: Style) -> Style { s.background(.Named(.Magenta)) }
+pub fn Style.bg_cyan(move s: Style) -> Style { s.background(.Named(.Cyan)) }
+pub fn Style.bg_white(move s: Style) -> Style { s.background(.Named(.White)) }
+pub fn Style.bg_bright_black(move s: Style) -> Style { s.background(.Named(.BrightBlack)) }
+pub fn Style.bg_bright_red(move s: Style) -> Style { s.background(.Named(.BrightRed)) }
+pub fn Style.bg_bright_green(move s: Style) -> Style { s.background(.Named(.BrightGreen)) }
+pub fn Style.bg_bright_yellow(move s: Style) -> Style { s.background(.Named(.BrightYellow)) }
+pub fn Style.bg_bright_blue(move s: Style) -> Style { s.background(.Named(.BrightBlue)) }
+pub fn Style.bg_bright_magenta(move s: Style) -> Style { s.background(.Named(.BrightMagenta)) }
+pub fn Style.bg_bright_cyan(move s: Style) -> Style { s.background(.Named(.BrightCyan)) }
+pub fn Style.bg_bright_white(move s: Style) -> Style { s.background(.Named(.BrightWhite)) }
+
+pub fn Style.bold(move s: Style) -> Style { s.modifier(.Bold) }
+pub fn Style.faint(move s: Style) -> Style { s.modifier(.Faint) }
+pub fn Style.italic(move s: Style) -> Style { s.modifier(.Italic) }
+pub fn Style.underline(move s: Style) -> Style { s.modifier(.Underline) }
+pub fn Style.inverse(move s: Style) -> Style { s.modifier(.Inverse) }
+pub fn Style.hidden(move s: Style) -> Style { s.modifier(.Hidden) }
+pub fn Style.strikethrough(move s: Style) -> Style { s.modifier(.Strikethrough) }
+pub fn Style.overline(move s: Style) -> Style { s.modifier(.Overline) }
+
+pub fn Style.dim(move s: Style) -> Style { s.token("dim") }
+pub fn Style.primary(move s: Style) -> Style { s.token("primary") }
+pub fn Style.highlight(move s: Style) -> Style { s.token("highlight") }
+pub fn Style.success(move s: Style) -> Style { s.token("success") }
+pub fn Style.warning(move s: Style) -> Style { s.token("warning") }
+pub fn Style.error(move s: Style) -> Style { s.token("error") }
+pub fn Style.info(move s: Style) -> Style { s.token("info") }

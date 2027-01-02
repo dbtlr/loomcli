@@ -1,0 +1,210 @@
+/// The terminal's background, as pure decisions: the order its sources settle in, and what the
+/// terminal's replies and `COLORFGBG` say.
+namespace loom.style
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Background { Dark, Light }
+
+pub fn Background.name(b: Background) -> str { match b { .Dark => "dark", .Light => "light" } }
+
+/// The background `dark` or `light` names.
+pub fn Background.from_name(name: str) -> Option<Background> {
+    match name { "dark" => .Some(.Dark), "light" => .Some(.Light), _ => .None }
+}
+
+/// Where each source stands when a run settles its background.
+@derive(Copy, std.Eq, std.Show)
+pub struct BackgroundSources {
+    /// The operator's choice from argv.
+    pub choice: Option<Background> = .None
+    /// The author's merged policy.
+    pub policy: Option<BackgroundPolicy> = .None
+    /// A background the host's terminal states.
+    pub stated: Option<Background> = .None
+    /// Whether anything reads it: an adaptive theme entry, or an option with the background mark.
+    pub detects: bool = false
+    /// Whether stdin, stdout and stderr are all terminals.
+    pub terminals: bool = false
+    /// Whether color is on for stdout or stderr after the color choice.
+    pub colored: bool = false
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum BackgroundStep {
+    /// A source settled it, possibly as unknown.
+    Settled { background: Option<Background> }
+    /// Only the terminal can tell. Ask it, then finish with [[background_after_query]].
+    Query
+}
+
+/// Settles the background as far as it goes without asking the terminal.
+pub fn background_before_query(sources: BackgroundSources, env: Map<str, str>) -> BackgroundStep {
+    let policy: Option<Background> = match sources.policy {
+        .Some(.Dark) => .Some(.Dark)
+        .Some(.Light) => .Some(.Light)
+        .Some(.Auto) | .None => .None
+    }
+    let named = if sources.choice.is_some() { sources.choice } else if policy.is_some() { policy } else { sources.stated }
+    if named.is_some() || !sources.detects || !sources.terminals || !sources.colored {
+        return .Settled(named)
+    }
+    if var_is(env, "TERM", "linux") { return .Settled(.Some(.Dark)) }
+    .Query
+}
+
+/// The terminal's answer, then what `COLORFGBG` says, then unknown.
+pub fn background_after_query(answer: Option<Background>, env: Map<str, str>) -> Option<Background> {
+    if answer.is_some() { return answer }
+    color_fg_bg(env.get_cloned("COLORFGBG") ?? "")
+}
+
+/// The background `COLORFGBG` names: light when its last `;`-separated field is 7 or 15, dark for
+/// any other, and unknown when it is empty.
+pub fn color_fg_bg(value: str) -> Option<Background> {
+    if value.is_empty() { return .None }
+    let fields = value.split(";")
+    let last = fields[fields.len() - 1]
+    .Some(if last == "7" || last == "15" { .Light } else { .Dark })
+}
+
+/// Whether the environment lets a run ask the terminal: a real `TERM`, no GNU screen or Emacs, and
+/// no CI.
+pub fn query_allowed(env: Map<str, str>) -> bool {
+    is_active(env, "TERM") && !var_is(env, "TERM", "dumb") && !is_active(env, "STY")
+        && !is_active(env, "INSIDE_EMACS") && !under_ci(env)
+}
+
+/// What a run writes, in one write, to ask: OSC 11, the color-scheme query, and DA1, whose reply
+/// ends the read.
+pub const BACKGROUND_QUERY: str = "\u{1b}]11;?\u{1b}\\\u{1b}[?996n\u{1b}[c"
+
+/// What the bytes read after the query say.
+@derive(std.Eq, std.Show)
+pub struct Replies {
+    /// What an OSC 11 color answers, or else a color-scheme reply.
+    pub answer: Option<Background>
+    /// Whether the DA1 reply arrived, which ends the read.
+    pub ended: bool
+    /// Every byte that is no reply, interrupt keys included, in the order it arrived.
+    pub typeahead: Vec<u8>
+}
+
+/// Light above a relative luminance of 0.5, and dark otherwise.
+pub fn background_of_luminance(luminance: f64) -> Background { if luminance > 0.5 { .Light } else { .Dark } }
+
+/// One sRGB channel, from 0 through 1, made linear.
+priv fn linear(channel: f64) -> f64 {
+    if channel <= 0.04045 { channel / 12.92 } else { std.f64.pow((channel + 0.055) / 1.055, 2.4) }
+}
+
+/// One component of 1 to 4 hex digits, scaled by its own width and made linear.
+priv fn component(digits: [u8]) -> Option<f64> {
+    if digits.len() == 0 || digits.len() > 4 { return .None }
+    let value: u64 = 0
+    let whole: u64 = 1
+    for b in digits {
+        let .Some(digit) = hex_digit(b) else { return .None }
+        value = value * 16 + digit.to_u64()
+        whole *= 16
+    }
+    .Some(linear(value.to_f64() / (whole - 1).to_f64()))
+}
+
+/// What an OSC 11 payload, `rgb:R/G/B`, answers.
+priv fn color_answer(payload: [u8]) -> Option<Background> {
+    if !starts_at(payload, 0, b"rgb:") { return .None }
+    let channels: Vec<f64> = []
+    let from: u64 = 4
+    for at in 4..=payload.len() {
+        if at < payload.len() && payload[at] != '/' { continue }
+        let .Some(channel) = component(payload[from..at]) else { return .None }
+        channels.push(channel)
+        from = at + 1
+    }
+    if channels.len() != 3 { return .None }
+    .Some(background_of_luminance(0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]))
+}
+
+priv fn starts_at(bytes: [u8], at: u64, prefix: [u8]) -> bool {
+    at <= bytes.len() && bytes.len() - at >= prefix.len() && bytes[at..at + prefix.len()] == prefix
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Where a DA1 reply, `ESC [ ? <digits and semicolons> c`, that starts at `at` ends.
+priv fn sentinel_end(received: [u8], at: u64) -> Option<u64> {
+    if !starts_at(received, at, b"\x1b[?") { return .None }
+    let end = at + 3
+    while end < received.len() && (is_digit(received[end]) || received[end] == ';') { end += 1 }
+    if end < received.len() && received[end] == 'c' { .Some(end + 1) } else { .None }
+}
+
+@derive(Copy)
+priv struct Reply { end: u64, answer: Option<Background> }
+
+/// An OSC 11 reply that starts at `at`, ended by BEL or ST.
+priv fn color_reply(received: [u8], at: u64) -> Option<Reply> {
+    if !starts_at(received, at, b"\x1b]11;") { return .None }
+    let end = at + 5
+    while end < received.len() && received[end] != 7 && received[end] != 0x1b { end += 1 }
+    let answer = color_answer(received[at + 5..end])
+    if starts_at(received, end, b"\x07") { return .Some(Reply { end: end + 1, answer }) }
+    if starts_at(received, end, b"\x1b\\") { return .Some(Reply { end: end + 2, answer }) }
+    .None
+}
+
+/// A color-scheme reply, `ESC [ ? 997 ; <digits> n`, that starts at `at`.
+priv fn scheme_reply(received: [u8], at: u64) -> Option<Reply> {
+    if !starts_at(received, at, b"\x1b[?997;") { return .None }
+    let from = at + 7
+    let end = from
+    while end < received.len() && is_digit(received[end]) { end += 1 }
+    if end == from || end >= received.len() || received[end] != 'n' { return .None }
+    let answer: Option<Background> = match received[from] {
+        '1' if end == from + 1 => .Some(.Dark)
+        '2' if end == from + 1 => .Some(.Light)
+        _ => .None
+    }
+    .Some(Reply { end: end + 1, answer })
+}
+
+/// Reads what the terminal sent so far. The first DA1 reply ends the read, the replies before it
+/// answer, and every other byte is typeahead for the caller to hand on.
+pub fn read_replies(received: [u8]) -> Replies {
+    let stop = received.len()
+    let rest = received.len()
+    for at in 0..received.len() {
+        if sentinel_end(received, at) is .Some(end) {
+            stop = at
+            rest = end
+            break
+        }
+    }
+    let ended = stop < received.len()
+    let color: Option<Background> = .None
+    let others: Vec<u8> = []
+    let at: u64 = 0
+    while at < stop {
+        if color_reply(received[0..stop], at) is .Some(reply) {
+            if color.is_none() { color = reply.answer }
+            at = reply.end
+        } else {
+            others.push(received[at])
+            at += 1
+        }
+    }
+    let scheme: Option<Background> = .None
+    let typeahead: Vec<u8> = []
+    at = 0
+    while at < others.len() {
+        if scheme_reply(others, at) is .Some(reply) {
+            if scheme.is_none() { scheme = reply.answer }
+            at = reply.end
+        } else {
+            typeahead.push(others[at])
+            at += 1
+        }
+    }
+    for b in received[rest..received.len()] { typeahead.push(b) }
+    Replies { answer: if color.is_some() { color } else { scheme }, ended, typeahead }
+}

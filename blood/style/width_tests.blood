@@ -1,0 +1,56 @@
+namespace loom.style
+
+/// Each cluster as `characters:columns`.
+fn shape(text: str) -> str {
+    std.text.join([ "${c.to - c.from}:${c.width}" for c in clusters(characters(text)) ], " ")
+}
+
+test "clusters measure as the pinned uucode release measures them" {
+    assert shape("\u{1f469}\u{200d}\u{1f4bb}") == "3:2"
+    assert shape("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}") == "7:2"
+    assert shape("\u{1f1ef}\u{1f1f5}\u{1f1fa}") == "2:2 1:1"
+    assert shape("\u{1f44b}\u{1f3fd}") == "2:2"
+    assert shape("\u{263a}\u{fe0f}") == "2:2"
+    assert shape("\u{231a}\u{fe0e}") == "2:1"
+    assert shape("e\u{301}\u{302}x") == "3:1 1:1"
+    assert shape("\u{915}\u{94d}\u{200d}\u{937}") == "4:2"
+    assert shape("\u{1100}\u{1161}\u{11a8}") == "3:2"
+    assert shape("a\r\nb\u{7}\u{7f}") == "1:1 2:0 1:1 1:0 1:0"
+    assert shape("a\u{200d}\u{1f4bb}") == "2:1 1:2"
+    assert shape("\u{65e5}\u{672c}ab\u{301}") == "1:2 1:2 1:1 2:1"
+    assert shape("") == ""
+}
+
+test "every character has a width" {
+    for c in 0..0x110000 { assert row_width(row_of(c.to_u32())) <= 2 }
+    assert row_width(row_of(0x10ffff)) == 1
+}
+
+test "graphemes joined are the text" {
+    let text = "aé👨‍👩‍👧‍👦日\u{200b}"
+    assert graphemes(text) == ["a", "é", "👨‍👩‍👧‍👦", "日", "\u{200b}"]
+    assert std.text.join(graphemes(text), "") == text
+}
+
+test "width is the widest line, past commands and with tabs at stops of eight" {
+    assert width("") == 0
+    assert width("a\tb") == 9
+    assert width("ab\r\nabcd\n") == 4
+    assert width("é\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{1f1fa}\u{1f1f8}\n古\ta") == 9
+    assert width("${LINK}\u{1b}[1mlabel$LINK_END") == 5
+    assert width(red("X")) == characters(red("X")).len()
+    assert measured(red("X")) == 1
+}
+
+test "rows follow the terminal's wrapping" {
+    let r = Facts {}.renderer()
+    assert r.drawn_rows("abc\nde", .None) == 1
+    assert r.drawn_rows("abcdef", .Some(3)) == 1
+    assert r.drawn_rows("abcdefg\n", .Some(3)) == 3
+    assert r.drawn_rows("界界", .Some(3)) == 1
+    assert next_column("abc", .Some(10), 2) == 5
+    assert next_column("abc", .Some(5), 2) == 0
+    assert next_column("a\tb", .None, 0) == 9
+    assert next_column("\t", .Some(2), 3) == 0
+    assert next_column("abc", .Some(std.u64.MAX), std.u64.MAX) > 0
+}
