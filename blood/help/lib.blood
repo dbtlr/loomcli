@@ -43,8 +43,9 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
         .Done
     }
     fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
-        let out = loom.App.hints(f, inv)
+        let out: Vec<str> = []
         if f.usage { if hint_words(inv, settings.command) is .Some(words) { out.push(usage_hint(words)) } }
+        out.append_move(loom.App.hints(f, inv))
         out
     }
     ..

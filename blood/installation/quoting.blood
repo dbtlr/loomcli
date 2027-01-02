@@ -1,0 +1,8 @@
+/// Text written for a shell, so it reaches the shell as data and never as source.
+namespace loom.installation
+
+/// The text in a POSIX shell's single quotes.
+pub fn posix_quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// The text in Fish's single quotes, which read `\\` and `\'` as escapes.
+pub fn fish_quoted(text: str) -> str { "'${text.replace("\\", "\\\\").replace("'", "\\'")}'" }

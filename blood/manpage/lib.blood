@@ -1,0 +1,79 @@
+/// One man page for each Command an operator can find: `manpage generate --out <folder>` writes
+/// them for a package, and `manpage install` puts them in the operator's home and records them.
+namespace loom.manpage
+
+pub const IDENTITY: str = "@loomcli/plugins/manpage"
+
+@derive(loom.Command)
+priv enum Root {
+    /// Write or install the man pages.
+    Manpage(Children)
+}
+
+@derive(loom.Command)
+priv enum Children {
+    /// Write the man pages to a folder.
+    Generate(GenerateArgs)
+    /// Install the man pages in your home folder.
+    Install
+    /// Bring installed man pages up to date with this version.
+    Update
+    /// Remove the installed man pages.
+    Uninstall
+}
+
+@derive(loom.Command)
+priv struct GenerateArgs {
+    /// The folder to write the man pages in. It is created when missing.
+    out: str
+}
+
+/// Adds the `manpage` Command.
+pub layer Plugin: loom.App needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_plugin_commands<Root>(IDENTITY)
+        let _ = g.command_mut(["manpage", "generate"]) { mut c =>
+            let _ = loom.help.describe_option(mut c, "out", loom.help.InputFacts { placeholder: "folder" })
+        }
+        // A plugin outside this one may still add a Command that takes a name, which the writing meets.
+        if taken_name(g) is .Some(fault) { g.faults.push(fault) }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv)? }
+        let .Manpage(child) = loom.own_options<Root>(inv, IDENTITY)?
+        try {
+            match child {
+                .Generate(a) => generate(inv.graph, a.out)?
+                .Install => install(inv.graph)?
+                .Update => update(inv.graph)?
+                .Uninstall => uninstall(inv.graph)?
+            }
+        } catch {
+            // A last arm cannot bind one of two errors, so each variant is named.
+            loom.installation.Error.Cancelled => fail loom.installation.Error.Cancelled.failure()
+            loom.installation.Error.Told { kind, sentence } => fail loom.installation.Error.Told { kind, sentence: sentence.clone() }.failure()
+            loom.installation.Error.Defect { sentence } => fail loom.installation.Error.Defect { sentence: sentence.clone() }.failure()
+            loom.installation.Error.Io { error } => fail loom.installation.Error.Io { error: error.clone() }.failure()
+            _ => ?
+        }
+        .Done
+    }
+    ..
+}
+
+/// Brings the installed pages up to date after a self-update replaced the program at `path`: call it
+/// from the application's own `loom.self_update.AfterReplace`. Nothing installed starts nothing, and
+/// a refresh that fails leaves a warning, because the update itself is done.
+pub fn refresh(name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    loom.installation.Refresh {
+        words: ["manpage", "update"], records: [RECORD.clone()]
+        warning: "Man pages were not refreshed after the update."
+        skipped: "Skipped the man page refresh: nothing is installed."
+        stopped: "The man pages were not refreshed"
+    }.run(name, path)?
+}

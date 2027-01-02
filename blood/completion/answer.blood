@@ -1,0 +1,240 @@
+/// What `completion __complete` writes: Cobra's line protocol. Each line is a word, and a tab and
+/// its description when it has one. The last is `:` and a number that tells the shell what to do.
+namespace loom.completion
+
+/// The shell offers its own file names.
+priv const SHELL_DEFAULT: u8 = 0
+priv const ERROR: u8 = 1
+/// No file names.
+priv const FILES_OFF: u8 = 4
+/// The words are file extensions.
+priv const FILTER_EXTENSIONS: u8 = 8
+priv const DIRECTORIES_ONLY: u8 = 16
+
+priv struct Offers { all: Vec<Candidate> = [], directive: u8 }
+
+/// The answer for the words of a command line, the last of them unfinished.
+pub fn answer(g: loom.Graph, words: [Vec<u8>]) -> str needs { Completer, std.Log } fails { loom.Failure } {
+    let n = words.len()
+    let last: Option<str> = if n == 0 { .Some("") } else { try std.text.from_utf8_slice(words[n - 1]) }
+    // No line of text can continue a word that is not text, and the shell's own file names can.
+    let .Some(word) = last else { return ":$SHELL_DEFAULT\n" }
+    let located = loom.locate(g, words[0..std.num.max(n, 1) - 1], word)
+    rendered(located, offers_at(g, located)?)
+}
+
+priv fn offers_at(g: loom.Graph, l: loom.Located) -> Offers needs { Completer, std.Log } fails { loom.Failure } {
+    let .Some(c) = g.at(l.path) else { return Offers { directive: ERROR } }
+    match l.place {
+        .Command { argument } => {
+            let children = child_offers(c, l.prefix)
+            let .Some(a) = argument else { return Offers { all: children, directive: FILES_OFF } }
+            let values = argument_offers(g, l, a)?
+            if children.len() == 0 { return values }
+            // A word that may be a Command rules out a file filter, and a completer that failed.
+            if filters_files(values.directive) || values.directive == ERROR { return Offers { all: children, directive: FILES_OFF } }
+            for v in values.all { children.push(v.clone()) }
+            Offers { all: children, directive: values.directive }
+        }
+        .Option => Offers { all: option_offers(g, c, l), directive: FILES_OFF }
+        .Value { option, lead } => option_values(l, option, lead)?
+        .Argument { argument } => argument_offers(g, l, argument)?
+        .Passthrough => Offers { directive: SHELL_DEFAULT }
+        .Nowhere => Offers { directive: ERROR }
+    }
+}
+
+priv fn filters_files(directive: u8) -> bool { directive == FILTER_EXTENSIONS || directive == DIRECTORIES_ONLY }
+
+// ── Names ───────────────────────────────────────────────────────────────────────────────────
+
+/// A member's own words, or its visible aliases that match when none of its own do.
+priv fn push_member(mut out: Vec<Candidate>, own: Vec<str>, aliases: Vec<str>, prefix: str, description: str) {
+    let names = if own.any({ w => w.starts_with(prefix) }) { own.clone() } else { [a.clone() for a in aliases if a.starts_with(prefix)] }
+    for value in names { out.push(Candidate { value: value.clone(), description: description.clone() }) }
+}
+
+/// The Commands below `c` that a listing names.
+priv fn child_offers(c: loom.CommandNode, prefix: str) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    for child in c.children {
+        if child.hidden || !child.deprecated.is_empty() { continue }
+        push_member(mut out, [child.name.clone()], child.visible_aliases, prefix, child.description)
+    }
+    out
+}
+
+/// What the earlier words gave an option.
+priv fn given(l: loom.Located, o: loom.OptionNode, global: bool) -> Option<loom.Held> {
+    for h in l.parsed.options { if h.name == o.name && h.global == global { return .Some(h.clone()) } }
+    .None
+}
+
+/// Whether giving the option once more would change anything.
+priv fn adds(o: loom.OptionNode, held: Option<loom.Held>) -> bool {
+    let .Some(h) = held else { return true }
+    match o.kind {
+        .Count => {
+            let times: u64 = 0
+            for v in h.values { if v is .Count { times: n } { times += std.num.min(n, std.u32.MAX.to_u64()) } }
+            match o.mark { .Verbose => times < 2, .Quiet => times < 1, _ => true }
+        }
+        .Text { .. } => o.multiple || o.last_wins
+        .Content { .. } => o.multiple
+        .Boolean { .. } => false
+    }
+}
+
+/// Whether what was given claims the option's place in an exclusive rule. A flag at the value it has
+/// when it is left out claims none.
+priv fn claims(o: loom.OptionNode, h: loom.Held) -> bool {
+    let absent = o.kind == .Boolean { polarity: .Negative }
+    for v in h.values { if v is .Flag { value } { return value != absent } }
+    true
+}
+
+/// The local options an exclusive rule closes, because the words gave another member.
+priv fn excluded(c: loom.CommandNode, l: loom.Located) -> Vec<str> {
+    let taken: Vec<str> = []
+    let claimed: Vec<str> = []
+    for o in c.options {
+        let .Some(h) = given(l, o, false) else { continue }
+        taken.push(o.name.clone())
+        if claims(o, h) { claimed.push(o.name.clone()) }
+    }
+    let out: Vec<str> = []
+    for g in c.groups {
+        if g.kind != .Exclusive || !g.members.any({ m => claimed.contains(m) }) { continue }
+        for m in g.members { if !taken.contains(m) { out.push(m.clone()) } }
+    }
+    out
+}
+
+/// The long spellings of an option under one of its names.
+priv fn spellings(o: loom.OptionNode, name: str) -> Vec<str> {
+    loom.OptionNode { name: name.clone(), aliases: [], visible_aliases: [], ..o.clone() }.longs()
+}
+
+/// The spellings of the options a word can still name, and their letters when it is `-` alone.
+priv fn option_offers(g: loom.Graph, c: loom.CommandNode, l: loom.Located) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    let closed = excluded(c, l)
+    let scope = [(o.clone(), true) for o in g.globals]
+    for o in c.options { scope.push((o.clone(), false)) }
+    for (o, global) in scope {
+        if !o.cli || o.hidden || !o.deprecated.is_empty() || (!global && closed.contains(o.name)) || !adds(o, given(l, o, global)) { continue }
+        let own = spellings(o, o.name)
+        if l.prefix == "-" && !o.short.is_empty() { own.push("-${o.short}") }
+        let aliases: Vec<str> = []
+        for a in o.visible_aliases { for s in spellings(o, a) { aliases.push(s.clone()) } }
+        push_member(mut out, own, aliases, l.prefix, o.description)
+    }
+    out
+}
+
+// ── Values ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn option_values(l: loom.Located, o: loom.OptionNode, lead: str) -> Offers needs { Completer, std.Log } fails { loom.Failure } {
+    let out = if closed_offers(o.schema) is .Some(found) { found.clone() } else {
+        // The name its author knows it by, which an application's rename leaves alone.
+        let name = if o.declared.is_empty() { o.name.clone() } else { o.declared.clone() }
+        if asked(l, .Option { name }) is .Some(found) { found.clone() } else { hinted(usable(try hint_of(o.extensions, INPUT))?, []) }
+    }
+    if !filters_files(out.directive) { for v in mut out.all { v.value = if v.value.is_empty() { "" } else { "$lead${v.value}" } } }
+    out
+}
+
+priv fn argument_offers(g: loom.Graph, l: loom.Located, a: loom.ArgumentNode) -> Offers needs { Completer, std.Log } fails { loom.Failure } {
+    if closed_offers(a.schema) is .Some(found) { return found }
+    if asked(l, .Argument { name: a.name.clone() }) is .Some(found) { return found }
+    let hint = usable(try hint_of(a.extensions, ARGUMENT))?
+    hinted(hint, if hint == .Some(.Commands) { reached_offers(g, l, a.name) } else { [] })
+}
+
+/// The values the input's type lists, when it lists them all.
+priv fn closed_offers(schema: Option<std.json.Value>) -> Option<Offers> {
+    let .Some(s) = schema else { return .None }
+    let .Some(values) = loom.help.closed_set(s) else { return .None }
+    .Some(Offers { all: [Candidate { value: v.clone() } for v in values], directive: FILES_OFF })
+}
+
+/// What the author's completer offers. One that fails offers nothing and is logged.
+priv fn asked(l: loom.Located, input: Input) -> Option<Offers> needs { Completer, std.Log } {
+    let ask = Ask { command: l.path.clone(), input: input.clone(), word: l.prefix.clone(), typed: l.parsed.clone() }
+    match (try Completer.values(ask)) {
+        .Ok(.Some(all)) => .Some(Offers { all: all.clone(), directive: FILES_OFF })
+        .Ok(.None) => .None
+        .Err(f) => {
+            let name = match input { .Option { name } => name.clone(), .Argument { name } => name.clone() }
+            std.Log.warn(COMPLETER_FAILED, [.Str("command", std.text.join(l.path, " ")), .Str("input", name), .Str("error", f.message)])
+            .Some(Offers { directive: ERROR })
+        }
+    }
+}
+
+/// A wrong hint was reported as the graph was built, unless a plugin outside this one brought it.
+priv fn usable(found: Result<Option<Hint>, WrongHint>) -> Option<Hint> fails { loom.Failure } {
+    match found { .Ok(h) => h.clone(), .Err(wrong) => fail loom.Failure.new("internal", wrong.fix.clone()) }
+}
+
+priv fn hinted(hint: Option<Hint>, commands: Vec<Candidate>) -> Offers {
+    let .Some(h) = hint else { return Offers { directive: SHELL_DEFAULT } }
+    match h {
+        .Files => Offers { directive: SHELL_DEFAULT }
+        .Extensions(names) => Offers { all: [Candidate { value: n.clone() } for n in names], directive: FILTER_EXTENSIONS }
+        .Directories => Offers { directive: DIRECTORIES_ONLY }
+        .Nothing => Offers { directive: FILES_OFF }
+        .Commands => Offers { all: commands.clone(), directive: FILES_OFF }
+    }
+}
+
+/// The Commands below the one the argument's earlier words name.
+priv fn reached_offers(g: loom.Graph, l: loom.Located, argument: str) -> Vec<Candidate> {
+    let path: Vec<str> = []
+    for b in l.parsed.arguments {
+        if b.name != argument { continue }
+        for w in b.words {
+            let .Some(c) = g.at(path) else { return [] }
+            let .Some(i) = c.route(loom.display_word(w)) else { return [] }
+            path.push(c.children[i].name.clone())
+        }
+    }
+    if g.at(path) is .Some(c) { child_offers(c, l.prefix) } else { [] }
+}
+
+// ── The lines ───────────────────────────────────────────────────────────────────────────────
+
+priv fn is_control(u: u32) -> bool { u < 0x20 || (u >= 0x7f && u <= 0x9f) || u == 0x2028 || u == 0x2029 }
+
+/// What Cobra's scripts read as help text in place of a word.
+priv const ACTIVE_HELP: str = "_activeHelp_ "
+
+/// Whether every shell inserts the word as it is. A control character would be cut or read as a
+/// key, and Bash 3.2 and Fish insert a leading `~` unescaped, which then expands.
+priv fn is_exact(word: str) -> bool {
+    for c in word.chars() { if is_control(c) { return false } }
+    !word.is_empty() && !word.starts_with("~") && !word.starts_with(ACTIVE_HELP)
+}
+
+/// A description on one line, with no control character left in it.
+priv fn display_text(text: str) -> str {
+    let out = ""
+    for c in loom.help.single_line(text).chars() { if !is_control(c) { std.text.push_char(mut out, c) } }
+    out
+}
+
+priv fn rendered(l: loom.Located, offers: Offers) -> str {
+    let lead = match l.place { .Value { lead, .. } => lead.clone(), _ => "" }
+    let filters = filters_files(offers.directive)
+    let typed = if filters { "" } else { "$lead${l.prefix}" }
+    let out = ""
+    // The shell completes the part after the lead as a file name, so it has to know the lead.
+    if !lead.is_empty() && (filters || (offers.directive == SHELL_DEFAULT && !l.prefix.is_empty())) { out.push("$lead\n") }
+    let seen: Set<str> = Set.new()
+    for offer in offers.all {
+        if !offer.value.starts_with(typed) || !is_exact(offer.value) || !seen.insert(offer.value.clone()) { continue }
+        let text = display_text(offer.description)
+        out.push(if text.is_empty() { "${offer.value}\n" } else { "${offer.value}\t$text\n" })
+    }
+    "$out:${offers.directive}\n"
+}

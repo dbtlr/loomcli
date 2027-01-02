@@ -1,0 +1,203 @@
+/// One command graph that every projection reads: nested groups, an alias, hidden and deprecated
+/// Commands, help sections, a plugin's Command and control option, and the first-party Commands.
+namespace projections
+
+@derive(loom.Command)
+enum App {
+    /// Project one command graph onto every surface.
+    @loom.Command(root: true) Entries(EntriesArgs)
+    /// Print one entry.
+    Show(ShowArgs)
+    /// List the entry names.
+    @loom.Command(alias: "ls") List(ListArgs)
+    /// Print the named entries as one object.
+    Pick(PickArgs)
+    /// Hold a branch.
+    Tree(Tree)
+    /// Print one entry.
+    @loom.Command(deprecated: "Use show instead.") Read(ShowArgs)
+    /// List the entries as rows.
+    @loom.Command(hidden: true) Peek
+}
+
+@derive(loom.Command)
+struct EntriesArgs {
+    /// The text to read. Omit it to read piped text.
+    @loom.Command(short: "s", stdin: true) source: loom.Content
+}
+
+@derive(loom.Command)
+struct ShowArgs {
+    layout: Layout
+    /// The entry to print.
+    @loom.Command(positional: true) name: str
+}
+
+@derive(loom.Command)
+struct ListArgs {
+    /// Keep the names that start with it.
+    @loom.Command(positional: true) prefix: Option<str>
+}
+
+@derive(loom.Command)
+struct PickArgs {
+    /// An entry to keep. Repeat it for several.
+    @loom.Command(short: "F", required: true) field: Vec<Nonempty>
+    layout: Layout
+}
+
+@derive(loom.Command)
+enum Tree {
+    /// Hold the leaf.
+    Branch(Branch)
+}
+
+@derive(loom.Command)
+enum Branch {
+    /// Print the leaf of the tree.
+    Leaf(LeafArgs)
+}
+
+@derive(loom.Command)
+struct LeafArgs {
+    /// A name to print instead.
+    @loom.Command(positional: true) name: Option<str>
+}
+
+/// The two ways to lay out printed JSON, which no Command may combine.
+@derive(loom.Command, Copy)
+@loom.Command(exclusive: "compact indent")
+struct Layout {
+    /// Print the JSON on one line.
+    compact: bool
+    /// Indent nested JSON by this many spaces, from 0 to 8.
+    @loom.Command(default: "2") indent: Indent
+}
+
+@derive(Copy)
+struct Indent { spaces: u64 }
+
+const INDENTS: loom.validators.Bounds<i64> = loom.validators.Bounds { min: .Some(0), max: .Some(8) }
+
+impl loom.Value for Indent {
+    fn read(word: str) -> Indent fails { loom.Issues } { Indent { spaces: loom.validators.integer(word, INDENTS)?.to_u64() } }
+    fn schema() -> Option<std.json.Value> { loom.validators.integer_schema(INDENTS) }
+}
+
+struct Nonempty { text: str }
+
+impl loom.Value for Nonempty {
+    fn read(word: str) -> Nonempty fails { loom.Issues } { Nonempty { text: loom.validators.text(word, loom.validators.TextRules {})? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.text_schema(loom.validators.TextRules {}) }
+}
+
+/// One entry of the fixed data every action reads.
+@derive(std.Json)
+struct Entry { name: str, @std.Json(rename: "type") kind: str }
+
+impl loom.Row for Entry {}
+
+fn entries() -> Vec<Entry> { [Entry { name: "alpha", kind: "letter" }, Entry { name: "one", kind: "number" }] }
+
+fn Layout.print(l: Layout, value: std.json.Value) -> () needs { loom.Out } fails { loom.Failure } {
+    let indent = if l.compact { "" } else { std.text.repeat(" ", l.indent.spaces) }
+    loom.print(loom.style.escape(loom.views.stringify(value, indent)))?
+}
+
+fn show(a: ShowArgs) needs { loom.Out, std.Log } fails { loom.Failure } {
+    std.Log.debug("Showing {name}.", [.Str("name", a.name)])
+    for e in entries() {
+        if e.name == a.name { return a.layout.print(std.json.Value.parse(std.json.encode<Entry>(e)) ?? .Null)? }
+    }
+    fail loom.Failure.fatal("No entry is named \"${loom.shown(a.name)}\". Run projections list to list the entries.")
+}
+
+fn pick(a: PickArgs) needs { loom.Out } fails { loom.Failure } {
+    let picked = std.json.object()
+    for field in a.field {
+        let found = for e in entries() { if e.name == field.text { break true } } else { false }
+        if !found { loom.warn("Entry not found: \"${loom.shown(field.text)}\". Run projections list to list the entries.")? }
+        for e in entries() { if e.name == field.text { picked.push(e.name, .Str { value: e.kind.clone() }) } }
+    }
+    a.layout.print(std.json.ObjectBuilder.finish(move picked))?
+}
+
+fn rows(inv: loom.Invocation) needs { loom.Out } fails { loom.Failure } {
+    loom.rows<Entry>(inv) { mut out => for e in entries() { out.push(Entry { name: e.name.clone(), kind: e.kind.clone() })? } }?
+}
+
+fn records() -> loom.Layout { .Records { view: loom.views.Records { identifier: "name" } } }
+
+fn sectioned(inner: str) -> loom.help.CommandFacts { loom.help.CommandFacts { section: ["Entry commands", inner.clone()] } }
+
+fn example(command: str) -> loom.help.Example { loom.help.Example { command: command.clone() } }
+
+/// Details that exercise every inline a page renders from Markdown.
+const SHOW_DETAILS: str = "Show prints one entry as JSON.\n\n- A **name** selects an entry, such as `alpha`.\n- An unknown name fails, such as `zeta`.\n\nEach entry is *JSON*; see [the format](https://www.json.org/json-en.html)."
+
+layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "projections"
+        g.version = "0.0.0"
+        g.root.description = "Project one command graph onto every surface."
+        loom.Command.declare<App>(mut g.root)
+        g.root.result = .Some(loom.ResultNode { kind: .Rows, default: "records", piped: "records", views: [loom.ViewNode { name: "records", layout: records() }] })
+        g.root.extensions = [
+            loom.help.CommandFacts {
+                command_sections: [["Entry commands", "Read"], ["Entry commands", "Change"], ["Commands"]]
+                details: "With no subcommand, projections lists every entry as a record."
+                examples: [example("-s notes.txt"), example("show alpha")]
+            }.extension()
+            about_note("The root lists the entries.")
+        ]
+        let _ = loom.help.describe_option(mut g.root, "source", loom.help.InputFacts { placeholder: "path" })
+        g.each_command { mut c =>
+            let _ = loom.help.describe_option(mut c, "indent", loom.help.InputFacts { placeholder: "spaces" })
+        }
+        let _ = g.command_mut(["show"]) { mut c => c.extensions = [
+            loom.help.CommandFacts { details: SHOW_DETAILS.clone(), examples: [example("show alpha"), example("show alpha --compact")], ..sectioned("Read") }.extension()
+            about_note("An entry is named by its first word.")
+        ] }
+        for name in ["list", "tree", "read"] { let _ = g.command_mut([name.clone()]) { mut c => c.extensions = [sectioned("Read").extension()] } }
+        let _ = g.command_mut(["pick"]) { mut c => c.extensions = [sectioned("Change").extension()] }
+        let _ = g.command_mut(["tree", "branch", "leaf"]) { mut c => c.extensions = [loom.help.CommandFacts { examples: [example("tree branch leaf alpha")] }.extension()] }
+        let _ = g.command_mut(["peek"]) { mut c => c.result = .Some(loom.ResultNode {
+            kind: .Rows, default: "list", piped: "jsonl"
+            views: [
+                loom.ViewNode { name: "list", layout: records() }
+                loom.ViewNode { name: "table", layout: .Table { view: loom.views.Table { columns: [loom.views.Column { key: "name" }, loom.views.Column { key: "type" }] } } }
+            ]
+        }) }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Entries(a) => {
+                let text = a.source.text()?
+                loom.info("Read ${text.len()} bytes.")?
+                rows(inv)?
+            }
+            .Show(a) => show(a)?
+            .List(a) => for e in entries() { if e.name.starts_with(a.prefix ?? "") { loom.print(loom.style.escape(e.name))? } }
+            .Pick(a) => pick(a)?
+            .Tree(.Branch(.Leaf(a))) => loom.print(loom.style.escape(a.name ?? "leaf"))?
+            .Read(a) => show(a)?
+            .Peek => rows(inv)?
+        }
+        .Done
+    }
+}
+
+/// The MCP plugin takes its place between `loom.manpage` and `loom.completion` once it is ported.
+pub fn main() -> u8 {
+    provide {
+        loom.Host, std.sys.Clock.Live, std.sys.SystemProcess, loom.completion.Completer.Nothing, Live
+        loom.manpage.Plugin, loom.completion.Plugin
+        loom.display.Verbose, loom.display.Color, About, loom.display.Theme(loom.style.Theme.new())
+        loom.manifest.Plugin(loom.manifest.Settings { short: "M" }), loom.format.Plugin(loom.format.Settings { short: "o" })
+        loom.version.Plugin(loom.version.Settings {}), loom.suggestions.Plugin
+        loom.help.Plugin(loom.help.Settings { command: true })
+    } {
+        loom.main_with_args()
+    }
+}

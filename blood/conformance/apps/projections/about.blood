@@ -1,0 +1,69 @@
+/// A private plugin that uses the public contract as any third-party plugin would: it adds one
+/// Command, one control option that answers in place of the action, a fact a Command carries for it,
+/// and one failure hint.
+namespace projections
+
+const ABOUT: str = "@loom/projections-about"
+const ABOUT_COMMAND: str = "@loom/projections-about/command"
+
+@derive(loom.Command, Copy)
+enum AboutCommands {
+    /// Answer with a short report.
+    Ping
+}
+
+@derive(loom.Command, Copy)
+struct AboutOptions {
+    /// Describe the selected command and exit.
+    @loom.Command(short: "a") about: bool
+}
+
+/// A sentence for `--about` to print after the description.
+fn about_note(note: str) -> loom.Extension { loom.Extension { identity: ABOUT_COMMAND.clone(), value: .Str { value: note.clone() } } }
+
+layer About: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_plugin_commands<AboutCommands>(ABOUT)
+        g.add_global_options<AboutOptions>(ABOUT)
+        for o in mut g.globals { if o.plugin == ABOUT { o.control = true } }
+    }
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        if inv.parsed.unknown.is_some() || inv.held(ABOUT, "about").is_none() { return loom.App.answer(inv)? }
+        let .Some(c) = inv.graph.at(inv.path) else { return .None }
+        loom.print(loom.style.escape(typed(inv)))?
+        loom.print(c.description)?
+        for e in c.extensions { if e.identity == ABOUT_COMMAND { loom.print(e.value.as_str() ?? "")? } }
+        .Some(.Answered { exit: 0 })
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(ABOUT) { return loom.App.dispatch(inv)? }
+        ping()?
+        .Done
+    }
+    fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
+        let out: Vec<str> = []
+        if f.fault is .Some(.UnknownOption { .. }) && !inv.by_name {
+            out.push("Run \"${loom.shown(typed(inv))} --about\" to describe this command.")
+        }
+        out.append_move(loom.App.hints(f, inv))
+        out
+    }
+    ..
+}
+
+/// The routed Command as one types it.
+fn typed(inv: loom.Invocation) -> str {
+    let out = inv.graph.name.clone()
+    for p in inv.path { out.push(" $p") }
+    out
+}
+
+/// Shows a short report through four views.
+fn ping() needs { loom.Out } fails { loom.Failure } {
+    let c = loom.Out.screens().out
+    loom.Out.write(.Out, loom.views.Heading {}.render("Ping", c))?
+    loom.Out.write(.Out, loom.views.List {}.render([.Str { value: "One reply" }], c))?
+    loom.Out.write(.Out, loom.views.rule("", c))?
+    loom.Out.write(.Out, loom.views.Boxed { title: .Some("Result") }.render("Pong.", c))?
+}

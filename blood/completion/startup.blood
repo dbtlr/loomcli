@@ -1,0 +1,106 @@
+/// What a run does with the line of each startup file, decided before it writes anything.
+namespace loom.completion
+
+/// A startup file as the plugin sees it.
+@derive(Copy, std.Eq)
+priv enum Judged {
+    /// A folder, or a link to nothing.
+    NotFile
+    /// `holds` says whether it holds the line asked about, and is `.None` when it cannot be read.
+    File { changeable: bool, holds: Option<bool> }
+}
+
+priv fn judge(path: str, line: str) -> Judged needs { std.sys.Fs } fails { loom.installation.Error } {
+    match loom.installation.inspect_startup_file(path, line)? {
+        .NotFile => .NotFile
+        .Unreadable | .UnknownEncoding => .File { changeable: false, holds: .None }
+        .Absent => .File { changeable: loom.installation.may_change(path)?, holds: .Some(false) }
+        .Text { holds } => .File { changeable: loom.installation.may_change(path)?, holds: .Some(holds) }
+    }
+}
+
+/// Whether a recorded line has to be left to the operator: it is there, or may be, in a file the
+/// plugin cannot change.
+priv fn must_release(j: Judged) -> bool { j is .File { changeable: false, holds } && holds != .Some(false) }
+
+/// A line the operator adds or removes by hand, and the sentence that says why.
+priv struct Notice { sentence: str, line: str }
+
+/// What a run does with startup lines.
+priv struct Lines {
+    /// The lines the file is to hold.
+    listed: Vec<loom.installation.Line> = []
+    /// The files whose recorded line is dropped unread.
+    released: Vec<str> = []
+    notices: Vec<Notice> = []
+    /// The files that load the script already, though the plugin may not change them.
+    loaded: Vec<str> = []
+}
+
+priv fn absorb(mut l: Lines, move other: Lines) {
+    l.listed.append_move(move other.listed)
+    l.released.append_move(move other.released)
+    l.notices.append_move(move other.notices)
+    l.loaded.append_move(move other.loaded)
+}
+
+priv fn removal(s: Site, recorded: loom.installation.Line) -> Notice {
+    Notice { sentence: remove_line_yourself(s.name, recorded.path), line: recorded.line.clone() }
+}
+
+/// Places `line` in a startup file. One the plugin may change gets it written and recorded. For one
+/// it may not, the recorded line is dropped and the operator is asked to add the new one, unless the
+/// file holds it. An update asks for no line that was not there before.
+priv fn place_line(s: Site, wanted: loom.installation.Line, recorded: Option<loom.installation.Line>, update: bool, j: Judged) -> Lines
+    needs { std.sys.Fs } fails { loom.installation.Error }
+{
+    let .File { changeable, holds } = j else { return Lines {} }
+    if changeable { return Lines { listed: [wanted.clone()] } }
+    let out = Lines {}
+    if recorded is .Some(old) {
+        let held = must_release(judge(old.path, old.line)?)
+        if held && old.line != wanted.line { out.notices.push(removal(s, old)) }
+        if held || holds == .Some(true) { out.released.push(old.path.clone()) }
+    }
+    if holds == .Some(true) { out.loaded.push(wanted.path.clone()) } else if !update || out.notices.len() > 0 {
+        let sentence = if out.notices.len() == 0 { add_line_yourself(s.name, wanted.path) } else { add_line_in_place(wanted.path) }
+        out.notices.push(Notice { sentence, line: wanted.line.clone() })
+    }
+    out
+}
+
+/// What an install does to the lines, and whether that is nothing at all.
+priv struct LinePlan { lines: Lines, steady: bool }
+
+/// The new startup file is judged first, and one that is no file refuses the install. Then each line
+/// recorded in another file goes, and then the new line is placed. A shell that loads the script
+/// from its own folder has no startup file.
+priv fn plan_lines(s: Site, startup: Option<loom.installation.Line>, recorded: Vec<loom.installation.Line>) -> LinePlan
+    needs { std.sys.Fs } fails { loom.installation.Error, loom.Failure }
+{
+    let judged: Judged = .NotFile
+    if startup is .Some(wanted) {
+        judged = judge(wanted.path, wanted.line)?
+        if judged is .NotFile { fail fatal(startup_not_a_file(s.name, wanted.path)) }
+    }
+    let here: Option<loom.installation.Line> = .None
+    let out = LinePlan { lines: Lines {}, steady: true }
+    for r in recorded {
+        if startup is .Some(wanted) && wanted.path == r.path {
+            here = .Some(r.clone())
+            continue
+        }
+        out.steady = false
+        if must_release(judge(r.path, r.line)?) {
+            out.lines.notices.push(removal(s, r))
+            out.lines.released.push(r.path.clone())
+        }
+    }
+    let .Some(wanted) = startup else { return out }
+    let placed = place_line(s, wanted, here, false, judged)?
+    let same = here is .Some(old) && old.line == wanted.line
+    let there = judged is .File { holds: .Some(true), .. }
+    if !(if placed.listed.len() == 0 { here.is_none() } else { there && same }) { out.steady = false }
+    absorb(mut out.lines, move placed)
+    out
+}

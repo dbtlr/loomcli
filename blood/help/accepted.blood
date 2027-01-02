@@ -62,8 +62,9 @@ priv fn member(schema: std.json.Value) -> Option<Vec<str>> {
     .Some(out)
 }
 
-/// The distinct values a schema names, in order: an `enum`, a `const`, or an `anyOf` of those.
-priv fn closed_set(schema: std.json.Value) -> Option<Vec<str>> {
+/// The distinct values a schema names, in order: an `enum`, a `const`, or an `anyOf` of those. A
+/// schema that accepts anything else, or could reject one of them, names none.
+pub fn closed_set(schema: std.json.Value) -> Option<Vec<str>> {
     let named: Vec<str> = []
     if closed_keyword(schema) == .Some("anyOf") {
         let .Some(any) = schema.get_view("anyOf") else { return .None }

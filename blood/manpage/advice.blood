@@ -1,0 +1,39 @@
+/// Whether man finds the installed pages, and the line that helps it when it does not. The plugin
+/// edits no startup file.
+namespace loom.manpage
+
+/// An entry of a path list without its trailing `/`.
+priv fn entry_of(text: str) -> str { if text == "/" { "/" } else { std.text.strip_suffix(text, "/") ?? text.clone() } }
+
+/// The folder man searches under a home.
+priv fn man_folder(home: str) -> str { std.path.normalize(std.path.join(home, ".local/share/man")) }
+
+/// Whether man finds `<home>/.local/share/man`. It maps `<home>/.local/bin` on `PATH` to that
+/// folder, unless `MANPATH` replaces the search. An empty entry of `MANPATH` keeps it.
+priv fn man_finds(home: str, manpath: str, path: str) -> bool {
+    let folder = man_folder(home)
+    let bin = std.path.normalize(std.path.join(home, ".local/bin"))
+    let maps = path.split(":").any({ e => entry_of(e) == bin })
+    if manpath.is_empty() { return maps }
+    let entries = manpath.split(":")
+    entries.any({ e => entry_of(e) == folder }) || (maps && entries.any({ e => e.is_empty() }))
+}
+
+priv fn double_quoted(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if u == '"' || u == '$' || u == '\\' || u == '`' { out.push("\\") }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+/// The line that puts `folder` first on `MANPATH`, for the shell at `login`. A `MANPATH` that was
+/// unset leaves an empty entry, so man still searches its own folders.
+priv fn manpath_line(folder: str, login: str) -> str {
+    if login == "fish" || login.ends_with("/fish") || login.ends_with("\\fish") {
+        return "set -gx MANPATH ${loom.installation.fish_quoted(folder)} \"$$MANPATH\""
+    }
+    "export MANPATH=\"${double_quoted(folder)}:$${MANPATH-}\""
+}

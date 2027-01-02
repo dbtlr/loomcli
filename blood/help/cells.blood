@@ -49,12 +49,19 @@ priv fn takes_value(o: loom.OptionNode) -> bool { o.kind is .Text { .. } | .Cont
 /// How many words one occurrence takes, above one only for a group.
 priv fn words_of(o: loom.OptionNode) -> u64 { match o.kind { .Text { words } => std.num.max(words, 1), _ => 1 } }
 
+/// The word a value prints as, without its brackets.
+priv fn placeholder_of(o: ReadOption) -> str { if o.facts.placeholder.is_empty() { o.node.name.clone() } else { o.facts.placeholder.clone() } }
+
+/// What stands around a placeholder: `<` and `>`, or more for a value that may be left out.
+priv fn brackets(o: loom.OptionNode) -> (str, str) {
+    if o.implied.is_none() { ("<", ">") } else if o.short_only { ("[<", ">]") } else { ("[=<", ">]") }
+}
+
 /// What follows a spelling: a space and `<path>`, or `[=<path>]` for a value that may be left out.
 priv fn value_part(o: ReadOption) -> (str, str) {
-    let name = if o.facts.placeholder.is_empty() { o.node.name.clone() } else { o.facts.placeholder.clone() }
-    let optional = o.node.implied.is_some()
-    let one = if !optional { "<$name>" } else if o.node.short_only { "[<$name>]" } else { "[=<$name>]" }
-    (if optional { "" } else { " " }, std.text.join([one.clone() for _ in 0..words_of(o.node)], " "))
+    let (before, after) = brackets(o.node)
+    let one = "$before${placeholder_of(o)}$after"
+    (if o.node.implied.is_some() { "" } else { " " }, std.text.join([one.clone() for _ in 0..words_of(o.node)], " "))
 }
 
 priv fn option_cell(o: ReadOption) -> str {
@@ -137,6 +144,13 @@ priv fn push_source_facts(mut out: Vec<Fact>, stdin: bool, several: bool, min: O
     if max is .Some(n) { out.push(Fact { label: sources("max", n) }) }
 }
 
+/// What one variable of the option holds when it splits into several values; empty when it does not.
+priv fn split_noun(n: loom.OptionNode) -> str {
+    if !takes_value(n) || n.env_delimiter.is_empty() { "" } else if words_of(n) > 1 { "${words_of(n)} values" } else { "a list" }
+}
+
+priv fn delimiter_literal(n: loom.OptionNode) -> str { loom.views.stringify(std.json.Value.Str { value: n.env_delimiter.clone() }) }
+
 priv fn option_row_facts(o: ReadOption) -> Vec<Fact> {
     let n = o.node
     let out: Vec<Fact> = []
@@ -155,12 +169,8 @@ priv fn option_row_facts(o: ReadOption) -> Vec<Fact> {
     }
     if !o.facts.hide_bindings {
         if n.env.len() > 0 {
-            let split = takes_value(n) && !n.env_delimiter.is_empty()
-            out.push(Fact {
-                label: "env:", names: n.env.clone()
-                noun: if !split { "" } else if words_of(n) > 1 { "${words_of(n)} values" } else { "a list" }
-                delimiter: if split { loom.views.stringify(std.json.Value.Str { value: n.env_delimiter.clone() }) } else { "" }
-            })
+            let noun = split_noun(n)
+            out.push(Fact { label: "env:", names: n.env.clone(), delimiter: if noun.is_empty() { "" } else { delimiter_literal(n) }, noun })
         }
         if !o.config.is_empty() { out.push(Fact { label: "config:", names: [o.config.clone()] }) }
     }

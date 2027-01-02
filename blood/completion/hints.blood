@@ -1,0 +1,123 @@
+/// What an author says a value is, for an input whose type does not list its values.
+namespace loom.completion
+
+/// The identities a hint travels under on a node, which another projection may read.
+pub const INPUT: str = "@loomcli/plugins/completion/input"
+pub const ARGUMENT: str = "@loomcli/plugins/completion/argument"
+
+/// One hint on an option or an argument. A closed set in its type goes before it, and so does a
+/// [[Completer]] that answers for it. Without any of them the shell offers its own file names.
+@derive(std.Eq, std.Show)
+pub enum Hint {
+    /// The names of files and folders.
+    Files
+    /// Folders, and files with one of these extensions, each without its leading dot.
+    Extensions(Vec<str>)
+    Directories
+    /// Neither a word nor a file name.
+    Nothing
+    /// The Commands that the argument's earlier words reach from the root. Only an argument takes it.
+    Commands
+}
+
+priv fn Hint.value(h: Hint) -> std.json.Value {
+    let out = std.json.object()
+    match h {
+        .Files => out.push("files", .Bool { value: true })
+        .Extensions(names) => out.push("extensions", .List { items: [std.json.Value.Str { value: n.clone() } for n in names].items })
+        .Directories => out.push("directories", .Bool { value: true })
+        .Nothing => out.push("none", .Bool { value: true })
+        .Commands => out.push("commands", .Bool { value: true })
+    }
+    out.finish()
+}
+
+/// Gives a hint to the option `name` of a Command, and answers whether the Command has it.
+pub fn hint_option(mut c: loom.CommandNode, name: str, hint: Hint) -> bool {
+    for o in mut c.options {
+        if o.name != name { continue }
+        o.extensions.push(loom.Extension { identity: INPUT.clone(), value: hint.value() })
+        return true
+    }
+    false
+}
+
+/// Gives a hint to the argument `name` of a Command, and answers whether the Command has it.
+pub fn hint_argument(mut c: loom.CommandNode, name: str, hint: Hint) -> bool {
+    for a in mut c.arguments {
+        if a.name != name { continue }
+        a.extensions.push(loom.Extension { identity: ARGUMENT.clone(), value: hint.value() })
+        return true
+    }
+    false
+}
+
+/// A hint that cannot be used, and what to do about it.
+priv struct WrongHint { fix: str }
+
+priv const NOT_A_HINT: str = "Build it with loom.completion.Hint."
+priv const NO_EXTENSION: str = "Supply at least one file extension."
+priv const BAD_EXTENSION: str = "Supply file extensions without a leading dot. Start each with an ASCII letter or digit and use only ASCII letters, digits, periods, underscores, plus signs, and hyphens."
+
+/// The last hint a node holds under `identity`.
+priv fn hint_of(all: [loom.Extension], identity: str) -> Option<Hint> fails { WrongHint } {
+    let found: Option<std.json.Value> = .None
+    for e in all { if e.identity == identity { found = .Some(e.value.clone()) } }
+    let .Some(value) = found else { return .None }
+    let .Object { keys, values } = value else { fail WrongHint { fix: NOT_A_HINT.clone() } }
+    if keys.len() != 1 { fail WrongHint { fix: NOT_A_HINT.clone() } }
+    let key = keys.get(0).clone()
+    if key == "extensions" { return .Some(.Extensions(extensions_in(values.get(0))?)) }
+    if !(values.get(0) is .Bool { value: true }) { fail WrongHint { fix: NOT_A_HINT.clone() } }
+    .Some(match key {
+        "files" => .Files
+        "directories" => .Directories
+        "none" => .Nothing
+        "commands" if identity == ARGUMENT => .Commands
+        _ => fail WrongHint { fix: NOT_A_HINT.clone() }
+    })
+}
+
+priv fn extensions_in(value: std.json.Value) -> Vec<str> fails { WrongHint } {
+    let .List { items } = value else { fail WrongHint { fix: NOT_A_HINT.clone() } }
+    if items.len() == 0 { fail WrongHint { fix: NO_EXTENSION.clone() } }
+    let out: Vec<str> = []
+    for item in items.view_of() {
+        let .Some(name) = item.as_str() else { fail WrongHint { fix: NOT_A_HINT.clone() } }
+        if !is_extension(name) { fail WrongHint { fix: BAD_EXTENSION.clone() } }
+        out.push(name)
+    }
+    out
+}
+
+priv fn is_extension(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(std.text.is_ascii_alnum(b) || (i > 0 && (b == '.' || b == '_' || b == '+' || b == '-'))) { return false }
+    }
+    !name.is_empty()
+}
+
+/// Reports each hint of the graph that cannot be used, so its author meets it on the first run and
+/// not as a Tab key that does nothing.
+priv fn judge_hints(mut g: loom.Graph) {
+    let faults: Vec<str> = []
+    for o in g.globals { judge_hint(o.extensions, INPUT, "global option ${loom.quoted(o.name)}", mut faults) }
+    judge_command(g.root, [], mut faults)
+    g.faults.append_move(move faults)
+}
+
+priv fn judge_command(c: loom.CommandNode, path: Vec<str>, mut faults: Vec<str>) {
+    let owner = if path.len() == 0 { "the root Command" } else { "Command ${loom.quoted(std.text.join(path, " "))}" }
+    for o in c.options { judge_hint(o.extensions, INPUT, "option ${loom.quoted(o.name)} of $owner", mut faults) }
+    for a in c.arguments { judge_hint(a.extensions, ARGUMENT, "argument ${loom.quoted(a.name)} of $owner", mut faults) }
+    for child in c.children {
+        let below = path.clone()
+        below.push(child.name.clone())
+        judge_command(child, below, mut faults)
+    }
+}
+
+priv fn judge_hint(all: [loom.Extension], identity: str, who: str, mut faults: Vec<str>) {
+    if (try hint_of(all, identity)) is .Err(wrong) { faults.push("The value of ${loom.quoted(identity)} on $who is no completion hint. ${wrong.fix}") }
+}

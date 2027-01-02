@@ -1,0 +1,105 @@
+/// `completion install` and `completion update`. Every check comes before the first write.
+namespace loom.completion
+
+/// The startup file of a shell that needs one, and the line it is to hold.
+priv fn startup_of(s: Site, shell: Shell, script: str) -> Option<loom.installation.Line>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.installation.Error, loom.Failure }
+{
+    let path = match shell {
+        .Fish | .Nu => return .None
+        .Bash | .Zsh => startup_path(s, shell)?
+        .Pwsh => ask_profile(s, loom.installation.required_home(s.name)?)?
+    }
+    .Some(loom.installation.Line { path, line: startup_line(shell, s.name, script) })
+}
+
+/// Installs the script of the shell named, or of the login shell, and the line that loads it.
+priv fn install(s: Site, named: Option<Shell>)
+    needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.installation.Error, loom.Failure }
+{
+    refuse_windows(s, named)?
+    let shell = selected_shell(s, named)?
+    // PowerShell reads its variables as text, so a folder that is not text would give it another one.
+    if shell == .Pwsh { let _ = (loom.installation.required_home(s.name)?, config_folder(s)?) }
+    let script = script_path(s, shell)?
+    if shell is .Bash | .Zsh { let _ = startup_path(s, shell)? }
+    let folder = loom.installation.record_directory(s.name)?
+    let turn = loom.installation.take_turn(folder, "completion")?
+    defer turn.end()
+    let held = read_shell(s, folder, shell, "install")?
+    refuse_in_the_way(s, "install", [(held.clone(), script.clone())])?
+    let plan = plan_lines(s, startup_of(s, shell, script)?, held.lines)?
+    let content = script_content(s, shell)
+    let state = script_state(held, script, content)?
+    if state == .Steady && plan.steady {
+        loom.info(script_unchanged(script))?
+        for l in plan.lines.listed { loom.info(already_loads(l.path))? }
+        for p in plan.lines.loaded { loom.info(already_loads(p))? }
+        write_notices(plan.lines.notices)?
+        return
+    }
+    let done = write(s, folder, shell, "install", loom.installation.Install {
+        files: [script_file(script, content)], lines: plan.lines.listed.clone(), release: plan.lines.released.clone(), directory_mode: .Some(FOLDER_MODE)
+    })?
+    let changed = state == .Changed
+    if changed { loom.success(installed_script(shell.name(), script))? } else { loom.info(script_unchanged(script))? }
+    report_written(s, done, true, plan.lines.loaded, plan.lines.notices)?
+    if done.lines is .Some(l) && l.added.len() + l.replaced.len() + l.removed.len() > 0 { changed = true }
+    if changed { loom.info(OPEN_NEW_SHELL)? }
+}
+
+/// What an update does to one shell. The script stays where the record has it, so a run with another
+/// environment never moves one.
+priv struct Update { held: Held, script: str, content: str, state: ScriptState, lines: Lines, steady: bool }
+
+priv fn Update.request(u: Update) -> loom.installation.Install {
+    loom.installation.Install {
+        files: [script_file(u.script, u.content)], lines: u.lines.listed.clone(), release: u.lines.released.clone()
+        directory_mode: .Some(FOLDER_MODE), update: true
+    }
+}
+
+priv fn plan_update(s: Site, held: Held, script: str) -> Update needs { std.sys.Fs } fails { loom.installation.Error } {
+    let content = script_content(s, held.shell)
+    let state = script_state(held, script, content)?
+    let out = Update { held: held.clone(), script: script.clone(), content, state, lines: Lines {}, steady: state == .Steady }
+    let line = startup_line(held.shell, s.name, script)
+    for recorded in held.lines {
+        let judged: Judged = if line.is_empty() { .NotFile } else { judge(recorded.path, line)? }
+        let placed = place_line(s, loom.installation.Line { path: recorded.path.clone(), line: line.clone() }, .Some(recorded.clone()), true, judged)?
+        if placed.listed.len() == 0 || recorded.line != line || !(judged is .File { holds: .Some(true), .. }) { out.steady = false }
+        absorb(mut out.lines, move placed)
+    }
+    out
+}
+
+/// Brings every recorded script and line up to this version. Every shell is checked before any is
+/// written.
+priv fn update(s: Site) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    refuse_windows(s, .None)?
+    let folder = loom.installation.record_directory(s.name)?
+    let turn = loom.installation.take_turn(folder, "completion")?
+    defer turn.end()
+    let found: Vec<(Held, str)> = []
+    for shell in SHELLS {
+        let held = read_shell(s, folder, shell, "install")?
+        if held.files.len() > 0 {
+            let script = held.files[0].path.clone()
+            found.push((held, script))
+        }
+    }
+    if found.len() == 0 { return loom.success(nothing_to_update(s.name))? }
+    refuse_in_the_way(s, "update", found)?
+    let all: Vec<Update> = []
+    for (held, script) in found { all.push(plan_update(s, held, script)?) }
+    for u in all { if !u.steady { record_of(folder, u.held.shell).check_install(u.request())? } }
+    for u in all {
+        if u.steady {
+            loom.info(script_unchanged(u.script))?
+            continue
+        }
+        let done = write(s, folder, u.held.shell, "update", u.request())?
+        if u.state == .Changed { loom.success(updated_script(u.held.shell.name(), u.script))? } else { loom.info(script_unchanged(u.script))? }
+        report_written(s, done, false, [], u.lines.notices)?
+    }
+}

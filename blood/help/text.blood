@@ -27,7 +27,7 @@ priv fn is_word(text: str) -> bool {
 }
 
 /// Author text on one line, with each line break it holds read as one space.
-priv fn single_line(text: str) -> str {
+pub fn single_line(text: str) -> str {
     let out = ""
     let after_return = false
     for c in text.chars() {

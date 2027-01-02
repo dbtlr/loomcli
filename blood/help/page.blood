@@ -58,17 +58,21 @@ priv fn masthead(path: str, command: loom.CommandNode, c: loom.views.Context) ->
     } else {
         prose(primary(single_line(command.description)), .Some(2), "$name ${dim("·")} ", c)
     }
+    for note in masthead_notes(command) {
+        out.append_move(labeled(note.label, note.text, if note.warning { loom.style.new().warning() } else { loom.style.new().dim() }, c))
+    }
+    out
+}
+
+/// A labeled line under a Command's description.
+priv struct MastheadNote { label: str, text: str, warning: bool = false }
+
+priv fn masthead_notes(command: loom.CommandNode) -> Vec<MastheadNote> {
+    let out: Vec<MastheadNote> = []
     let aliases = command.visible_aliases
-    if aliases.len() > 0 {
-        let label = if aliases.len() == 1 { "Alias: " } else { "Aliases: " }
-        out.append_move(labeled(label, std.text.join(aliases, ", "), loom.style.new().dim(), c))
-    }
-    if command.needs_terminal {
-        out.append_move(labeled("Needs a terminal: ", "stdin and stderr, outside CI.", loom.style.new().dim(), c))
-    }
-    if !command.deprecated.is_empty() {
-        out.append_move(labeled("Deprecated: ", single_line(command.deprecated), loom.style.new().warning(), c))
-    }
+    if aliases.len() > 0 { out.push(MastheadNote { label: if aliases.len() == 1 { "Alias: " } else { "Aliases: " }, text: std.text.join(aliases, ", ") }) }
+    if command.needs_terminal { out.push(MastheadNote { label: "Needs a terminal: ", text: "stdin and stderr, outside CI." }) }
+    if !command.deprecated.is_empty() { out.push(MastheadNote { label: "Deprecated: ", text: single_line(command.deprecated), warning: true }) }
     out
 }
 
@@ -84,23 +88,30 @@ priv fn labeled(label: str, message: str, style: loom.style.Style, c: loom.views
 }
 
 priv fn usage(path: str, command: loom.CommandNode, options: Vec<ReadOption>, any_child: bool) -> Vec<str> {
+    let forms = usage_forms(command, options, any_child)
+    if forms.len() == 0 { return [] }
+    let lines: Vec<str> = [dim("USAGE")]
+    for i in 0..forms.len() {
+        let producer = if i == 0 && command.action && needs_producer(command) { "${word("<producer>")} | " } else { "" }
+        lines.push("$ROW_INDENT$producer${highlight(path)} ${forms[i]}")
+    }
+    lines
+}
+
+priv fn needs_producer(command: loom.CommandNode) -> bool { if command.stdin is .Some(s) { s.required } else { false } }
+
+/// The words after the Command's path in each way to call it. The form that runs it comes first.
+priv fn usage_forms(command: loom.CommandNode, options: Vec<ReadOption>, any_child: bool) -> Vec<str> {
     let out: Vec<str> = []
     if command.action {
-        let parts: Vec<str> = [highlight(path)]
-        for a in command.arguments { parts.push(argument_form(a)) }
+        let parts: Vec<str> = [argument_form(a) for a in command.arguments]
         for o in options { if named_in_usage(o.node) { parts.push(option_form(o)) } }
         parts.push(word("[options]"))
         if command.passthrough { parts.push(word("[-- <args>...]")) }
-        let producer = if command.stdin is .Some(s) { s.required } else { false }
-        out.push("$ROW_INDENT${if producer { "${word("<producer>")} | " } else { "" }}${std.text.join(parts, " ")}")
+        out.push(std.text.join(parts, " "))
     }
-    if any_child || (!command.action && command.children.len() > 0) {
-        out.push("$ROW_INDENT${highlight(path)} ${word("<command>")} ${word("[options]")}")
-    }
-    if out.len() == 0 { return [] }
-    let lines: Vec<str> = [dim("USAGE")]
-    lines.append_move(out)
-    lines
+    if any_child || (!command.action && command.children.len() > 0) { out.push("${word("<command>")} ${word("[options]")}") }
+    out
 }
 
 // ── The rows ────────────────────────────────────────────────────────────────────────────────
@@ -110,15 +121,26 @@ priv fn or_default(section: Vec<str>, heading: str) -> Vec<str> {
 }
 
 priv fn command_blocks(order: Vec<Vec<str>>, children: Vec<loom.CommandNode>, c: loom.views.Context) -> Vec<Vec<str>> fails { loom.Failure } {
-    let members: Vec<Member> = []
+    let rows: Vec<Row> = []
     for child in children {
-        let suffix = if child.children.len() == 0 { "" } else { " ${word(if child.action { "[command]" } else { "<command>" })}" }
-        members.push(Member {
-            section: or_default(command_facts(child)?.section, "COMMANDS")
-            row: Row { left: "${highlight(child.name)}$suffix", right: right_cell(child.description, "", command_row_facts(child), c) }
+        let suffix = child_suffix(child)
+        rows.push(Row {
+            left: if suffix.is_empty() { highlight(child.name) } else { "${highlight(child.name)} ${word(suffix)}" }
+            right: right_cell(child.description, "", command_row_facts(child), c)
         })
     }
-    section_blocks(order, members, c)
+    section_blocks(command_sections(order, children)?, rows, c)
+}
+
+/// What follows a Command's name in a list when it holds others.
+priv fn child_suffix(child: loom.CommandNode) -> str {
+    if child.children.len() == 0 { "" } else if child.action { "[command]" } else { "<command>" }
+}
+
+priv fn command_sections(order: Vec<Vec<str>>, children: Vec<loom.CommandNode>) -> Vec<Section> fails { loom.Failure } {
+    let members: Vec<Member> = []
+    for child in children { members.push(Member { section: or_default(command_facts(child)?.section, "COMMANDS"), row: members.len() }) }
+    ordered(order, members)
 }
 
 priv fn argument_lines(command: loom.CommandNode, any_child: bool, c: loom.views.Context) -> Vec<str> fails { loom.Failure } {
@@ -147,23 +169,36 @@ priv fn stdin_lines(command: loom.CommandNode, path: str, c: loom.views.Context)
     out
 }
 
-/// An application with no Commands below its root has one list of options.
 priv fn option_blocks(order: Vec<Vec<str>>, locals: Vec<ReadOption>, globals: Vec<ReadOption>, folds: bool, c: loom.views.Context) -> Vec<Vec<str>> {
-    let members: Vec<Member> = [option_member(o, "OPTIONS", c) for o in locals]
-    for o in globals { members.push(option_member(o, if folds { "OPTIONS" } else { "GLOBAL OPTIONS" }, c)) }
-    section_blocks(order, members, c)
+    let rows: Vec<Row> = [option_row(o, c) for o in locals]
+    for o in globals { rows.push(option_row(o, c)) }
+    section_blocks(option_sections(order, locals, globals, folds), rows, c)
 }
 
-priv fn option_member(o: ReadOption, heading: str, c: loom.views.Context) -> Member {
-    let accepts = if takes_value(o.node) { accepted(o.facts.accepts, o.node.schema) } else { "" }
-    Member {
-        section: or_default(o.facts.section, heading)
-        row: Row { left: option_cell(o), right: right_cell(o.node.description, accepts, option_row_facts(o), c) }
+/// The rows are the local options and then the global ones. An application with no Commands below
+/// its root has one list of them.
+priv fn option_sections(order: Vec<Vec<str>>, locals: Vec<ReadOption>, globals: Vec<ReadOption>, folds: bool) -> Vec<Section> {
+    let members: Vec<Member> = [Member { section: or_default(locals[i].facts.section, "OPTIONS"), row: i } for i in 0..locals.len()]
+    for o in globals {
+        members.push(Member { section: or_default(o.facts.section, if folds { "OPTIONS" } else { "GLOBAL OPTIONS" }), row: members.len() })
     }
+    ordered(order, members)
+}
+
+priv fn option_accepts(o: ReadOption) -> str { if takes_value(o.node) { accepted(o.facts.accepts, o.node.schema) } else { "" } }
+
+priv fn option_row(o: ReadOption, c: loom.views.Context) -> Row {
+    Row { left: option_cell(o), right: right_cell(o.node.description, option_accepts(o), option_row_facts(o), c) }
+}
+
+priv fn group_lines(command: loom.CommandNode, c: loom.views.Context) -> Vec<str> {
+    let out: Vec<str> = []
+    for sentence in group_sentences(command) { out.append_move(prose(primary(sentence), .None, ROW_INDENT, c)) }
+    out
 }
 
 /// A rule prints only when the page shows every option it names.
-priv fn group_lines(command: loom.CommandNode, c: loom.views.Context) -> Vec<str> {
+priv fn group_sentences(command: loom.CommandNode) -> Vec<str> {
     let out: Vec<str> = []
     for g in command.groups {
         let names: Vec<str> = []
@@ -177,7 +212,7 @@ priv fn group_lines(command: loom.CommandNode, c: loom.views.Context) -> Vec<str
             }
         }
         if names.len() == 0 || names.len() != g.members.len() { continue }
-        out.append_move(prose(primary(group_sentence(g.kind, names, accepts_stdin)), .None, ROW_INDENT, c))
+        out.push(group_sentence(g.kind, names, accepts_stdin))
     }
     out
 }

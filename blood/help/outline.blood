@@ -1,0 +1,192 @@
+/// What a page says, as plain text in the page's own order, for a projection that lays it out in
+/// its own way, such as the man pages.
+namespace loom.help
+
+@derive(Copy, std.Eq, std.Show)
+pub enum PieceKind {
+    /// A name as an operator types it.
+    Name
+    /// A word that stands for a value.
+    Value
+    /// The brackets and separators between them.
+    Mark
+}
+
+/// One part of what a row is about, such as `--file` or `path`.
+@derive(std.Eq, std.Show)
+pub struct Piece { pub text: str, pub kind: PieceKind }
+
+/// Where a value an operator leaves out comes from.
+@derive(std.Eq, std.Show)
+pub struct Binding {
+    /// The option's long spelling, or its letter when it has no other.
+    pub spelling: str
+    pub env: Vec<str> = []
+    /// What one variable holds when it splits into several values, such as `a list`; empty otherwise.
+    pub noun: str = ""
+    /// The text between those values, as a JSON string.
+    pub delimiter: str = ""
+    /// Whether an empty variable supplies the option.
+    pub allows_empty: bool = false
+    /// The key of a configuration file; empty when none fills it.
+    pub config: str = ""
+}
+
+/// One row: a Command, an argument or an option, and what the page says of it.
+@derive(std.Eq, std.Show)
+pub struct Entry {
+    /// The name it was declared under; empty for the row about `--`.
+    pub name: str = ""
+    pub tag: Vec<Piece>
+    /// The description, the accepted values, and the facts in one parenthesis, on one line. It
+    /// leaves out an option's variables and configuration key, which `binding` holds.
+    pub text: str
+    pub binding: Option<Binding> = .None
+}
+
+/// A way to call a Command. `rest` holds the words after `path`.
+@derive(std.Eq, std.Show)
+pub struct UsageForm {
+    pub path: str
+    pub rest: str
+    /// Whether another program has to pipe its output in.
+    pub producer: bool = false
+}
+
+pub struct Outline {
+    pub description: str
+    /// The aliases, the need for a terminal and the deprecation, each a line of its own.
+    pub notes: Vec<str>
+    /// Markdown.
+    pub details: str
+    pub usage: Vec<UsageForm>
+    pub commands: Vec<Entry>
+    /// The sections that list `commands`, by the place of each.
+    pub command_sections: Vec<Section>
+    pub arguments: Vec<Entry>
+    /// What it reads from stdin, each a line of its own.
+    pub stdin: Vec<str>
+    /// Its own options, and then the global ones when they were asked for.
+    pub options: Vec<Entry>
+    pub option_sections: Vec<Section>
+    /// The rules over several options, each a sentence.
+    pub rules: Vec<str>
+    pub examples: Vec<Example>
+    /// Markdown the page ends with: the Command's own, then each one above it, the root's last.
+    pub epilogs: Vec<str>
+}
+
+/// The outline of the Command at `path`. `with_globals` lists the global options beside its own. It
+/// fails when a fact on the graph is not one help can read.
+pub fn outline(g: loom.Graph, path: [str], with_globals: bool) -> Outline fails { loom.Failure } {
+    let .Some(command) = g.at(path) else { fail defect("No Command is at ${loom.quoted(std.text.join(path.to_vec(), " "))}.") }
+    let facts = command_facts(command)?
+    let children = [child.clone() for child in command.children if !child.hidden]
+    let locals = read_options(command.options)?
+    let globals = if with_globals { read_options(g.globals)? } else { [] }
+    let options = [option_entry(o) for o in locals]
+    for o in globals { options.push(option_entry(o)) }
+    Outline {
+        description: single_line(command.description), notes: notes_of(command), details: facts.details.clone()
+        usage: usage_of(words(g.name, path), command, locals, children.len() > 0)
+        commands: [command_entry(child) for child in children], command_sections: command_sections(facts.command_sections, children)?
+        arguments: argument_entries(command, children.len() > 0)?
+        stdin: stdin_of(command, words(g.name, path))
+        options, option_sections: option_sections(facts.option_sections, locals, globals, g.root.children.len() == 0)
+        rules: group_sentences(command), examples: facts.examples.clone(), epilogs: epilogs(g, path)?
+    }
+}
+
+/// Marked text as the reader of a plain page sees it.
+priv fn bare(text: str) -> str { loom.Screens.plain().out.renderer.plain(text) }
+
+/// What [[right_cell]] prints, from the same parts. It never goes through the styles, which drop a
+/// terminal's control sequences, because another projection shows them escaped. None of these facts
+/// names a variable, so each is its label.
+priv fn row_text(description: str, accepts: str, facts: Vec<Fact>) -> str {
+    let out = single_line(description)
+    if !accepts.is_empty() { out.push(if out.is_empty() { accepts.clone() } else { " $accepts" }) }
+    if facts.len() == 0 { return out }
+    let listed = "(${std.text.join([f.label.clone() for f in facts], "; ")})"
+    if out.is_empty() { listed } else { "$out$GUTTER$listed" }
+}
+
+priv fn notes_of(command: loom.CommandNode) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in masthead_notes(command) { out.push("${line.label}${line.text}") }
+    out
+}
+
+priv fn usage_of(path: str, command: loom.CommandNode, options: Vec<ReadOption>, any_child: bool) -> Vec<UsageForm> {
+    let out: Vec<UsageForm> = []
+    for form in usage_forms(command, options, any_child) {
+        out.push(UsageForm { path: path.clone(), rest: bare(form), producer: command.action && out.is_empty() && needs_producer(command) })
+    }
+    out
+}
+
+priv fn stdin_of(command: loom.CommandNode, path: str) -> Vec<str> {
+    let .Some(input) = command.stdin else { return [] }
+    let out: Vec<str> = []
+    if !input.description.is_empty() { out.push(single_line(input.description)) }
+    out.push(if input.required { STDIN_REQUIRED.clone() } else { STDIN_OPTIONAL.clone() })
+    out.push("Example: <producer> | $path")
+    out
+}
+
+priv fn piece(text: str, kind: PieceKind) -> Piece { Piece { text: text.clone(), kind } }
+
+priv fn command_entry(c: loom.CommandNode) -> Entry {
+    let tag: Vec<Piece> = [piece(c.name, .Name)]
+    let suffix = child_suffix(c)
+    if !suffix.is_empty() { tag.push(piece(" $suffix", .Mark)) }
+    Entry { name: c.name.clone(), tag, text: row_text(c.description, "", command_row_facts(c)) }
+}
+
+priv fn argument_entries(command: loom.CommandNode, any_child: bool) -> Vec<Entry> fails { loom.Failure } {
+    let out: Vec<Entry> = []
+    for a in command.arguments {
+        let accepts = accepted(argument_facts(a)?.accepts, a.schema)
+        out.push(Entry { name: a.name.clone(), tag: [piece(a.name, .Value)], text: row_text(a.description, accepts, argument_row_facts(a)) })
+    }
+    if command.passthrough {
+        out.push(Entry { tag: [piece("-- ", .Mark), piece("args", .Value), piece("...", .Mark)], text: row_text(command.passthrough_description, "", []) })
+    } else if any_child && command.arguments.len() > 0 {
+        out.push(Entry { tag: [piece("--", .Mark)], text: CHILD_NAME_ESCAPE.clone() })
+    }
+    out
+}
+
+priv fn option_entry(o: ReadOption) -> Entry {
+    let n = o.node
+    let tag: Vec<Piece> = []
+    if !n.short.is_empty() { tag.push(piece("-${n.short}", .Name)) }
+    let long = long_spelling(n)
+    if long is .Some(spelling) {
+        if !tag.is_empty() { tag.push(piece(", ", .Mark)) }
+        tag.push(piece(spelling, .Name))
+    }
+    if n.kind is .Count && !(n.mark is .Quiet) { tag.push(piece("...", .Mark)) }
+    if takes_value(n) {
+        let (before, after) = brackets(n)
+        for i in 0..words_of(n) {
+            tag.push(piece("${if i == 0 && n.implied.is_some() { "" } else { " " }}$before", .Mark))
+            tag.push(piece(placeholder_of(o), .Value))
+            tag.push(piece(after, .Mark))
+        }
+    }
+    let unbound = ReadOption { node: n.clone(), facts: InputFacts { hide_bindings: true, ..o.facts.clone() }, config: "" }
+    Entry {
+        name: n.name.clone(), tag, binding: .Some(binding_of(o, long ?? "-${n.short}"))
+        text: row_text(n.description, option_accepts(o), option_row_facts(unbound))
+    }
+}
+
+priv fn binding_of(o: ReadOption, spelling: str) -> Binding {
+    let n = o.node
+    Binding {
+        spelling: spelling.clone(), env: n.env.clone(), noun: split_noun(n), config: o.config.clone()
+        delimiter: if split_noun(n).is_empty() { "" } else { delimiter_literal(n) }
+        allows_empty: n.env_allow_empty && n.kind is .Text { .. }
+    }
+}

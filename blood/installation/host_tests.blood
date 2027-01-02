@@ -299,3 +299,30 @@ test "the record folder follows an absolute state home and else the home" {
     }
     assert (try required_program("notes", [b"/b\xff"])) is .Err(f) && f.message == "notes cannot write the command that starts it, because the path of its program, /b\\xFF, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again."
 }
+
+test "a startup file may be changed when it and its folder can be written, and checking leaves nothing" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-change")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/dot/rc", "a\n")?
+        chmod("$root/dot/rc", 0o640)?
+        std.sys.Fs.symlink("dot/rc", "$root/rc")?
+        assert may_change("$root/rc")? && may_change("$root/new/deep/rc")?
+        assert text_at("$root/dot/rc") == "a\n" && mode_of("$root/dot/rc") == 0o640 && entries_of(root)? == ["dot", "rc"] && entries_of("$root/dot")? == ["rc"]
+        // Root may write anything, so these say nothing there.
+        if std.os.current_euid() == .Some(0) { return }
+        chmod("$root/dot/rc", 0o440)?
+        let file = may_change("$root/rc")?
+        chmod("$root/dot/rc", 0o640)?
+        chmod("$root/dot", 0o555)?
+        let (linked, fresh) = (may_change("$root/rc")?, may_change("$root/dot/new/rc")?)
+        chmod("$root/dot", 0o755)?
+        assert !file && !linked && !fresh
+    }
+}
+
+test "a failure repeats a path that holds the style library's own marks as it is" {
+    let sentence = Error.Told { kind: .NotDir, sentence: path_blocked("/icon\u{e002}\u{e003}E002") }.failure().message
+    assert loom.Screens.plain().err.renderer.plain(sentence).starts_with("Cannot reach /icon\u{e002}\u{e003}E002 because")
+}

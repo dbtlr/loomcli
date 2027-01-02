@@ -1,0 +1,99 @@
+/// What `install`, `update` and `uninstall` share: each shell's file in the installation record, what
+/// refuses a run, and what is said of a change.
+namespace loom.completion
+
+priv const SCRIPT_MODE: u32 = 0o644
+priv const FOLDER_MODE: u32 = 0o755
+
+priv fn refuse_windows(s: Site, named: Option<Shell>) -> () fails { loom.Failure } {
+    if !s.windows { return }
+    fail fatal(not_on_windows(s.name, match named { .None | .Some(.Pwsh) => "powershell", .Some(shell) => shell.name() }))
+}
+
+priv fn record_of(folder: str, shell: Shell) -> loom.installation.Record {
+    loom.installation.Record { folder: folder.clone(), plugin: "completion.${shell.name()}" }
+}
+
+/// What a shell's file records, as recovery would resolve it.
+priv struct Held { shell: Shell, files: Vec<loom.installation.FileDigest>, lines: Vec<loom.installation.Line>, pending: bool }
+
+priv fn read_shell(s: Site, folder: str, shell: Shell, verb: str) -> Held needs { std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let record = record_of(folder, shell)
+    match record.read()? {
+        .Refused(r) => fail fatal(record_unreadable(s.name, r.path, verb))
+        .Found(f) => Held { shell, files: f.files.clone(), lines: f.lines.clone(), pending: record.has_pending()? }
+    }
+}
+
+priv fn script_file(path: str, content: str) -> loom.installation.File {
+    loom.installation.File { path: path.clone(), content: std.bytes.of_str(content), mode: .Some(SCRIPT_MODE) }
+}
+
+/// What the record says of a script a run would write.
+@derive(Copy, std.Eq)
+priv enum ScriptState {
+    /// It is there as recorded, and is all a finished run recorded.
+    Steady
+    /// It is there as recorded, and the record holds more or was never finished.
+    Same
+    Changed
+}
+
+priv fn script_state(h: Held, script: str, content: str) -> ScriptState needs { std.sys.Fs } fails { loom.installation.Error } {
+    let digest = loom.installation.digest_of(std.bytes.of_str(content))
+    if !h.files.any({ f => f.path == script && f.digest == digest }) || !loom.installation.exists(script)? { return .Changed }
+    if h.pending || h.files.len() != 1 { .Same } else { .Steady }
+}
+
+/// Refuses every script something else holds or somebody edited, before any is written. Each is
+/// named, and the failure names the first shell to install again.
+priv fn refuse_in_the_way(s: Site, verb: str, wanted: Vec<(Held, str)>) needs { loom.Out, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let first: Option<Shell> = .None
+    for (held, script) in wanted {
+        for r in loom.installation.target_refusals([script.clone()], held.files)? {
+            loom.warn(if r.reason == .Changed { script_changed(s.name, r.path) } else { script_not_installed(s.name, r.path) })?
+            if first.is_none() { first = .Some(held.shell) }
+        }
+    }
+    if first is .Some(shell) { fail fatal(scripts_in_the_way(s.name, verb, shell.name())) }
+}
+
+/// Writes through the record. A refusal here means another run changed something since the checks.
+priv fn write(s: Site, folder: str, shell: Shell, verb: str, request: loom.installation.Install) -> loom.installation.Installed
+    needs { std.sys.Fs, std.Log } fails { loom.installation.Error, loom.Failure }
+{
+    match record_of(folder, shell).install(request)? {
+        .Installed(done) => done.clone()
+        .Refused(all) => {
+            if all.len() > 0 && all[0].reason is .Damaged | .UnknownFormat { fail fatal(record_unreadable(s.name, all[0].path, "install")) }
+            fail fatal(scripts_in_the_way(s.name, verb, shell.name()))
+        }
+    }
+}
+
+/// Each sentence goes to stderr and its line to stdout, which is all these Commands write there.
+priv fn write_notices(notices: Vec<Notice>) needs { loom.Out } fails { loom.Failure } {
+    for n in notices {
+        loom.warn(n.sentence)?
+        loom.print(loom.style.escape(n.line))?
+    }
+}
+
+/// `held` also states the files that held their line already.
+priv fn report_lines(s: Site, outcome: Option<loom.installation.LinesOutcome>, held: bool) needs { loom.Out } fails { loom.Failure } {
+    let .Some(o) = outcome else { return }
+    for l in o.removed { loom.info(removed_line(l.path))? }
+    for l in o.no_longer_held { loom.info(line_no_longer_held(s.name, l.path))? }
+    for l in o.added { loom.success(added_line(l.path))? }
+    for l in o.replaced { loom.success(updated_line(l.path))? }
+    if held { for l in o.held { loom.info(already_loads(l.path))? } }
+}
+
+/// What an install or an update did beside its script.
+priv fn report_written(s: Site, done: loom.installation.Installed, held: bool, loaded: Vec<str>, notices: Vec<Notice>) needs { loom.Out } fails { loom.Failure } {
+    for p in done.removed { loom.info(removed_file(p))? }
+    for p in done.kept { loom.warn(script_left(s.name, p))? }
+    report_lines(s, done.lines, held)?
+    for p in loaded { loom.info(already_loads(p))? }
+    write_notices(notices)?
+}
