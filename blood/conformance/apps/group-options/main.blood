@@ -87,7 +87,7 @@ struct TagArgs {
     tag: Option<str>
 }
 
-@derive(loom.Command)
+@derive(loom.Command, Copy)
 struct PruneArgs {
     /// Print each step.
     @loom.Command(hidden: true) trace: bool

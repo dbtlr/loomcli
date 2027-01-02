@@ -108,7 +108,7 @@ pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out } {
 }
 
 priv fn execute(grammar: Grammar, inv: Invocation) -> Outcome needs { App } fails { Failure } {
-    if App.answer(inv)? is .Some(out) { return out.clone() }
+    if App.answer(inv)? is .Some(out) { return out }
     if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
     let c = grammar.commands[inv.parsed.command]
     if !c.action {
