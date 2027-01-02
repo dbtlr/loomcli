@@ -1,0 +1,131 @@
+/// What can be wrong with a command line, as data, and the one sentence each reports.
+namespace loom
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Refusal { Flag, Count, Group }
+
+@derive(std.Eq, std.Show)
+pub enum Fault {
+    UnknownCommand { word: str, candidates: Vec<str> }
+    MissingSubcommand { path: Vec<str>, candidates: Vec<str> }
+    /// `before_arguments` when the Command takes arguments the word could have been.
+    UnknownOption { spelling: str, before_arguments: bool }
+    /// The option belongs to Commands further down.
+    Misplaced { spelling: str, commands: Vec<Vec<str>> }
+    /// A Command above declares it, and this one does not take it.
+    NotTaken { spelling: str, path: Vec<str>, commands: Vec<Vec<str>> }
+    /// `stopped` when another word stood where the value belongs.
+    MissingValue { spelling: str, stopped: bool }
+    MissingGroup { spelling: str, words: u64, received: u64, refused: Option<str> }
+    UnexpectedValue { spelling: str, refusal: Refusal }
+    Repeated { spelling: str }
+    ExtraArguments { path: Vec<str>, accepted: u64 }
+    NotText
+}
+
+/// The text with each control character, line separator and bidirectional mark written as `\uXXXX`,
+/// so a repeated name cannot break or reorder the line.
+pub fn escape_controls(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if is_control(u) {
+            out.push("\\u")
+            for shift in [12u32, 8u32, 4u32, 0u32] {
+                let digit = ((u >> shift) & 15).to_u64()
+                out.push(HEX[digit..digit + 1])
+            }
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+priv const HEX: str = "0123456789abcdef"
+
+priv fn is_control(u: u32) -> bool {
+    u <= 0x1f || (u >= 0x7f && u <= 0x9f) || u == 0x2028 || u == 0x2029
+        || (u >= 0x202a && u <= 0x202e) || (u >= 0x2066 && u <= 0x2069)
+        || u == 0x200e || u == 0x200f || u == 0x61c
+}
+
+pub fn quoted(text: str) -> str { "\"${escape_controls(text)}\"" }
+
+/// The Command a sentence opens with. An empty path is the root, which has no name.
+pub fn subject(path: [str]) -> str {
+    if path.len == 0 { "The root Command" } else { "Command ${quoted(path[path.len - 1])}" }
+}
+
+priv fn listed(names: [str]) -> str {
+    std.text.join([escape_controls(n) for n in names], ", ")
+}
+
+priv fn offering(candidates: [str], kind: str) -> str {
+    if candidates.len == 0 { " Supply the name of a declared $kind." } else { " Use one of: ${listed(candidates)}." }
+}
+
+priv fn joined(commands: Vec<Vec<str>>) -> Vec<str> {
+    [if c.len() == 0 { "the root Command" } else { std.text.join(c, " ") } for c in commands]
+}
+
+pub fn Fault.message(f: Fault) -> str {
+    match f {
+        .UnknownCommand { word, candidates } => "Unknown command ${quoted(word)}.${offering(candidates, "command")}"
+        .MissingSubcommand { path, candidates } => if path.len() == 0 {
+            "A command is required.${offering(candidates, "command")}"
+        } else {
+            "${subject(path)} requires a subcommand.${offering(candidates, "subcommand")}"
+        }
+        .UnknownOption { spelling, before_arguments } => if before_arguments {
+            "Unknown option ${quoted(spelling)}. Supply a declared option, or pass it as an argument after \"--\"."
+        } else {
+            "Unknown option ${quoted(spelling)}. Supply a declared option; prefix a hyphenated path with \"./\"."
+        }
+        .Misplaced { spelling, commands } => {
+            let names = joined(commands)
+            if names.len() == 1 {
+                "Option ${quoted(spelling)} belongs to command ${quoted(names[0])}. Supply it after ${quoted(names[0])}."
+            } else {
+                "Option ${quoted(spelling)} belongs to commands ${listed(names)}. Supply it after the command name."
+            }
+        }
+        .NotTaken { spelling, path, commands } => {
+            let whole = if path.len() == 0 { "The root Command" } else { "Command ${quoted(std.text.join(path, " "))}" }
+            "$whole does not take ${quoted(spelling)}. Commands that take it: ${listed(joined(commands))}."
+        }
+        .MissingValue { spelling, stopped } => {
+            let s = quoted(spelling)
+            if stopped {
+                "Option $s requires a value. Supply a value after $s, or attach one that starts with a hyphen as ${quoted("$spelling=<value>")}."
+            } else {
+                "Option $s requires a value. Supply a value after $s."
+            }
+        }
+        .MissingGroup { spelling, words, received, refused } => {
+            let s = quoted(spelling)
+            match refused {
+                .Some(r) => "Option $s requires $words values, and ${quoted(r)} reads as an option. Supply $words values after $s; a value that reads as an option cannot be one of them."
+                .None => "Option $s requires $words values and received $received. Supply $words values after $s."
+            }
+        }
+        .UnexpectedValue { spelling, refusal } => {
+            let s = quoted(spelling)
+            match refusal {
+                .Flag => "Boolean option $s does not accept a value. Supply the flag alone."
+                .Count => "Counted option $s does not accept a value. Repeat $s to raise its count."
+                .Group => "Option $s takes its values as separate words. Supply each one after $s as its own word."
+            }
+        }
+        .Repeated { spelling } => "Option ${quoted(spelling)} can be supplied only once. Remove the repeated option."
+        .ExtraArguments { path, accepted } => {
+            let who = subject(path)
+            match accepted {
+                0 => "$who accepts no arguments. Remove the supplied values."
+                1 => "$who accepts 1 argument. Remove the extra values."
+                _ => "$who accepts $accepted arguments. Remove the extra values."
+            }
+        }
+        .NotText => "Supply valid UTF-8 text."
+    }
+}
