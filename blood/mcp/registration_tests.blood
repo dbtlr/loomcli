@@ -54,7 +54,7 @@ fn told(line: str) -> (u8, str) needs { loom.App, loom.System, std.sys.Env.TestC
 }
 
 test "install registers with each agent, records it, and uninstall takes back exactly that" {
-    provide { Machine, Plugin(Settings { build: .Distributed }) } {
+    provide { Machine, Serial, Plugin(Settings { build: .Distributed }) } {
         assert told("mcp install") == (0, "✔ Registered desk_app with claude $RUNS\n✔ Registered desk_app with codex $RUNS\n")
         assert Agents.calls() == [
             "claude --version", "codex --version", "codex mcp get desk_app --json"
@@ -71,7 +71,7 @@ test "install registers with each agent, records it, and uninstall takes back ex
 }
 
 test "a name in the way is left alone unless the operator forces it" {
-    provide { Machine, Plugin(Settings { build: .Distributed }) } {
+    provide { Machine, Serial, Plugin(Settings { build: .Distributed }) } {
         Agents.answer("get", 0, "")
         let (code, said) = told("mcp install")
         assert code == 1 && said == "⚠ codex already has an MCP server named desk_app, which desk.app mcp install did not register.\ndesk.app mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove desk_app, or run desk.app mcp install --force to replace it.\n"
@@ -82,7 +82,7 @@ test "a name in the way is left alone unless the operator forces it" {
 }
 
 test "an agent that fails or is missing is named, and nothing false is recorded" {
-    provide { Machine, Plugin(Settings { build: .Distributed }) } {
+    provide { Machine, Serial, Plugin(Settings { build: .Distributed }) } {
         Agents.answer("add", 1, "already exists\r\n\n")
         let (code, said) = told("mcp install --agent claude")
         assert code == 1 && said == "⚠ already exists\ndesk.app could not register with claude, because claude mcp add exited with code 1. If claude already has a server named desk_app, remove it with claude mcp remove desk_app -s user, or run desk.app mcp install --force to replace it.\n"
@@ -103,7 +103,7 @@ test "an agent that fails or is missing is named, and nothing false is recorded"
 }
 
 test "the configuration is what a client reads, byte for byte" {
-    provide { Machine, Plugin(Settings {}) } {
+    provide { Machine, Serial, Plugin(Settings {}) } {
         assert told("mcp config").0 == 0
         assert std.sys.Stdio.Capture.stdout_text()? == "{\n  \"mcpServers\": {\n    \"desk_app\": {\n      \"command\": \"/opt/desk.app/bin/desk.app\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}\n"
         assert told("mcp install --agent nope").1 == "desk.app: Option \"--agent\": Expected one of: claude, codex.\n"

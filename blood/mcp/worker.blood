@@ -1,0 +1,113 @@
+/// Run one application definition in the host and in independent tool tasks.
+namespace loom.mcp
+
+/// Supply this service at the root. Each call to run provides fresh application layers around
+/// the entry, then calls the same application function that handles the command line.
+pub shareable service Worker {
+    fn concurrent() -> bool { true }
+    fn run(entry: Entry) -> loom.Reply
+}
+
+/// An application with task-bound state can keep the original stack on the serving task.
+pub layer Serial: Worker {
+    fn concurrent() -> bool { false }
+    fn run(entry: Entry) -> loom.Reply { fail_worker() }
+}
+
+priv fn fail_worker() -> loom.Reply {
+    loom.Reply { exit: 1, out: "", err: "A serial server dispatches on its own task.\n", failure: .None }
+}
+
+/// The shareable part of loom.Host. Keep application services shared across calls here too.
+pub layer SharedHost = {
+    std.tasks.PoolTasks, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live
+    std.sys.SystemProcess, std.sys.Poll.Live, std.sys.Net.Live, std.sys.Dns.Live
+}
+
+/// The layers local to one tool. Nested Commands run synchronously within the same worker.
+pub layer Local = { loom.Out.Live, std.Log.Null, loom.LogLines, loom.NoTerminal, std.sys.Signals.Live, Serial }
+
+priv struct RequestContext {
+    graph: loom.Graph
+    env: loom.Environment
+    logs: loom.LogScreen
+    program: Option<std.bytes.Bytes>
+    hostname: Result<str, std.sys.IoError>
+}
+
+priv fn context_of(inv: loom.Invocation) -> RequestContext needs { loom.Out, std.sys.Env } {
+    RequestContext {
+        graph: inv.graph.clone(), env: inv.env.clone(), logs: loom.Out.screens().log_screen()
+        program: std.sys.Env.arg0_bytes(), hostname: try std.sys.Env.hostname()
+    }
+}
+
+/// A command line or one tool call. Only the server holds the protocol and cancellation state.
+pub linear struct Entry {
+    priv context: Option<RequestContext>
+    priv call: loom.Call
+    priv watched: bool
+    priv progress: std.sync.Channel<loom.Progress>
+}
+
+/// Supplies a tool's host facts without touching the process environment on a worker.
+pub layer Snapshot(entry: Entry): std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        if entry.context is .Some(c) { c.env.text(name) } else { .None }
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> {
+        if entry.context is .Some(c) && c.env.get(name) is .Some(bytes) { .Some(std.bytes.Bytes.from_vec(bytes.to_vec())) } else { .None }
+    }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> {
+        if entry.context is .Some(c) { c.env.entries() } else { [] }
+    }
+    fn arg(i: u64) -> Option<str> { .None }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn arg0_bytes() -> Option<std.bytes.Bytes> {
+        if entry.context is .Some(c) { c.program.clone() } else { .None }
+    }
+    fn hostname() -> str fails { std.sys.IoError } {
+        if entry.context is .Some(c) { return c.hostname.clone()? }
+        fail std.sys.io(.NotFound, "hostname")
+    }
+}
+
+priv fn close_entry(move entry: Entry) {
+    let Entry { context, call, watched, progress } = move entry
+    progress.release()
+}
+
+/// Enter the application with the process's arguments.
+pub fn main_with_args(application: Entry -> loom.Reply) -> u8 {
+    let e = Entry { context: .None, call: loom.Call { path: [] }, watched: false, progress: std.sync.Channel.unbounded() }
+    let result = application(e)
+    close_entry(move e)
+    result.exit
+}
+
+/// Run inside the application's provide block. A worker borrows the graph the server judged.
+pub fn Entry.run(e: Entry) -> loom.Reply needs { loom.App, loom.System, std.tasks.Tasks } {
+    let .Some(c) = e.context else {
+        return loom.Reply { exit: loom.main_with_args(), out: "", err: "", failure: .None }
+    }
+    let screen = loom.Screens.plain()
+    screen.logs = .Some(c.logs.clone())
+    loom.Out.settle(screen)
+    if !e.watched { return loom.call_prepared(c.graph, c.env, e.call) }
+    watched_call(c, e.call, e.progress)
+}
+
+priv fn watched_call(c: RequestContext, call: loom.Call, progress: std.sync.Channel<loom.Progress>) -> loom.Reply
+    needs { loom.App, loom.System, std.tasks.Tasks }
+{
+    loom.Out.watch(true)
+    scope {
+        let relay = fork {
+            while loom.Out.next_progress() is .Some(p) { let _ = progress.try_send(p.clone()) }
+        }
+        let r = loom.call_prepared(c.graph, c.env, call)
+        loom.Out.watch(false)
+        relay.join_ok()
+        r
+    }
+}

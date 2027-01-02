@@ -32,9 +32,14 @@ pub shareable service Records {
     fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note>
     /// Records a failure once, and answers the files that hold it and the run's name.
     fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str)
+    /// Send a worker's record through the destinations of the outer run.
+    fn publish(record: Record) -> (Vec<Note>, Vec<str>)
     /// Why the last record that was lost could not be written.
     fn trouble() -> Option<Trouble>
 }
+
+/// A record whose run has already been assigned by the producing task.
+pub struct Record { priv event: Event, priv run: Run }
 
 /// A run's name, and the files its failure went to once it has failed.
 priv struct Scope { run: Run, reported: Option<Vec<str>> }
@@ -58,37 +63,13 @@ pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std
     let state: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(fresh())
     fn settings() -> Settings { settings.clone() }
     fn begin() -> () {
-        std.sync.Shared.with_mutex(state) { mut s =>
-            if s.parents.len() == 0 { s.plan = .None }
-            let parent = std.mem.replace(mut s.current, .None)
-            s.parents.push(move parent)
-            s.waiting = .Some([])
-        }
+        begin_scope(state)
     }
     fn enter(inv: loom.Invocation) -> Vec<Note> {
-        // A run says where it stands twice, before and after its files fill it.
-        let known = std.sync.Shared.with_mutex(state) { mut s => s.current.is_some() }
-        if known { return [] }
-        let fresh = Scope { run: run_of(inv), reported: .None }
-        let waited: Vec<Event> = std.sync.Shared.with_mutex(state) { mut s =>
-            s.current = .Some(fresh.clone())
-            if s.parents.len() == 1 { s.env = inv.env.clone() }
-            let held: Vec<Event> = s.waiting.clone() ?? []
-            s.waiting = .None
-            held
-        }
-        let notes: Vec<Note> = []
-        for e in waited {
-            let (more, _) = deliver(settings, state, e)
-            notes.append_move(more)
-        }
-        notes
+        enter_scope(state, inv) { record => deliver_to(settings, state, record.event, record.run) }
     }
     fn leave() -> () {
-        std.sync.Shared.with_mutex(state) { mut s =>
-            s.current = s.parents.pop() ?? .None
-            s.waiting = .None
-        }
+        leave_scope(state)
     }
     fn wants(level: std.log.Level) -> bool {
         let (waiting, ready, lowest) = std.sync.Shared.with_mutex(state) { mut s => (s.waiting.is_some(), s.current.is_some(), lowest_of(s.plan)) }
@@ -96,41 +77,106 @@ pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std
         waiting || (ready && (lowest is .None || lowest is .Some(l) && level >= l))
     }
     fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note> {
-        let e = Event { time: std.sys.Clock.wall(), level: .Some(level), message: message.clone(), fields: std.log.own_fields(fields), plugin: target.clone() }
-        let waits = std.sync.Shared.with_mutex(state) { mut s =>
-            if s.waiting is .Some(held) {
-                let all = held.clone()
-                all.push(e.clone())
-                s.waiting = .Some(all)
-                true
-            } else { false }
-        }
-        if waits { [] } else { deliver(settings, state, e).0 }
+        write_in(state, level, target, message, fields) { record => deliver_to(settings, state, record.event, record.run) }
     }
     fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str) {
-        let held = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
-        let .Some(scope) = held else { return ([], [], "") }
-        if scope.reported is .Some(files) { return ([], files.clone(), scope.run.id.clone()) }
-        let message = loom.Out.screens().err.renderer.plain(f.message)
-        if f.usage { message = f.message.clone() }
-        let e = Event {
-            time: std.sys.Clock.wall(), level: if is_defect(f) { .None } else { .Some(.Error) }, message: message.clone(), fields: []
-            failure: .Some(loom.FailureForm { code: f.code.clone(), exit: f.exit, message, hints: [] })
-        }
-        // A reader that closed the pipe ended the run on purpose.
-        let notes: Vec<Note> = []
-        let files: Vec<str> = []
-        if !f.message.is_empty() {
-            let (told, taken) = deliver_to(settings, state, e, scope.run)
-            notes = told
-            files = taken
-        }
-        std.sync.Shared.with_mutex(state) { mut s =>
-            s.current = .Some(Scope { run: scope.run.clone(), reported: .Some(files.clone()) })
-        }
-        (notes, files, scope.run.id.clone())
+        failed_in(state, f) { record => deliver_to(settings, state, record.event, record.run) }
+    }
+    fn publish(record: Record) -> (Vec<Note>, Vec<str>) {
+        deliver_to(settings, state, record.event, record.run)
     }
     fn trouble() -> Option<Trouble> { std.sync.Shared.with_mutex(state) { mut s => s.trouble.clone() } }
+}
+
+/// Install around the server's Records inside a worker. The run stack belongs to this task,
+/// while the server chooses destinations, announces files and handles fallback exactly once.
+pub layer PerCall: Records needs { Records, std.sys.Clock, std.sys.Random, loom.Out } {
+    let state: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(fresh())
+    fn begin() -> () { begin_scope(state) }
+    fn enter(inv: loom.Invocation) -> Vec<Note> {
+        enter_scope(state, inv) { record => Records.publish(record) }
+    }
+    fn leave() -> () { leave_scope(state) }
+    fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note> {
+        write_in(state, level, target, message, fields) { record => Records.publish(record) }
+    }
+    fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str) {
+        failed_in(state, f) { record => Records.publish(record) }
+    }
+    ..
+}
+
+priv fn begin_scope(state: view std.sync.Shared<std.sync.Mutex<State>>) {
+    std.sync.Shared.with_mutex(state) { mut s =>
+        if s.parents.len() == 0 { s.plan = .None }
+        let parent = std.mem.replace(mut s.current, .None)
+        s.parents.push(move parent)
+        s.waiting = .Some([])
+    }
+}
+
+priv fn enter_scope(state: view std.sync.Shared<std.sync.Mutex<State>>, inv: loom.Invocation, publish: Record -> (Vec<Note>, Vec<str>)) -> Vec<Note> needs { std.sys.Clock, std.sys.Random } {
+    // A run says where it stands twice, before and after its files fill it.
+    let known = std.sync.Shared.with_mutex(state) { mut s => s.current.is_some() }
+    if known { return [] }
+    let fresh = Scope { run: run_of(inv), reported: .None }
+    let waited: Vec<Event> = std.sync.Shared.with_mutex(state) { mut s =>
+        s.current = .Some(fresh.clone())
+        if s.parents.len() == 1 { s.env = inv.env.clone() }
+        let held: Vec<Event> = s.waiting.clone() ?? []
+        s.waiting = .None
+        held
+    }
+    let notes: Vec<Note> = []
+    for e in waited {
+        let (more, _) = deliver(state, e, publish)
+        notes.append_move(more)
+    }
+    notes
+}
+
+priv fn leave_scope(state: view std.sync.Shared<std.sync.Mutex<State>>) {
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.current = s.parents.pop() ?? .None
+        s.waiting = .None
+    }
+}
+
+priv fn write_in(state: view std.sync.Shared<std.sync.Mutex<State>>, level: std.log.Level, target: str, message: str, fields: [std.log.Field], publish: Record -> (Vec<Note>, Vec<str>)) -> Vec<Note> needs { std.sys.Clock } {
+    let e = Event { time: std.sys.Clock.wall(), level: .Some(level), message: message.clone(), fields: std.log.own_fields(fields), plugin: target.clone() }
+    let waits = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.waiting is .Some(held) {
+            let all = held.clone()
+            all.push(e.clone())
+            s.waiting = .Some(all)
+            true
+        } else { false }
+    }
+    if waits { [] } else { deliver(state, e, publish).0 }
+}
+
+priv fn failed_in(state: view std.sync.Shared<std.sync.Mutex<State>>, f: loom.Failure, publish: Record -> (Vec<Note>, Vec<str>)) -> (Vec<Note>, Vec<str>, str) needs { loom.Out, std.sys.Clock } {
+    let held = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
+    let .Some(scope) = held else { return ([], [], "") }
+    if scope.reported is .Some(files) { return ([], files.clone(), scope.run.id.clone()) }
+    let message = loom.Out.screens().err.renderer.plain(f.message)
+    if f.usage { message = f.message.clone() }
+    let e = Event {
+        time: std.sys.Clock.wall(), level: if is_defect(f) { .None } else { .Some(.Error) }, message: message.clone(), fields: []
+        failure: .Some(loom.FailureForm { code: f.code.clone(), exit: f.exit, message, hints: [] })
+    }
+    // A reader that closed the pipe ended the run on purpose.
+    let notes: Vec<Note> = []
+    let files: Vec<str> = []
+    if !f.message.is_empty() {
+        let (told, taken) = publish(Record { event: e, run: scope.run.clone() })
+        notes = told
+        files = taken
+    }
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.current = .Some(Scope { run: scope.run.clone(), reported: .Some(files.clone()) })
+    }
+    (notes, files, scope.run.id.clone())
 }
 
 priv fn is_defect(f: loom.Failure) -> bool { f.code == "internal" }
@@ -149,15 +195,18 @@ priv fn lowest_of(p: Option<Plan>) -> Option<std.log.Level> {
     .Some(out)
 }
 
-priv fn deliver(settings: Settings, state: view std.sync.Shared<std.sync.Mutex<State>>, e: Event) -> (Vec<Note>, Vec<str>) needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+priv fn deliver(state: view std.sync.Shared<std.sync.Mutex<State>>, e: Event, publish: Record -> (Vec<Note>, Vec<str>)) -> (Vec<Note>, Vec<str>) {
     let at = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
-    if at is .Some(scope) { deliver_to(settings, state, e, scope.run) } else { ([], []) }
+    if at is .Some(scope) { publish(Record { event: e.clone(), run: scope.run.clone() }) } else { ([], []) }
 }
 
-/// Writes one event to each destination that takes it, and answers the files that hold it.
+/// Serialize the complete append and fallback decision across workers sharing this run.
 priv fn deliver_to(settings: Settings, state: view std.sync.Shared<std.sync.Mutex<State>>, e: Event, run: Run) -> (Vec<Note>, Vec<str>) needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
-    let (known, env) = std.sync.Shared.with_mutex(state) { mut s => (s.plan.clone(), s.env.clone()) }
-    let plan = known ?? plan_of(settings, run.application, env)
+    std.sync.Shared.with_mutex(state) { mut s => append_record(settings, mut s, e, run) }
+}
+
+priv fn append_record(settings: Settings, mut s: State, e: Event, run: Run) -> (Vec<Note>, Vec<str>) needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    let plan = std.mem.replace(mut s.plan, .None) ?? plan_of(settings, run.application, s.env)
     // Nothing more can be said once stderr is gone, and the run goes on.
     for w in plan.warnings { loom.warn(w) ?? () }
     plan.warnings = []
@@ -192,10 +241,8 @@ priv fn deliver_to(settings: Settings, state: view std.sync.Shared<std.sync.Mute
         }
         r.file = .Some(f.clone())
     }
-    std.sync.Shared.with_mutex(state) { mut s =>
-        s.plan = .Some(plan.clone())
-        if trouble.is_some() { s.trouble = trouble.clone() }
-    }
+    s.plan = .Some(move plan)
+    if trouble.is_some() { s.trouble = trouble.clone() }
     (notes, files)
 }
 

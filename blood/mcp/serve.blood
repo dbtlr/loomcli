@@ -1,45 +1,32 @@
 /// Runs the calls a transport hands over, and serves a client over stdin and stdout.
 ///
-/// The run's own task runs each call, one after another in the order they came, because `loom.App`
-/// reaches services that Blood keeps on one thread. Reading, answering, cancelling and reporting
-/// progress happen on other tasks, so none of them waits for a call.
+/// The transport owns framing. Each tool gets a scoped job and a private cancellation channel.
 namespace loom.mcp
-
-/// What ends the watch over one call.
-@derive(Copy)
-priv enum Stop {
-    /// Its client cancelled it.
-    Cancelled { job: u64 }
-    Done { job: u64 }
-}
 
 /// What the tasks of one server share. Every change to `hub` and everything it sends go out under one
 /// lock, so a client reads its messages in the order they were decided.
 priv struct Desk {
     hub: std.sync.Mutex<Hub>
     jobs: std.sync.Channel<Job>
-    stops: std.sync.Channel<Stop>
+    active: std.sync.Mutex<Vec<Active>>
     parcels: std.sync.Channel<Parcel>
-    /// Holds one entry when a call has settled since anyone looked.
-    settled: std.sync.Channel<u64>
     /// Wakes a transport that waits on sockets.
     waker: Option<std.sys.Waker>
 }
 
 priv fn open_desk(move hub: Hub, move waker: Option<std.sys.Waker>) -> Desk {
     Desk {
-        hub: std.sync.Mutex.new(move hub), jobs: std.sync.Channel.unbounded(), stops: std.sync.Channel.unbounded()
-        parcels: std.sync.Channel.unbounded(), settled: std.sync.Channel.new(1), waker: move waker
+        hub: std.sync.Mutex.new(move hub), jobs: std.sync.Channel.unbounded(), active: std.sync.Mutex.new<Vec<Active>>(Vec.new_linear<Active>())
+        parcels: std.sync.Channel.unbounded(), waker: move waker
     }
 }
 
 priv fn close_desk(move d: Desk) {
-    let Desk { hub, jobs, stops, parcels, settled, waker } = move d
+    let Desk { hub, jobs, active, parcels, waker } = move d
     let _ = std.sync.Mutex.into_inner(move hub)
     jobs.release()
-    stops.release()
+    for item in move std.sync.Mutex.into_inner(move active) { release_active(move item) }
     parcels.release()
-    settled.release()
     if move waker is .Some(w) { w.release() }
 }
 
@@ -48,22 +35,18 @@ priv fn change_hub(d: Desk, change: (mut Hub) -> ()) {
     d.hub.with { mut h =>
         change(mut h)
         for p in std.mem.take(mut h.parcels) { let _ = d.parcels.try_send(p.clone()) }
-        for s in std.mem.take(mut h.stops) { let _ = d.stops.try_send(.Cancelled { job: s }) }
+        for s in std.mem.take(mut h.stops) { interrupt(d, s) }
         for j in std.mem.take(mut h.jobs) { let _ = d.jobs.try_send(j.clone()) }
     }
     if d.waker is .Some(w) { w.wake() }
 }
 
 /// Runs calls until their channel closes, or the run around them is cancelled.
-priv fn run_jobs(d: Desk, invoke: loom.Call -> loom.Reply) needs { loom.System, std.tasks.Tasks } {
+priv fn run_jobs(d: Desk, inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { loom.System, Worker, std.tasks.Tasks } {
+    if Worker.concurrent() { return concurrent_jobs(d, context_of(inv)) }
     drain(d) { job =>
-        let answer = run_job(d, job, invoke)
-        let stopping = std.tasks.scope_cancelled()
-        change_hub(d) { mut h =>
-            if stopping { silence(mut h) }
-            finish_job(mut h, job.number, answer)
-        }
-        let _ = d.settled.try_send(job.number)
+        let answer = dispatch_job(d, job) { serial_reply(d, job, invoke) }
+        complete(d, job.number, answer)
     }
 }
 
@@ -76,39 +59,17 @@ priv fn drain(d: Desk, run: Job -> ()) {
     }
 }
 
-/// Runs one call in a scope of its own, which its client's cancellation ends: an action that waits with
-/// `std.tasks.sleep`, a channel or a socket wakes, and any other can ask `std.tasks.scope_cancelled`.
-priv fn run_job(d: Desk, job: Job, invoke: loom.Call -> loom.Reply) -> Answer needs { loom.System, std.tasks.Tasks } {
-    let wanted = d.hub.with { mut h => is_wanted(h, job.number) }
-    if !wanted { return Answer {} }
+/// Serial calls use the application's own layers and its existing progress channel.
+priv fn serial_reply(d: Desk, job: Job, invoke: loom.Call -> loom.Reply) -> loom.Reply needs { loom.Out, std.tasks.Tasks } {
     let c = call_of(job)
-    let reply: Option<loom.Reply> = .None
-    if job.watched { loom.Out.watch(true) }
+    if !job.watched { return invoke(c).clone() }
+    loom.Out.watch(true)
     scope {
-        let token = std.tasks.scope_token()
-        scope {
-            let watcher = fork { stop_on(d, job.number, token) }
-            let relay = fork { if job.watched { pass_progress(d, job.number) } }
-            reply = .Some(invoke(c))
-            if job.watched { loom.Out.watch(false) }
-            let _ = d.stops.try_send(.Done { job: job.number })
-            relay.join_ok()
-            watcher.join_ok()
-        }
-    }
-    let .Some(r) = reply else { return Answer {} }
-    answer_of(job.tool, r)
-}
-
-/// Cancels the scope of `job` if its client asks for that before it is done. What earlier calls left
-/// behind is skipped.
-priv fn stop_on(d: Desk, job: u64, scope_of_call: std.tasks.CancelToken) needs { std.tasks.Tasks } {
-    loop {
-        match d.stops.recv() catch { std.sync.ChannelClosed { .. } => return } {
-            .Cancelled { job: j } => if j == job { scope_of_call.cancel(); return }
-            .Done { job: j } => if j == job { return }
-        }
-        continue()
+        let relay = fork { pass_progress(d, job.number) }
+        let reply = invoke(c).clone()
+        loom.Out.watch(false)
+        relay.join_ok()
+        reply
     }
 }
 
@@ -164,20 +125,15 @@ priv fn answer_of(t: Tool, r: loom.Reply) -> Answer {
 
 // ── Over stdin and stdout ───────────────────────────────────────────────────────────────────
 
-/// How long the calls a client sent before it closed stdin have to settle, counted from the last one
-/// that did. The reference runs a call as far as its first wait before it reads on, so one that never
-/// waits is answered even then. A task here cannot tell a wait from work, and this stands in for it.
-priv const LAST_CALLS_NS: u64 = 200_000_000
-
 /// Serves one client until stdin ends. The calls still running then stop and answer nothing.
-priv fn serve_stdio(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { loom.System, std.tasks.Tasks } fails { loom.Failure } {
+priv fn serve_stdio(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { Worker, loom.System, std.tasks.Tasks } fails { loom.Failure } {
     let hub = hub_of(inv.graph)
     let link = add_link(mut hub)
     let d = open_desk(move hub, .None)
     scope {
         let writer = fork { write_lines(d) }
         let reader = fork { read_lines(d, link) }
-        run_jobs(d, invoke)
+        run_jobs(d, inv, invoke)
         change_hub(d) { mut h => end_all(mut h) }
         d.parcels.close()
         writer.join_ok()
@@ -191,10 +147,15 @@ priv fn serve_stdio(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs
 
 priv fn write_lines(d: Desk) needs { std.sys.Stdio } {
     loop {
-        let p = d.parcels.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let p = d.parcels.recv() catch { std.sync.ChannelClosed { .. } => break }
         // A client that stopped reading gets nothing more, and the server still ends when stdin does.
         if !write_line(p) { return }
         continue()
+    }
+    if std.tasks.scope_cancelled() {
+        // The main task may still be joining workers. Close subscriptions while stdout is open.
+        change_hub(d) { mut h => silence(mut h); end_all(mut h) }
+        let _ = write_waiting(d)
     }
 }
 
@@ -218,11 +179,6 @@ priv fn read_lines(d: Desk, link: u64) needs { std.sys.Stdio } {
         continue()
     }
     for line in last_line(mut held) { take_line(d, link, line) }
-    loop {
-        let busy = d.hub.with { mut h => h.running.len() > 0 }
-        if !busy || d.settled.recv_timeout(LAST_CALLS_NS) is .Err(_) { break }
-        continue()
-    }
     change_hub(d) { mut h => abort_all(mut h) }
     d.jobs.close()
 }

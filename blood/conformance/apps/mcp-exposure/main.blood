@@ -107,13 +107,23 @@ layer Live: loom.App needs { loom.Out } {
     }
 }
 
-pub fn main() -> u8 {
+layer Tools: loom.mcp.Worker needs { loom.mcp.SharedHost, loom.mcp.Authorize } {
+    fn run(entry: loom.mcp.Entry) -> loom.Reply {
+        provide { loom.mcp.Local, loom.mcp.Snapshot(entry) } { application(entry) }
+    }
+}
+
+fn application(entry: loom.mcp.Entry) -> loom.Reply needs { loom.Host, loom.mcp.Authorize, loom.mcp.Worker } {
     provide {
-        loom.Host, loom.mcp.Authorize.Anyone, Live
+        Live
         Region, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {})
         loom.mcp.Plugin(loom.mcp.Settings {})
         loom.Edits([loom.edit(REGION, "region").renamed("zone").with_extension(loom.mcp.InputFacts { exposure: .Some(.Deny) }.extension())])
     } {
-        loom.main_with_args()
+        entry.run()
     }
+}
+
+pub fn main() -> u8 {
+    provide { loom.Host, loom.mcp.Authorize.Anyone, Tools } { loom.mcp.main_with_args(application) }
 }

@@ -1,0 +1,12 @@
+/// A private application supplies its own worker layers, just as an installed application does.
+/// The protocol library itself requires no host capabilities.
+Package {
+    name: "loom.mcp_tests"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.logging", caps: [] }
+        Dep { name: "loom.display", caps: [] }
+        Dep { name: "loom.mcp", caps: [] }
+        Dep { name: "loom.views", caps: [] }
+    ]
+}

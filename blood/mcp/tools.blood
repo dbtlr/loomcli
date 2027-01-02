@@ -27,17 +27,17 @@ priv enum Property {
 priv fn Property.name(p: Property) -> str { match p { .Argument { node } => node.name.clone(), .Option { node, .. } => node.name.clone() } }
 
 /// A Command that is a tool, with its path.
-priv struct Entry { path: Vec<str>, node: loom.CommandNode, facts: CommandFacts }
+priv struct ToolEntry { path: Vec<str>, node: loom.CommandNode, facts: CommandFacts }
 
 /// Every tool's Command, the root first and then depth first in authoring order.
-priv fn entries(g: loom.Graph) -> Vec<Entry> {
-    let out: Vec<Entry> = []
+priv fn entries(g: loom.Graph) -> Vec<ToolEntry> {
+    let out: Vec<ToolEntry> = []
     collect(mut out, g.root, [])
     out
 }
 
-priv fn collect(mut out: Vec<Entry>, c: loom.CommandNode, path: Vec<str>) {
-    if command_facts(c) is .Some(facts) { out.push(Entry { path: path.clone(), node: c.clone(), facts: facts.clone() }) }
+priv fn collect(mut out: Vec<ToolEntry>, c: loom.CommandNode, path: Vec<str>) {
+    if command_facts(c) is .Some(facts) { out.push(ToolEntry { path: path.clone(), node: c.clone(), facts: facts.clone() }) }
     for child in c.children {
         let below = path.clone()
         below.push(child.name.clone())
@@ -60,7 +60,7 @@ priv fn properties_of(g: loom.Graph, c: loom.CommandNode) -> Vec<Property> {
 
 priv fn tools_of(g: loom.Graph) -> Vec<Tool> { [tool_of(g, e) for e in entries(g)] }
 
-priv fn tool_of(g: loom.Graph, e: Entry) -> Tool {
+priv fn tool_of(g: loom.Graph, e: ToolEntry) -> Tool {
     let c = e.node
     let name = tool_name(g, e.path)
     let properties = properties_of(g, c)

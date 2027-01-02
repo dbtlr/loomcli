@@ -2,7 +2,7 @@
 ///
 /// One task owns every socket and every session. It waits for bytes, for what calls send, and for the
 /// next deadline, and never for one client, so a slow reader or an idle subscription holds up nobody.
-/// Calls run on the run's own task, as they do over stdin.
+/// Both transports use the same tool dispatcher.
 namespace loom.mcp
 
 priv const ENDPOINT: str = "/mcp"
@@ -118,7 +118,7 @@ priv struct Server {
 
 /// Listens, says where, and serves until the run is cancelled.
 priv fn serve_http(inv: loom.Invocation, a: Address, s: Settings, invoke: loom.Call -> loom.Reply)
-    needs { loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
+    needs { Worker, loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
 {
     let app = inv.graph.name.clone()
     let target = resolve(a) catch { Unbound { code } => fail loom.Failure.fatal(bind_failed(app, a.written, code)) }
@@ -156,7 +156,7 @@ priv fn code_name(kind: std.sys.IoKind) -> str {
 }
 
 priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.SocketAddr, listener: std.os.Fd, invoke: loom.Call -> loom.Reply)
-    needs { loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
+    needs { Worker, loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
 {
     let unready = loom.Failure.fatal(bind_failed(inv.graph.name, a.written, "unknown"))
     let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => fail unready }
@@ -187,7 +187,7 @@ priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.
     let _ = handed.try_send(move poller)
     scope {
         let sockets = fork { serve_sockets(d, listener, handed, endings, Server { limit: s.max_body_bytes, idle }) }
-        run_jobs(d, invoke)
+        run_jobs(d, inv, invoke)
         change_hub(d) { mut h => end_all(mut h) }
         d.jobs.close()
         if d.waker is .Some(w) { w.wake() }
@@ -225,8 +225,9 @@ priv fn serve_sockets(d: Desk, listener: std.os.Fd, handed: std.sync.Channel<std
     while watching && exit == 0 && !d.jobs.is_closed() {
         let wait = next_deadline(s, std.sys.Clock.now())
         let waited = try std.sys.Poll.wait(mut p, mut events, .Some(wait))
-        // A cancelled scope ends every wait at once, and the run's own task is about to close the desk.
-        if waited.is_err() || std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.millis(1)) }
+        // Stop accepting connections even if an action still has cleanup to do.
+        if std.tasks.scope_cancelled() { break }
+        if waited.is_err() { std.sys.Clock.sleep(std.time.millis(1)) }
         let now = std.sys.Clock.now()
         for e in events {
             if e.token.raw == LISTENER { accept_all(mut p, mut s, mut fds, mut keys, listener, now); continue }
@@ -245,8 +246,8 @@ priv fn serve_sockets(d: Desk, listener: std.os.Fd, handed: std.sync.Channel<std
         flush_all(d, mut p, mut s, mut fds, now)
     }
     // Without a listener there is nothing to serve, so the run ends too.
+    change_hub(d) { mut h => silence(mut h); end_all(mut h) }
     d.jobs.close()
-    if exit != 0 { change_hub(d) { mut h => { silence(mut h); end_all(mut h) } } }
     let stopped = std.sys.Clock.now()
     deliver(d, mut s, stopped)
     last_words(mut s, fds)

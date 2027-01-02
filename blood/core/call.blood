@@ -42,6 +42,12 @@ pub fn call(c: Call) -> Reply needs { App, System } {
     call_in(g, read_environment(), c, false)
 }
 
+/// Runs a named call on a fresh stack supplied by a host that already assembled the graph and
+/// prepared the environment. The host installs the outer log screen before calling.
+pub fn call_prepared(g: Graph, env: Environment, c: Call) -> Reply needs { App, System } {
+    call_in(g, env, c, true)
+}
+
 priv fn call_in(g: Graph, env: Environment, c: Call, nested: bool) -> Reply needs { App, System } {
     let grammar = Grammar.of(g)
     let parsed = lower(g, grammar, c)

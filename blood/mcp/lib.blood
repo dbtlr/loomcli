@@ -2,7 +2,7 @@
 ///
 /// A Command is a tool when it carries [[CommandFacts]]. A call runs it by name through the plugins
 /// of the assembled application, including those outside this layer. The protocol runs on tasks of
-/// its own. The Commands run one at a time, in the order they were called.
+/// its own. Tool calls overlap unless the application explicitly provides [[Serial]].
 namespace loom.mcp
 
 pub const IDENTITY: str = "@loomcli/plugins/mcp"
@@ -52,7 +52,7 @@ pub layer Authorize.Anyone: Authorize {
 }
 
 /// Adds the `mcp` Command, with `install`, `uninstall` and `config` under it.
-pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.System, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Signals } {
+pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.System, Worker, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Signals } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
         g.add_commands([command()])

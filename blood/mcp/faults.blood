@@ -27,7 +27,7 @@ priv const PROSE: str = "Supply prose whose every line holds a character other t
 priv const FACTS: str = "Supply a description, an exposure, or both, or exclude: true alone, because an excluded option has no property."
 
 /// A value an author gave that does not say one thing.
-priv fn extension_fault(g: loom.Graph, e: Entry, who: str) -> Option<str> {
+priv fn extension_fault(g: loom.Graph, e: ToolEntry, who: str) -> Option<str> {
     if value_of(e.node.extensions, COMMAND) is .Some(v) && read_facts(v).is_none() { return .Some("The value of ${loom.quoted(COMMAND)} on $who is not tool facts. Build it with loom.mcp.CommandFacts.") }
     if !e.facts.description.is_empty() && !is_prose(e.facts.description) { return .Some("The value of ${loom.quoted(COMMAND)} on $who cannot be used. $PROSE") }
     let options = e.node.options.clone()
@@ -42,7 +42,7 @@ priv fn extension_fault(g: loom.Graph, e: Entry, who: str) -> Option<str> {
     .None
 }
 
-priv fn action_fault(e: Entry, who: str) -> Option<str> {
+priv fn action_fault(e: ToolEntry, who: str) -> Option<str> {
     if !e.node.action { return .Some("$who carries mcpCommand and registers no action. Remove mcpCommand, or opt in the Commands under it.") }
     if e.node.needs_terminal {
         return .Some("$who carries mcpCommand and needs a terminal, which no tool call has. Remove mcpCommand, or remove needsTerminal from the Command.")
@@ -50,7 +50,7 @@ priv fn action_fault(e: Entry, who: str) -> Option<str> {
     .None
 }
 
-priv fn view_fault(e: Entry, who: str) -> Option<str> {
+priv fn view_fault(e: ToolEntry, who: str) -> Option<str> {
     if e.facts.view.is_empty() { return .None }
     let view = loom.quoted(e.facts.view)
     let .Some(r) = e.node.result else {

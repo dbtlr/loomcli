@@ -127,10 +127,10 @@ layer App: loom.App {
 layer Outside = { App, Authorize.Anyone, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Net }
 
 test "MCP composes with both an outer plugin and an edit" {
-    provide { Outside, loom.format.Plugin(loom.format.Settings {}), Plugin(Settings {}), loom.Edits([loom.edit(IDENTITY, "http").on(["mcp"]).renamed("mcp-http")]) } {
+    provide { Outside, Serial, loom.format.Plugin(loom.format.Settings {}), Plugin(Settings {}), loom.Edits([loom.edit(IDENTITY, "http").on(["mcp"]).renamed("mcp-http")]) } {
         assert loom.graph().faults.len() == 0
     }
-    provide { Outside, Plugin(Settings {}), loom.display.Color } {
+    provide { Outside, Serial, Plugin(Settings {}), loom.display.Color } {
         assert loom.graph().faults == []
     }
 }
