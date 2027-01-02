@@ -42,7 +42,7 @@ const threads = [
     </pattern>
   </defs>
   <g clip-path="url(#woven-letters)">
-    <rect width="600" height="170" fill="#242047"></rect>
+    <rect class="base" width="600" height="170"></rect>
     {threads.map(({ color, path }) => (
       <path d={path} fill="none" stroke={color} stroke-width="10.15" />
     ))}
@@ -55,6 +55,10 @@ const threads = [
     display: block;
     width: 90%;
     margin-bottom: 34px;
+  }
+
+  .base {
+    fill: var(--artwork);
   }
 
   @media (width <= 51.875em) {

@@ -1,0 +1,51 @@
+---
+/**
+ * The theme choice for every page. It replaces Starlight's provider, and the homepage uses it too.
+ *
+ * `data-theme-choice` on the root element holds the reader's choice, and `data-theme` holds the
+ * theme it gives. The choice lives on the page because storage can be blocked or out of date: only
+ * a page that loads, or returns from the back-forward cache, reads storage.
+ */
+---
+
+{/* Inline in the head, so the theme is set before the first paint. */}
+<script is:inline>
+  (() => {
+    const key = 'starlight-theme';
+    const root = document.documentElement;
+    const systemLight = matchMedia('(prefers-color-scheme: light)');
+
+    function savedChoice() {
+      try {
+        const saved = localStorage.getItem(key);
+        return saved === 'light' || saved === 'dark' ? saved : 'auto';
+      } catch {
+        return 'auto';
+      }
+    }
+
+    function apply(choice) {
+      const system = systemLight.matches ? 'light' : 'dark';
+      root.dataset.themeChoice = choice;
+      root.dataset.theme = choice === 'auto' ? system : choice;
+      for (const select of document.querySelectorAll('starlight-theme-select select')) {
+        select.value = choice;
+      }
+    }
+
+    apply(savedChoice());
+    systemLight.addEventListener('change', () => apply(root.dataset.themeChoice));
+    addEventListener('pageshow', (event) => {
+      apply(event.persisted ? savedChoice() : root.dataset.themeChoice);
+    });
+    document.addEventListener('change', ({ target }) => {
+      if (!target.matches('starlight-theme-select select')) return;
+      apply(target.value);
+      try {
+        localStorage.setItem(key, target.value === 'auto' ? '' : target.value);
+      } catch {
+        // The choice still applies to this page.
+      }
+    });
+  })();
+</script>

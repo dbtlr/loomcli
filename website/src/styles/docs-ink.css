@@ -1,0 +1,96 @@
+@import './ink.css';
+
+/* Ink on the documentation pages: Starlight's own variables first, then the parts they don't reach. */
+@media screen {
+  :root[data-theme='dark'] {
+    --surface-raised: #272840;
+    --code-well: #11121e;
+    --code-edge: #595a80;
+
+    --sl-color-white: var(--ink-title);
+    --sl-color-gray-1: var(--ink-title);
+    --sl-color-gray-2: var(--ink-body);
+    --sl-color-gray-3: #b2b3ce;
+    --sl-color-gray-4: #878897;
+    --sl-color-gray-5: var(--ink-rule);
+    --sl-color-gray-6: #202034;
+    --sl-color-black: var(--ink-page);
+    --sl-color-accent-low: #202c39;
+    --sl-color-accent: #589e93;
+    --sl-color-accent-high: var(--ink-link);
+    --sl-color-bg-sidebar: var(--ink-side);
+    --sl-color-hairline: var(--ink-rule);
+    --sl-color-hairline-shade: var(--ink-rule);
+
+    --request-surface: var(--ink-request);
+    --request-border: var(--ink-request-line);
+
+    --ec-brdCol: var(--ink-rule);
+    --ec-codeBg: var(--code-well);
+    --ec-frm-edBg: var(--code-well);
+    --ec-frm-edActTabBg: var(--code-well);
+    --ec-frm-edActTabFg: var(--ink-title);
+    --ec-frm-edTabBarBg: var(--surface-raised);
+    --ec-frm-trmBg: var(--code-well);
+    --ec-frm-trmTtbBg: var(--surface-raised);
+    --ec-frm-trmTtbFg: var(--ink-title);
+
+    .sidebar a[aria-current='page'] {
+      background: #203d41;
+      box-shadow: inset 3px 0 var(--ink-link);
+      color: #abf1de;
+    }
+
+    .sidebar-pane {
+      scrollbar-color: var(--ink-rule) transparent;
+    }
+
+    .sl-menu-button {
+      background: var(--surface-raised);
+      box-shadow: inset 0 0 0 1px var(--ink-rule);
+      color: var(--ink-title);
+    }
+
+    /* The code has a stronger edge than its title bar. */
+    .expressive-code pre {
+      border-color: var(--code-edge);
+    }
+
+    /* Draw the transcript edge inside the panel so switching themes keeps the same line widths. */
+    .comparison figure {
+      background: #252541;
+      color: var(--ink-body);
+      border: 0;
+      outline: 1px solid var(--code-edge);
+      outline-offset: -1px;
+    }
+
+    .comparison figcaption {
+      border-color: var(--code-edge);
+      color: var(--ink-title);
+    }
+
+    pre.preview {
+      background: var(--code-well);
+    }
+
+    [data-project-language] :is(summary, .choices) {
+      background: var(--surface-raised);
+    }
+
+    [data-project-language] a[aria-current] {
+      background: #203d41;
+      color: #abf1de;
+    }
+  }
+}
+
+/* Forced colors drop every fill and shadow, so the current page needs the system's own. */
+@media (forced-colors: active) {
+  :root[data-theme] .sidebar a[aria-current='page'] {
+    background: SelectedItem;
+    box-shadow: none;
+    color: SelectedItemText;
+    forced-color-adjust: none;
+  }
+}

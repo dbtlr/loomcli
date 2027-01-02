@@ -6,6 +6,9 @@ This guide covers the homepage and the documentation pages. Read it before you c
 
 - **Project language applies to the whole documentation site.** Show one selector. At 50rem and above it sits above the page list, even when the outline uses the compact bar. Below 50rem it sits beside “On this page” and stays out of the navigation drawer. Give the current language a mark and a name. In the menu, add a checkmark, heavier text and a tint to the selected row. Keyboard focus has its own outline. Keep the current page visually distinct from the language control.
 - **Keep the reader in their language.** The homepage choice carries into Getting started. Only show available pages in the sidebar, article links, previous and next links, and search. Omit empty groups. Show the language once above search results and name it in the empty message. Keep the search field and Close visible as results scroll. [Language links](README.md#project-language) describe switching, bookmarks and the fallback.
+- **One theme choice covers the whole site.** The homepage and the documentation pages share Light, Dark and Auto. On the homepage the control follows “Set up” and shows an icon, the current choice and an arrow. At 530px and below it is the icon alone, in a target of 44px by 44px, and keeps its name for screen readers. The documentation pages keep Starlight’s control in the header, or at the end of the navigation menu below 50rem. With forced colors, the control and its focus outline stay visible. [Theme](README.md#theme) describes saving, Auto and blocked storage.
+- **The dark theme is Ink.** Pale text sits on a quiet indigo page. On the documentation pages, mint marks links in text, the current page and the current language. Those links stay underlined, and the current page has a mint stripe at the start of its row. Code in text stays amber, and code blocks sit in wells darker than the page.
+- **Changing the theme moves nothing.** The navigation, the outline and the controls have the same size and spacing in both themes. Ink leaves the light colors and printed pages as they are.
 - **Write the Guides for readers building their own app.** Show what Loom can do with short requests for behavior. Use the reader’s command and constraints. Leave framework conventions to the installed skill and project instructions. Skip fictional projects, walkthroughs of how to fill in a prompt, and quizzes. Explain consequences that affect callers, such as a change to the output a script receives.
 - **Code is amber on the documentation pages and in every request.** Commands, file names, options and other words that a reader types or looks up use the code font and the amber colors below. Code never uses the link green, because it would look clickable. The answers under “Before you start” on the homepage are the one exception: code there keeps the color of the text.
 - **A request box is a dark panel.** A request that a reader copies and sends to their coding agent sits on the homepage's indigo panel, in both themes. Commands that a reader runs, and files, stay in ordinary code blocks, so the two are easy to tell apart. A sample question that shows what someone could ask stays a quote.
@@ -14,7 +17,25 @@ This guide covers the homepage and the documentation pages. Read it before you c
 
 Write a request box with `src/components/RequestBox.astro`, and mark code in its text with backticks. Code in the text of a page needs only the usual Markdown backticks.
 
-Give the phone selector, its menu options and the phone header’s search and menu buttons targets of at least 44px by 44px. Use 24px language marks in the desktop selector and 20px marks on phones and in the menu. The selector and menu borders are `#858a94` in light mode and `#757985` in dark mode. The open selector uses the link color for its border.
+Give the phone selector, its menu options and the phone header’s search and menu buttons targets of at least 44px by 44px. Use 24px language marks in the desktop selector and 20px marks on phones and in the menu. The selector and menu borders are `#858a94` in light mode and `#757985` in dark mode. The open selector uses the link color for its border. In dark mode the desktop Search box has the same `#757985` border.
+
+Ink uses these colors on both the homepage and the documentation pages, except where a row names one.
+
+| Use in the dark theme | Color |
+| --- | --- |
+| Page | `#191929` |
+| Documentation header and search window | `#202034` |
+| Documentation sidebar, and the “Why Loom” band on the homepage | `#151523` |
+| Headings | `#f2f0ff` |
+| Text | `#d8d8e8` |
+| Quiet text, such as the outline | `#b2b3ce` |
+| Links in documentation text, and the stripe on the current page | `#92e1cd` |
+| Current page and current language | `#abf1de` on `#203d41` |
+| Code block | `#11121e`, border `#595a80`, title bar `#272840` |
+| Dividing lines | `#393950` |
+| Wordmark base, dark ribbon thread and mark on the homepage | `#dedbff`, with `#ff7758` for the red in the mark |
+| Copy setup request on the homepage | `#212039` on `#a8ecd8` |
+| Focus outline on the homepage, outside the setup panel | `#bdadff` |
 
 On paper, a request box has no fill and all code is dark, because browsers leave out backgrounds when they print.
 
@@ -30,7 +51,7 @@ These describe the site today. They are a starting point for new work, not rulin
 
 - **Type.** Onest for text and JetBrains Mono for code. Both ship with the site.
 - **Layout.** The documentation pages extend Starlight’s navigation and search. The homepage has its own layout and breaks at 830px, 530px and 380px.
-- **Links** in the text of a documentation page are green, `#00665c` in the light theme and `#a8ecd8` in the dark theme, and underlined.
-- **Backgrounds.** Paper `#f9f8f3` in the light theme, and Starlight's near-black in the dark theme.
+- **Links** in the text of a documentation page are green, `#00665c` in the light theme and mint in the dark theme, and underlined.
+- **Backgrounds.** Paper `#f9f8f3` in the light theme and indigo in the dark theme, on the homepage and the documentation pages.
 - **Focus** is a visible outline on every control.
 - **Contrast.** Text meets WCAG 2.2 AA, 4.5 to 1, in both themes.

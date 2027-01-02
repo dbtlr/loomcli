@@ -1,0 +1,16 @@
+/*
+ * The homepage and docs share these Ink colors. DESIGN.md lists all except the request colors.
+ * Ink applies only to screens so printed pages keep their usual colors.
+ */
+@media screen {
+  :root[data-theme='dark'] {
+    --ink-page: #191929;
+    --ink-side: #151523;
+    --ink-title: #f2f0ff;
+    --ink-body: #d8d8e8;
+    --ink-rule: #393950;
+    --ink-link: #92e1cd;
+    --ink-request: #302c54;
+    --ink-request-line: #8879cb;
+  }
+}

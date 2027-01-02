@@ -1,0 +1,45 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import Select from '@astrojs/starlight/components/Select.astro';
+
+/**
+ * Starlight's theme control without its script, which fails when storage is blocked and returns to
+ * the saved choice when the system theme changes. ThemeProvider.astro does that work.
+ */
+---
+
+<starlight-theme-select>
+  <Select
+    label="Select theme"
+    options={[
+      { label: 'Dark', selected: false, value: 'dark' },
+      { label: 'Light', selected: false, value: 'light' },
+      { label: 'Auto', selected: true, value: 'auto' },
+    ]}
+    width="6.25em"
+  >
+    <Fragment slot="icon">
+      <Icon name="moon" class="theme-dark" />
+      <Icon name="sun" class="theme-light" />
+      <Icon name="laptop" class="theme-auto" />
+    </Fragment>
+  </Select>
+</starlight-theme-select>
+{/* Shows the choice before the first paint. */}
+<script is:inline>
+  document.currentScript.previousElementSibling.querySelector('select').value =
+    document.documentElement.dataset.themeChoice;
+</script>
+
+<style is:global>
+  /* Only offer a choice once the provider can apply it. */
+  :root:not([data-theme-choice]) starlight-theme-select {
+    display: none;
+  }
+
+  starlight-theme-select:has([value='dark']:not(:checked)) .theme-dark,
+  starlight-theme-select:has([value='light']:not(:checked)) .theme-light,
+  starlight-theme-select:has([value='auto']:not(:checked)) .theme-auto {
+    display: none;
+  }
+</style>

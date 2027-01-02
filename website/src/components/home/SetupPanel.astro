@@ -66,11 +66,33 @@ import CodeText from '../CodeText.astro';
 
 <style>
   .panel {
+    --surface: #242043;
+    --soft-text: #d6d2e8;
+    --choices: #15132d;
+    --on-action: #242043;
+    --action: var(--panel-text);
+    --action-hover: var(--mint);
+
     padding: 30px 32px 25px;
     border-radius: 16px;
-    background: var(--ink);
+    background: var(--surface);
     box-shadow: 0 17px 34px -22px #29205582;
     color: var(--panel-text);
+  }
+
+  @media screen {
+    :global([data-theme='dark']) .panel {
+      --surface: var(--ink-request);
+      --soft-text: #e4e0f3;
+      --choices: #17142d;
+      --on-action: #212039;
+      --action: var(--mint);
+      --action-hover: #c8f7e8;
+
+      box-shadow:
+        0 0 0 1px var(--ink-request-line),
+        0 17px 34px -24px #0009;
+    }
   }
 
   h2 {
@@ -80,7 +102,7 @@ import CodeText from '../CodeText.astro';
   .intro,
   .next {
     max-width: 43ch;
-    color: #d6d2e8;
+    color: var(--soft-text);
     font-size: 1rem;
     line-height: 1.48;
   }
@@ -97,7 +119,7 @@ import CodeText from '../CodeText.astro';
     padding: 4px;
     border: 0;
     border-radius: 10px;
-    background: #15132d;
+    background: var(--choices);
   }
 
   label {
@@ -122,7 +144,7 @@ import CodeText from '../CodeText.astro';
 
   input:checked + span {
     background: var(--mint);
-    color: var(--ink);
+    color: var(--on-action);
   }
 
   .panel :focus-visible,
@@ -158,8 +180,8 @@ import CodeText from '../CodeText.astro';
     padding: 15px 21px;
     border: 0;
     border-radius: 9px;
-    background: var(--panel-text);
-    color: var(--ink);
+    background: var(--action);
+    color: var(--on-action);
     cursor: pointer;
     font: inherit;
     font-size: 1rem;
@@ -170,7 +192,7 @@ import CodeText from '../CodeText.astro';
 
   button:hover,
   button[data-copied] {
-    background: var(--mint);
+    background: var(--action-hover);
   }
 
   svg {
