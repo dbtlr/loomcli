@@ -1,0 +1,247 @@
+/// `status`, `--check`, the results as data, and the author's own part in both results.
+namespace loom.service
+
+priv fn status(rules: Vec<Rule>) -> Scene { Scene { line: "service status", rules: rules.clone() } }
+
+priv fn active(pid: u64) -> Reply { says("ActiveState=active\nMainPID=$pid\n") }
+
+test "each state of a systemd unit gives its pinned text and data" {
+    for (shown, summary, data) in [
+        ("ActiveState=active\nMainPID=4120\n", "running (pid 4120)", "\"running\":true,\"state\":\"active\",\"pid\":4120")
+        ("ActiveState=inactive\nMainPID=0\n", "inactive", "\"running\":false,\"state\":\"inactive\"")
+        ("ActiveState=failed\nMainPID=0\n", "failed", "\"running\":false,\"state\":\"failed\"")
+        ("ActiveState=activating\nSubState=start\nMainPID=17\nNRestarts=0\nExecMainCode=0\nExecMainStatus=78\n", "activating", "\"running\":false,\"state\":\"activating\",\"pid\":17,\"restarts\":0")
+        ("ActiveState=activating\nSubState=auto-restart-queued\nExecMainCode=dumped\nExecMainStatus=9\n", "restarting (exit 137)", "\"running\":false,\"state\":\"restarting\",\"lastExitCode\":137")
+        ("ActiveState=activating\nSubState=auto-restart\nNRestarts=2\nExecMainStatus=1\n", "restarting (restarts 2)", "\"running\":false,\"state\":\"restarting\",\"restarts\":2")
+        ("ActiveState=activating\nSubState=auto-restart\nNRestarts=3\nResult=success\nExecMainCode=1\nExecMainStatus=0\n", "restarting (exit 0, restarts 3)", "\"running\":false,\"state\":\"restarting\",\"restarts\":3,\"lastExitCode\":0")
+    ] {
+        provide { Theatre } {
+            put(UNIT, "x")?
+            let s = status([on(SHOW, [says(shown)])])
+            let text = provide { Plugin(stage(s)) } { play()? }
+            assert text == Seen { exit: 0, out: "com.acme.notes: $summary\n  unit  $UNIT\n", lines: [], calls: [SHOW, LINGER], helpers: [], heard: [text.heard[0].clone()], took: 0 }
+            let json = provide { Plugin(stage(Scene { line: "service status --format jsonl", ..s.clone() })), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert json.exit == 0 && json.out == "{\"label\":\"com.acme.notes\",\"unit\":\"$UNIT\",\"installed\":true,$data,\"notes\":[]}\n"
+        }
+    }
+}
+
+test "each state launchctl prints is read from its top level alone" {
+    for (printed, summary) in [
+        (says("gui/1000/com.acme.notes = {\n\tstate = running\n\tpid = 4120\n\tendpoints = {\n\t\tstate = other\n\t}\n}\n"), "running (pid 4120)")
+        (says("gui/1000/com.acme.notes = {\n\tstate = not running\n\t\tpid = 9\n}\n"), "not running")
+        (says("\tstate = spawn scheduled\n\tpid = 17\n\tlast terminating signal = Killed: 9\n\t\truns = 12\n"), "restarting (exit 137)")
+        (says("\tstate = spawn scheduled\n\truns = 4\n\tlast exit code = 0\n"), "restarting (exit 0, restarts 3)")
+        (says("\tstate = spawn scheduled\n\truns = 0\n\tpid = 17\n"), "activating")
+        (code(113), "not loaded")
+    ] {
+        provide { Theatre } {
+            put(PLIST, "x")?
+            let seen = provide { Plugin(stage(Scene { platform: "darwin", ..status([on(PRINT, [printed.clone()])]) })) } { play()? }
+            assert seen.exit == 0 && seen.out == "com.acme.notes: $summary\n  unit  $PLIST\n" && seen.calls == [PRINT, DOMAIN]
+        }
+    }
+}
+
+test "a unit that is not there is not installed, and no session is asked for" {
+    provide { Theatre } {
+        let none = provide { Plugin(stage(Scene { part: .Fails, ..status([on(SHOW, [says("ActiveState=inactive\n")])]) })) } { play()? }
+        assert none == Seen { exit: 0, out: "com.acme.notes: not installed\n  unit  $UNIT\n", lines: [], calls: [SHOW], helpers: [], heard: [], took: 0 }
+        let mac = provide { Plugin(stage(Scene { platform: "darwin", ..status([on(PRINT, [code(113)])]) })) } { play()? }
+        assert mac.out == "com.acme.notes: not installed\n  unit  $PLIST\n" && mac.calls == [PRINT]
+        // A process can outlive its unit file.
+        let orphan = provide { Plugin(stage(status([on(SHOW, [active(31)])]))) } { play()? }
+        assert orphan.out == "com.acme.notes: running (pid 31)\n  unit  $UNIT\n" && orphan.calls == [SHOW]
+    }
+}
+
+test "a state that cannot be read is unknown, with a note that says why" {
+    provide { Theatre } {
+        put(UNIT, "x")?
+        put(PLIST, "x")?
+        for n in [1u64, 137u64, 143u64] {
+            let seen = provide { Plugin(stage(status([on(SHOW, [code(n)])]))) } { play()? }
+            assert seen.exit == 0 && seen.out == "com.acme.notes: unknown\n  unit  $UNIT\n  note  systemctl --user could not report com.acme.notes.service (exit $n). Run systemctl --user status com.acme.notes.service to see why.\n"
+        }
+        let slow = provide { Plugin(stage(status([on(SHOW, [hang()])]))) } { play()? }
+        assert slow.took == 5000 && slow.out.contains("  note  systemctl --user did not report com.acme.notes.service within 5 seconds, so status ended the call. Run systemctl --user status com.acme.notes.service to see why.\n")
+        let missing = provide { Plugin(stage(Scene { missing: ["systemctl", "loginctl"], ..status([]) })) } { play()? }
+        assert missing.exit == 0 && missing.out.contains("  note  notes cannot find systemctl. Install systemd, or run the command where it is available.\n")
+        let mac = provide { Plugin(stage(Scene { platform: "darwin", ..status([on(PRINT, [code(5)])]) })) } { play()? }
+        assert mac.out.contains("  note  launchctl could not report $AGENT (exit 5). Run $PRINT to see why.\n")
+    }
+}
+
+test "the session and lingering are reported, and only what loginctl says" {
+    let note = "Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running."
+    provide { Theatre } {
+        put(UNIT, "x")?
+        for (answer, session, noted) in [
+            (says("State=active\nLinger=no\n"), "\"session\":{\"loggedIn\":true,\"lingering\":false},", true)
+            (says("Linger=no\nState=closing\n"), "\"session\":{\"loggedIn\":false,\"lingering\":false},", true)
+            (says("State=online\n"), "\"session\":{\"loggedIn\":true},", false)
+            (says("Linger=yes\n"), "", false)
+            (code(1), "", false)
+            (hang(), "", false)
+        ] {
+            let s = Scene { line: "service status --format jsonl", ..status([on(LINGER, [answer.clone()]), on(SHOW, [active(1)])]) }
+            let seen = provide { Plugin(stage(s)), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert seen.out == "{\"label\":\"com.acme.notes\",\"unit\":\"$UNIT\",\"installed\":true,\"running\":true,\"state\":\"active\",\"pid\":1,$session\"notes\":[${if noted { "\"$note\"" } else { "" }}]}\n"
+        }
+        let text = provide { Plugin(stage(status([on(LINGER, [says("Linger=no\n")]), on(SHOW, [active(1)])]))) } { play()? }
+        assert text.out == "com.acme.notes: running (pid 1)\n  unit  $UNIT\n  note  $note\n"
+    }
+}
+
+test "the output is named with whether it is there, and a folder in its place is not it" {
+    provide { Theatre } {
+        let s = Scene { settings: Settings { output: "logs/console.log", ..settings() }, ..status([on(SHOW, [says("ActiveState=inactive\n")])]) }
+        let gone = provide { Plugin(stage(s)) } { play()? }
+        assert gone.out == "com.acme.notes: not installed\n  unit    $UNIT\n  output  /home/me/logs/console.log (file missing)\n"
+        std.sys.Fs.make_dir_all("/home/me/logs/console.log")?
+        let folder = provide { Plugin(stage(s)) } { play()? }
+        assert folder.out == gone.out
+        std.sys.Fs.remove("/home/me/logs/console.log")?
+        put("/home/me/logs/console.log", "")?
+        let there = provide { Plugin(stage(s)) } { play()? }
+        assert there.out.ends_with("  output  /home/me/logs/console.log\n")
+    }
+}
+
+// ── --check ─────────────────────────────────────────────────────────────────────────────────
+
+test "a check watches a running service for three seconds and reports the last state once" {
+    for platform in ["linux", "darwin"] {
+        provide { Theatre } {
+            let (unit, state, report) = putting(platform)
+            let session = if platform == "linux" { LINGER.clone() } else { DOMAIN.clone() }
+            put(unit, "x")?
+            let s = Scene { platform: platform.clone(), line: "service status --check", rules: [on(state, [Reply { takes: 1250, ..runs(platform, 4120, 3) }, runs(platform, 4120, 3)])] }
+            let good = provide { Plugin(stage(s)) } { play()? }
+            assert good.exit == 0 && good.took == 4250 && good.lines == [] && good.out == "com.acme.notes: running (pid 4120)\n  unit  $unit\n"
+            assert good.calls == [state.clone(), state.clone(), session]
+            for (pid, restarts) in [(4121u64, 3u64), (4120u64, 4u64)] {
+                let seen = provide { Plugin(stage(Scene { rules: [on(state, [runs(platform, 4120, 3), runs(platform, pid, restarts)])], ..s.clone() })) } { play()? }
+                assert seen.exit == 1 && seen.out == "com.acme.notes: running (pid $pid)\n  unit  $unit\n"
+                assert seen.lines == ["com.acme.notes exited with 78 and restarted during the check. Run $report to see why."]
+            }
+            let lost = provide { Plugin(stage(Scene { rules: [on(state, [runs(platform, 4120, 3), hang()])], ..s.clone() })) } { play()? }
+            assert lost.exit == 1 && lost.took == 8000 && lost.out.starts_with("com.acme.notes: unknown\n") && lost.out.contains("within 5 seconds, so status ended the call.")
+            assert lost.lines == ["The state of com.acme.notes is unknown. Run $report to see why."]
+        }
+    }
+}
+
+test "a check of a service that does not run says what to do, without waiting" {
+    for (platform, stopped, reply) in [("linux", "inactive", says("ActiveState=inactive\nNRestarts=3\n")), ("darwin", "not loaded", code(113))] {
+        provide { Theatre } {
+            let (unit, state, report) = putting(platform)
+            let s = Scene { platform: platform.clone(), line: "service status --check", rules: [on(state, [reply.clone()])] }
+            let none = provide { Plugin(stage(s)) } { play()? }
+            assert none.exit == 1 && none.took == 0 && none.lines == ["com.acme.notes is not installed. Run notes service install first."]
+            put(unit, "x")?
+            let idle = provide { Plugin(stage(s)) } { play()? }
+            assert idle.exit == 1 && idle.out.starts_with("com.acme.notes: $stopped\n") && idle.lines == ["com.acme.notes is $stopped. Run notes service start to start it."]
+            let odd = says(if platform == "linux" { "ActiveState=failed\n" } else { "\tstate = spawn scheduled\n\truns = 2\n" })
+            let other = provide { Plugin(stage(Scene { rules: [on(state, [odd])], ..s.clone() })) } { play()? }
+            assert other.exit == 1 && other.lines == ["The state of com.acme.notes is ${if platform == "linux" { "failed" } else { "restarting" }}. Run $report to see why."]
+            let program = if platform == "linux" { "systemctl" } else { "launchctl" }
+            let missing = provide { Plugin(stage(Scene { missing: [program.clone()], ..s.clone() })) } { play()? }
+            assert missing.exit == 1 && missing.lines[0].starts_with("notes cannot find $program. Install ")
+        }
+    }
+}
+
+test "a failed check still reports, and writes its failure as the run encodes it" {
+    provide { Theatre } {
+        put(UNIT, "x")?
+        let s = Scene { line: "service status --check --format json", ..status([on(SHOW, [says("ActiveState=inactive\n")])]) }
+        let seen = provide { Plugin(stage(s)), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+        assert seen.exit == 1 && seen.out.starts_with("{\n  \"label\": \"com.acme.notes\",\n")
+        assert seen.lines == ["{\"error\":{\"code\":\"fatal\",\"exitCode\":1,\"message\":\"com.acme.notes is inactive. Run notes service start to start it.\",\"hints\":[]}}"]
+    }
+}
+
+// ── The author's part ───────────────────────────────────────────────────────────────────────
+
+test "the author's members follow Loom's, in text as rows and in data whole" {
+    provide { Theatre } {
+        for (line, rows) in [("service install", "  next    Run notes service status to check on it.\n"), ("service status", "")] {
+            let text = provide { Plugin(stage(Scene { line: line.clone(), part: .Extras })) } { play()? }
+            assert text.exit == 0 && text.out.contains("  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n$rows")
+            let json = provide { Plugin(stage(Scene { line: "$line --format jsonl", part: .Extras })), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert json.out.ends_with(",\"health\":\"ok, v1.5.0\",\"listen\":\"127.0.0.1:8080\",\"nothing\":null,\"port\":8080,\"routes\":[\"/\",\"/notes\"],\"secure\":false}\n")
+            let own = provide { Plugin(stage(Scene { line: "$line --format jsonl", part: .Reserved, rules: [on(SHOW, [active(1), active(1), says("ActiveState=failed\n")])] })), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert !own.out.contains("evil") && !own.out.contains("nowhere") && own.out.contains("\"label\":\"com.acme.notes\"")
+        }
+    }
+}
+
+test "a reserved member is dropped even where Loom leaves it out, and a repeated one counts once" {
+    let members = members_of(.Reserved) catch { loom.Failure { .. } => [] }
+    members.push(Member { name: "listen", value: .Str("later") })
+    let kept = own_members(members, STATUS_NAMES)
+    assert [m.name.clone() for m in kept] == ["health", "listen", "nothing", "port", "routes", "secure"] && kept[1].value == .Str("later")
+    let none = Status { label: "l.m", unit: "/u", installed: false, running: false, state: "failed" }
+    assert !std.json.encode<std.json.Value>(status_value(none, kept)).contains("pid")
+}
+
+test "an author's failure ends the run with no result, and the unit stays installed" {
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(Scene { line: "service install", part: .Fails })) } { play()? }
+        assert seen.exit == 1 && seen.out == "" && seen.lines == ["Wrote $UNIT.", "The author's work failed."]
+        assert text_at(UNIT) == unit_in("/home/me") && text_at(RECORD).contains("\"committed\"")
+        let report = provide { Plugin(stage(Scene { line: "service status", part: .Fails })) } { play()? }
+        assert report.exit == 1 && report.out == "" && report.heard == ["status com.acme.notes active"]
+    }
+}
+
+test "an application's own text replaces the view and leaves the data" {
+    provide { Theatre } {
+        for (line, said) in [("service install", "running"), ("service status", "active")] {
+            let text = provide { Plugin(stage(Scene { line: line.clone(), part: .Replaces })) } { play()? }
+            assert text.exit == 0 && text.out == "com.acme.notes is $said on 127.0.0.1:8080.\n"
+            let json = provide { Plugin(stage(Scene { line: "$line --format json", part: .Replaces })), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+            assert json.exit == 0 && json.out.starts_with("{\n  \"label\"")
+        }
+    }
+}
+
+test "the install result as data holds its members in the reference's order" {
+    provide { Theatre } {
+        let s = Scene { line: "service install --format jsonl", settings: Settings { output: "logs/notes.log", ..settings() }, rules: [on(LINGER, [says("State=active\nLinger=no\n")])] }
+        let seen = provide { Plugin(stage(s)), loom.format.Plugin(loom.format.Settings {}) } { play()? }
+        assert seen.out == "{\"label\":\"com.acme.notes\",\"unit\":\"$UNIT\",\"manager\":\"systemd\",\"written\":true,\"start\":\"now\",\"running\":true,\"pid\":4120,\"session\":{\"loggedIn\":true,\"lingering\":false},\"notes\":[\"Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.\"],\"output\":{\"path\":\"/home/me/logs/notes.log\",\"exists\":false},\"statusCommand\":\"notes service status\"}\n"
+    }
+}
+
+test "at -v each call is named, and the changes are recorded" {
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(Scene { line: "service install -v" })) } { play()? }
+        let said = std.text.join(seen.lines, "\n")
+        assert said.contains("Program run. arguments=\"--user daemon-reload\" code=0 program=systemctl")
+        assert said.contains("Ran $SHOW.") && said.contains("Ran $LINGER.") && said.contains("File written. path=$UNIT")
+    }
+}
+
+// ── What the author declares ────────────────────────────────────────────────────────────────
+
+test "a wrong setting ends every run, and words that reach no Command end each that gets to run one" {
+    provide { Theatre } {
+        for label in ["notes", "", "com..notes", "-com.notes", "com.acme.", "com/acme.notes", "com.acme notes", "a.${std.text.repeat("b", 246)}"] {
+            let seen = provide { Plugin(stage(Scene { line: "serve", settings: Settings { label: label.clone(), ..settings() } })) } { play()? }
+            assert seen.exit == 1 && seen.out == "" && seen.lines == ["notes: Plugin \"@loomcli/plugins/service\" setting \"label\" is not a reverse-DNS name. Supply a label such as com.acme.notes."]
+        }
+        assert is_label("a.${std.text.repeat("b", 245)}") && is_label("Com.acme-2.9x")
+        let zero = provide { Plugin(stage(Scene { line: "serve", settings: Settings { stop_timeout: .Some(0), ..settings() } })) } { play()? }
+        assert zero.exit == 1 && zero.lines[0].contains("setting \"stop_timeout\" is not a positive whole number.")
+        for run in [["sync"].to_vec(), ["notes"].to_vec(), ["serve", "--prot", "1"].to_vec(), ["serve", "--port"].to_vec(), ["serve", "extra"].to_vec(), ["serve", "--", "extra"].to_vec()] {
+            let seen = provide { Plugin(stage(Scene { line: "serve", settings: Settings { run: run.clone(), ..settings() } })) } { play()? }
+            assert seen.exit == 1 && seen.out == ""
+            assert seen.lines == ["Plugin \"@loomcli/plugins/service\" setting \"run\" does not route to a Command with an action: ${std.text.join(run, " ")}. Name the words of a Command that has an action, as the application's command line takes them."]
+        }
+        for run in [["serve"].to_vec(), ["notes", "add"].to_vec(), ["serve", "--port=1"].to_vec(), ["serve", "-v"].to_vec()] {
+            assert provide { Plugin(stage(Scene { line: "serve", settings: Settings { run: run.clone(), ..settings() } })) } { play()? }.out == "serving\n"
+        }
+    }
+}

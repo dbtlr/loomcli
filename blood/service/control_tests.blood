@@ -1,0 +1,188 @@
+/// `start`, `stop` and `restart`, waiting for a service to start and to stop, a run cancelled meanwhile,
+/// and a launchd user with no login session.
+namespace loom.service
+
+priv fn putting(platform: str) -> (str, str, str) {
+    if platform == "linux" { (UNIT.clone(), SHOW.clone(), "systemctl --user status com.acme.notes.service") } else { (PLIST.clone(), PRINT.clone(), PRINT.clone()) }
+}
+
+priv fn no_rules() -> Vec<Rule> { [] }
+
+/// A running process that exited with 78 before.
+priv fn runs(platform: str, pid: u64, restarts: u64) -> Reply {
+    says(if platform == "linux" { "ActiveState=active\nMainPID=$pid\nNRestarts=$restarts\nResult=exit-code\nExecMainCode=exited\nExecMainStatus=78\n" } else {
+        "\tstate = running\n\tpid = $pid\n\truns = ${restarts + 1}\n\tlast exit code = 78: EX_CONFIG\n"
+    })
+}
+
+test "on Linux each Command makes its one call, and a start is watched for three seconds" {
+    provide { Theatre } {
+        put(UNIT, "x")?
+        for (child, line) in [("start", "Started com.acme.notes (pid 4120)."), ("restart", "Restarted com.acme.notes (pid 4120).")] {
+            let seen = provide { Plugin(stage(Scene { line: "service $child" })) } { play()? }
+            assert seen == Seen { exit: 0, out: "", lines: [line.clone()], calls: [unit_verb(child), SHOW, SHOW], helpers: [], heard: [], took: 3000 }
+        }
+        let stopped = provide { Plugin(stage(Scene { line: "service stop" })) } { play()? }
+        assert stopped == Seen { exit: 0, out: "", lines: ["Stopped com.acme.notes."], calls: [unit_verb("stop")], helpers: [], heard: [], took: 0 }
+    }
+}
+
+test "on macOS a loaded agent is kicked, one that is not is loaded, and a stop waits for the unload" {
+    let out = on(PRINT, [code(113), says("\tstate = running\n")])
+    let load = "launchctl bootstrap gui/1000 $PLIST"
+    provide { Theatre } {
+        put(PLIST, "x")?
+        for (child, rules, calls) in [
+            ("start", no_rules(), [DOMAIN.clone(), PRINT.clone(), agent_call("kickstart"), PRINT.clone(), PRINT.clone()].to_vec())
+            ("start", [out.clone()].to_vec(), [DOMAIN.clone(), PRINT.clone(), load.clone(), PRINT.clone(), PRINT.clone()].to_vec())
+            ("restart", no_rules(), [DOMAIN.clone(), PRINT.clone(), agent_call("kickstart -k"), PRINT.clone(), PRINT.clone()].to_vec())
+            ("restart", [out].to_vec(), [DOMAIN.clone(), PRINT.clone(), load, PRINT.clone(), PRINT.clone()].to_vec())
+            ("stop", [on(PRINT, [code(0), code(0), code(113)])].to_vec(), [agent_call("bootout"), PRINT.clone(), PRINT.clone(), PRINT.clone()].to_vec())
+        ] {
+            let seen = provide { Plugin(stage(Scene { line: "service $child", platform: "darwin", rules: rules.clone() })) } { play()? }
+            assert seen.exit == 0 && seen.calls == calls && seen.took == (if child == "stop" { 500 } else { 3000 })
+        }
+        assert text_at(PLIST) == "x"
+    }
+}
+
+test "a service that is not installed is refused before any call" {
+    provide { Theatre } {
+        for platform in ["linux", "darwin"] {
+            for child in ["start", "stop", "restart"] {
+                assert provide { Plugin(stage(Scene { line: "service $child", platform: platform.clone() })) } { play()? } == refused("com.acme.notes is not installed. Run notes service install first.")
+            }
+        }
+    }
+}
+
+test "a start that did not hold says what became of the process" {
+    for (platform, replies, said) in [
+        ("linux", [says("ActiveState=activating\nSubState=auto-restart\nNRestarts=0\nExecMainCode=1\nExecMainStatus=78\n")].to_vec()
+            "com.acme.notes started, then exited with 78, and systemd keeps restarting it. Run REPORT to see why, or notes service stop to stop it.")
+        ("darwin", [code(0), says("\tstate = spawn scheduled\n\truns = 1\n\tlast exit code = 78: EX_CONFIG\n")].to_vec()
+            "com.acme.notes started, then exited with 78, and launchd keeps restarting it. Run REPORT to see why, or notes service stop to stop it.")
+        ("linux", [says("ActiveState=failed\nExecMainCode=2\nExecMainStatus=9\n")].to_vec(), "com.acme.notes exited with 137 and is now failed. Run REPORT to see why.")
+        ("linux", [says("ActiveState=active\nMainPID=7\n"), says("ActiveState=inactive\n")].to_vec(), "com.acme.notes is inactive. Run REPORT to see why.")
+        ("darwin", [code(0), runs("darwin", 1, 0), says("\tstate = spawn scheduled\n\truns = 0\n\tpid = 17\n")].to_vec(), "com.acme.notes is activating. Run REPORT to see why.")
+        ("linux", [runs("linux", 4120, 3), runs("linux", 4121, 3)].to_vec(), "com.acme.notes exited with 78 and restarted during the check. Run REPORT to see why.")
+        ("linux", [runs("linux", 4120, 3), runs("linux", 4120, 4)].to_vec(), "com.acme.notes exited with 78 and restarted during the check. Run REPORT to see why.")
+        ("darwin", [code(0), runs("darwin", 4120, 3), runs("darwin", 4121, 3)].to_vec(), "com.acme.notes exited with 78 and restarted during the check. Run REPORT to see why.")
+        ("linux", [code(1)].to_vec(), "$SHOW exited with 1. Run REPORT to see why.")
+    ] {
+        provide { Theatre } {
+            let (unit, state, report) = putting(platform)
+            put(unit, "x")?
+            let seen = provide { Plugin(stage(Scene { line: "service start", platform: platform.clone(), rules: [on(state, replies)] })) } { play()? }
+            assert seen.exit == 1 && seen.out == "" && seen.lines == [said.replace("REPORT", report)]
+        }
+    }
+}
+
+test "launchd may take a moment to launch an agent it loaded, and only then" {
+    let waits = says("\tstate = spawn scheduled\n\truns = 0\n\tpid = 17\n")
+    provide { Theatre } {
+        let rules: Vec<Rule> = [on(PRINT, [code(113), waits.clone(), says("\tstate = running\n\tpid = 4120\n\truns = 1\n")])]
+        let good = provide { Plugin(stage(Scene { line: "service install", platform: "darwin", rules: rules.clone() })) } { play()? }
+        assert good.exit == 0 && good.out == started_text(PLIST, "written")
+        let twice: Vec<Rule> = [on(PRINT, [code(113), waits.clone(), says("\tstate = running\n\tpid = 4120\n\truns = 2\n")])]
+        let bad = provide { Plugin(stage(Scene { line: "service restart", platform: "darwin", rules: twice })) } { play()? }
+        assert bad.exit == 1 && bad.lines == ["com.acme.notes restarted during the check. Run $PRINT to see why."]
+        let kicked: Vec<Rule> = [on(PRINT, [code(0), waits.clone()])]
+        let early = provide { Plugin(stage(Scene { line: "service start", platform: "darwin", rules: kicked })) } { play()? }
+        assert early.exit == 1 && early.lines == ["com.acme.notes is activating. Run $PRINT to see why."] && early.took == 0
+    }
+}
+
+test "a change of the unit has no time limit, and each read has five seconds of its own" {
+    for (platform, call) in [("linux", unit_verb("start")), ("darwin", agent_call("kickstart"))] {
+        provide { Theatre } {
+            let (unit, state, report) = putting(platform)
+            put(unit, "x")?
+            let slow = provide { Plugin(stage(Scene { line: "service start", platform: platform.clone(), rules: [on(call, [Reply { takes: 60_000 }])] })) } { play()? }
+            assert slow.exit == 0 && slow.took == 63_000
+            let first = Reply { takes: 4500, ..runs(platform, 4120, 3) }
+            let replies: Vec<Reply> = if platform == "linux" { [first, hang()] } else { [code(0), first, hang()] }
+            let out = provide { Plugin(stage(Scene { line: "service start", platform: platform.clone(), rules: [on(state, replies)] })) } { play()? }
+            let (manager, target) = if platform == "linux" { ("systemctl --user", "com.acme.notes.service") } else { ("launchctl", AGENT.clone()) }
+            assert out.exit == 1 && out.took == 12_500
+            assert out.lines == ["$manager did not report $target within 5 seconds, so start ended the call. Run $report to see why."]
+        }
+    }
+}
+
+test "a manager that is not there is named with what to install" {
+    for (platform, program, package) in [("linux", "systemctl", "systemd"), ("darwin", "launchctl", "launchd")] {
+        provide { Theatre } {
+            let (unit, _, _) = putting(platform)
+            put(unit, "x")?
+            for child in ["start", "stop", "restart"] {
+                let seen = provide { Plugin(stage(Scene { line: "service $child", platform: platform.clone(), missing: [program.clone()] })) } { play()? }
+                assert seen == refused("notes cannot find $program. Install $package, or run the command where it is available.")
+            }
+        }
+    }
+}
+
+// ── A cancelled run ─────────────────────────────────────────────────────────────────────────
+
+priv fn ended_quietly(s: Seen) -> bool { s.exit == 130 && s.out == "" }
+
+test "a run cancelled during a change, a read, the start window or an unload ends with 130 and keeps the record" {
+    for (platform, call) in [("linux", unit_verb("restart")), ("darwin", agent_call("bootstrap").replace(AGENT, "gui/1000 $PLIST"))] {
+        provide { Theatre } {
+            let (unit, state, _) = putting(platform)
+            let record = if platform == "linux" { RECORD.clone() } else { MAC_RECORD.clone() }
+            let during = provide { Plugin(stage(Scene { line: "service install", platform: platform.clone(), rules: [on(call, [Reply { cancels: true }])] })) } { play()? }
+            assert ended_quietly(during) && during.lines == ["Wrote $unit."]
+            assert during.calls[during.calls.len() - 1] == call && text_at(record).contains("\"committed\"") && is_there(unit)
+            let window = provide { Plugin(stage(Scene { line: "service restart", platform: platform.clone(), cancelled_at: .Some(100) })) } { play()? }
+            assert ended_quietly(window) && window.lines == [] && window.took == 100
+            let reading = provide { Plugin(stage(Scene { line: "service status", platform: platform.clone(), rules: [on(state, [Reply { cancels: true }])] })) } { play()? }
+            assert ended_quietly(reading) && reading.lines == [] && reading.calls == [state]
+            let before = text_at(record)
+            let unloading = provide { Plugin(stage(Scene { line: "service uninstall", platform: "darwin", rules: [on(PRINT, [code(0), code(0), Reply { cancels: true }])] })) } { play()? }
+            if platform == "darwin" { assert ended_quietly(unloading) && unloading.took == 500 && text_at(record) == before && is_there(unit) }
+        }
+    }
+}
+
+// ── No login session ────────────────────────────────────────────────────────────────────────
+
+priv fn logged_out(answer: u64) -> Vec<Rule> { [on(DOMAIN, [code(answer)]), on(PRINT, [code(answer)]), on(agent_call("bootout"), [code(answer)])] }
+
+test "with no login session an install waits for the next login, and a start is refused" {
+    for answer in [112u64, 113u64, 125u64] {
+        provide { Theatre } {
+            let s = Scene { line: "service install", platform: "darwin", rules: logged_out(answer) }
+            for how in ["written", "unchanged"] {
+                let seen = provide { Plugin(stage(s)) } { play()? }
+                assert seen.exit == 0 && seen.calls == [DOMAIN] && seen.took == 0
+                assert seen.out == "Installed com.acme.notes. It starts at the next login.\n  unit  $PLIST ($how)\n  note  There is no login session, so com.acme.notes starts when you log in.\n  next  Run notes service status after logging in to check on it.\n"
+            }
+            assert text_at(PLIST) == plist_in("/home/me") && text_at(MAC_RECORD).contains("\"committed\"")
+            for child in ["start", "restart"] {
+                let no = provide { Plugin(stage(Scene { line: "service $child", ..s.clone() })) } { play()? }
+                assert no.exit == 1 && no.calls == [DOMAIN] && no.lines == ["com.acme.notes cannot $child because there is no login session. Log in to start it."]
+            }
+            let state = provide { Plugin(stage(Scene { line: "service status", ..s.clone() })) } { play()? }
+            assert state.exit == 0 && state.out == "com.acme.notes: not loaded, starts at next login\n  unit  $PLIST\n  note  There is no login session, so com.acme.notes starts when you log in.\n"
+            let check = provide { Plugin(stage(Scene { line: "service status --check", ..s.clone() })) } { play()? }
+            assert check.exit == 1 && check.lines == ["com.acme.notes is not loaded because there is no login session. Log in to start it."]
+            let stop = provide { Plugin(stage(Scene { line: "service stop", ..s.clone() })) } { play()? }
+            assert stop.exit == 0 && stop.calls == [agent_call("bootout"), PRINT]
+            let gone = provide { Plugin(stage(Scene { line: "service uninstall", ..s.clone() })) } { play()? }
+            assert gone.exit == 0 && gone.lines == ["Removed $PLIST."] && !is_there(PLIST)
+        }
+    }
+}
+
+test "a session that cannot be read stops an install after its write" {
+    provide { Theatre } {
+        let odd = provide { Plugin(stage(Scene { line: "service install", platform: "darwin", rules: [on(DOMAIN, [code(5)])] })) } { play()? }
+        assert odd.exit == 1 && odd.out == "" && odd.calls == [DOMAIN] && odd.lines == ["Wrote $PLIST.", "$DOMAIN exited with 5. Run $DOMAIN to see why."]
+        let slow = provide { Plugin(stage(Scene { line: "service install", platform: "darwin", rules: [on(DOMAIN, [hang()])] })) } { play()? }
+        assert slow.exit == 1 && slow.took == 5000
+        assert slow.lines[1] == "launchctl did not report gui/1000 within 5 seconds, so install ended the call. Run $DOMAIN to see why."
+    }
+}

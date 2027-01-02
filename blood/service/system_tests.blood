@@ -1,0 +1,381 @@
+/// A system service: who may act on it, the account, what the author decides, the output and the words
+/// of every sentence that names a Command.
+namespace loom.service
+
+priv const SYS_UNIT: str = "/etc/systemd/system/com.acme.notes.service"
+priv const SYS_PLIST: str = "/Library/LaunchDaemons/com.acme.notes.plist"
+priv const SYS_RECORD: str = "/var/lib/loomcli/notes/installation/service.json"
+priv const SYS_SHOW: str = "systemctl show com.acme.notes.service --property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus"
+priv const SYS_PRINT: str = "launchctl print system/com.acme.notes"
+priv const AGAIN: str = "sudo notes service install --system --account svc"
+priv const SYS_LOG: str = "/var/log/notes/notes.log"
+
+priv fn root(line: str) -> Scene { Scene { line: line.clone(), user: 0, settings: allowed() } }
+
+priv fn sys_install() -> Scene { root("service install --system --account svc") }
+
+priv fn logged() -> Settings { Settings { output: "logs/notes.log", ..allowed() } }
+
+priv fn asks(platform: str, flag: str, path: str) -> str {
+    if platform == "linux" { "runuser -u svc -- /usr/bin/test $flag $path" } else { "sudo -n -u svc -- /bin/test $flag $path" }
+}
+
+priv fn lookup(platform: str) -> str {
+    if platform == "linux" { "getent passwd svc" } else { "dscl . -read /Users/svc RecordName UniqueID PrimaryGroupID NFSHomeDirectory" }
+}
+
+priv fn system_unit(program: str, folder: str, output: str) -> str {
+    let to = if output.is_empty() { "" } else { "StandardOutput=append:$output\nStandardError=append:$output\n" }
+    "[Unit]\nDescription=Keep notes in sync.\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=\"$program\" \"serve\" \"--port\" \"8080\"\nUser=svc\nWorkingDirectory=$folder\nRestart=always\nRestartSec=10\nSuccessExitStatus=130 143\n$to\n[Install]\nWantedBy=multi-user.target\n"
+}
+
+test "on Linux a system install looks the account up, checks it, makes its output and starts the unit" {
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(Scene { settings: logged(), ..sys_install() })) } { play()? }
+        assert seen.exit == 0 && seen.lines == ["Wrote $SYS_UNIT."]
+        assert seen.out == "Installed com.acme.notes and started it (pid 4120).\n  unit     $SYS_UNIT (written)\n  account  svc\n  output   $SYS_LOG\n  next     Run notes service status --system to check on it.\n"
+        assert text_at(SYS_UNIT) == system_unit("/opt/notes/bin/notes", "/var/lib/svc", SYS_LOG)
+        assert seen.calls == ["getent passwd svc", asks("linux", "-x", "/var/lib/svc"), asks("linux", "-x", "/opt/notes/bin/notes"), "systemctl daemon-reload", "systemctl enable com.acme.notes.service", "systemctl restart com.acme.notes.service", SYS_SHOW, SYS_SHOW]
+        assert seen.helpers.contains("chown -h 999:986 -- $SYS_LOG")
+        assert seen.heard == ["system svc /opt/notes/bin/notes - $SYS_LOG /var/lib/svc svc", "environment for svc /var/lib/svc", "installed com.acme.notes true"]
+        assert is_there(SYS_RECORD) && !is_there(RECORD) && text_at(SYS_LOG) == ""
+        // Root's own programs come from the system's folders, and the account sees `PATH` alone.
+        for c in Stage.played().calls {
+            assert value_of(c.env, "PATH") == .Some("/usr/bin:/bin:/usr/sbin:/sbin:/opt/tools")
+            assert (c.program == "runuser") == (c.env.len() == 1)
+        }
+    }
+}
+
+test "on macOS a daemon is enabled, unloaded and loaded, with the login variables launchd leaves out" {
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(Scene { platform: "darwin", variables: [("HOME", "/srv/home")], ..sys_install() })) } { play()? }
+        assert seen.exit == 0
+        assert seen.calls == [lookup("darwin"), asks("darwin", "-x", "/var/lib/svc"), asks("darwin", "-x", "/opt/notes/bin/notes"), "launchctl enable system/com.acme.notes", "launchctl bootout system/com.acme.notes", SYS_PRINT, "launchctl bootstrap system $SYS_PLIST", SYS_PRINT, SYS_PRINT]
+        assert text_at(SYS_PLIST).contains("  <key>UserName</key>\n  <string>svc</string>\n  <key>InitGroups</key>\n  <true/>\n")
+        assert text_at(SYS_PLIST).contains("    <key>HOME</key>\n    <string>/srv/home</string>\n    <key>LOGNAME</key>\n    <string>svc</string>\n    <key>USER</key>\n    <string>svc</string>\n")
+        for child in ["start", "restart"] {
+            let cold = provide { Plugin(stage(Scene { platform: "darwin", rules: [on(SYS_PRINT, [code(113), says("\tstate = running\n")])], ..root("service $child --system") })) } { play()? }
+            assert cold.exit == 0 && cold.calls[..3].to_vec() == [SYS_PRINT, "launchctl enable system/com.acme.notes", "launchctl bootstrap system $SYS_PLIST"]
+        }
+        let warm = provide { Plugin(stage(Scene { platform: "darwin", ..root("service restart --system") })) } { play()? }
+        assert warm.calls == [SYS_PRINT, "launchctl kickstart -k system/com.acme.notes", SYS_PRINT, SYS_PRINT]
+        let gone = provide { Plugin(stage(Scene { platform: "darwin", rules: [on(SYS_PRINT, [code(113)])], ..root("service uninstall --system") })) } { play()? }
+        assert gone.exit == 0 && gone.lines == ["Removed $SYS_PLIST."] && !is_there(SYS_PLIST)
+    }
+}
+
+test "on Linux the other Commands act on the system's manager" {
+    provide { Theatre } {
+        assert provide { Plugin(stage(sys_install())) } { play()? }.exit == 0
+        for (child, line) in [("start", "Started com.acme.notes (pid 4120)."), ("restart", "Restarted com.acme.notes (pid 4120).")] {
+            let seen = provide { Plugin(stage(root("service $child --system"))) } { play()? }
+            assert seen.lines == [line.clone()] && seen.calls == ["systemctl $child com.acme.notes.service", SYS_SHOW, SYS_SHOW]
+        }
+        assert provide { Plugin(stage(root("service stop --system"))) } { play()? }.calls == ["systemctl stop com.acme.notes.service"]
+        let refused = provide { Plugin(stage(Scene { rules: [on("systemctl stop com.acme.notes.service", [code(1)])], ..root("service stop --system") })) } { play()? }
+        assert refused.lines == ["systemctl stop com.acme.notes.service exited with 1. Run systemctl status com.acme.notes.service to see why."]
+        let gone = provide { Plugin(stage(root("service uninstall --system"))) } { play()? }
+        assert gone.lines == ["Removed $SYS_UNIT."] && gone.calls == ["systemctl stop com.acme.notes.service", "systemctl disable com.acme.notes.service", "systemctl daemon-reload"]
+        assert !is_there(SYS_UNIT) && !is_there(SYS_RECORD)
+    }
+}
+
+// ── Who may act, and for which account ──────────────────────────────────────────────────────
+
+test "the options are there only when the author allows a system service, and an install needs both" {
+    provide { Theatre } {
+        let none = provide { Plugin(stage(Scene { line: "service install --system --account svc" })) } { play()? }
+        assert none.exit == 2 && none.calls == []
+        for words in ["--system", "--account svc"] {
+            let seen = provide { Plugin(stage(root("service install $words"))) } { play()? }
+            assert seen.exit == 2 && seen.calls == [] && seen.lines[0].contains("--system") && seen.lines[0].contains("--account")
+        }
+        for name in ["-svc", "a/b", "", "a\u{7}b"] {
+            let seen = provide { Plugin(stage(root("service install --system --account=$name"))) } { play()? }
+            assert seen.exit == 2 && seen.calls == []
+            assert seen.lines == ["notes: Option \"--account\": Expected an account name with no \"/\" or space that does not start with \"-\"."]
+        }
+    }
+}
+
+test "every Command but status needs root, before the build is judged" {
+    provide { Theatre } {
+        for child in ["install", "uninstall", "start", "stop", "restart"] {
+            let line = if child == "install" { "service install --system --account svc" } else { "service $child --system" }
+            let seen = provide { Plugin(stage(Scene { line, settings: Settings { build: .Source, ..allowed() } })) } { play()? }
+            assert seen == refused("notes cannot $child a system service without root. Run the command again with sudo.")
+        }
+        // No path of a system service comes from the home.
+        let seen = provide { Plugin(stage(Scene { line: "service status --system", settings: allowed(), env: [("HOME", "me")] })) } { play()? }
+        assert seen.exit == 0 && seen.calls == [SYS_SHOW]
+    }
+}
+
+test "an account the database does not hold, or that can run nothing, is refused with nothing written" {
+    for (platform, reply) in [
+        ("linux", code(2)), ("linux", says("svc:x:999:986::home:/bin/sh\n")), ("linux", says("svc:x:999:986:::/bin/sh\n"))
+        ("darwin", code(56)), ("darwin", says("PrimaryGroupID: 20\nRecordName: svc\nUniqueID: 501\n"))
+    ] {
+        provide { Theatre } {
+            let seen = provide { Plugin(stage(Scene { platform: platform.clone(), rules: [on(lookup(platform), [reply.clone()])], ..sys_install() })) } { play()? }
+            assert seen == Seen { calls: [lookup(platform)], ..refused("There is no account svc that can run a service on this computer. Create the account, or name another one with --account.") }
+            assert !is_there(SYS_UNIT) && !is_there(SYS_PLIST)
+        }
+    }
+}
+
+test "a program that is no manager says what to check, and another code names the whole call" {
+    for (platform, program) in [("linux", "getent"), ("linux", "runuser"), ("linux", "stat"), ("darwin", "dscl"), ("darwin", "sudo"), ("darwin", "stat")] {
+        provide { Theatre } {
+            let seen = provide { Plugin(stage(Scene { platform: platform.clone(), missing: [program.clone()], ..sys_install() })) } { play()? }
+            assert seen.exit == 1 && !is_there(SYS_UNIT) && !is_there(SYS_PLIST)
+            assert seen.lines == ["notes cannot start $program. Check that it is installed and that root can run it, then run the command again."]
+            for call in [lookup(platform), asks(platform, "-x", "/opt/notes/bin/notes")] {
+                let odd = provide { Plugin(stage(Scene { platform: platform.clone(), rules: [on(call, [code(126)])], ..sys_install() })) } { play()? }
+                assert odd.exit == 1 && odd.lines == ["$call exited with 126. Run it as root to see why."]
+            }
+        }
+    }
+}
+
+test "the account has to be able to run the program and open a folder the author chose" {
+    for platform in ["linux", "darwin"] {
+        provide { Theatre } {
+            let s = Scene { platform: platform.clone(), settings: logged(), ..sys_install() }
+            let no = provide { Plugin(stage(Scene { rules: [on(asks(platform, "-x", "/opt/notes/bin/notes"), [code(1)])], ..s.clone() })) } { play()? }
+            assert no.exit == 1 && no.lines == ["svc cannot run /opt/notes/bin/notes. Install notes in a folder every account can open, such as /usr/local/bin, then run the command again."]
+            let script = provide { Plugin(stage(Scene { program: ["/usr/bin/node", "--flag", "/srv/main.js"], rules: [on(asks(platform, "-r", "/srv/main.js"), [code(1)])], ..s.clone() })) } { play()? }
+            assert script.exit == 1 && script.lines[0].starts_with("svc cannot run /srv/main.js.")
+            let closed = provide { Plugin(stage(Scene { choices: Choices { working_directory: .Some("/srv/notes") }, rules: [on(asks(platform, "-x", "/srv/notes"), [code(1)])], ..s.clone() })) } { play()? }
+            assert closed.exit == 1 && closed.lines == ["svc cannot open /srv/notes, which com.acme.notes runs from. Give svc access to that folder, then run the command again."]
+            assert !is_there(SYS_UNIT) && !is_there(SYS_PLIST) && !is_there(SYS_LOG) && !is_there("/Library/Logs/notes")
+        }
+    }
+    provide { Theatre } {
+        assert provide { Plugin(stage(Scene { rules: [on(asks("linux", "-x", "/var/lib/svc"), [code(1)])], ..sys_install() })) } { play()? }.exit == 0
+        assert text_at(SYS_UNIT) == system_unit("/opt/notes/bin/notes", "/", "")
+    }
+}
+
+test "a run that cannot tell who it runs as does nothing" {
+    provide { Theatre } {
+        for line in ["service status", "service install", "service stop --system"] {
+            let seen = provide { Plugin(stage(Scene { line: line.clone(), settings: allowed(), missing: ["id"] })) } { play()? }
+            assert seen == refused("notes cannot start id. Check that it is installed and that root can run it, then run the command again.")
+            let odd = provide { Plugin(stage(Scene { line: line.clone(), settings: allowed(), user: std.u32.MAX })) } { play()? }
+            assert odd == refused("id -u exited with 0. Run it as root to see why.")
+        }
+    }
+}
+
+// ── What the author decides ─────────────────────────────────────────────────────────────────
+
+test "the author's choices replace the program, the folder and the output, and a relative one is refused" {
+    provide { Theatre } {
+        let c = Choices { output: .Some("/srv/log/out.log"), working_directory: .Some("/srv/work"), program: .Some("/usr/local/bin/notes") }
+        let seen = provide { Plugin(stage(Scene { choices: c, settings: logged(), program: ["/opt/node", "/opt/main.js"], ..sys_install() })) } { play()? }
+        assert seen.exit == 0 && text_at(SYS_UNIT) == system_unit("/usr/local/bin/notes", "/srv/work", "/srv/log/out.log")
+        assert seen.calls[1..4].to_vec() == [asks("linux", "-x", "/var/lib/svc"), asks("linux", "-x", "/usr/local/bin/notes"), asks("linux", "-x", "/srv/work")]
+        assert is_there("/srv/log/out.log") && !is_there(SYS_LOG)
+    }
+    for c in [Choices { output: .Some("a.log") }, Choices { working_directory: .Some("") }, Choices { program: .Some("-x") }] {
+        provide { Theatre } {
+            let seen = provide { Plugin(stage(Scene { choices: c.clone(), ..sys_install() })) } { play()? }
+            assert seen.exit == 1 && !is_there(SYS_UNIT) && seen.lines[0].ends_with("is not an absolute path. Return an absolute path.")
+        }
+    }
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(Scene { part: .Fails, settings: logged(), ..sys_install() })) } { play()? }
+        assert seen.exit == 1 && seen.lines == ["notes runs as root only from /usr/local/bin."] && !is_there(SYS_UNIT) && !is_there("/var/log/notes")
+    }
+}
+
+test "a root service whose program another account can change gets a note, and another account's none" {
+    let passwd = on("getent passwd root", [says("root:x:0:0::/root:/bin/sh\n")])
+    provide { Theatre } {
+        put("/opt/notes/bin/notes", "x")?
+        let s = Scene { owners: [("/opt/notes", 1000)], rules: [passwd], ..root("service install --system --account root") }
+        let seen = provide { Plugin(stage(s)) } { play()? }
+        assert seen.exit == 0 && seen.out.contains("  note     An account other than root can change /opt/notes, so it can run a program of its own as root through com.acme.notes. Install notes in a folder that root alone can change, such as /usr/local/bin, then run sudo notes service install --system --account root again.\n")
+        assert seen.heard[0].contains(" /opt/notes/bin/notes /opt/notes - /root root")
+        let moved = provide { Plugin(stage(Scene { choices: Choices { program: .Some("/usr/bin/notes") }, ..s.clone() })) } { play()? }
+        assert moved.exit == 0 && !moved.out.contains("  note ")
+        assert provide { Plugin(stage(root("service uninstall --system"))) } { play()? }.exit == 0
+        let other = provide { Plugin(stage(Scene { owners: s.owners.clone(), ..sys_install() })) } { play()? }
+        assert other.exit == 0 && !other.out.contains("  note ") && other.heard[0].contains(" /opt/notes - ")
+    }
+}
+
+// ── The output ──────────────────────────────────────────────────────────────────────────────
+
+test "an output that root cannot keep for the account is refused before the unit is written" {
+    let s = Scene { settings: logged(), ..sys_install() }
+    provide { Theatre } {
+        std.sys.Fs.make_dir_all("/var/log/notes")?
+        let shared = provide { Plugin(stage(Scene { owners: [("/var/log/notes", 999)], ..s.clone() })) } { play()? }
+        assert shared.lines == ["notes cannot keep its service output in /var/log/notes, because an account other than root can change that folder. Give the folder to root and let only root write to it, then run the command again."]
+        put(SYS_LOG, "root's")?
+        let mine = "$SYS_LOG is not a file that svc owns. Remove it, then run the command again."
+        assert provide { Plugin(stage(s)) } { play()? }.lines == [mine.clone()]
+        // An answer that is no number belongs to nobody.
+        assert provide { Plugin(stage(Scene { rules: [on("stat -c %u -- $SYS_LOG", [says("?")])], ..s.clone() })) } { play()? }.lines == [mine.clone()]
+        std.sys.Fs.remove(SYS_LOG)?
+        put("/srv/elsewhere", "")?
+        std.sys.Fs.symlink("/srv/elsewhere", SYS_LOG)?
+        assert provide { Plugin(stage(Scene { owners: [(SYS_LOG, 999)], ..s.clone() })) } { play()? }.lines == [mine.clone()]
+        std.sys.Fs.remove(SYS_LOG)?
+        std.sys.Fs.make_dir_all(SYS_LOG)?
+        assert provide { Plugin(stage(Scene { owners: [(SYS_LOG, 999)], ..s.clone() })) } { play()? }.lines == [mine]
+        std.sys.Fs.remove_tree("/var/log/notes")?
+        put("/var/log/notes", "")?
+        assert provide { Plugin(stage(s)) } { play()? }.lines == ["Cannot create the service output folder /var/log/notes because a file sits where a folder is needed. Remove or rename the file, then run $AGAIN again."]
+        std.sys.Fs.remove("/var/log/notes")?
+        // The system decides who may write in its log folder, but not as the output's own.
+        let logs = [("/var/log", 104u32)]
+        assert provide { Plugin(stage(Scene { owners: logs.to_vec(), settings: Settings { output: "/var/log/notes.log", ..allowed() }, ..s.clone() })) } { play()? }.lines[0].starts_with("notes cannot keep its service output in /var/log,")
+        assert !is_there(SYS_UNIT) && !is_there(SYS_RECORD)
+        assert provide { Plugin(stage(Scene { owners: logs.to_vec(), ..s.clone() })) } { play()? }.exit == 0
+        put(SYS_LOG, "kept")?
+        let again = provide { Plugin(stage(Scene { owners: [(SYS_LOG, 999)], ..s.clone() })) } { play()? }
+        assert again.exit == 0 && text_at(SYS_LOG) == "kept" && !again.helpers.any({ h => h.starts_with("chown") })
+    }
+}
+
+test "a folder a link leads to is judged where it leads" {
+    provide { Theatre } {
+        std.sys.Fs.make_dir_all("/data/open")?
+        std.sys.Fs.symlink("../data/./open", "/srv/linked") catch {
+            _ => {
+                std.sys.Fs.make_dir_all("/srv")?
+                std.sys.Fs.symlink("../data/./open", "/srv/linked")?
+            }
+        }
+        let s = Scene { owners: [("/data/open", 1000)], settings: Settings { output: "/srv/linked/deep/notes.log", ..allowed() }, ..sys_install() }
+        assert provide { Plugin(stage(s)) } { play()? }.lines[0].starts_with("notes cannot keep its service output in /data/open,")
+        std.sys.Fs.symlink("/srv/round", "/srv/circle")?
+        std.sys.Fs.symlink("/srv/circle", "/srv/round")?
+        let round = provide { Plugin(stage(Scene { program: ["/srv/circle/notes"], ..sys_install() })) } { play()? }
+        assert round.exit == 0
+    }
+}
+
+test "an output file that cannot be given to the account is removed, and the install stops" {
+    let give = "chown -h 999:986 -- $SYS_LOG"
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(Scene { settings: logged(), rules: [on(give, [code(1)])], ..sys_install() })) } { play()? }
+        assert seen.exit == 1 && seen.lines == ["$give exited with 1. Run it as root to see why."] && !is_there(SYS_LOG) && !is_there(SYS_UNIT)
+    }
+}
+
+test "a start whose output file is gone names the install, and status reads the unit and not the settings" {
+    for (platform, unit, log) in [("linux", SYS_UNIT.clone(), SYS_LOG.clone()), ("darwin", SYS_PLIST.clone(), "/Library/Logs/notes/notes.log")] {
+        provide { Theatre } {
+            assert provide { Plugin(stage(Scene { platform: platform.clone(), settings: logged(), ..sys_install() })) } { play()? }.exit == 0
+            let seen = provide { Plugin(stage(Scene { platform: platform.clone(), user: 501, ..root("service status --system") })) } { play()? }
+            assert seen.exit == 0 && seen.calls.len() == 1 && seen.out == "com.acme.notes: running (pid 4120)\n  unit     $unit\n  account  svc\n  output   $log\n"
+            std.sys.Fs.remove(log)?
+            for child in ["start", "restart"] {
+                let no = provide { Plugin(stage(Scene { platform: platform.clone(), ..root("service $child --system") })) } { play()? }
+                assert no == refused("$log is missing, and only install creates it. Run $AGAIN.")
+            }
+        }
+    }
+}
+
+// ── Sentences that name a Command ───────────────────────────────────────────────────────────
+
+test "each refusal of a system service names the whole Command" {
+    provide { Theatre } {
+        let source = provide { Plugin(stage(Scene { settings: Settings { build: .Source, ..allowed() }, ..sys_install() })) } { play()? }
+        assert source == refused("notes is a source build, so it cannot install a service that would outlive it. Build it with loom build, then run the built notes service install --system --account svc with sudo.")
+        let bad = provide { Plugin(stage(Scene { variables: [("NAME", "a\u{7}b")], ..sys_install() })) } { play()? }
+        assert bad.lines == ["notes cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run $AGAIN again."]
+        let none = provide { Plugin(stage(root("service start --system"))) } { play()? }
+        assert none == refused("com.acme.notes is not installed as a system service. Run sudo notes service install --system --account <account> first.")
+        assert provide { Plugin(stage(sys_install())) } { play()? }.exit == 0
+        let idle = provide { Plugin(stage(Scene { rules: [on(SYS_SHOW, [says("ActiveState=inactive\n")])], ..root("service status --check --system") })) } { play()? }
+        assert idle.lines == ["com.acme.notes is inactive. Run sudo notes service start --system to start it."]
+        let loops = provide { Plugin(stage(Scene { rules: [on(SYS_SHOW, [says("ActiveState=activating\nSubState=auto-restart\nExecMainCode=1\nExecMainStatus=1\n")])], ..root("service start --system") })) } { play()? }
+        assert loops.lines == ["com.acme.notes started, then exited with 1, and systemd keeps restarting it. Run systemctl status com.acme.notes.service to see why, or sudo notes service stop --system to stop it."]
+        put(SYS_UNIT, "changed")?
+        let changed = provide { Plugin(stage(sys_install())) } { play()? }
+        assert changed.lines == ["$SYS_UNIT changed since notes service install wrote it, so install leaves it alone. Remove it, then run $AGAIN again."]
+        put(SYS_RECORD, "no")?
+        let damaged = provide { Plugin(stage(root("service uninstall --system"))) } { play()? }
+        assert damaged.lines == ["$SYS_RECORD cannot be read, so notes will not change the files it lists. Remove it and the files it lists, then run sudo notes service uninstall --system again."]
+    }
+}
+
+priv fn quiet_user(line: str) -> Scene { Scene { line: line.clone(), settings: allowed(), rules: [on(SHOW, [says("ActiveState=inactive\n")])] } }
+
+test "without --system a Command names the system service that is installed in its place" {
+    let note = "com.acme.notes is installed as a system service. Run notes service status --system to check on it."
+    provide { Theatre } {
+        assert provide { Plugin(stage(sys_install())) } { play()? }.exit == 0
+        for child in ["start", "stop", "restart", "uninstall"] {
+            assert provide { Plugin(stage(quiet_user("service $child"))) } { play()? } == refused("com.acme.notes is installed as a system service. Run sudo notes service $child --system.")
+        }
+        let seen = provide { Plugin(stage(quiet_user("service status"))) } { play()? }
+        assert seen.exit == 0 && seen.out == "com.acme.notes: not installed\n  unit  $UNIT\n  note  $note\n"
+        let check = provide { Plugin(stage(quiet_user("service status --check"))) } { play()? }
+        assert check.exit == 1 && check.out == seen.out && check.lines == [note.clone()]
+        // An application that allows none says nothing of it.
+        assert provide { Plugin(stage(Scene { line: "service stop" })) } { play()? } == refused("com.acme.notes is not installed. Run notes service install first.")
+        // A user service beside it is the one a Command means.
+        assert provide { Plugin(stage(Scene { line: "service install", settings: allowed() })) } { play()? }.exit == 0
+        assert provide { Plugin(stage(quiet_user("service uninstall"))) } { play()? }.lines == ["Removed $UNIT."] && is_there(SYS_UNIT)
+    }
+}
+
+priv fn renamed() -> Vec<loom.Edit> {
+    let out: Vec<loom.Edit> = []
+    for child in CHILDREN { out.push(loom.edit(IDENTITY, SYSTEM).on(["service", child.word()]).renamed("machine")) }
+    out.push(loom.edit(IDENTITY, ACCOUNT).on(["service", "install"]).renamed("as-user"))
+    out
+}
+
+priv fn hidden() -> Vec<loom.Edit> {
+    let out: Vec<loom.Edit> = [loom.edit(IDENTITY, ACCOUNT).on(["service", "install"]).host_only()]
+    for child in CHILDREN { out.push(loom.edit(IDENTITY, SYSTEM).on(["service", child.word()]).host_only()) }
+    out
+}
+
+test "a suggested Command types the options as the application renamed them" {
+    provide { Theatre } {
+        let s = Scene { settings: allowed(), ..root("service install --machine --as-user svc") }
+        let lost = provide { Plugin(stage(Scene { rules: [on("getent passwd svc", [code(2)])], ..s.clone() })), loom.Edits(renamed()) } { play()? }
+        assert lost.lines[0].ends_with("or name another one with --as-user.")
+        let seen = provide { Plugin(stage(s)), loom.Edits(renamed()) } { play()? }
+        assert seen.exit == 0 && seen.out.contains("Run notes service status --machine to check on it.")
+        let other = provide { Plugin(stage(quiet_user("service start"))), loom.Edits(renamed()) } { play()? }
+        assert other.lines == ["com.acme.notes is installed as a system service. Run sudo notes service start --machine."]
+    }
+}
+
+/// Makes one call of `install` by name, as an embedding host does.
+layer ByName: loom.App needs { loom.App, loom.Host } {
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["serve"] { return loom.App.dispatch(inv)? }
+        let options = std.json.Value.parse("{\"system\":true,\"account\":\"svc\"}") ?? .Null
+        let r = loom.call(inv.graph, inv.env, loom.Call { path: ["service", "install"], options, view: "json" })
+        loom.print(r.out)?
+        .Answered { exit: r.exit }
+    }
+    ..
+}
+
+test "options only a host can supply are never suggested, and the host's install names the manager's own report" {
+    for (platform, report) in [("linux", "systemctl status com.acme.notes.service"), ("darwin", SYS_PRINT.clone())] {
+        provide { Theatre } {
+            let note = "com.acme.notes is installed as a system service. Use the system service manager to control it."
+            let rules = [on(SYS_PRINT, [code(113), says("\tstate = running\n")])]
+            let seen = provide { Plugin(stage(Scene { platform: platform.clone(), rules: rules.to_vec(), ..root("serve") })), loom.Edits(hidden()), ByName } { play()? }
+            assert seen.exit == 0 && seen.out.contains("\"account\": \"svc\"") && seen.out.contains("\"statusCommand\": \"$report\"")
+            let user = Scene { platform: platform.clone(), line: "service start", settings: allowed() }
+            assert provide { Plugin(stage(user)), loom.Edits(hidden()) } { play()? } == refused(note)
+            let check = provide { Plugin(stage(Scene { line: "service status --check", rules: [on(SHOW, [says("ActiveState=inactive\n")]), on(PRINT, [code(113)])], ..user.clone() })), loom.Edits(hidden()) } { play()? }
+            assert check.exit == 1 && check.lines == [note.clone()]
+        }
+    }
+}

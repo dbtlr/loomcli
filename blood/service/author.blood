@@ -1,0 +1,76 @@
+/// What an application states about its service and what its own code may decide.
+namespace loom.service
+
+pub struct Settings {
+    /// The unit's reverse-DNS name, such as `com.acme.notes`.
+    pub label: str
+    /// The words the unit runs the application with, such as `["serve"]`.
+    pub run: Vec<str>
+    /// How this copy was built. `install` is refused for any but a distributed one, which the service
+    /// would outlive.
+    pub build: loom.version.Build = .Source
+    /// A file for stdout and stderr; empty for none. A relative one is under the home of a user
+    /// service, and a system service keeps its file name in the platform's log folder.
+    pub output: str = ""
+    /// Variables the unit copies from the environment `install` runs in, such as `PATH`. One that is
+    /// unset is left out. `sudo` drops most of them.
+    pub copy_env: Vec<str> = []
+    /// The manager's stop timeout in milliseconds. Set it above what the application needs to end.
+    pub stop_timeout: Option<u64> = .None
+    /// Whether an operator may install a system service, which starts at boot and runs as an account
+    /// they name.
+    pub system: bool = false
+    /// Whether root may install a user service in another user's home, as under `sudo` on macOS. The
+    /// unit then belongs to root, and its user needs root to change it.
+    pub allow_root_install: bool = false
+}
+
+/// The account a system service runs as, as the user database has it.
+@derive(std.Eq, std.Show)
+pub struct Account { pub name: str, pub home: str }
+
+/// What Loom chose for a system service, before anything is written.
+pub struct Chosen {
+    pub account: Account
+    /// The program that ran `install`.
+    pub program: str
+    /// The first folder or file that an account other than root can change on the way to a file of the
+    /// program.
+    pub changeable: Option<str>
+    pub output: Option<str>
+    pub working_directory: str
+}
+
+/// Absolute paths to use in place of the ones Loom chose.
+pub struct Choices {
+    pub output: Option<str> = .None
+    pub working_directory: Option<str> = .None
+    /// Replaces every word of the program that ran `install`. The `run` words follow it.
+    pub program: Option<str> = .None
+}
+
+/// A member an author adds to a result. Text, a number or a Boolean is also a row of the text view.
+pub struct Member { pub name: str, pub value: std.json.Value }
+
+/// An application's own part in its service. Each operation has an empty default, so a layer writes
+/// the ones it wants. `inv` holds the run's options and its graph. A failure ends the Command as any
+/// action's does.
+pub shareable service Author default Author.Nothing {
+    /// The variables the unit sets, which win over copied ones. Every account can read those of a system service, whose `account`
+    /// is given, and only the installing user and root those of a user service.
+    fn environment(inv: loom.Invocation, account: Option<Account>) -> Vec<(str, str)> fails { loom.Failure } { [] }
+    /// Decides each install of a system service, before anything is written.
+    fn system(inv: loom.Invocation, chosen: Chosen) -> Choices fails { loom.Failure } { Choices {} }
+    /// Work after an install, and what its result says beside Loom's members. The unit stays installed
+    /// when this fails.
+    fn installed(inv: loom.Invocation, result: Installed) -> Vec<Member> fails { loom.Failure } { [] }
+    /// More members for the status of an installed unit.
+    fn status(inv: loom.Invocation, result: Status) -> Vec<Member> fails { loom.Failure } { [] }
+    /// The text of `install`'s result in place of Loom's. Escape what it repeats with `loom.shown`.
+    fn install_text(result: Installed, members: Vec<Member>, c: loom.views.Context) -> Option<str> { .None }
+    /// The text of `status`'s result in place of Loom's.
+    fn status_text(result: Status, members: Vec<Member>, c: loom.views.Context) -> Option<str> { .None }
+}
+
+/// An application with nothing to add.
+pub layer Author.Nothing: Author {}

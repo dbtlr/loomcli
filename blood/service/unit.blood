@@ -1,0 +1,185 @@
+/// The unit files the plugin writes, a systemd unit and a launchd property list, and what an installed
+/// one says.
+///
+/// GUARANTEE: every value is quoted or escaped as its manager reads it. Values that hold a control
+/// character are refused before this, except a tab and a line break in an environment variable, which
+/// both files can spell.
+namespace loom.service
+
+priv struct UnitValues {
+    label: str
+    /// The program, and the words it runs with.
+    words: Vec<str>
+    working_directory: str
+    /// The account of a system service.
+    account: Option<str>
+    description: str
+    environment: Vec<(str, str)>
+    output: Option<str>
+    stop_timeout: Option<u64>
+}
+
+/// What an installed unit says of its account and its output.
+@derive(std.Eq, std.Show)
+priv struct UnitNames { account: Option<str> = .None, output: Option<str> = .None }
+
+// ── systemd ─────────────────────────────────────────────────────────────────────────────────
+
+/// A value with every `%` doubled, so systemd expands no specifier in it.
+priv fn without_specifiers(value: str) -> str { value.replace("%", "%%") }
+
+priv fn systemd_word(word: str) -> str { "\"${without_specifiers(word.replace("\\", "\\\\").replace("\"", "\\\""))}\"" }
+
+/// A word of `ExecStart`, where systemd expands dollar signs as well.
+priv fn exec_word(word: str) -> str { systemd_word(word.replace("$", "$$$$")) }
+
+/// A variable, whose tabs and line breaks are written as C escapes and whose dollar signs are literal.
+priv fn environment_line(name: str, value: str) -> str {
+    "Environment=${systemd_word("$name=$value").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")}"
+}
+
+priv fn systemd_unit(v: UnitValues) -> str {
+    let lines: Vec<str> = [
+        "[Unit]"
+        "Description=${without_specifiers(v.description)}"
+        "StartLimitIntervalSec=0"
+        ""
+        "[Service]"
+        "ExecStart=${std.text.join([exec_word(w) for w in v.words], " ")}"
+    ]
+    if v.account is .Some(a) { lines.push("User=${without_specifiers(a)}") }
+    lines.push("WorkingDirectory=${without_specifiers(v.working_directory)}")
+    lines.push("Restart=always")
+    lines.push("RestartSec=10")
+    lines.push("SuccessExitStatus=130 143")
+    for (name, value) in v.environment { lines.push(environment_line(name, value)) }
+    if v.output is .Some(path) {
+        // `append:` takes the rest of the line as a path, quotes and backslashes included.
+        lines.push("StandardOutput=append:${without_specifiers(path)}")
+        lines.push("StandardError=append:${without_specifiers(path)}")
+    }
+    if v.stop_timeout is .Some(ms) { lines.push("TimeoutStopSec=${ms}ms") }
+    lines.push("")
+    lines.push("[Install]")
+    lines.push(if v.account.is_some() { "WantedBy=multi-user.target" } else { "WantedBy=default.target" })
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// What a unit names, one directive to a line, as `install` writes it. White space around a name and
+/// its value does not count, the last assignment wins, and only the `[Service]` sections are read.
+priv fn named_in_unit(unit: str) -> UnitNames {
+    let in_service = false
+    let account = ""
+    let output = ""
+    for whole in unit.lines() {
+        let line = std.text.trim_bytes(whole, is_blank)
+        if line.starts_with("[") && line.ends_with("]") {
+            in_service = line == "[Service]"
+            continue
+        }
+        if !in_service { continue }
+        let at = line.find("=") ?? continue
+        let value = std.text.trim_bytes(line[at + 1..], is_blank)
+        match std.text.trim_bytes(line[..at], is_blank) {
+            "User" => { account = value }
+            "StandardOutput" => { output = std.text.strip_prefix(value, "append:") ?? "" }
+            _ => ()
+        }
+    }
+    UnitNames { account: stated(account), output: stated(output) }
+}
+
+priv fn stated(value: str) -> Option<str> { if value.is_empty() { .None } else { .Some(value.replace("%%", "%")) } }
+
+// ── launchd ─────────────────────────────────────────────────────────────────────────────────
+
+priv fn xml_text(value: str) -> str {
+    value.replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&apos;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv fn push_string(mut lines: Vec<str>, key: str, value: str) {
+    lines.push("  <key>$key</key>")
+    lines.push("  <string>${xml_text(value)}</string>")
+}
+
+priv fn push_true(mut lines: Vec<str>, key: str) {
+    lines.push("  <key>$key</key>")
+    lines.push("  <true/>")
+}
+
+priv fn push_number(mut lines: Vec<str>, key: str, value: u64) {
+    lines.push("  <key>$key</key>")
+    lines.push("  <integer>$value</integer>")
+}
+
+priv fn launchd_plist(v: UnitValues) -> str {
+    let lines: Vec<str> = [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
+        "<plist version=\"1.0\">"
+        "<dict>"
+    ]
+    push_string(mut lines, "Label", v.label)
+    lines.push("  <key>ProgramArguments</key>")
+    lines.push("  <array>")
+    for w in v.words { lines.push("    <string>${xml_text(w)}</string>") }
+    lines.push("  </array>")
+    push_string(mut lines, "WorkingDirectory", v.working_directory)
+    if v.account is .Some(a) {
+        push_string(mut lines, "UserName", a)
+        push_true(mut lines, "InitGroups")
+    }
+    push_true(mut lines, "RunAtLoad")
+    push_true(mut lines, "KeepAlive")
+    push_number(mut lines, "ThrottleInterval", 10)
+    if v.environment.len() > 0 {
+        lines.push("  <key>EnvironmentVariables</key>")
+        lines.push("  <dict>")
+        for (name, value) in v.environment {
+            lines.push("    <key>${xml_text(name)}</key>")
+            // An XML reader takes a literal carriage return for a line feed.
+            lines.push("    <string>${xml_text(value).replace("\r", "&#13;")}</string>")
+        }
+        lines.push("  </dict>")
+    }
+    if v.output is .Some(path) {
+        push_string(mut lines, "StandardOutPath", path)
+        push_string(mut lines, "StandardErrorPath", path)
+    }
+    if v.stop_timeout is .Some(ms) { push_number(mut lines, "ExitTimeOut", ms / 1000 + (if ms % 1000 > 0 { 1 } else { 0 })) }
+    lines.push("</dict>")
+    lines.push("</plist>")
+    "${std.text.join(lines, "\n")}\n"
+}
+
+/// The text [[xml_text]] wrote, `&` last so that no entity is read out of another's text.
+priv fn text_of_xml(value: str) -> str {
+    value.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&#13;", "\r").replace("&amp;", "&")
+}
+
+/// What stands before a key, and what follows it past the white space XML allows there.
+priv fn around_key(plist: str, key: str) -> Option<(str, str)> {
+    let parts = std.text.split_once(plist, "<key>$key</key>") ?? return .None
+    .Some((parts.before.clone(), std.text.trim_start(parts.after)))
+}
+
+priv fn string_at(plist: str, key: str) -> Option<str> {
+    let .Some((_, after)) = around_key(plist, key) else { return .None }
+    let value = std.text.strip_prefix(after, "<string>") ?? return .None
+    let end = value.find("</string>") ?? return .None
+    let text = value[..end].clone()
+    .Some(text_of_xml(text))
+}
+
+/// What a property list names, whatever white space sets its keys apart. The service's own variables
+/// are left out first, because their names are keys as well.
+priv fn named_in_plist(plist: str) -> UnitNames {
+    let keys = plist.clone()
+    if around_key(plist, "EnvironmentVariables") is .Some((before, after)) && after.starts_with("<dict>") {
+        let end = after.find("</dict>") ?? after.len()
+        keys = "$before${after[end..]}"
+    }
+    UnitNames { account: string_at(keys, "UserName"), output: string_at(keys, "StandardOutPath") }
+}
