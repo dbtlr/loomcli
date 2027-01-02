@@ -9,11 +9,11 @@ pub layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom
 pub struct Ran { pub exit: u8, pub out: str, pub err: str }
 
 /// Runs the words of `line`, which spaces separate. Use [[run_words]] for a word that holds one.
-pub fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+pub fn run(line: str) -> Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     run_words([w.clone() for w in line.split(" ") if !w.is_empty()])
 }
 
-pub fn run_words(words: Vec<str>) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+pub fn run_words(words: Vec<str>) -> Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let exit = loom.run([std.bytes.of_str(w) for w in words])

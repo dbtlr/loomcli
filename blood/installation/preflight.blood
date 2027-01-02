@@ -73,3 +73,35 @@ priv fn check_emptiable(path: str) needs { std.sys.Fs } fails { Error } {
         }
     }
 }
+
+/// Whether `kind` says that this run may not write, rather than that something went wrong.
+priv fn forbids(kind: std.sys.IoKind) -> bool { is_denied(kind) || (kind is .Other { code } && code == std.os.EROFS) }
+
+priv fn takes_entries(folder: str) -> bool needs { std.sys.Fs } fails { Error } {
+    probe(std.path.join(folder, "loom")) catch {
+        e => if kind_of(e) is .Some(kind) && forbids(kind) { return false } else { fail write_failure(folder, e) }
+    }
+    true
+}
+
+/// Whether this run may change the startup file at `path`, which [[inspect_startup_file]] read as
+/// text or as absent: it can write the file and the folder that holds it, or can create it. A file
+/// of another user counts as one it may not change, because replacing it would change its owner.
+/// That is asked by setting the mode the file already has, which only its owner and root may do, so
+/// root is never refused.
+pub fn may_change(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if !exists(path)? {
+        let folder = parent_of(path)
+        while !exists(folder)? && parent_of(folder) != folder { folder = parent_of(folder) }
+        return takes_entries(folder)?
+    }
+    let real = real_file(path)?
+    let fd = std.sys.Fs.open(real, .Append) catch { e => if forbids(e.kind) { return false } else { fail io(e) } }
+    let owned = try {
+        let mode = std.sys.Fs.stat_fd(fd)?.mode.to_u32() & PERMISSION_BITS
+        set_mode(fd, mode)?
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if owned is .Err(e) { if forbids(e.kind) { return false } else { fail io(e) } }
+    takes_entries(parent_of(real))?
+}

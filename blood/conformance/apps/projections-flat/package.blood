@@ -3,6 +3,7 @@ Package {
     entry: "projections_flat.main"
     deps: [
         Dep { name: "loom", caps: [] }
+        Dep { name: "loom.completion", caps: [] }
         Dep { name: "loom.config", caps: [] }
         Dep { name: "loom.help", caps: [] }
         Dep { name: "loom.manifest", caps: [] }

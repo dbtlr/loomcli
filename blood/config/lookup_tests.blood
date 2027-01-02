@@ -29,7 +29,7 @@ fn in_project(s: loom.config.Settings) -> loom.config.Settings {
 }
 
 /// Writes files that each hold their own path, and runs one line with `/h` as home.
-fn ran(files: Vec<str>, line: str, env: Vec<(str, str)> = []) -> loom.testing.Ran needs { loom.App, loom.Host, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+fn ran(files: Vec<str>, line: str, env: Vec<(str, str)> = []) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
     // The runs of one test share a file system.
     for path in ["/h", "/x", "/.app.json", "/named.json", "/env.json"] { std.sys.Fs.remove_tree(path) ?? () }
     for name in ["APP_CONFIG", "XDG_CONFIG_HOME"] { std.sys.Env.Test.unset(name) }

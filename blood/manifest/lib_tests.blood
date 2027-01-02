@@ -135,7 +135,7 @@ layer World = { loom.testing.World }
 
 struct Ran { exit: u8, out: str, err: str }
 
-fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
@@ -143,7 +143,7 @@ fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureContr
     Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
 }
 
-fn prints(line: str, command: str) -> bool needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn prints(line: str, command: str) -> bool needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     let r = run(line)
     r.exit == 0 && r.err.is_empty() && r.out == "$ENVELOPE$command\n}\n"
 }

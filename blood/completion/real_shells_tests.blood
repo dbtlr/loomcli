@@ -1,0 +1,102 @@
+/// The scripts in the real shells, each skipped where its shell is not installed.
+///
+/// A stand-in for the application answers with what [[answer]] gives for the words the script has to
+/// send, and only when it sent exactly those, so a word completes only when both sides agree.
+namespace loom.completion
+
+layer Real = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, Completer.Nothing }
+
+/// Where `program` is, when it is a file on `PATH`.
+priv fn found(program: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
+        let path = std.path.join(folder, program)
+        if folder.starts_with("/") && (std.sys.Fs.exists(path) ?? false) { return .Some(path) }
+    }
+    .None
+}
+
+/// The stand-in: each request is a file named for its words, which holds their answer.
+priv const STAND_IN: str = r#"#!/bin/sh
+here=${0%/*}
+[ "$1 $2 $3" = "completion __complete --" ] || exit 9
+shift 3
+name=
+for word in "$@"; do name="$name+$word"; done
+cat "$here/../answers/$name"
+"#
+
+/// Puts the stand-in in place, and answers what it says for the word `pa`.
+priv fn prepare(root: str, requests: Vec<Vec<str>>) -> str needs { std.sys.Fs, std.sys.Process, Completer } fails { std.sys.IoError } {
+    put("$root/bin/kit", STAND_IN)?
+    chmod("$root/bin/kit", 0o755)?
+    for words in requests { put("$root/answers/+${std.text.join(words, "+")}", answered(kit(), words))? }
+    shell(root, "$root/bin/kit", ["completion", "__complete", "--", "pa"])?
+}
+
+priv const PA: str = "paths\tWalkall paths.\n:4\n"
+
+/// What a shell prints, run with a home and a `PATH` of its own.
+priv fn shell(root: str, program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let env: Vec<str> = ["HOME=$root", "PATH=$root/bin:/usr/bin:/bin", "TERM=xterm", "LC_ALL=C"]
+    std.sys.Process.run_status(std.sys.Command { args: args.clone(), cwd: root.clone(), env: .Some(env), timeout_ns: 20_000_000_000, ..std.sys.command(program) })?.stdout
+}
+
+/// Calls the completion function as Bash does at the Tab key, for the words after `kit`.
+priv const BASH_DRIVER: str = r#". ./kit.bash
+COMP_WORDS=(kit "$@"); COMP_CWORD=$#; COMP_LINE="kit $*"; COMP_POINT=${#COMP_LINE}
+at=$(complete -p kit); at=${at##*-F }
+"${at%% *}" kit 2>/dev/null
+printf '%s\n' "${COMPREPLY[@]}"
+"#
+
+test "Bash loads its script and completes a word" {
+    provide { Real } {
+        let dir = std.r#test.TempDir.with_prefix("loom-bash")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        assert prepare(root, [["pa"], ["paths", "--format", "json"], ["cache", ""]])? == PA
+        let .Some(bash) = found("bash") else { return }
+        put("$root/kit.bash", bash_script("kit"))?
+        put("$root/driver", BASH_DRIVER)?
+        assert shell(root, bash, ["--norc", "driver", "pa"])? == "paths\n"
+        assert shell(root, bash, ["--norc", "driver", "paths", "--format", "json"])? == "json\njsonl\n"
+        assert shell(root, bash, ["--norc", "driver", "cache", ""])?.contains("clear")
+    }
+}
+
+/// Types into an interactive Zsh on a terminal of its own, presses Tab, and reads the line back.
+priv const ZSH_DRIVER: str = r#"zmodload zsh/zpty || exit 3
+zpty -b z zsh -f -i
+wait_for() { local all= part=; repeat 400; do while zpty -r -t z part; do all+=$part; done; [[ $all == *$1* ]] && { print -r -- "$all"; return }; sleep 0.025; done }
+zpty -w z "autoload -Uz compinit && compinit -D; . ./_kit; show() { print -r -- \"LINE[\$BUFFER]\"; BUFFER= }; zle -N show; bindkey '^]' show; print rea''dy"
+wait_for ready >/dev/null
+for line in "$@"; do
+    zpty -w -n z "$line"$'\t\x1d'
+    wait_for ']' | tr '\r' '\n' | grep -ao 'LINE\[[^]]*\]'
+done
+"#
+
+test "Zsh loads its script and completes a word" {
+    provide { Real } {
+        let dir = std.r#test.TempDir.with_prefix("loom-zsh")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        assert prepare(root, [["pa"], ["paths", "--qu"]])? == PA
+        let .Some(zsh) = found("zsh") else { return }
+        put("$root/_kit", zsh_script("kit"))?
+        put("$root/driver", ZSH_DRIVER)?
+        assert shell(root, zsh, ["-f", "driver", "kit pa", "kit paths --qu"])? == "LINE[kit paths ]\nLINE[kit paths --quiet ]\n"
+    }
+}
+
+test "Fish loads its script and completes a word" {
+    provide { Real } {
+        let dir = std.r#test.TempDir.with_prefix("loom-fish")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        assert prepare(root, [["pa"], ["paths", "--format", "json"]])? == PA
+        let .Some(fish) = found("fish") else { return }
+        put("$root/kit.fish", fish_script("kit"))?
+        assert shell(root, fish, ["--no-config", "-c", ". ./kit.fish; complete -C 'kit pa'; complete -C 'kit paths --format json'"])? == "paths\tWalkall paths.\njson\njsonl\n"
+    }
+}

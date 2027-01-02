@@ -1,0 +1,18 @@
+/// `loom.completion`: the `completion` Command, which prints a completion script for each shell,
+/// answers what the scripts ask, and installs them.
+///
+/// The Bash, Zsh, Fish and PowerShell scripts are ported from Cobra under the Apache License,
+/// Version 2.0, in `licenses/`.
+Package {
+    name: "loom.completion"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    test_deps: [Dep { name: "loom.testing", caps: [] }]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.help", caps: [] }
+        Dep { name: "loom.installation", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+    ]
+}

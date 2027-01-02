@@ -53,7 +53,7 @@ layer Interrupted: std.sys.Signals needs { std.sys.Signals, std.sys.Signals.Test
 struct Ran { exit: u8, out: str }
 
 fn run_paged(line: str, pager: str) -> Ran needs {
-    loom.App, loom.Host, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl
+    loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl
 } {
     // The name whose size the layer asks for has to exist.
     std.sys.Fs.make_dir_all("/dev") ?? ()

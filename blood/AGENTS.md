@@ -17,7 +17,7 @@ An experimental port of Loom CLI. Start with the repository's [AGENTS.md](../AGE
 | A validator | The `loom.Value` trait on the type an input reads; bounds are attributes of the field |
 | A plugin setting, a view or an encoder an author supplies | A trait implementation chosen by type, or a parameter of the plugin's layer. Never a stored function |
 | An application's `main` | `provide { loom.Host, Live, plugins.. } { loom.main_with_args() }`, which lists everything the program may touch |
-| `finally` blocks and `signal` under Ctrl-C | `loom.main_on_signals()` with `loom.SignalHost`, which cancels the run's scope, and `defer`. `main_with_args` ends at once, as every Blood program does |
+| `finally` blocks and `signal` under Ctrl-C | `loom.main_on_signals()`, which cancels the run's scope, and `defer`. `main_with_args` ends at once, as every Blood program does |
 | Aborting one run | Cancelling the `scope` it runs in. An action fails with `loom.Failure.cancelled()` |
 | The host | The narrowest `std.sys.*` service, replaced in tests with its `Capture`, `Test` or `MemFs` layer |
 

@@ -1,0 +1,58 @@
+/// The values an author's own code offers when an operator presses Tab.
+namespace loom.completion
+
+/// The input a value is asked for, by the name its author declared it under.
+@derive(std.Eq, std.Show)
+pub enum Input { Option { name: str }, Argument { name: str } }
+
+/// One question of a shell.
+pub struct Ask {
+    /// The Command the words reached, from the root.
+    pub command: Vec<str>
+    pub input: Input
+    /// What is typed of the value so far, without a spelling attached to it. Offered values that do
+    /// not start with it are dropped.
+    pub word: str
+    /// What the earlier words supplied. Nothing was read from a variable or a file, and nothing was
+    /// checked.
+    pub typed: loom.Parsed
+}
+
+/// The words typed for an argument so far. A byte that is not text reads as `\xNN`.
+pub fn Ask.argument(a: Ask, name: str) -> Vec<str> {
+    for b in a.typed.arguments { if b.name == name { return [loom.display_word(w) for w in b.words] } }
+    []
+}
+
+/// The words typed for an option, in the order they were given.
+pub fn Ask.option(a: Ask, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in a.typed.options {
+        if h.name != name { continue }
+        for v in h.values {
+            match v {
+                .Word { bytes } => out.push(loom.display_word(bytes))
+                .Words { all } => for w in all { out.push(loom.display_word(w)) }
+                _ => ()
+            }
+        }
+    }
+    out
+}
+
+/// A value to offer, and what a shell that shows descriptions prints beside it.
+@derive(std.Eq, std.Show)
+pub struct Candidate { pub value: str, pub description: str = "" }
+
+/// An author's values for inputs whose type cannot list them. An application lists its own layer,
+/// which may need services, in place of [[Completer.Nothing]].
+///
+/// It is asked only for a value whose type names no closed set, and it runs while an operator waits
+/// for the Tab key, so it should answer fast.
+pub shareable service Completer default Completer.Nothing {
+    /// The values for one input, or `.None` for an input it knows nothing of, which then follows its
+    /// [[Hint]]. A failure offers nothing and is logged.
+    fn values(ask: Ask) -> Option<Vec<Candidate>> fails { loom.Failure }
+}
+
+pub layer Completer.Nothing: Completer { fn values(_: Ask) -> Option<Vec<Candidate>> fails { loom.Failure } { .None } }

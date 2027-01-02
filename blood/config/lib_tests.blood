@@ -79,7 +79,7 @@ fn write(path: str, text: str) needs { std.sys.Fs } {
 }
 
 /// Runs a line with `.app.json` holding `json`.
-fn with_file(json: str, line: str) -> loom.testing.Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn with_file(json: str, line: str) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     write(".app.json", json)
     loom.testing.run(line)
 }

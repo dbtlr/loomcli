@@ -95,7 +95,7 @@ struct Ran { exit: u8, out: str, err: str }
 
 layer World = { std.sys.Stdio.Capture, std.sys.MemFs, loom.NoTerminal, std.Log.Null, std.sys.Env.Test, loom.Out.Live, Live, Version, Hint }
 
-fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
@@ -165,5 +165,16 @@ test "a cancelled run starts nothing and says nothing" {
             ran = run("--version")
         }
         assert ran.out == "notes 1\n"
+    }
+}
+
+test "print closes a color an operator's word left open before it ends the line" {
+    provide { std.sys.Stdio.Capture, loom.Out.Live } {
+        let s = loom.Screens.plain()
+        s.out.renderer.capabilities.color = true
+        loom.Out.settle(s)
+        loom.print("a\u{1b}[31mb")?
+        loom.print("ended\n")?
+        assert std.sys.Stdio.Capture.stdout_text()? == "a\u{1b}[31mb\u{1b}[39m\nended\n"
     }
 }

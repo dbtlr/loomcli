@@ -1,0 +1,216 @@
+/// The `__complete` protocol, byte for byte, as the reference's own suite states it.
+namespace loom.completion
+
+priv const GLOBALS: str = "--file\tThe document.\n--color\tColor output.\n--no-color\tColor output.\n--help\tShow this help.\n"
+
+test "a Command's place offers the children a listing names, each description on one line" {
+    provide { Completer.Nothing } {
+        let g = kit()
+        assert answered(g, [""]) == "paths\tWalkall paths.\nkeys\tList keys.\ncache\n:4\n"
+        assert answered(g, []) == answered(g, [""])
+        assert answered(g, ["cache", ""]) == "clear\tClear.\nlist\tList entries.\n:4\n"
+        assert answered(g, ["p"]) == "paths\tWalkall paths.\n:4\n"
+        for prefix in ["l", "d", "f"] { assert answered(g, [prefix.clone()]) == ":4\n" }
+        // They still route.
+        assert answered(g, ["ls", "--"]) == "$GLOBALS:4\n"
+        assert answered(g, ["debug", "--d"]) == "--dump\tDump.\n:4\n"
+        assert answered(g, ["fetch", "--d"]) == "--deep\tDeep.\n:4\n"
+        assert answered(g, ["--help", ""]) == answered(g, [""])
+    }
+}
+
+test "a description reads each line break as a space and loses every control character" {
+    provide { Completer.Nothing } {
+        let g = loom.Graph { name: "app", root: group("", "", [leaf("one", "Line\u{7} one.\r\nLine two."), leaf("two", "\tTwo.\u{2029}More."), leaf("five", "\t")]) }
+        assert answered(g, [""]) == "one\tLine one. Line two.\ntwo\tTwo. More.\nfive\n:4\n"
+    }
+}
+
+test "an option's place offers long spellings, and letters after a lone hyphen" {
+    provide { Completer.Nothing } {
+        let g = kit()
+        assert answered(g, ["paths", "--"]) == "$GLOBALS--format\tThe view.\n--field\tA field.\n--quiet\tSay less.\n:4\n"
+        assert answered(g, ["paths", "-"]) == "--file\tThe document.\n--color\tColor output.\n--no-color\tColor output.\n--help\tShow this help.\n-h\tShow this help.\n--format\tThe view.\n-f\tThe view.\n--field\tA field.\n--quiet\tSay less.\n-q\tSay less.\n:4\n"
+        assert answered(g, ["paths", "--n"]) == "--no-color\tColor output.\n:4\n"
+        assert answered(g, ["paths", "-q"]) == ":4\n"
+    }
+}
+
+test "an option is offered again only while another one adds something" {
+    provide { Completer.Nothing } {
+        let g = kit()
+        assert answered(g, ["paths", "--format", "json", "-q", "--f"]) == "--file\tThe document.\n--field\tA field.\n:4\n"
+        assert answered(g, ["paths", "--field", "a", "--fi"]) == "--file\tThe document.\n--field\tA field.\n:4\n"
+        assert answered(g, ["--file", "x", "paths", "--fi"]) == "--field\tA field.\n:4\n"
+        assert answered(g, ["backups", "-vv", "--verbose", "--v"]) == "--verbose\tSay more.\n:4\n"
+        let marked = app_of(loom.CommandNode { options: [
+            loom.OptionNode { kind: .Count, mark: .Verbose, short: "v", ..option("verbose", "") }, loom.OptionNode { kind: .Count, mark: .Quiet, short: "q", ..option("quiet", "") }
+        ], ..leaf("go", "") })
+        assert answered(marked, ["go", "-v", "--v"]) == "--verbose\n:4\n"
+        assert answered(marked, ["go", "-vv", "--v"]) == ":4\n" && answered(marked, ["go", "-v", "--verbose", "--v"]) == ":4\n"
+        assert answered(marked, ["go", "--q"]) == "--quiet\n:4\n" && answered(marked, ["go", "-q", "--q"]) == ":4\n"
+    }
+}
+
+test "an exclusive rule closes its other options once one claims it" {
+    provide { Completer.Nothing } {
+        let g = app_of(loom.CommandNode {
+            options: [switch("json", ""), option("view", ""), loom.OptionNode { kind: .Boolean { polarity: .Both }, ..option("tint", "") }]
+            groups: [loom.OptionGroup { kind: .Exclusive, members: ["json", "view", "tint"] }], ..leaf("go", "")
+        })
+        assert answered(g, ["go", "--json", "--"]) == ":4\n"
+        // A flag at the value it has when it is left out claims nothing.
+        assert answered(g, ["go", "--no-tint", "--"]) == "--json\n--view\n:4\n"
+    }
+}
+
+test "visible aliases stand in for a name that does not match, and hidden ones never do" {
+    provide { Completer.Nothing } {
+        let list = loom.CommandNode { aliases: ["ls"], visible_aliases: ["entries"], ..leaf("list", "") }
+        list.options = [loom.OptionNode { visible_aliases: ["colour"], kind: .Boolean { polarity: .Both }, ..option("tint", "T") }, loom.OptionNode { cli: false, ..option("host", "") }]
+        let g = app_of(list)
+        assert answered(g, ["e"]) == "entries\n:4\n" && answered(g, ["l"]) == "list\n:4\n"
+        assert answered(g, ["list", "--c"]) == "--colour\tT\n:4\n" && answered(g, ["list", "--no-c"]) == "--no-colour\tT\n:4\n"
+        assert answered(g, ["list", "--h"]) == ":4\n"
+    }
+}
+
+test "a value follows its lead, and a value that may be left out is offered only when attached" {
+    provide { Completer.Nothing } {
+        let g = kit()
+        assert answered(g, ["paths", "--format", ""]) == "json\njsonl\ntable\n:4\n"
+        assert answered(g, ["paths", "-f", "t"]) == "table\n:4\n"
+        assert answered(g, ["paths", "--format=j"]) == "--format=json\n--format=jsonl\n:4\n"
+        assert answered(g, ["paths", "--format=x"]) == ":4\n"
+        assert answered(g, ["backups", "--backup=n"]) == "--backup=none\n--backup=numbered\n:4\n"
+        assert answered(g, ["backups", "-bn"]) == "-bnone\n-bnumbered\n:4\n"
+        assert answered(g, ["backups", "--backup", ""]) == "disk\ntape\n:4\n"
+        assert answered(g, ["--file=doc"]) == "--file=\n:0\n" && answered(g, ["--file="]) == ":0\n"
+    }
+}
+
+test "a value a shell cannot hold is left out, and so is one it would expand" {
+    provide { Completer.Nothing } {
+        assert answered(kit(), ["keys", ""]) == "plain\n$$(touch sentinel)\n`touch sentinel`\n;touch sentinel\n:4\n"
+        assert answered(kit(), ["ls", "$$"]) == "$$(touch sentinel)\n:4\n"
+        let g = app_of(loom.CommandNode { options: [loom.OptionNode { schema: one_of(["", "~", "~root", "a~b"]), ..option("v", "") }], ..leaf("one", "") })
+        assert answered(g, ["one", "--v="]) == "--v=~\n--v=~root\n--v=a~b\n:4\n"
+        assert answered(g, ["one", "--v", ""]) == "a~b\n:4\n"
+    }
+}
+
+test "files, a passthrough and a wrong line leave the shell to itself or offer nothing" {
+    provide { Completer.Nothing, std.Log.Null } {
+        let g = kit()
+        assert answered(g, ["--file", ""]) == ":0\n" && answered(g, ["paths", "--", "x"]) == ":0\n"
+        assert answered(g, ["nope", ""]) == ":1\n" && answered(g, ["paths", "--bogus", ""]) == ":1\n"
+        assert answered(g, ["$$(touch sentinel)", ""]) == ":1\n"
+        // Words that are not text, before the cursor and under it.
+        assert answer(g, [std.bytes.of_str("paths"), [0xff]])? == ":0\n"
+        assert answer(g, [[0xff], []])? == ":1\n"
+        assert answer(g, [std.bytes.of_str("keys"), std.bytes.of_str("--file"), [0xff], std.bytes.of_str("p")])? == "plain\n:4\n"
+    }
+}
+
+priv fn hinted_app() -> loom.Graph {
+    let go = loom.CommandNode { options: [option("a", ""), option("b", ""), option("c", ""), option("d", "")], arguments: [argument("what")], ..leaf("go", "Go.") }
+    assert hint_option(mut go, "a", .Files) && hint_option(mut go, "b", .Extensions(["json", "tar.gz"])) && hint_option(mut go, "c", .Directories)
+    assert hint_option(mut go, "d", .Nothing) && !hint_option(mut go, "z", .Nothing)
+    assert hint_argument(mut go, "what", .Commands) && !hint_argument(mut go, "z", .Files)
+    go.arguments[0].variadic = true
+    loom.Graph { name: "app", root: group("", "", [go, group("box", "", [leaf("open", "Open.")])]) }
+}
+
+test "a hint tells the shell which files to offer, and a lead goes ahead of them" {
+    provide { Completer.Nothing } {
+        let g = hinted_app()
+        assert answered(g, ["go", "--a", ""]) == ":0\n"
+        assert answered(g, ["go", "--b", "x"]) == "json\ntar.gz\n:8\n" && answered(g, ["go", "--b=x"]) == "--b=\njson\ntar.gz\n:8\n"
+        assert answered(g, ["go", "--c", ""]) == ":16\n" && answered(g, ["go", "--c="]) == "--c=\n:16\n"
+        assert answered(g, ["go", "--d", ""]) == ":4\n"
+        assert answered(g, ["go", ""]) == "go\tGo.\nbox\n:4\n"
+        assert answered(g, ["go", "box", ""]) == "open\tOpen.\n:4\n" && answered(g, ["go", "nope", ""]) == ":4\n"
+    }
+}
+
+priv fn wrong(value: str, identity: str) -> loom.Extension { loom.Extension { identity: identity.clone(), value: std.json.Value.parse(value) ?? .Null } }
+
+test "a hint that cannot be used is reported on the first run, with its node" {
+    let g = hinted_app()
+    g.globals = [loom.OptionNode { extensions: [wrong(r#"{"commands":true}"#, INPUT)], ..option("all", "") }]
+    let _ = g.command_mut(["box", "open"]) { mut c =>
+        c.arguments = [loom.ArgumentNode { extensions: [wrong(r#"{"extensions":[".json"]}"#, ARGUMENT)], ..argument("what") }]
+    }
+    provide { Memory, Live(g), Plugin } {
+        let ran = loom.testing.run("go")
+        assert ran.exit == 1
+        assert ran.err.starts_with("app: The value of \"@loomcli/plugins/completion/input\" on global option \"all\" is no completion hint. Build it with loom.completion.Hint.\napp: The value of \"@loomcli/plugins/completion/argument\" on argument \"what\" of Command \"box open\" is no completion hint. Supply file extensions without a leading dot.")
+    }
+}
+
+/// An author's values, which read a file the application keeps.
+layer Tasks: Completer needs { std.sys.Fs } {
+    fn values(ask: Ask) -> Option<Vec<Candidate>> fails { loom.Failure } {
+        let at = std.text.join(ask.command, " ")
+        match ask.input {
+            .Argument { name } => if at == "show" && name == "task" {
+                let listed = std.sys.Fs.read_text("/tasks") catch { _ => fail loom.Failure.fatal("Cannot read the tasks.") }
+                return .Some([Candidate { value: "${std.text.join(ask.option("project"), "+")}$line", description: "In ${ask.word}." } for line in listed.lines()])
+            }
+            .Option { name } => if name == "project" { return .Some([Candidate { value: "a b" }, Candidate { value: "x\ny" }, Candidate { value: "" }]) }
+        }
+        .None
+    }
+}
+
+test "an author's completer answers for its own inputs, with services of its own" {
+    let show = loom.CommandNode {
+        options: [loom.OptionNode { declared: "project", ..option("in", "") }, loom.OptionNode { schema: one_of(["json"]), ..option("project", "") }, option("other", "")]
+        arguments: [argument("task"), argument("rest")], ..leaf("show", "")
+    }
+    provide { std.sys.MemFs, Tasks, std.Log.Sim } {
+        put("/tasks", "one\ntwo\n")?
+        let g = app_of(show)
+        assert answered(g, ["show", "--project", "json", "jsono"]) == "jsonone\tIn jsono.\n:4\n"
+        assert answered(g, ["show", ""]) == "one\tIn .\ntwo\tIn .\n:4\n"
+        // It knows a renamed option by its own name, a control character drops a value, and the lead stays.
+        assert answered(g, ["show", "--in="]) == "--in=a b\n:4\n"
+        // A closed set goes first, and an input it does not know follows its hint.
+        assert answered(g, ["show", "--project", ""]) == "json\n:4\n"
+        assert answered(g, ["show", "--other", ""]) == ":0\n" && answered(g, ["show", "one", ""]) == ":0\n"
+        std.sys.Fs.remove("/tasks")?
+        assert answer(g, words_of(["show", ""]))? == ":1\n"
+        let events = std.sim.Log.drain()
+        assert events.len() == 1 && events[0].msg == "A completer failed, so completion offered no values."
+    }
+}
+
+test "the hidden Command answers words that look like options of its own run" {
+    provide { Memory, Live(kit()), Plugin } {
+        assert loom.testing.run_words(["completion", "__complete", "--", "paths", "--format="]).out == "--format=json\n--format=jsonl\n--format=table\n:4\n"
+        assert loom.testing.run_words(["completion", "__complete", "--", "--help", "pa"]).out == "paths\tWalkall paths.\n:4\n"
+        assert loom.run([std.bytes.of_str("completion"), std.bytes.of_str("__complete"), std.bytes.of_str("--"), [0xff, 0x0a]]) == 0
+        let all = loom.testing.run_words(["completion", "__complete", "--", "completion", ""])
+        assert all.exit == 0 && all.out == "bash\tPrint the Bash completion script.\nzsh\tPrint the Zsh completion script.\nfish\tPrint the Fish completion script.\nnu\tPrint the Nushell completion script.\npowershell\tPrint the PowerShell completion script.\ninstall\tInstall completion for your shell.\nupdate\tBring installed completion up to date with this version.\nuninstall\tRemove completion from your shell.\n:4\n"
+        assert loom.testing.run_words(["completion", "__complete", "--", "completion", "install", ""]).out == "bash\nzsh\nfish\npwsh\nnu\n:4\n"
+    }
+}
+
+test "no typed line traps, and no offered word holds a control character" (seed: u64, mut t: std.Tape) {
+    let pool: [str; 20] = [
+        "paths", "keys", "backups", "cache", "completion", "--", "-", "", "--format", "--format=", "-f", "-fj", "-bn", "--backup=", "-vq", "--field=\u{e9}"
+        "\u{1b}[31m", "a\nb", "\u{2028}", "-\u{e9}"
+    ]
+    let line: Vec<Vec<u8>> = []
+    for _ in 0..t.pick(7) {
+        let w = std.bytes.of_str(pool[t.pick(20)])
+        if t.pick(8) == 0 { w.push(0xff) }
+        line.push(w)
+    }
+    provide { Completer.Nothing, std.Log.Null } {
+        let text = answer(kit(), line)?
+        let lines = text.lines()
+        assert lines[lines.len() - 1].starts_with(":")
+        for l in lines { for c: u32 in l.chars() { assert c == '\t' || !is_control(c) } }
+    }
+}

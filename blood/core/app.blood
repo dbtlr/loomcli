@@ -130,7 +130,7 @@ pub service App {
     fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
     /// A better sentence for a failure, in place of its own.
     fn explain(f: Failure, inv: Invocation) -> Option<str> { .None }
-    /// Lines to print under a failure.
+    /// Lines to print under a failure. A plugin puts its own ahead of those of the layers inside it.
     fn hints(f: Failure, inv: Invocation) -> Vec<str> { [] }
     /// A failure in the encoding the run selected, as one line for stderr.
     fn encode(media_type: str, form: FailureForm) -> Option<str> { .None }
@@ -146,9 +146,16 @@ pub fn graph() -> Graph needs { App } {
     g
 }
 
-/// What a run uses of the system. An application's `main` provides it, and so does nothing else, so
-/// its `needs` states everything the program may touch.
-pub layer Host = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Tty.Live, std.Log.Null, Out.Live, LogLines }
+/// What every run uses of the system.
+pub layer System = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Tty.Live, std.Log.Null, Out.Live, LogLines }
+
+/// The system for an application's `main`: what every run uses, and what plugins and actions may ask
+/// for on top. A service nothing asks for adds nothing to the program, and the `caps` of its package
+/// see only those something does.
+pub layer Host = {
+    System
+    std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Poll.Live, std.tasks.PoolTasks
+}
 
 /// A process with no terminal, for a run in memory.
 pub layer NoTerminal: std.sys.Tty {
@@ -160,14 +167,14 @@ pub layer NoTerminal: std.sys.Tty {
 priv fn no_terminal() -> std.sys.IoError { std.sys.IoError { path: "/dev/tty", kind: .NotFound } }
 
 /// Runs the program's own arguments and answers its exit code.
-pub fn main_with_args() -> u8 needs { App, Host } {
+pub fn main_with_args() -> u8 needs { App, System } {
     run([std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()])
 }
 
 /// Runs one command line and answers its exit code.
-pub fn run(words: [Vec<u8>]) -> u8 needs { App, Host } { run_as(words, false) }
+pub fn run(words: [Vec<u8>]) -> u8 needs { App, System } { run_as(words, false) }
 
-priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, Host } {
+priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, System } {
     let g = graph()
     if g.faults.len() > 0 {
         for f in g.faults { Out.write(.Err, loom.style.escape("${escape_controls(g.name)}: $f\n")) catch { Failure { .. } => return 1 } }
@@ -192,7 +199,7 @@ priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, Host } {
 
 /// Fills the inputs from every source and settles the view. Answers the options a higher source beat.
 /// A configuration file that fails is kept, so help can still answer before it is reported.
-priv fn settle(mut inv: Invocation, terminal: bool) -> Vec<str> needs { App, Host } {
+priv fn settle(mut inv: Invocation, terminal: bool) -> Vec<str> needs { App, System } {
     if inv.graph.at(inv.path) is .Some(c) {
         if c.result is .Some(r) { inv.view = if terminal { r.default.clone() } else { r.piped.clone() } }
     }
@@ -271,7 +278,7 @@ priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> O
     if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
     let c = grammar.commands[inv.parsed.command]
     if !c.action {
-        fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command) })
+        fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command), escapable: inv.parsed.escapable.clone() })
     }
     if inv.unconfigured is .Some(f) { fail f.clone() }
     let issues = input_issues(inv)

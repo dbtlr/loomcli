@@ -33,7 +33,7 @@ layer Live: loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
 
 layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
 
-fn run(line: str) -> (u8, str) needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> (u8, str) needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
@@ -69,7 +69,7 @@ test "a source that cannot be read says which one and why" {
 test "every failure code is the reference's" {
     let pairs: [(loom.Fault, str); 7] = [
         (.UnknownCommand { word: "", candidates: [] }, "unknown-command")
-        (.MissingSubcommand { path: [], candidates: [] }, "missing-subcommand")
+        (.MissingSubcommand { path: [], candidates: [], escapable: .None }, "missing-subcommand")
         (.Misplaced { spelling: "", commands: [] }, "misplaced-option")
         (.MissingValue { spelling: "", stopped: false }, "missing-value")
         (.Repeated { spelling: "" }, "repeated-option")
@@ -77,4 +77,20 @@ test "every failure code is the reference's" {
         (.NotText, "invalid-input")
     ]
     for (fault, code) in pairs { assert fault.code() == code }
+}
+
+@derive(loom.Command)
+struct Sources {
+    /// Read it.
+    file: loom.Content
+    /// Read them.
+    @loom.Command(positional: true) rest: Vec<loom.Content>
+}
+
+test "a content input publishes the schema of the word that names it" {
+    let c = loom.CommandNode { name: "" }
+    loom.Command.declare<Sources>(mut c)
+    let schema = r#"{"minLength":1,"type":"string"}"#
+    assert c.options[0].schema is .Some(a) && a.encode() == schema
+    assert c.arguments[0].schema is .Some(b) && b.encode() == schema
 }

@@ -52,7 +52,7 @@ layer Installed = { std.sys.Clock.Fixed, std.sys.Random.Fixed, loom.logging.Log,
 
 const FILE: str = "/h/.local/state/my-tool/my-tool.jsonl"
 
-fn run(line: str, env: Vec<(str, str)> = []) -> loom.testing.Ran needs { loom.App, loom.Host, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+fn run(line: str, env: Vec<(str, str)> = []) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
     std.sys.Env.Test.set("HOME", "/h")
     for (name, value) in env { std.sys.Env.Test.set(name, value) }
     loom.testing.run(line)
@@ -195,7 +195,7 @@ test "a system service logs in its account's folder" {
 }
 
 /// An action that runs another Command by name between two events of its own.
-layer Nesting: loom.App needs { loom.App, loom.Host, std.Log } {
+layer Nesting: loom.App needs { loom.App, loom.System, std.Log } {
     fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
         if inv.by_name || inv.path != ["quiet"] { return loom.App.dispatch(inv)? }
         std.Log.info("Before.")

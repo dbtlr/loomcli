@@ -1,14 +1,11 @@
 /// One question while it is asked: how the run may ask, the keys it reads, and what it draws.
 namespace loom.prompts
 
-/// What asking a question or showing progress uses. An application's `main` provides [[Host]].
-pub layer Terminal = { std.tasks.PoolTasks, Keyboard.Live, Stage.Live, Above }
+/// What asking a question or showing progress uses. An action that asks names it in its `needs`.
+pub layer Terminal = { std.tasks.PoolTasks, Host }
 
-/// The terminal, and what it needs of the system beyond `loom.Host`. Provide it after that one.
-pub layer Host = {
-    std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemProcess, std.sys.Clock.Live
-    Terminal
-}
+/// The terminal a question is asked on. An application's `main` provides it right after `loom.Host`.
+pub layer Host = { Keyboard.Live, Stage.Live, Above }
 
 /// How this run may use its terminal.
 priv struct Run {

@@ -47,7 +47,7 @@ layer World = { std.sys.Stdio.Capture, std.sys.MemFs, loom.NoTerminal, std.Log.N
 
 struct Ran { out: str, err: str }
 
-fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> Ran needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]

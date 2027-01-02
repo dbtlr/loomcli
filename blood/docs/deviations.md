@@ -37,6 +37,10 @@ binds: blood
 | Logging | `Records.trouble()` holds why the last lost record could not be written, in place of an `onError` callback. | Blood does not store functions. |
 | Logging | There is no OpenTelemetry destination. An application adds its own layer of `std.Log`. | Any layer of `std.Log` already sees every event. |
 | Logging | A record names a plugin by the event's `target`. | That is `std.Log`'s own field for who speaks. |
+| Completion | Values that an author's code offers come from one layer of `loom.completion.Completer`, asked by Command and input. There is no named hint for them, and so no diagnostic for a name nobody declared. | Blood does not store functions. |
+| Completion | A refresh after a self-update shows what the new program wrote when it ends, not while it runs. | `std` offers a child's output whole, or hands it the terminal with no record of it. |
+| Completion | Whether a startup file belongs to someone else is found by setting the mode it already has. Root is never refused, so a run as root changes another user's file. The reference prints the line to add. | `std` does not tell a file's owner. |
+| Man pages | Two Commands that would share a page are reported on every run only when `loom.manpage.Plugin` sees both, and else when a page is written. | A layer does not see the layers that wrap it. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -65,3 +69,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - A relative path in a configuration file starts from that file's folder only for an input that reads the file's content, not for the path validators.
 - An empty list in a configuration file does not replace an option's default.
 - Dotenv and self-update log without a target, so their records name no plugin.
+- A `ZDOTDIR` that is not valid UTF-8 is refused, where the reference prints the line to add.
+- `pwsh` counts as installed when any execute bit is set on it, whoever it is for.

@@ -53,7 +53,7 @@ layer Live(values: Vec<(str, str)>): loom.App needs { loom.Out, std.sys.Fs, std.
 
 layer World = { std.sys.Stdio.Capture, std.sys.MemFs, loom.NoTerminal, std.sys.Env.Test, std.Log.Null, loom.Out.Live, loom.LogLines }
 
-fn run(line: str) -> (u8, str, str) needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+fn run(line: str) -> (u8, str, str) needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
     let exit = loom.run([std.bytes.of_str(w) for w in line.split(" ")])
     (exit, std.sys.Stdio.Capture.stdout_text() ?? "", std.sys.Stdio.Capture.stderr_text() ?? "")
 }

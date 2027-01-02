@@ -1,0 +1,236 @@
+/// `install`, `update` and `uninstall`, in memory and, for what only a file system shows, in a
+/// temporary folder. No test reads or writes the real home.
+namespace loom.completion
+
+priv const BASH_FILE: str = "/home/me/.local/share/kit/completion/kit.bash"
+priv const ZSH_FILE: str = "/home/me/.local/share/kit/completion/zsh/_loom_kit"
+priv const RECORDS: str = "/home/me/.local/state/kit/installation"
+
+priv fn at_home(home: str) needs { std.sys.Env.TestControl, std.sys.Fs } {
+    std.sys.Env.Test.set("HOME", home)
+    std.sys.Fs.make_dir_all(home) ?? ()
+}
+
+/// What a run said, or its exit code first when it failed.
+priv fn said(line: str) -> str needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    let ran = loom.testing.run(line)
+    if ran.exit == 0 { ran.err } else { "${ran.exit} ${ran.err}" }
+}
+
+/// Makes the recorded script of a shell an older one.
+priv fn age(shell: str, script: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = loom.installation.digest_of(std.bytes.of_str(text_at(script)))
+    put(script, "old\n")?
+    put("$RECORDS/completion.$shell.json", text_at("$RECORDS/completion.$shell.json").replace(now, loom.installation.digest_of(std.bytes.of_str("old\n"))))?
+}
+
+test "install writes the script and its line, and a second install writes nothing" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        put("/home/me/.bashrc", "set -o vi")?
+        assert said("completion install bash") == "\u{2714} Installed the bash completion script in $BASH_FILE.\n\u{2714} Added a line to /home/me/.bashrc that loads it.\n\u{2139} Open a new shell to use it.\n"
+        assert text_at(BASH_FILE) == bash_script("kit") && text_at("/home/me/.bashrc") == "set -o vi\n${startup_line(.Bash, "kit", BASH_FILE)}\n"
+        let record = text_at("$RECORDS/completion.bash.json")
+        assert said("completion install bash") == "\u{2139} $BASH_FILE is unchanged.\n\u{2139} /home/me/.bashrc already loads it.\n"
+        assert text_at("$RECORDS/completion.bash.json") == record
+        // A deleted script comes back, and the line stays one line.
+        std.sys.Fs.remove(BASH_FILE)?
+        assert said("completion install bash") == "\u{2714} Installed the bash completion script in $BASH_FILE.\n\u{2139} /home/me/.bashrc already loads it.\n\u{2139} Open a new shell to use it.\n"
+    }
+}
+
+test "Fish and Nushell load their script from their own folder, and SHELL names the shell" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        std.sys.Env.Test.set("SHELL", "/usr/bin/fish")
+        assert said("completion install") == "\u{2714} Installed the fish completion script in /home/me/.config/fish/completions/kit.fish.\n\u{2139} Open a new shell to use it.\n"
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative")
+        assert said("completion install nu").starts_with("\u{2714} Installed the nu completion script in /home/me/.local/share/nushell/vendor/autoload/kit.nu.\n")
+        assert text_at("/home/me/.local/share/nushell/vendor/autoload/kit.nu") == nu_script("kit")
+        assert (std.sys.Fs.list("/home/me")?).len() == 2
+    }
+}
+
+test "a shell nobody can tell is the operator's to name" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        for (login, shown) in [("/bin/sh", "/bin/sh"), ("", "(unset)"), ("/bin/\u{1b}x", "/bin/\\u001bx")] {
+            std.sys.Env.Test.set("SHELL", login)
+            assert said("completion install") == "2 kit: kit cannot tell your shell from SHELL ($shown). Name it: kit completion install bash, zsh, fish, pwsh, or nu.\n"
+        }
+        for verb in ["install", "uninstall"] { assert said("completion $verb tcsh") == "2 kit: Argument \"shell\": Expected one of: bash, zsh, fish, pwsh, nu.\n" }
+        std.sys.Env.Test.set("HOME", "relative")
+        assert said("completion install bash") == "1 kit cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.\n"
+        assert (std.sys.Fs.list("/home/me")?).len() == 0
+    }
+}
+
+test "the script and its line follow the folders the variables name" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        let _ = said("completion install zsh")
+        assert text_at(ZSH_FILE) == zsh_installed_script("kit")
+        std.sys.Env.Test.set("ZDOTDIR", "/home/me/zdot/inner")
+        assert said("completion install zsh") == "\u{2139} $ZSH_FILE is unchanged.\n\u{2139} Removed the line from /home/me/.zshrc.\n\u{2714} Added a line to /home/me/zdot/inner/.zshrc that loads it.\n\u{2139} Open a new shell to use it.\n"
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/data")
+        let moved = "/data/kit/completion/zsh/_loom_kit"
+        assert said("completion install zsh") == "\u{2714} Installed the zsh completion script in $moved.\n\u{2139} Removed $ZSH_FILE.\n\u{2714} Updated the line in /home/me/zdot/inner/.zshrc.\n\u{2139} Open a new shell to use it.\n"
+        assert text_at("/home/me/zdot/inner/.zshrc") == "${startup_line(.Zsh, "kit", moved)}\n"
+    }
+}
+
+priv fn stop(verb: str, shell: str) -> str { "kit completion $verb changed nothing, because files it did not install are in the way. Remove them, then run kit completion install $shell again.\n" }
+
+test "a file that is not the plugin's, or was edited, stops a run before it writes" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        put(BASH_FILE, "mine\n")?
+        std.sys.Fs.make_dir_all("/home/me/.bashrc")?
+        assert said("completion install bash") == "1 \u{26a0} $BASH_FILE was not installed by kit completion install.\n${stop("install", "bash")}"
+        std.sys.Fs.remove(BASH_FILE)?
+        assert said("completion install bash") == "1 /home/me/.bashrc is not a file, so kit cannot add its startup line. Remove it, then run kit completion install again.\n"
+        assert text_at(BASH_FILE) == "(none)"
+        std.sys.Fs.remove("/home/me/.bashrc")?
+        let _ = (said("completion install bash"), said("completion install zsh"))
+        age("bash", BASH_FILE)?
+        put(ZSH_FILE, "edited\n")?
+        // An update checks every shell before it rewrites any.
+        assert said("completion update") == "1 \u{26a0} $ZSH_FILE changed since kit completion install wrote it.\n${stop("update", "zsh")}"
+        assert text_at(BASH_FILE) == "old\n"
+        put("$RECORDS/completion.bash.json", "not json")?
+        assert said("completion install bash") == "1 $RECORDS/completion.bash.json cannot be read, so kit will not change the files and line it lists. Remove it, the files it lists, and the line it added, then run kit completion install again.\n"
+    }
+}
+
+test "update rewrites each recorded script and line where it is" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        assert said("completion update") == "\u{2714} kit has no completion installed, so there is nothing to update. Run kit completion install to install it.\n"
+        let _ = (said("completion install bash"), said("completion install zsh"))
+        age("bash", BASH_FILE)?
+        let line = startup_line(.Bash, "kit", BASH_FILE)
+        put("/home/me/.bashrc", "a\nold line\nb\n")?
+        let record = "$RECORDS/completion.bash.json"
+        put(record, text_at(record).replace(std.json.encode<str>(line), "\"old line\""))?
+        // Another environment moves nothing.
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/elsewhere")
+        std.sys.Env.Test.set("SHELL", "")
+        assert said("completion update") == "\u{2714} Updated the bash completion script in $BASH_FILE.\n\u{2714} Updated the line in /home/me/.bashrc.\n\u{2139} $ZSH_FILE is unchanged.\n"
+        assert text_at(BASH_FILE) == bash_script("kit") && text_at("/home/me/.bashrc") == "a\n$line\nb\n"
+        // A line the operator removed is not put back.
+        put("/home/me/.bashrc", "a\n")?
+        assert said("completion update").contains("/home/me/.bashrc no longer holds the line kit completion install added, so it was left as it is.\n")
+        assert text_at("/home/me/.bashrc") == "a\n"
+    }
+}
+
+test "uninstall removes what install wrote, keeps what was edited, and hands shared folders on" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        put("/home/me/.bashrc", "a\n")?
+        for shell in ["bash", "zsh", "fish"] { let _ = said("completion install $shell") }
+        assert said("completion uninstall bash") == "\u{2139} Removed $BASH_FILE.\n\u{2139} Removed the line from /home/me/.bashrc.\n"
+        assert text_at("/home/me/.bashrc") == "a\n" && text_at(ZSH_FILE) != "(none)"
+        put("/home/me/.config/fish/completions/kit.fish", "mine\n")?
+        std.sys.Fs.remove("/home/me/.zshrc")?
+        assert said("completion uninstall") == "\u{2139} Removed $ZSH_FILE.\n\u{2139} /home/me/.zshrc no longer holds the line kit completion install added, so it was left as it is.\n\u{26a0} /home/me/.config/fish/completions/kit.fish changed since kit completion install wrote it, so it was left in place.\n"
+        // Zsh's own uninstall took the folders Bash had created.
+        assert !std.sys.Fs.exists("/home/me/.local/share")? && std.sys.Fs.list(RECORDS)?.len() == 0
+        assert said("completion uninstall") == "\u{2714} kit has no completion installed, so there is nothing to remove.\n"
+    }
+}
+
+test "a system without an installer names the Command that prints, and macOS has files of its own" {
+    provide { Memory } {
+        at_home("/home/me")
+        let windows = Site { name: "kit", mac: false, windows: true }
+        for (named, printer) in [(Option<Shell>.Some(.Zsh), "zsh"), (.Some(.Pwsh), "powershell"), (.None, "powershell")] {
+            assert (try refuse_windows(windows, named)) is .Err(f) && f.message == "kit completion installs bash, zsh, fish, pwsh, and nu completion on Linux and macOS. Print the script with kit completion $printer and load it yourself."
+        }
+        let mac = Site { name: "kit", mac: true, windows: false }
+        assert script_path(mac, .Nu)? == "/home/me/Library/Application Support/nushell/vendor/autoload/kit.nu" && script_path(mac, .Bash)? == BASH_FILE
+        assert startup_path(mac, .Bash)? == "/home/me/.bash_profile"
+        put("/home/me/.profile", "")?
+        assert startup_path(mac, .Bash)? == "/home/me/.profile"
+        put("/home/me/.bash_login", "")?
+        assert startup_path(mac, .Bash)? == "/home/me/.bash_login"
+    }
+}
+
+priv fn chmod(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, mode)?
+}
+
+test "a startup file the plugin may not change gets its line printed, and is left as it is" {
+    provide { Disk, Live(kit()), Plugin } {
+        let dir = provide { std.sys.SystemEnv } { std.r#test.TempDir.with_prefix("loom-completion")? }
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path()
+        at_home(home)
+        let startup = "$home/.bashrc"
+        // UTF-16, which the plugin does not read, whoever runs the test.
+        std.sys.Fs.write(startup, [0xfe, 0xff, 0x00, 0x73])?
+        let line = startup_line(.Bash, "kit", "$home/.local/share/kit/completion/kit.bash")
+        let ran = loom.testing.run("completion install bash")
+        assert ran.exit == 0 && ran.out == "$line\n" && ran.err.contains("\u{26a0} kit cannot change $startup, so add this line to it yourself:\n")
+        assert std.sys.Fs.read(startup)? == [0xfe, 0xff, 0x00, 0x73]
+        assert text_at("$home/.local/state/kit/installation/completion.bash.json").contains("\"lines\"") == false
+        // One that is read-only and holds the line already needs nothing.
+        put(startup, "$line\n")?
+        chmod(startup, 0o444)?
+        let held = loom.testing.run("completion install bash")
+        assert std.os.current_euid() == .Some(0) || held.out == "" && held.err.ends_with("\u{2139} $startup already loads it.\n")
+        chmod(startup, 0o644)?
+    }
+}
+
+test "PowerShell names its own profile, and any other answer is stated" {
+    provide { Disk, Live(kit()), Plugin } {
+        let dir = provide { std.sys.SystemEnv } { std.r#test.TempDir.with_prefix("loom-pwsh")? }
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = dir.path()
+        at_home(home)
+        std.sys.Env.Test.set("PATH", "bin:$home/none:$home/bin")
+        let lead = "1 kit cannot find the profile of pwsh, because pwsh"
+        assert said("completion install pwsh") == "$lead could not start. Install pwsh, or name the shell you use.\n"
+        let profile = "$home/it's/profile.ps1"
+        let answers = [
+            ("echo ${std.enc.base64_str(std.bytes.of_str(profile), .Standard)}", "")
+            ("exit 3", "$lead exited with code 3. Install pwsh, or name the shell you use.\n")
+            ("echo not base64", "$lead reported not base64. Check that pwsh -NoProfile -Command $$PROFILE prints the path of your profile.\n")
+        ]
+        for (body, failure) in answers {
+            put("$home/bin/pwsh", "#!/bin/sh\n$body\n")?
+            chmod("$home/bin/pwsh", 0o755)?
+            let err = said("completion install pwsh")
+            if failure.is_empty() { assert err.contains("\u{2714} Added a line to $profile that loads it.\n") } else { assert err == failure }
+        }
+        assert text_at(profile) == "${startup_line(.Pwsh, "kit", "$home/.local/share/kit/completion/kit.pwsh.ps1")}\n"
+    }
+}
+
+/// Starts nothing, and answers as the program a self-update put in place would.
+layer Replaced(code: u8, starts: bool): std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !starts { fail std.sys.io(.NotFound, cmd.program) }
+        std.sys.Output { status: .Code { code }, stdout: "", stderr: "${cmd.program} ${std.text.join(cmd.args, " ")}\n" }
+    }
+    ..
+}
+
+test "a refresh runs the new program only when something is installed, and fails nothing" {
+    provide { Memory, Live(kit()), Plugin } {
+        at_home("/home/me")
+        refresh("kit", "/bin/kit")?
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        let _ = said("completion install fish")
+        std.sys.Stdio.Capture.clear_stderr()
+        provide { Replaced(0, true) } { refresh("kit", "/bin/kit")? }
+        assert std.sys.Stdio.Capture.stderr_text()? == "/bin/kit completion update\n"
+        std.sys.Stdio.Capture.clear_stderr()
+        provide { Replaced(0, false) } { refresh("kit", "/bin/kit")? }
+        assert std.sys.Stdio.Capture.stderr_text()? == "Completion was not refreshed because /bin/kit could not start. Run kit completion update.\n"
+    }
+}

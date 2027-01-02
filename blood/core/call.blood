@@ -27,7 +27,7 @@ pub struct Reply {
 }
 
 /// Runs one call through the plugins inside the layer that makes it. `env` is the run's environment.
-pub fn call(g: Graph, env: Environment, c: Call) -> Reply needs { App, Host } {
+pub fn call(g: Graph, env: Environment, c: Call) -> Reply needs { App, System } {
     let grammar = Grammar.of(g)
     let parsed = lower(g, grammar, c)
     let inv = Invocation { graph: g.clone(), path: grammar.commands[parsed.command].path.clone(), parsed, env: env.clone(), by_name: true }

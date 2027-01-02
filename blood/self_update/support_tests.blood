@@ -209,7 +209,7 @@ priv fn set_scene(s: Scene) needs { std.sys.Fs, std.sys.Env.TestControl, std.sys
 
 /// Plays the scene in memory.
 priv fn play() -> Seen
-    needs { loom.App, loom.Host, http.ClientStubCtrl, Stage, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    needs { loom.App, loom.System, http.ClientStubCtrl, Stage, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
     let s = Stage.scene()
     set_scene(s)?
     http.ClientStubCtrl.clear_routes()

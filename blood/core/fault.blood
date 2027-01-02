@@ -7,7 +7,8 @@ pub enum Refusal { Flag, Count, Group }
 @derive(std.Eq, std.Show)
 pub enum Fault {
     UnknownCommand { word: str, candidates: Vec<str> }
-    MissingSubcommand { path: Vec<str>, candidates: Vec<str> }
+    /// `escapable` is the word that named the Command, when the one above it also takes arguments.
+    MissingSubcommand { path: Vec<str>, candidates: Vec<str>, escapable: Option<str> }
     /// `before_arguments` when the Command takes arguments the word could have been.
     UnknownOption { spelling: str, before_arguments: bool }
     /// The option belongs to Commands further down.
@@ -84,10 +85,12 @@ priv fn joined(commands: Vec<Vec<str>>) -> Vec<str> {
 pub fn Fault.message(f: Fault) -> str {
     match f {
         .UnknownCommand { word, candidates } => "Unknown command ${quoted(word)}.${offering(candidates, "command")}"
-        .MissingSubcommand { path, candidates } => if path.len() == 0 {
+        .MissingSubcommand { path, candidates, escapable } => if path.len() == 0 {
             "A command is required.${offering(candidates, "command")}"
         } else {
-            "${subject(path)} requires a subcommand.${offering(candidates, "subcommand")}"
+            let sentence = "${subject(path)} requires a subcommand.${offering(candidates, "subcommand")}"
+            if escapable is .Some(word) { sentence.push(" To pass ${quoted(word)} as an argument, write -- before it.") }
+            sentence
         }
         .UnknownOption { spelling, before_arguments } => if before_arguments {
             "Unknown option ${quoted(spelling)}. Supply a declared option, or pass it as an argument after \"--\"."

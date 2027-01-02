@@ -1,0 +1,53 @@
+/// Brings installed files up to date once a self-update replaced the program. The replaced process
+/// holds the old version's files, so the new program writes its own.
+namespace loom.installation
+
+/// What one plugin's refresh runs and says.
+pub struct Refresh {
+    /// The words the new program runs with, such as `completion update`.
+    pub words: Vec<str>
+    /// The plugin's files in the installation record, without `.json`. With none of them there, the
+    /// program is not started.
+    pub records: Vec<str>
+    /// The warning of a program that failed or did not start.
+    pub warning: str
+    /// The trace event of a refresh with nothing to do.
+    pub skipped: str
+    /// What opens the line for a program that did not start, such as `Completion was not refreshed`.
+    pub stopped: str
+}
+
+/// Runs the program at `path`, which replaced this one in the application `name`, and passes on what
+/// it writes. A program that fails or does not start leaves a warning and fails nothing, because the
+/// update itself is done.
+pub fn Refresh.run(r: Refresh, name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    if r.is_idle(name) {
+        std.Log.trace(r.skipped)
+        return
+    }
+    let ran = try std.sys.Process.run_status(std.sys.Command { args: r.words.clone(), ..std.sys.command(path) })
+    match ran {
+        .Ok(out) => {
+            loom.Out.write(.Out, loom.style.escape(out.stdout))?
+            loom.Out.write(.Err, loom.style.escape(out.stderr))?
+            match out.status {
+                .Code { code: 0 } => std.Log.info("Program run.", [.Str("program", path), .Str("arguments", std.text.join(r.words, " ")), .Uint("code", 0)])
+                .Code { code } => std.Log.warn(r.warning, [.Uint("code", code.to_u64()), .Str("path", path)])
+                _ => std.Log.warn(r.warning, [.Str("path", path)])
+            }
+        }
+        .Err(e) => {
+            let called = loom.shown(name_of(path))
+            loom.Out.write(.Err, "${r.stopped} because ${loom.shown(path)} could not start. Run $called ${std.text.join(r.words, " ")}.\n")?
+            std.Log.warn(r.warning, [.Str("error", e.kind.message()), .Str("path", path)])
+        }
+    }
+}
+
+/// Whether the record folder is known and holds none of the plugin's files. Anything uncertain runs
+/// the program, whose own failure says what to fix.
+priv fn Refresh.is_idle(r: Refresh, name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let folder = record_directory(name) ?? return false
+    for plugin in r.records { if exists(Record { folder: folder.clone(), plugin: plugin.clone() }.path()) ?? true { return false } }
+    true
+}

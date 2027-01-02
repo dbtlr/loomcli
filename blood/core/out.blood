@@ -84,7 +84,15 @@ priv fn shown_by(mut w: Writing, to: Stream, text: str) -> Option<str> {
 priv fn closed() -> Failure { Failure { code: "closed-pipe", message: "", exit: 141 } }
 
 /// Writes one line of a Command's output. A message that ends its own line gets no second break.
-pub fn print(text: str) -> () needs { Out } fails { Failure } { Out.write(.Out, line(text))? }
+pub fn print(text: str) -> () needs { Out } fails { Failure } {
+    if !text.contains("\u{1b}") || text.ends_with("\n") {
+        Out.write(.Out, line(text))?
+        return
+    }
+    // On its own, so a color the message left open is closed ahead of the line break.
+    Out.write(.Out, text)?
+    Out.write(.Out, "\n")?
+}
 
 /// Says what happened. One quiet step hides it.
 pub fn info(text: str) -> () needs { Out } fails { Failure } { note(text, .Info, loom.style.new().info(), 0)? }

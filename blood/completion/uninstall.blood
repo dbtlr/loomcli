@@ -1,0 +1,99 @@
+/// `completion uninstall`. Every shell is checked before any is changed.
+namespace loom.completion
+
+/// A shell to remove, and the recorded lines left to the operator.
+priv struct Removal { held: Held, released: Vec<loom.installation.Line> }
+
+priv fn Removal.request(r: Removal) -> loom.installation.Uninstall {
+    let release: Vec<str> = []
+    for l in r.released { if !release.contains(l.path) { release.push(l.path.clone()) } }
+    loom.installation.Uninstall { release }
+}
+
+/// Whether a script is under a folder, with every link followed.
+priv fn sits_under(script: str, folder: str) -> bool needs { std.sys.Fs } fails { loom.installation.Error } {
+    let holder = loom.installation.real_path(std.path.parent(script) ?? script)?
+    let real = loom.installation.real_path(folder)?
+    holder == real || std.path.is_under_in(std.path.host_flavor(), holder, real)
+}
+
+/// Resolves every path the handovers of a run over several shells will, so none fails halfway.
+priv fn check_handovers(folder: str, all: Vec<Removal>) needs { std.sys.Fs } fails { loom.installation.Error } {
+    for i in 0..all.len() {
+        let later: Vec<str> = []
+        for j in i + 1..all.len() { for f in all[j].held.files { later.push(f.path.clone()) } }
+        if later.len() == 0 { continue }
+        for created in record_of(folder, all[i].held.shell).directories()? {
+            for script in later { let _ = sits_under(script, created)? }
+        }
+    }
+}
+
+/// Hands each folder this shell's record says it created to another shell whose script is under it,
+/// whose own uninstall then removes the folder. All are read and checked before any is written.
+priv fn hand_over(folder: str, shell: Shell) needs { std.sys.Fs, std.Log } fails { loom.installation.Error } {
+    let remaining = record_of(folder, shell).directories()?
+    let moves: Vec<(Shell, Vec<str>)> = []
+    let heirs: Vec<(Shell, Vec<str>)> = []
+    for other in SHELLS {
+        if other == shell { continue }
+        let scripts: Vec<str> = if record_of(folder, other).read()? is .Found(f) { [x.path.clone() for x in f.files] } else { [] }
+        heirs.push((other, scripts))
+    }
+    for (heir, scripts) in heirs {
+        let taken: Vec<str> = []
+        for created in remaining {
+            for script in scripts {
+                if sits_under(script, created)? {
+                    taken.push(created.clone())
+                    break
+                }
+            }
+        }
+        if taken.len() == 0 || !record_of(folder, heir).check_adoption()? { continue }
+        remaining = [r.clone() for r in remaining if !taken.contains(r)]
+        moves.push((heir, taken))
+    }
+    for (heir, taken) in moves { record_of(folder, heir).apply_adoption(taken)? }
+}
+
+priv fn remove_shell(s: Site, folder: str, r: Removal) needs { loom.Out, std.sys.Fs, std.Log } fails { loom.installation.Error, loom.Failure } {
+    let record = record_of(folder, r.held.shell)
+    let done = match record.uninstall(r.request())? {
+        .Uninstalled(done) => done.clone()
+        .Refused(all) => fail fatal(record_unreadable(s.name, if all.len() > 0 { all[0].path.clone() } else { record.path() }, "uninstall"))
+    }
+    for f in r.held.files {
+        if done.removed.contains(f.path) { loom.info(removed_file(f.path))? } else if done.kept.contains(f.path) {
+            loom.warn(script_left(s.name, f.path))?
+        } else { loom.info(script_gone(f.path))? }
+    }
+    report_lines(s, done.lines, false)?
+    write_notices([removal(s, l) for l in r.released])?
+}
+
+/// Removes the script and the line of the shell named, or of every shell that has them.
+priv fn uninstall(s: Site, named: Option<Shell>) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    refuse_windows(s, named)?
+    let folder = loom.installation.record_directory(s.name)?
+    let turn = loom.installation.take_turn(folder, "completion")?
+    defer turn.end()
+    let held: Vec<Held> = []
+    for shell in SHELLS {
+        if named is .Some(one) && one != shell { continue }
+        if loom.installation.exists(record_of(folder, shell).path())? { held.push(read_shell(s, folder, shell, "uninstall")?) }
+    }
+    let all: Vec<Removal> = []
+    for h in held {
+        let released: Vec<loom.installation.Line> = []
+        for l in h.lines { if must_release(judge(l.path, l.line)?) { released.push(l.clone()) } }
+        all.push(Removal { held: h.clone(), released })
+    }
+    for r in all { record_of(folder, r.held.shell).check_uninstall(r.request())? }
+    check_handovers(folder, all)?
+    for r in all {
+        hand_over(folder, r.held.shell)?
+        remove_shell(s, folder, r)?
+    }
+    if !held.any({ h => h.files.len() + h.lines.len() > 0 }) { loom.success(nothing_to_remove(s.name))? }
+}

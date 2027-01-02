@@ -52,8 +52,8 @@ layer Live: loom.App needs { loom.Out } {
 
 pub fn main() -> u8 {
     provide {
-        loom.Host, Holds, loom.config.Live(loom.config.Settings { file: ".projections-flat.json", short: "c" }), Live
-        loom.config.Plugin, loom.manifest.Plugin(loom.manifest.Settings { short: "M" })
+        loom.Host, Holds, loom.config.Live(loom.config.Settings { file: ".projections-flat.json", short: "c" }), loom.completion.Completer.Nothing, Live
+        loom.completion.Plugin, loom.config.Plugin, loom.manifest.Plugin(loom.manifest.Settings { short: "M" })
         loom.version.Plugin(loom.version.Settings {}), loom.help.Plugin(loom.help.Settings {})
     } {
         loom.main_with_args()

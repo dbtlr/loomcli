@@ -1,0 +1,75 @@
+/// The text of a page. The shared cases compare a whole set with the reference's bytes; these are
+/// the parts no shared application has.
+namespace loom.manpage
+
+priv fn leaf(name: str, about: str) -> loom.CommandNode { loom.CommandNode { name: name.clone(), description: about.clone(), action: true } }
+priv fn option(name: str, about: str) -> loom.OptionNode { loom.OptionNode { name: name.clone(), kind: .Text { words: 1 }, description: about.clone() } }
+
+priv fn only_page(move c: loom.CommandNode) -> str fails { loom.Failure } {
+    let g = loom.Graph { name: "notes", version: "1.2.0", root: loom.CommandNode { name: "", children: [c] } }
+    let all = pages_of(g)?
+    all[all.len() - 1].text.clone()
+}
+
+/// The lines under a heading of a page.
+priv fn section(page: str, heading: str) -> str {
+    let out: Vec<str> = []
+    let inside = false
+    for line in page.lines() {
+        if line.starts_with(".SH ") { inside = line == ".SH \"$heading\"" } else if inside { out.push(line.clone()) }
+    }
+    std.text.join(out, "\n")
+}
+
+test "an option's variables and key stand on lines of their own, and ENVIRONMENT lists each variable" {
+    let config = loom.Extension { identity: "@loomcli/plugins/config/input", value: std.json.Value.parse(r#"{"path":"limits.size"}"#) ?? .Null }
+    let hidden = loom.help.InputFacts { hide_bindings: true }.extension()
+    let page = only_page(loom.CommandNode { options: [
+        loom.OptionNode { kind: .Text { words: 2 }, short: "s", env: ["BOX_SIZE"], env_delimiter: " ", extensions: [config], ..option("size", "A size.") }
+        loom.OptionNode { multiple: true, env: ["FIELDS", "OLD_FIELDS"], env_delimiter: ",", env_allow_empty: true, ..option("field", "Fields.") }
+        loom.OptionNode { kind: .Boolean { polarity: .Both }, env: ["TOTAL"], extensions: [hidden], ..option("total", "") }
+        loom.OptionNode { implied: .Some("simple"), short: "b", short_only: true, ..option("backup", "Back up.") }
+        loom.OptionNode { kind: .Count, short: "v", ..option("verbose", "More.") }
+    ], ..leaf("go", "Go.") })?
+    assert section(page, "OPTIONS") == ".TP\n\\fB\\-s\\fR, \\fB\\-\\-size\\fR <\\fIsize\\fR> <\\fIsize\\fR>\nA size.\n.br\nEnvironment: \\fBBOX_SIZE\\fR (2 values separated by \\(dq\\ \\(dq)\n.br\nConfiguration: \\fBlimits.size\\fR\n.TP\n\\fB\\-\\-field\\fR <\\fIfield\\fR>\nFields.  (repeatable)\n.br\nEnvironment: \\fBFIELDS\\fR, \\fBOLD_FIELDS\\fR (a list separated by \\(dq,\\(dq)\n.TP\n\\fB\\-\\-[no\\-]total\\fR\nEnvironment: \\fBTOTAL\\fR\n.TP\n\\fB\\-b\\fR[<\\fIbackup\\fR>]\nBack up.  (implied: simple)\n.TP\n\\fB\\-v\\fR, \\fB\\-\\-verbose\\fR...\nMore."
+    assert section(page, "ENVIRONMENT") == ".TP\n\\fBBOX_SIZE\\fR\nSupplies \\fB\\-\\-size\\fR as 2 values separated by \\(dq\\ \\(dq.\n.TP\n\\fBFIELDS\\fR\nSupplies \\fB\\-\\-field\\fR as a list separated by \\(dq,\\(dq, even with an empty value.\n.TP\n\\fBOLD_FIELDS\\fR\nSupplies \\fB\\-\\-field\\fR as a list separated by \\(dq,\\(dq, even with an empty value.\n.TP\n\\fBTOTAL\\fR\nSupplies \\fB\\-\\-[no\\-]total\\fR."
+}
+
+test "a page states what its Command needs, reads and passes on, and hostile text opens no request" {
+    let c = loom.CommandNode {
+        visible_aliases: ["post", "mail"], needs_terminal: true, deprecated: "Use push\ninstead.", passthrough: true, passthrough_description: ".SH for it."
+        stdin: .Some(loom.StdinNode { description: "The text.", required: true }), arguments: [loom.ArgumentNode { name: "to", description: "'Who' — \u{1b}." }]
+        extensions: [loom.help.CommandFacts { details: "More.", epilog: "See *also*.", examples: [loom.help.Example { command: "send x", note: "Sends." }] }.extension()]
+        ..leaf("send", "")
+    }
+    let page = only_page(move c)?
+    assert page.starts_with(".TH \"NOTES\\-SEND\" \"1\" \"\" \"notes 1.2.0\" \"\"\n.SH \"NAME\"\nnotes\\-send\n.SH \"SYNOPSIS\"\n.nf\n<producer> | \\fBnotes send\\fR <to> [options] [\\-\\- <args>...]\n.fi\n")
+    assert section(page, "DESCRIPTION") == "Aliases: post, mail\n.PP\nNeeds a terminal: stdin and stderr, outside CI.\n.PP\nDeprecated: Use push instead.\n.PP\nMore."
+    assert section(page, "ARGUMENTS") == ".TP\n\\fIto\\fR\n\\(aqWho\\(aq \\[u2014] \\eu001b.\n.TP\n\\-\\- \\fIargs\\fR...\n\\&.SH for it."
+    assert section(page, "INPUT") == "The text.\nRequired. Reads piped or redirected stdin. Terminal input is not accepted.\nExample: <producer> | notes send"
+    assert section(page, "EXAMPLES") == ".nf\n\\fB$$ notes send x\\fR\n.fi\n.RS 4\nSends.\n.RE"
+    assert section(page, "NOTES") == "See \\fIalso\\fR."
+    assert std.text.is_ascii(page)
+}
+
+test "every listed Command has a page, and two of one name have none" {
+    let set = loom.CommandNode { children: [leaf("set", "")], ..leaf("config", "") }
+    let secret = loom.CommandNode { hidden: true, children: [leaf("under", "")], ..leaf("secret", "") }
+    let g = loom.Graph { name: "notes", root: loom.CommandNode { name: "", children: [set, secret, loom.CommandNode { deprecated: "x", ..leaf("old", "") }] } }
+    assert [p.file.clone() for p in pages_of(g)?] == ["notes.1", "notes-config.1", "notes-config-set.1", "notes-old.1"]
+    assert section(pages_of(g)?[2].text, "SEE ALSO") == "\\fBnotes\\fR(1), \\fBnotes\\-config\\fR(1)"
+    g.root.children.push(leaf("config-set", ""))
+    let taken = "Commands \"config set\" and \"config-set\" both give the man page notes-config-set. Rename one of them, or hide one."
+    assert (try pages_of(g)) is .Err(f) && f.message == taken
+    provide { Memory, Live(g), Plugin } { assert loom.testing.run("old").err == "notes: $taken\n" }
+}
+
+test "man finds the pages through PATH unless MANPATH replaces its search" {
+    let man = "/home/me/.local/share/man"
+    for (manpath, path, finds) in [
+        ("", "/usr/bin:/home/me/.local/bin/", true), ("", "/home/me/.local:/usr/bin", false), ("/usr/share/man", "/home/me/.local/bin", false)
+        ("/usr/share/man:", "/home/me/.local/bin", true), (":/usr/share/man", "/usr/bin", false), ("$man/", "/usr/bin", true)
+    ] { assert man_finds("/home/me", manpath, path) == finds }
+    assert manpath_line("/a\"b$$c`d\\e", "/bin/zsh") == "export MANPATH=\"/a\\\"b\\$$c\\`d\\\\e:$${MANPATH-}\""
+    assert manpath_line("/it's", "/usr/bin/fish") == "set -gx MANPATH '/it\\'s' \"$$MANPATH\""
+}

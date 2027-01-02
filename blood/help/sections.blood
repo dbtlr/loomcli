@@ -2,9 +2,13 @@
 /// by each heading's first row.
 namespace loom.help
 
-priv struct Member { section: Vec<str>, row: Row }
+/// The path of headings each row of a page sits under, by the row's place in its own list.
+priv struct Member { section: Vec<str>, row: u64 }
 
-priv struct Section { heading: str, rows: Vec<Row>, below: Vec<Section> }
+/// A heading, the rows right under it by their place in the list they came from, and its inner
+/// headings.
+@derive(std.Eq, std.Show)
+pub struct Section { pub heading: str, pub rows: Vec<u64> = [], pub below: Vec<Section> = [] }
 
 priv fn position(all: [Section], heading: str) -> Option<u64> {
     for i in 0..all.len() { if all[i].heading == heading { return .Some(i) } }
@@ -14,7 +18,7 @@ priv fn position(all: [Section], heading: str) -> Option<u64> {
 /// Where a heading's section sits, added when it is new.
 priv fn place(mut all: Vec<Section>, heading: str) -> u64 {
     if position(all, heading) is .Some(i) { return i }
-    all.push(Section { heading: heading.clone(), rows: [], below: [] })
+    all.push(Section { heading: heading.clone() })
     all.len() - 1
 }
 
@@ -24,10 +28,10 @@ priv fn collect(members: Vec<Member>) -> Vec<Section> {
     for m in members {
         let i = place(mut out, heading_of(m.section[0]))
         if m.section.len() == 1 {
-            out[i].rows.push(m.row.clone())
+            out[i].rows.push(m.row)
         } else {
             let j = place(mut out[i].below, heading_of(m.section[1]))
-            out[i].below[j].rows.push(m.row.clone())
+            out[i].below[j].rows.push(m.row)
         }
     }
     out
@@ -44,9 +48,9 @@ priv fn arranged(all: Vec<Section>, listed: Vec<str>) -> Vec<Section> {
     out
 }
 
-/// One block of lines for each outer section. A listed path whose inner heading is missing orders
-/// nothing, not even its outer heading.
-priv fn section_blocks(order: Vec<Vec<str>>, members: Vec<Member>, c: loom.views.Context) -> Vec<Vec<str>> {
+/// The sections in the order a Command lists them. A listed path whose inner heading is missing
+/// orders nothing, not even its outer heading.
+priv fn ordered(order: Vec<Vec<str>>, members: Vec<Member>) -> Vec<Section> {
     let all = collect(members)
     let outer: Vec<str> = []
     for s in mut all {
@@ -61,13 +65,18 @@ priv fn section_blocks(order: Vec<Vec<str>>, members: Vec<Member>, c: loom.views
         let .Some(i) = position(all, heading) else { continue }
         if path.len() == 1 || position(all[i].below, heading_of(path[1])).is_some() { outer.push(heading) }
     }
+    arranged(all, outer)
+}
+
+/// One block of lines for each outer section.
+priv fn section_blocks(sections: Vec<Section>, rows: Vec<Row>, c: loom.views.Context) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
-    for s in arranged(all, outer) {
+    for s in sections {
         let lines: Vec<str> = [dim(s.heading)]
-        lines.append_move(column_lines(s.rows, ROW_INDENT, c))
+        lines.append_move(column_lines([rows[i].clone() for i in s.rows], ROW_INDENT, c))
         for below in s.below {
             lines.push("$ROW_INDENT${dim(below.heading)}")
-            lines.append_move(column_lines(below.rows, "$ROW_INDENT$ROW_INDENT", c))
+            lines.append_move(column_lines([rows[i].clone() for i in below.rows], "$ROW_INDENT$ROW_INDENT", c))
         }
         out.push(lines)
     }

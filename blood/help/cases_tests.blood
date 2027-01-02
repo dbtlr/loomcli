@@ -18,7 +18,7 @@ layer Live(graph: loom.Graph): loom.App {
 layer World = { loom.testing.World }
 
 /// Runs each case and answers the ones that wrote something else.
-fn failures(cases: Vec<Case>, globals: str) -> Vec<str> needs { loom.App, loom.Host, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+fn failures(cases: Vec<Case>, globals: str) -> Vec<str> needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
     let wrong: Vec<str> = []
     for case in cases {
         std.sys.Stdio.Capture.clear_stdout()

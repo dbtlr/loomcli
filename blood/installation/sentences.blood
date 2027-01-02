@@ -26,8 +26,9 @@ pub fn Error.failure(e: Error) -> loom.Failure {
     }
 }
 
-/// The paths a record lists are text, so each is repeated whole with its control characters escaped.
-priv fn shown_path(path: str) -> str { loom.escape_controls(path) }
+/// A path as a failure repeats it. A failure's sentence is marked text, so a path that holds one of
+/// the style library's own delimiters is escaped for that too.
+priv fn shown_path(path: str) -> str { loom.shown(path) }
 
 priv fn home_not_absolute(name: str) -> str {
     "${loom.escape_controls(name)} cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
@@ -39,11 +40,11 @@ priv fn record_not_absolute(name: str, variable: str) -> str {
 }
 
 priv fn program_not_text(name: str, program: [u8]) -> str {
-    "${loom.escape_controls(name)} cannot write the command that starts it, because the path of its program, ${loom.escape_controls(loom.display_word(program))}, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again."
+    "${loom.escape_controls(name)} cannot write the command that starts it, because the path of its program, ${loom.shown(loom.display_word(program))}, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again."
 }
 
 priv fn path_not_text(name: str, path: [u8]) -> str {
-    "${loom.escape_controls(name)} cannot use ${loom.escape_controls(loom.display_word(path))}, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again."
+    "${loom.escape_controls(name)} cannot use ${loom.shown(loom.display_word(path))}, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again."
 }
 
 priv fn startup_unreadable(path: str) -> str { "Startup file ${loom.quoted(path)} is one the process may not read." }

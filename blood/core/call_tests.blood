@@ -52,7 +52,7 @@ layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoT
 
 fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
 
-fn called(path: Vec<str>, arguments: str, options: str, exclude: Vec<str> = []) -> loom.Reply needs { loom.App, loom.Host } {
+fn called(path: Vec<str>, arguments: str, options: str, exclude: Vec<str> = []) -> loom.Reply needs { loom.App, loom.System } {
     loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: path.clone(), arguments: json(arguments), options: json(options), exclude: exclude.clone() })
 }
 

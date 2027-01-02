@@ -35,7 +35,7 @@ layer World = { std.sys.Stdio.Capture, std.sys.MemFs, loom.NoTerminal, std.sys.E
 
 struct Ran { exit: u8, out: str, err: str }
 
-fn run(line: str, env: [(str, str)]) -> Ran needs { loom.App, loom.Host, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+fn run(line: str, env: [(str, str)]) -> Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     for name in ["SOURCES_LIMIT", "SOURCES_MARK", "OLD_LIMIT"] { std.sys.Env.Test.unset(name) }

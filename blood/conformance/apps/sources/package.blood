@@ -3,6 +3,7 @@ Package {
     entry: "sources.main"
     deps: [
         Dep { name: "loom", caps: [] }
+        Dep { name: "loom.completion", caps: [] }
         Dep { name: "loom.config", caps: [] }
         Dep { name: "loom.display", caps: [] }
         Dep { name: "loom.format", caps: [] }

@@ -4,7 +4,7 @@
 /// An application and its plugins log through `std.Log`, and three layers keep the record:
 ///
 ///     provide {
-///         loom.Host, std.sys.Clock.Live, std.sys.Random.Live
+///         loom.Host
 ///         loom.logging.Live(loom.logging.Settings {}), loom.logging.Log, Live, loom.logging.Plugin
 ///     } { .. }
 ///
