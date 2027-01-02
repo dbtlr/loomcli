@@ -1,0 +1,83 @@
+namespace loom.groups_tests
+
+@derive(loom.Command)
+enum App { Show(ShowArgs), Group(GroupArgs) }
+
+@derive(loom.Command)
+@loom.Command(require: "remote zone user", together: "user zone", one_required: "remote level loud")
+struct ShowArgs {
+    layout: Layout
+    remote: bool
+    zone: Option<str>
+    user: Option<str>
+    @loom.Command(short: "l", count: true) level: u64
+    @loom.Command(polarity: "both") loud: bool
+}
+
+/// The two ways to lay out JSON.
+@derive(loom.Command)
+@loom.Command(exclusive: "compact indent")
+struct Layout {
+    compact: bool
+    @loom.Command(env: "APP_INDENT") indent: Option<str>
+}
+
+@derive(loom.Command)
+struct GroupArgs { layout: Layout, command: Below }
+
+@derive(loom.Command, Copy)
+enum Below { Inner }
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Show(a) => loom.print("${a.layout.compact} ${a.layout.indent ?? "-"} ${a.level} ${a.loud}")?
+            .Group(_) => loom.print("inner")?
+        }
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, loom.Out.Live, Live }
+
+struct Ran { out: str, err: str }
+
+fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Env, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+    let _ = loom.run(words)
+    Ran { out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+test "a shared set, a count and a two-way flag read into their fields" {
+    provide { World } {
+        assert run("show --compact -lll").out == "true - 3 false\n"
+        assert run("show --loud --indent 4").out == "false 4 0 true\n"
+        assert run("group inner").out == "inner\n"
+        assert run("group").err == "app: Command \"group\" requires a subcommand. Use one of: inner.\n"
+    }
+}
+
+test "each broken rule says which options and what to do" {
+    provide { World } {
+        assert run("show -l --compact --indent 2").err == "app: Options \"--compact\" and \"--indent\" cannot be used together. Supply only one of them.\n"
+        assert run("show").err == "app: One of options \"--remote\", \"--level\", and \"--loud\" is required. Supply at least one of them.\n"
+        assert run("show -l --user u").err == "app: Options \"--user\" and \"--zone\" must be supplied together. Supply all of them, or none.\n"
+        assert run("show --remote").err == "app: Option \"--remote\" requires options \"--zone\" and \"--user\". Supply them as well, or remove \"--remote\".\n"
+    }
+}
+
+test "a flag beats a variable it excludes, and a flag turned off excludes nothing" {
+    provide { World } {
+        std.sys.Env.Test.set("APP_INDENT", "4")
+        assert run("show -l --compact").out == "true - 1 false\n"
+        assert run("show -l").out == "false 4 1 false\n"
+        assert run("show --no-loud").out == "false 4 0 false\n"
+    }
+}

@@ -2,7 +2,7 @@
 namespace loom.internal
 
 @derive(Copy)
-priv enum Shape { Flag, Required, Optional, Many, Commands }
+priv enum Shape { Flag, Count, Required, Optional, Many, Set, Commands }
 
 priv fn refuse(field: str, move reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason } }
 
@@ -48,20 +48,65 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
     let deprecated = std.meta.attr_str(attrs, "deprecated", "")?
     let env = std.meta.attr_str(attrs, "env", "")?
     let default = std.meta.attr_str(attrs, "default", "")?
+    let polarity = std.meta.attr_str(attrs, "polarity", "")?
+    if !(polarity.is_empty() || polarity == "both" || polarity == "negative") { fail refuse(name, "`polarity` is `both` or `negative`") }
     quote {
         loom.internal.Facts { name: $spelled, doc: $about, attrs: loom.CommandAttrs {
             short: $short, alias: $alias, visible_alias: $visible, positional: $positional
-            hidden: $hidden, deprecated: $deprecated, env: $env, default: $default
+            hidden: $hidden, deprecated: $deprecated, env: $env, default: $default, polarity: $polarity
         } }
     }
 }
 
-priv fn shape_of(s: std.meta.Schema, f: std.meta.Field) -> (Shape, std.meta.Ty) {
-    if std.meta.has_impl(s, f.ty) { return (.Commands, f.ty) }
+priv fn shape_of(s: std.meta.Schema, f: std.meta.Field) -> (Shape, std.meta.Ty) fails { std.meta.Refused } {
+    if std.meta.has_impl(s, f.ty) {
+        let several = match std.meta.ty_node(s, f.ty) {
+            .Named { def, .. } => std.meta.def_info(s, def).shape is .Enum { .. }
+            _ => false
+        }
+        return (if several { .Commands } else { .Set }, f.ty)
+    }
     if std.meta.ty_node(s, f.ty) is .Bool { return (.Flag, f.ty) }
+    if std.meta.attr_bool(f.attrs, "count")? {
+        if !std.meta.is_u64(s, f.ty) { fail refuse(f.name, "`count` reads into a `u64`") }
+        return (.Count, f.ty)
+    }
     if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) { return (.Optional, t) }
     if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) { return (.Many, t) }
     (.Required, f.ty)
+}
+
+priv const RULES: [str; 4] = ["exclusive", "one_required", "together", "require"]
+
+/// The rules on a struct's header. A rule names fields of that struct, so a misspelled one does not
+/// compile.
+priv fn rules(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, mut stmts: Vec<std.meta.Expr>) fails { std.meta.Refused } {
+    let attrs = std.meta.def_attrs(s, s.target)
+    for kind in RULES {
+        let given = std.meta.attr_str(attrs, kind, "")?
+        if given.is_empty() { continue }
+        let groups: Vec<str> = []
+        for group in given.split(";") {
+            let names: Vec<str> = []
+            for word in group.split(" ") {
+                if word.is_empty() { continue }
+                let spelled = for f in fields {
+                    if f.name != word { continue }
+                    if std.meta.attr_bool(f.attrs, "positional")? { fail refuse(word, "a rule covers options, and this is an argument") }
+                    let own = std.meta.attr_str(f.attrs, "name", "")?
+                    break if own.is_empty() { kebab(f.name) } else { own }
+                } else { fail refuse(word, "`$kind` names a field this struct does not have") }
+                if names.contains(spelled) { fail refuse(word, "`$kind` names it twice") }
+                names.push(spelled)
+            }
+            if names.len() < 2 { fail refuse("", "`$kind` needs two options or more") }
+            groups.push(std.text.join(names, " "))
+        }
+        let c = std.meta.param(mut b, 0)
+        let named = std.meta.str_lit(mut b, kind)
+        let members = std.meta.str_lit(mut b, std.text.join(groups, ";"))
+        stmts.push(call(mut b, s, "rule", .None, [std.meta.inout_arg(c), std.meta.read_arg(named), std.meta.read_arg(members)])?)
+    }
 }
 
 priv fn call(mut b: std.meta.Builder, s: std.meta.Schema, name: str, ty: Option<std.meta.Ty>, args: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
@@ -82,7 +127,7 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
     let stmts: Vec<std.meta.Expr> = []
     let group = false
     for f in fields {
-        let (shape, ty) = shape_of(s, f)
+        let (shape, ty) = shape_of(s, f)?
         let c = std.meta.param(mut b, 0)
         if shape is .Commands {
             if group { fail refuse(f.name, "a Command has one set of Commands below it") }
@@ -90,10 +135,15 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
             stmts.push(own(mut b, s, "declare", ty, [std.meta.inout_arg(c)]))
             continue
         }
+        if shape is .Set {
+            stmts.push(own(mut b, s, "declare", ty, [std.meta.inout_arg(c)]))
+            continue
+        }
         let what = facts(mut b, f.name, f.doc, f.attrs)?
         let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(c), std.meta.read_arg(what)]
         stmts.push(match shape {
             .Flag => call(mut b, s, "flag", .None, args)?
+            .Count => call(mut b, s, "count", .None, args)?
             .Optional => call(mut b, s, "optional", .Some(ty), args)?
             .Many => call(mut b, s, "many", .Some(ty), args)?
             _ => call(mut b, s, "required", .Some(ty), args)?
@@ -101,14 +151,14 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
     }
     if group {
         for f in fields {
-            if shape_of(s, f).0 is .Required {
+            if shape_of(s, f)?.0 is .Required {
                 fail refuse(f.name, "a group's own input is optional, because the Command below may not take it; use `Option`")
             }
         }
-    } else {
-        let c = std.meta.param(mut b, 0)
-        stmts.push(call(mut b, s, "runs", .None, [std.meta.inout_arg(c)])?)
     }
+    rules(mut b, s, fields, mut stmts)?
+    let c = std.meta.param(mut b, 0)
+    stmts.push(call(mut b, s, if group { "holds" } else { "runs" }, .None, [std.meta.inout_arg(c)])?)
     stmts.push(std.meta.unit(mut b))
     std.meta.block_stmts(mut b, stmts)
 }
@@ -122,9 +172,9 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
     let inv = std.meta.param(mut b, 0)
     for i in 0..fields.len() {
         let f = fields[i]
-        let (shape, ty) = shape_of(s, f)
+        let (shape, ty) = shape_of(s, f)?
         let local = std.meta.numbered("l_f", i)
-        if shape is .Commands {
+        if shape is .Commands | .Set {
             let depth = std.meta.param(mut b, 1)
             let inner = own(mut b, s, "read", ty, [std.meta.read_arg(inv), std.meta.read_arg(depth)])
             steps.push(.Let { name: local.clone(), ty: f.ty, value: propagate(mut b, inner) })
@@ -135,6 +185,7 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
         let args: Vec<std.meta.CallArg> = [std.meta.read_arg(inv), std.meta.read_arg(what), std.meta.inout_arg(issues)]
         let (value, held): (std.meta.Expr, std.meta.Ty) = match shape {
             .Flag => (call(mut b, s, "read_flag", .None, [std.meta.read_arg(inv), std.meta.read_arg(what)])?, f.ty)
+            .Count => (call(mut b, s, "read_count", .None, [std.meta.read_arg(inv), std.meta.read_arg(what)])?, f.ty)
             .Optional => (call(mut b, s, "read_optional", .Some(ty), args)?, f.ty)
             .Many => (call(mut b, s, "read_many", .Some(ty), args)?, f.ty)
             _ => (call(mut b, s, "read_required", .Some(ty), args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
@@ -146,7 +197,7 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
     steps.push(.Do { expr: propagate(mut b, settled) })
     for i in 0..fields.len() {
         let f = fields[i]
-        let (shape, ty) = shape_of(s, f)
+        let (shape, ty) = shape_of(s, f)?
         let value = std.meta.local(mut b, std.meta.numbered("l_f", i))
         if shape is .Required {
             let name = std.meta.numbered("l_v", i)

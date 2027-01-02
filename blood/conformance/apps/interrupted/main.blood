@@ -1,0 +1,50 @@
+/// A row source that fails after one row.
+namespace interrupted
+
+@derive(loom.Command, Copy)
+enum App {
+    /// Read rows until the source fails.
+    Read
+}
+
+@derive(std.Json)
+struct Item { name: str }
+
+impl loom.Row for Item {}
+
+fn views() -> loom.ResultNode {
+    loom.ResultNode {
+        kind: .Rows, default: "list", piped: "jsonl"
+        views: [
+            loom.ViewNode { name: "list", layout: .Records { view: loom.views.Records { identifier: "name" } } }
+            loom.ViewNode { name: "table", layout: .Table { view: loom.views.Table { columns: [loom.views.Column { key: "name" }] } } }
+        ]
+    }
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "interrupted"
+        g.root.description = "Fail after one row."
+        loom.Command.declare<App>(mut g.root)
+        let _ = g.command_mut(["read"]) { mut c => c.result = .Some(views()) }
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Read => loom.rows<Item>(inv) { mut out =>
+                out.push(Item { name: "first" })?
+                fail loom.Failure.new("fatal", "Cannot read the next row. Try again.")
+            }?
+        }
+        .Done
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide {
+        loom.Out.Live, Live
+        loom.format.Plugin(loom.format.Settings {}), loom.display.Theme(loom.style.Theme.new()), loom.display.Color
+    } {
+        loom.run([std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()])
+    }
+}

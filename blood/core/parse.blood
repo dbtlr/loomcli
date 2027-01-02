@@ -25,6 +25,8 @@ pub struct Held {
     pub implied: Vec<u64>
     /// The variable or file that supplied it; empty for the command line.
     pub origin: str = ""
+    /// Whether `origin` is a configuration file, which every other source outranks.
+    pub configured: bool = false
     /// Why a source's value cannot be read; empty when it can.
     pub refused: str = ""
 }

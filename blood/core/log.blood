@@ -18,7 +18,6 @@ pub layer LogLines: std.Log needs { std.Log, Out } {
 
 priv fn shown_from(level: std.log.Level) -> i64 { if level is .Trace { 2 } else { 1 } }
 
-/// A closed stderr is not the action's fault, so the line is dropped and the action goes on.
 priv fn show_event(level: std.log.Level, msg: str, fields: [std.log.Field]) needs { Out } {
     let c = Out.screens().err
     let s = loom.style.new()
@@ -34,7 +33,9 @@ priv fn show_event(level: std.log.Level, msg: str, fields: [std.log.Field]) need
     let mark = if trace { loom.style.Glyph.LineVerticalDashed0.marked() } else { loom.style.Glyph.PointerSmall.marked() }
     let body = under_gutter(event_text(msg, fields, trace), c, indent.len() + c.renderer.width(mark) + 1)
     if trace { body = token.apply(body) }
-    Out.write(.Err, line("$indent${token.apply(mark)} $body")) catch { Failure { .. } => () }
+    let written = try Out.write(.Err, line("$indent${token.apply(mark)} $body"))
+    // `emit` cannot fail. A closed stderr is not the action's fault, so the action goes on.
+    if written.is_err() { return }
 }
 
 /// The message with each `{name}` replaced by its field, then the fields no name placed.
@@ -58,15 +59,13 @@ priv fn event_text(msg: str, fields: [std.log.Field], trace: bool) -> str {
             continue
         }
         let name = msg[open + 1..end].clone()
-        let found = false
-        for f in values {
+        let found = for f in values {
             if f.key != name { continue }
             let text = value_text(f.value)
             out.push(if has_space(text) { shown(text) } else { shown_whole(text) })
             placed.push(name.clone())
-            found = true
-            break
-        }
+            break true
+        } else { false }
         if !found { out.push(shown(msg[open..end + 1])) }
         at = end + 1
     }

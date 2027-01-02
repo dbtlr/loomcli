@@ -1,0 +1,167 @@
+/// The table view: rows as aligned columns that fit the terminal.
+namespace loom.views
+
+/// Rows as columns under one header line, two spaces apart, each as wide as its widest cell. It
+/// measures every row before it prints the first. On a terminal too narrow for that, the widest
+/// columns shrink first and their cells wrap, and when a word still cannot fit its column the rows
+/// print as [[Records]] blocks.
+pub struct Table {
+    /// The columns, in order, or none to make a column of every field any row has. A key may
+    /// appear twice.
+    pub columns: Vec<Column> = []
+}
+
+/// One column of a table.
+pub struct Column {
+    /// The field it reads.
+    pub key: str
+    /// Marked text its author owns, which the view styles `dim`, or `.None` to print the key.
+    pub header: Option<str> = .None
+    pub align: loom.style.Alignment = .Left
+    pub text: Text = .Data
+}
+
+/// The whole table. No rows print the header alone, or nothing when no column is listed.
+pub fn Table.render(t: Table, rows: [std.json.Value], c: Context) -> str {
+    if !t.columns.is_empty() { return grid_of(t.columns, rows, c).render(c) }
+    let seen: Set<str> = Set.new()
+    for row in rows { for key in own_keys(row) { let _ = seen.insert(key.clone()) } }
+    let columns: Vec<Column> = [Column { key: key.clone() } for key in seen.items_view()]
+    if columns.is_empty() { "" } else { grid_of(columns, rows, c).render(c) }
+}
+
+/// A table as marked text, before its cells are fitted.
+priv struct Grid {
+    aligns: Vec<loom.style.Alignment>
+    headers: Vec<str>
+    cells: Vec<Vec<str>>
+}
+
+/// Tabs expand from the start of each cell here, so the fit measures what shows.
+priv fn grid_of(columns: [Column], rows: [std.json.Value], c: Context) -> Grid {
+    let primary = loom.style.new().primary()
+    let cells: Vec<Vec<str>> = []
+    for row in rows {
+        cells.push([terminal_wrap(marked(col.text, field_string(row, col.key), primary), .None, c) for col in columns])
+    }
+    Grid {
+        aligns: [col.align for col in columns]
+        headers: [terminal_wrap(if col.header is .Some(h) { h.clone() } else { loom.style.escape(col.key) }, .None, c) for col in columns]
+        cells
+    }
+}
+
+priv fn Grid.render(g: Grid, c: Context) -> str {
+    let .Some(widths) = g.fitted(c) else { return g.blocks(c) }
+    let out: Vec<str> = []
+    let header: Vec<Vec<str>> = []
+    for i in 0..widths.len() { header.push([dim(line) for line in cell_lines(g.headers[i], widths[i], c)]) }
+    g.push_row(mut out, header, widths, c)
+    for row in g.cells {
+        let lines: Vec<Vec<str>> = [cell_lines(row[i], widths[i], c) for i in 0..widths.len()]
+        g.push_row(mut out, lines, widths, c)
+    }
+    ended(out)
+}
+
+/// The widest of a column's header and cells, as `measure` reads each.
+priv fn Grid.widest(g: Grid, column: u64, measure: (str) -> u64) -> u64 {
+    let out = measure(g.headers[column])
+    for row in g.cells { out = std.num.max(out, measure(row[column])) }
+    out
+}
+
+/// The column widths, or `.None` when the rows must print as blocks. With no rows there is nothing
+/// to print as a block, so the header overflows instead.
+priv fn Grid.fitted(g: Grid, c: Context) -> Option<Vec<u64>> {
+    let count = g.headers.len()
+    let natural: Vec<u64> = [g.widest(i) { text => width_of(c, text) } for i in 0..count]
+    let .Some(room) = room_of(c) else { return .Some(natural) }
+    let gaps = GAP * (count - std.num.min(count, 1))
+    if total(natural) + gaps <= room { return .Some(natural) }
+    // Wrapped at one column, a text is as wide as the widest unit that wrapping keeps whole.
+    let floors: Vec<u64> = [std.num.min(natural[i], g.widest(i) { text => width_of(c, wrap_at(text, 1, c)) }) for i in 0..count]
+    if total(floors) + gaps <= room { return .Some(level_widths(natural, floors, room - gaps)) }
+    if g.cells.is_empty() { .Some(floors) } else { .None }
+}
+
+/// The rows as record blocks, a blank line between them.
+priv fn Grid.blocks(g: Grid, c: Context) -> str {
+    let blocks: Vec<str> = []
+    for row in g.cells {
+        let entries: Vec<Entry> = [Entry { label: g.headers[i].clone(), value: row[i].clone(), align: g.aligns[i] } for i in 0..row.len()]
+        blocks.push(record_block(entries, c))
+    }
+    std.text.join(blocks, "\n")
+}
+
+/// The lines of one cell. Off a terminal a cell is one unit, whatever line breaks it holds.
+priv fn cell_lines(text: str, width: u64, c: Context) -> Vec<str> {
+    if c.columns.is_none() { return [text.clone()] }
+    loom.style.split_lines(terminal_wrap(text, .Some(width), c))
+}
+
+/// One row as lines, as many as its tallest cell has. A line ends at its rightmost cell with text,
+/// unpadded, and off a terminal at the last column.
+priv fn Grid.push_row(g: Grid, mut out: Vec<str>, cells: [Vec<str>], widths: [u64], c: Context) {
+    let height: u64 = 0
+    for lines in cells { height = std.num.max(height, lines.len()) }
+    for at in 0..height {
+        let end: u64 = 0
+        for i in 0..cells.len() {
+            if at < cells[i].len() && (c.columns.is_none() || !is_blank(c, cells[i][at])) { end = i + 1 }
+        }
+        let line: str = ""
+        for i in 0..end {
+            let text = if at < cells[i].len() { cells[i][at].clone() } else { "" }
+            if i > 0 { line.push(spaces(GAP)) }
+            line.push(if i + 1 < end { padded(text, widths[i], g.aligns[i]) } else { last_cell(text, widths[i], g.aligns[i], c) })
+        }
+        out.push(line)
+    }
+}
+
+/// A line's rightmost cell, with the padding before its text and none after it.
+priv fn last_cell(text: str, width: u64, align: loom.style.Alignment, c: Context) -> str {
+    match align {
+        .Left => text.clone()
+        .Right => padded(text, width, .Right)
+        .Center => {
+            let room = width - std.num.min(width, width_of(c, text))
+            "${padded("", room / 2, .Left)}$text"
+        }
+    }
+}
+
+priv fn total(widths: [u64]) -> u64 {
+    let sum: u64 = 0
+    for w in widths { sum += w }
+    sum
+}
+
+/// Each column no wider than `level`, unless its floor is.
+priv fn widths_at(natural: [u64], floors: [u64], level: u64) -> Vec<u64> {
+    [std.num.max(floors[i], std.num.min(natural[i], level)) for i in 0..natural.len()]
+}
+
+/// Column widths that total `available`: the widest shrink to one level, the largest that fits,
+/// and the columns left over go one each, from the left, to the columns cut at that level. The
+/// floors must fit, and the natural widths must not.
+priv fn level_widths(natural: [u64], floors: [u64], available: u64) -> Vec<u64> {
+    let low: u64 = 0
+    let high: u64 = 0
+    for n in natural { high = std.num.max(high, n) }
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if total(widths_at(natural, floors, middle)) <= available { low = middle } else { high = middle }
+    }
+    let out = widths_at(natural, floors, low)
+    let left = available - std.num.min(available, total(out))
+    for i in 0..out.len() {
+        if left > 0 && out[i] == low && natural[i] > low {
+            out[i] += 1
+            left -= 1
+        }
+    }
+    out
+}

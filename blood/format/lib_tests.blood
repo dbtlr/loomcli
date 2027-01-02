@@ -4,7 +4,7 @@ namespace loom.format_tests
 struct Item { name: str, size: u64 }
 
 impl loom.Row for Item {
-    fn text(row: Item, view: str, c: loom.Context) -> str { "${loom.escape_controls(row.name)} is ${row.size}\n" }
+    fn text(row: Item, view: str, c: loom.views.Context) -> str { "${loom.escape_controls(row.name)} is ${row.size}\n" }
 }
 
 @derive(loom.Command, Copy)

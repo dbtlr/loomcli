@@ -1,0 +1,79 @@
+/// Row data as the views read it: a value's text, a row's keys, and the value at a key.
+namespace loom.views
+
+/// How a view turns a value into marked text. To show anything else, such as a computed or joined
+/// value, add it to the row as a field before rendering.
+pub enum Text {
+    /// The value escaped and styled `primary`, or `highlight` for a record's identifier.
+    Data
+    /// The value escaped and given this style instead.
+    Styled { style: loom.style.Style }
+    /// The value is marked text its author owns, so it is neither escaped nor styled. Escape any
+    /// raw data in it with [[loom.style.escape]].
+    Marked
+}
+
+/// The marked text of a value already read by [[field_string]] or [[data_string]].
+priv fn marked(t: Text, text: str, default: loom.style.Style) -> str {
+    match t {
+        .Data => default.apply(loom.style.escape(text))
+        .Styled { style } => style.apply(loom.style.escape(text))
+        .Marked => text.clone()
+    }
+}
+
+/// A value as JavaScript's `String(value)` spells it, with null and a missing value as nothing.
+priv fn data_string(value: Option<view std.json.Value>) -> str {
+    let .Some(v) = value else { return "" }
+    match v {
+        .Null => ""
+        .Bool { value: flag } => if flag { "true" } else { "false" }
+        .Number { value: number } => number_text(number.text)
+        .Str { value: text } => text.clone()
+        .List { items } => {
+            let parts: Vec<str> = []
+            for i in 0..items.len() { parts.push(data_string(v.at_view(i))) }
+            std.text.join(parts, ",")
+        }
+        .Object { .. } => "[object Object]"
+    }
+}
+
+/// A row's own keys in order, as `Object.keys` reads them: an object's members, each once, an
+/// array's indexes and a string's character positions.
+priv fn own_keys(row: std.json.Value) -> Vec<str> {
+    match row {
+        .Object { .. } => members_of(row).keys_view().to_vec()
+        .List { items } => ["$i" for i in 0..items.len()]
+        .Str { value } => {
+            let count: u64 = 0
+            for _ in value.chars() { count += 1 }
+            ["$i" for i in 0..count]
+        }
+        _ => []
+    }
+}
+
+/// The text of a row's value at `key`, as `String(row[key])` reads it, with null and a missing value
+/// as nothing.
+priv fn field_string(row: std.json.Value, key: str) -> str {
+    if row is .Object { .. } { return data_string(row.get_view(key)) }
+    let index: Option<u64> = try std.num.parse_u64(key)
+    let .Some(at) = index else { return "" }
+    match row {
+        .List { .. } => data_string(row.at_view(at))
+        .Str { value } => {
+            let passed: u64 = 0
+            for ch in value.chars() {
+                if passed == at {
+                    let out: str = ""
+                    out.push_scalar(ch)
+                    return out
+                }
+                passed += 1
+            }
+            ""
+        }
+        _ => ""
+    }
+}

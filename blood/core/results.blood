@@ -7,7 +7,7 @@ namespace loom
 /// A value a Command produces. `text` shows it in the views its author named; the encodings need
 /// nothing from it. An empty implementation, `impl loom.Row for T {}`, is a value with no text view.
 pub trait Row {
-    fn text(row: Self, view: str, c: Context) -> str { "" }
+    fn text(row: Self, view: str, c: loom.views.Context) -> str { "" }
 }
 
 /// The fields an operator asked to keep, and the spelling that asked.
@@ -16,10 +16,10 @@ pub struct Selection { pub fields: Vec<str>, pub spelling: str }
 /// A sequence under way. Every `push` may already have reached the reader.
 pub struct Rows<T> {
     priv view: str
-    priv media_type: str
+    priv layout: Layout
     priv selection: Option<Selection>
-    priv context: Context
-    /// What a view that needs every row has collected.
+    priv context: loom.views.Context
+    /// What a layout that needs every row has collected.
     priv held: Vec<std.json.Value>
     priv yielded: u64
     priv written: u64
@@ -29,36 +29,42 @@ pub struct Rows<T> {
 /// Writes one value as the Command's result.
 pub fn result<T: std.Json + Row>(inv: Invocation, value: T) -> () needs { Out } fails { Failure } {
     let c = Out.screens().out
-    let media = inv.media_type()
-    if media != JSON && media != JSON_LINES {
+    let layout = inv.layout()
+    if layout is .Text {
         Out.write(.Out, Row.text(value, inv.view, c))?
         return
     }
-    let warned = false
     let data = to_json(value)
+    let warned = false
     if inv.selection is .Some(s) { data = select_value(s, data, mut warned)? }
-    if media == JSON { Out.write(.Out, encoded(data, true))?; return }
-    match data {
-        .List(items) => { for i in 0..std.buf.len(items) { Out.write(.Out, encoded(std.buf.get(items, i), false))? } }
-        _ => Out.write(.Out, encoded(data, false))?
-    }
+    Out.write(.Out, match layout {
+        .Json => loom.views.json(data)
+        .JsonLines => loom.views.jsonl(data)
+        _ => laid_out(layout, [data], c)
+    })?
 }
 
 /// Writes the rows `body` pushes as the Command's result.
 pub fn rows<T: std.Json + Row>(inv: Invocation, body: (mut Rows<T>) -> () fails E) -> () needs { Out } fails { Failure, E } {
     let r: Rows<T> = Rows {
-        view: inv.view.clone(), media_type: inv.media_type(), selection: inv.selection.clone()
+        view: inv.view.clone(), layout: inv.layout(), selection: inv.selection.clone()
         context: Out.screens().out, held: [], yielded: 0, written: 0, warned: false
     }
     errdefer stopped(inv.path, r.yielded, r.written)
+    if r.layout is .Records { view } { Out.write(.Out, view.head(r.context))? }
     body(mut r)?
-    if r.media_type == JSON { Out.write(.Out, encoded(list_of(r.held), true))? }
+    match r.layout {
+        .Records { view } => Out.write(.Out, view.tail(r.written, r.context))?
+        .Text | .JsonLines => ()
+        .Json => Out.write(.Out, loom.views.json(list_of(r.held)))?
+        _ => Out.write(.Out, laid_out(r.layout, r.held, r.context))?
+    }
 }
 
-/// Adds one row. A view that streams has written it when this returns.
+/// Adds one row. A layout that streams has written it when this returns.
 pub fn Rows.push<T: std.Json + Row>(mut r: Rows<T>, row: T) -> () needs { Out } fails { Failure } {
     r.yielded += 1
-    if r.media_type != JSON && r.media_type != JSON_LINES {
+    if r.layout is .Text {
         Out.write(.Out, Row.text(row, r.view, r.context))?
         r.written += 1
         return
@@ -68,9 +74,24 @@ pub fn Rows.push<T: std.Json + Row>(mut r: Rows<T>, row: T) -> () needs { Out } 
         if r.yielded == 1 && data is .Object { .. } { judge(s, keys_of(data), true)? }
         data = pick(s, data, mut r.warned)?
     }
-    if r.media_type == JSON { r.held.push(data); return }
-    Out.write(.Out, encoded(data, false))?
+    if !r.layout.streams() {
+        r.held.push(data)
+        return
+    }
+    let text = match r.layout { .Records { view } => view.row(data, r.written, r.context), _ => loom.views.jsonl_row(data) }
+    Out.write(.Out, text)?
     r.written += 1
+}
+
+/// The layouts that need every row before they can write the first.
+priv fn laid_out(layout: Layout, data: [std.json.Value], c: loom.views.Context) -> str {
+    match layout {
+        .Table { view } => view.render(data, c)
+        .Records { view } => view.render(data, c)
+        .List { view } => view.render(data, c)
+        .Boxed { view } => view.render(data, c)
+        .Text | .Json | .JsonLines => ""
+    }
 }
 
 /// Held until the run reports the failure, because a failure written as JSON stands alone.
@@ -80,28 +101,6 @@ priv fn stopped(path: Vec<str>, yielded: u64, written: u64) -> () needs { Out } 
 }
 
 priv fn to_json<T: std.Json>(value: T) -> std.json.Value { std.json.Value.parse(std.json.encode<T>(value)) ?? .Null }
-
-/// JSON text for the destination. Marked text and terminal controls inside a string stay data.
-priv fn encoded(data: std.json.Value, indent: bool) -> str {
-    let compact = std.json.encode<std.json.Value>(data)
-    let text = if indent { std.json.format_pretty_with(compact, std.json.PrettyOptions { indent: 2 }) ?? compact } else { compact }
-    json_line(text)
-}
-
-/// One line of JSON a plugin wrote itself, ready for [[Out.write]].
-pub fn json_line(text: str) -> str { "${loom.style.escape(escape_c1(text))}\n" }
-
-/// DEL and the C1 controls, which JSON leaves raw and a terminal would act on.
-priv fn escape_c1(text: str) -> str {
-    let out = ""
-    for c in text.chars() {
-        let u: u32 = c
-        let one = ""
-        std.text.push_char(mut one, c)
-        if u >= 0x7f && u <= 0x9f { out.push(escape_controls(one)) } else { out.push(one) }
-    }
-    out
-}
 
 // ── Selecting fields ────────────────────────────────────────────────────────────────────────
 

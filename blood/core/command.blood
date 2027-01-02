@@ -1,6 +1,7 @@
 /// `@derive(loom.Command)`: an author's types, read as Commands.
 ///
-/// A struct is one Command's inputs, and a Command that runs. An enum is a set of Commands, one per
+/// A struct is one Command's inputs, and a Command that runs. A field whose type is another such
+/// struct adds that struct's options and rules, so Commands can share a set. An enum is a set of Commands, one per
 /// variant, each holding the type of its inputs. A variant marked `root: true` is what the Command
 /// above does when no child is named. A struct with a field of such an enum is a group that
 /// declares options of its own; routing reads them for the Command below, so each is optional.
@@ -26,6 +27,16 @@ pub struct CommandAttrs {
     pub env: str = ""
     /// The words an option reads when nothing supplies it.
     pub default: str = ""
+    /// On a `u64` field: how many times the option was given.
+    pub count: bool = false
+    /// On a `bool` field: `both` adds `--no-name`, and `negative` takes that spelling alone.
+    pub polarity: str = ""
+    /// On a struct, rules over its options by field name. `;` separates several rules of one kind.
+    pub exclusive: str = ""
+    pub one_required: str = ""
+    pub together: str = ""
+    /// The first option needs the others.
+    pub require: str = ""
 }
 
 @deriver(
@@ -33,7 +44,8 @@ pub struct CommandAttrs {
     attrs: loom.CommandAttrs,
     uses: [
         loom.internal.flag, loom.internal.required, loom.internal.optional, loom.internal.many
-        loom.internal.child, loom.internal.runs, loom.internal.adopt
+        loom.internal.child, loom.internal.runs, loom.internal.holds, loom.internal.adopt
+        loom.internal.count, loom.internal.read_count, loom.internal.rule
         loom.internal.read_flag, loom.internal.read_required, loom.internal.read_optional, loom.internal.read_many
         loom.internal.settle, loom.internal.take, loom.internal.routes, loom.internal.lost, loom.internal.next
         loom.Issues, loom.CommandNode, std.Option

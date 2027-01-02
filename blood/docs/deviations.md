@@ -16,6 +16,10 @@ binds: blood
 | Validators | A `text` pattern takes no backreference and no lookaround. | Blood's `regex` package has neither, and matches in linear time. |
 | Styles | One padded frame adds at most 1,048,576 columns to a line. | A mistaken width would otherwise use all memory, and an allocation failure in Blood ends the process. |
 | Configuration | A YAML directive with a non-ASCII name reports its column in characters. | The Rust reader counts bytes there, and an editor counts characters. |
+| Results | A view is data in the command graph, such as `.Table { view }`. A cell or an item that depends on other fields is computed as a field of the row before it is shown. | Blood does not store functions, so a view cannot hold one. |
+| Results | An empty list of table columns or record fields shows every key. | The reference shows nothing, which no author would ask for, and the empty list is Blood's default. |
+| Logging | An application logs through `std.Log`. `loom.LogLines` shows its events at `-v`. | It is Blood's own logging service, so a program's other libraries reach the same lines. |
+| Commands | The rule that one option needs others is the attribute `require`. | `requires` is a keyword in Blood, and its own command-line library uses `require`. |
 
 ## Gaps
 

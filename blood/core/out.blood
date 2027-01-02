@@ -7,12 +7,9 @@ namespace loom
 @derive(Copy, std.Eq, std.Show)
 pub enum Stream { Out, Err }
 
-/// What one destination can show. `columns` is its live width, or `.None` when it is no terminal.
-pub struct Context { pub renderer: loom.style.Renderer, pub columns: Option<u64> = .None }
-
 pub struct Screens {
-    pub out: Context
-    pub err: Context
+    pub out: loom.views.Context
+    pub err: loom.views.Context
     /// Whether stdout is a terminal, which decides between a result's default and piped view.
     pub terminal: bool = false
     /// From -1 to 2. Notes print from 0.
@@ -41,8 +38,8 @@ priv struct Writing { screens: Screens, captured: Vec<Captured>, held: str }
 /// A destination that shows no color and is no terminal, which is what a run starts from.
 pub fn Screens.plain() -> Screens { Screens { out: plain_context(), err: plain_context() } }
 
-priv fn plain_context() -> Context {
-    Context { renderer: loom.style.Renderer { capabilities: .{}, palette: loom.style.Palette.new() } }
+priv fn plain_context() -> loom.views.Context {
+    loom.views.Context { renderer: loom.style.Renderer { capabilities: .{}, palette: loom.style.Palette.new() }, columns: .None }
 }
 
 pub layer Out.Live: Out needs { std.sys.Stdio } {
@@ -109,7 +106,7 @@ priv fn note(text: str, glyph: loom.style.Glyph, style: loom.style.Style, from: 
 }
 
 /// Text wrapped to the destination, with every line after its first moved right by `gutter`.
-priv fn under_gutter(text: str, c: Context, gutter: u64) -> str {
+priv fn under_gutter(text: str, c: loom.views.Context, gutter: u64) -> str {
     let body = text.clone()
     if c.columns is .Some(columns) {
         body = c.renderer.expand_tabs(text)

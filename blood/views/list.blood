@@ -1,0 +1,50 @@
+/// The list view: items one per line, each after a bullet or a number.
+namespace loom.views
+
+/// A list of items. It prints only once it has them all, because its numbers align to the widest.
+/// Every line of an item's text after the first hangs under the first, and its nested items start
+/// at its text column. No items print nothing.
+pub struct List {
+    /// Numbers the items from 1 at every depth in place of bullets.
+    pub ordered: bool = false
+    /// The field of an item that holds its text, or `.None` when the item itself is the text.
+    pub key: Option<str> = .None
+    pub text: Text = .Data
+    /// The field of an item that holds its nested items, a list of items like it.
+    pub children: Option<str> = .None
+}
+
+pub fn List.render(l: List, items: [std.json.Value], c: Context) -> str {
+    let lines: Vec<str> = []
+    l.push_level(mut lines, items, 0, c)
+    ended(lines)
+}
+
+/// One level of siblings, whose markers start at the column `indent`.
+priv fn List.push_level(l: List, mut out: Vec<str>, items: [std.json.Value], indent: u64, c: Context) {
+    // The last number is the widest, and every bullet is as wide as the next.
+    let bullet = loom.style.Glyph.Bullet.marked()
+    let width = width_of(c, if l.ordered { "${items.len()}." } else { bullet })
+    let column = indent + width + 1
+    let margin = spaces(indent)
+    let hang = spaces(column)
+    for i in 0..items.len() {
+        let item = items[i]
+        let data = if l.key is .Some(key) { field_string(item, key) } else { data_string(.Some(item)) }
+        let marker = dim(padded(if l.ordered { "${i + 1}." } else { bullet }, width, .Right))
+        let lines = wrapped_lines(marked(l.text, data, loom.style.new().primary()), column, c)
+        for at in 0..lines.len() {
+            let line = lines[at]
+            if at > 0 {
+                out.push(continuation(line, hang, c))
+                continue
+            }
+            let gap = if is_blank(c, line) { "" } else { " $line" }
+            out.push("$margin$marker$gap")
+        }
+        let .Some(key) = l.children else { continue }
+        if item.get_view(key) is .Some(.List { items: nested }) && nested.len() > 0 {
+            l.push_level(mut out, nested.view_of(), column, c)
+        }
+    }
+}

@@ -1,9 +1,9 @@
 namespace loom.sources_tests
 
-@derive(loom.Command)
+@derive(loom.Command, Copy)
 enum App { Read(ReadArgs) }
 
-@derive(loom.Command)
+@derive(loom.Command, Copy)
 struct ReadArgs {
     /// Keep at most this many.
     @loom.Command(short: "m", alias: "max", env: "OLD_LIMIT SOURCES_LIMIT") limit: Option<u64>

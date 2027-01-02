@@ -92,12 +92,32 @@ pub struct OptionGroup { pub kind: GroupKind, pub members: Vec<str> }
 @derive(Copy, std.Eq, std.Show)
 pub enum ResultKind { Value, Rows }
 
-/// A name `--format` accepts, and the encoding its text promises, if any. Core writes a view that
-/// promises JSON or JSON Lines itself, so a plugin can offer one on any result.
-pub struct ViewNode { pub name: str, pub media_type: str = "" }
+/// How a view lays a result out. Each holds its settings as data, so a plugin can add one to any
+/// result and every projection can read what it promises.
+pub enum Layout {
+    /// What the row's own [[Row]] implementation writes for the view's name.
+    Text
+    Json
+    JsonLines
+    Table { view: loom.views.Table }
+    Records { view: loom.views.Records }
+    List { view: loom.views.List }
+    Boxed { view: loom.views.BoxedRows }
+}
+
+/// A name `--format` accepts, and how it shows a result.
+pub struct ViewNode { pub name: str, pub layout: Layout = .Text }
 
 pub const JSON: str = "application/json"
 pub const JSON_LINES: str = "application/jsonl"
+
+/// The encoding a layout's text promises; empty for text a person reads.
+pub fn Layout.media_type(l: Layout) -> str {
+    match l { .Json => "application/json", .JsonLines => "application/jsonl", _ => "" }
+}
+
+/// Whether rows can be written one at a time, before the last one is known.
+pub fn Layout.streams(l: Layout) -> bool { l is .Text | .JsonLines | .Records { .. } }
 
 pub struct ResultNode {
     pub kind: ResultKind

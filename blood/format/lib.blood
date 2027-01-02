@@ -54,9 +54,9 @@ priv fn attach(mut c: loom.CommandNode, short: str) {
     }
     let names = [v.name.clone() for v in result.views]
     let provided: Vec<str> = []
-    for (name, media) in [("json", loom.JSON), ("jsonl", loom.JSON_LINES)] {
+    for name in ["json", "jsonl"] {
         if names.contains(name) { continue }
-        result.views.push(loom.ViewNode { name: name.clone(), media_type: media.clone() })
+        result.views.push(loom.ViewNode { name: name.clone(), layout: if name == "json" { .Json } else { .JsonLines } })
         names.push(name.clone())
         provided.push(name.clone())
     }
@@ -169,5 +169,6 @@ priv struct Form { code: str, exitCode: u64, message: str, hints: Vec<str> }
 
 priv fn failure_line(f: loom.FailureForm) -> str {
     let form = Form { code: f.code.clone(), exitCode: f.exit.to_u64(), message: f.message.clone(), hints: f.hints.clone() }
-    loom.json_line(std.json.encode<Line>(Line { error: form }))
+    let value = std.json.Value.parse(std.json.encode<Line>(Line { error: form })) ?? .Null
+    loom.views.jsonl_row(value)
 }

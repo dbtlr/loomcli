@@ -1,0 +1,11 @@
+Package {
+    name: "interrupted"
+    entry: "interrupted.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.display", caps: [] }
+        Dep { name: "loom.format", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+        Dep { name: "loom.views", caps: [] }
+    ]
+}

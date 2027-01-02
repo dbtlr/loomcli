@@ -18,7 +18,18 @@ priv fn option(f: Facts, kind: loom.OptionKind) -> loom.OptionNode {
 priv fn split(words: str) -> Vec<str> { [w.clone() for w in words.split(" ") if !w.is_empty()] }
 
 pub fn flag(mut c: loom.CommandNode, f: Facts) {
-    c.options.push(option(f, .Boolean { polarity: .Positive }))
+    let polarity: loom.Polarity = match f.attrs.polarity { "both" => .Both, "negative" => .Negative, _ => .Positive }
+    c.options.push(option(f, .Boolean { polarity }))
+}
+
+pub fn count(mut c: loom.CommandNode, f: Facts) { c.options.push(option(f, .Count)) }
+
+/// A rule over options this struct declares. `names` are field names, checked when it compiled.
+pub fn rule(mut c: loom.CommandNode, kind: str, names: str) {
+    let k: loom.GroupKind = match kind {
+        "exclusive" => .Exclusive, "one_required" => .OneRequired, "together" => .RequiredTogether, _ => .Requires
+    }
+    for group in names.split(";") { c.groups.push(loom.OptionGroup { kind: k, members: split(group) }) }
 }
 
 priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need, several: bool) {
@@ -50,6 +61,8 @@ pub fn child(f: Facts) -> loom.CommandNode {
 }
 
 pub fn runs(mut c: loom.CommandNode) { c.action = true }
+/// A group holds Commands and runs nothing, whatever a shared set beside them declared.
+pub fn holds(mut c: loom.CommandNode) { c.action = false }
 pub fn adopt(mut c: loom.CommandNode, move below: loom.CommandNode) { c.children.push(move below) }
 
 /// Whether the word at `depth` of the routed path is `name`. An empty `name` asks whether the path
@@ -104,8 +117,16 @@ priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], mut issue
     }
 }
 
+pub fn read_count(inv: loom.Invocation, f: Facts) -> u64 {
+    let .Some(i) = held(inv, f.name) else { return 0 }
+    let n: u64 = 0
+    for v in inv.parsed.options[i].values { if v is .Count { times } { n += std.num.min(times, std.u32.MAX.to_u64()) } }
+    n
+}
+
+/// A flag nobody supplied is off, and one that only has a negative spelling is on.
 pub fn read_flag(inv: loom.Invocation, f: Facts) -> bool {
-    let .Some(i) = held(inv, f.name) else { return false }
+    let .Some(i) = held(inv, f.name) else { return f.attrs.polarity == "negative" }
     for v in inv.parsed.options[i].values { if v is .Flag { value } { return value } }
     false
 }

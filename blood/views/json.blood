@@ -1,0 +1,164 @@
+/// JSON text, byte for byte what `JSON.stringify` writes.
+///
+/// `std.json` escapes strings the same way, but it copies a number as it was written and keeps an
+/// object's repeated keys, so the layout and the numbers are written here.
+namespace loom.views
+
+/// One JSON document indented two spaces, with a line break after it, as marked text: the
+/// `application/json` view. Rows pass as one `.List`.
+pub fn json(value: std.json.Value) -> str { marked_json("${stringify(value, "  ")}\n") }
+
+/// JSON Lines as marked text, the `application/jsonl` view: a compact line for each element of a
+/// list, so nothing for an empty one, and one line for any other value.
+pub fn jsonl(value: std.json.Value) -> str {
+    let .List { items } = value else { return jsonl_row(value) }
+    let out = std.bytes.Bytes.new()
+    for i in 0..items.len() {
+        push_json(mut out, items.get(i), "", 0)
+        out.push_byte('\n')
+    }
+    marked_json(text_of(out))
+}
+
+/// One row as one compact line, a list included, for rows written as they arrive. Nothing goes
+/// before the first row or after the last.
+pub fn jsonl_row(row: std.json.Value) -> str { marked_json("${stringify(row)}\n") }
+
+/// `JSON.stringify(value, null, indent)`: compact when `indent` is empty. Unlike JavaScript it
+/// takes an indent of any length. This is raw text, not marked text, and it leaves DEL and the C1
+/// controls as they are, as `JSON.stringify` does; pass it through [[escape_json_controls]] before
+/// a terminal sees it.
+///
+/// A number prints as JavaScript prints the double, except that a whole number written in digits
+/// keeps every digit within the range of `i64` and `u64`. A number no double holds is `null`. A
+/// repeated key keeps its first place and its last value.
+pub fn stringify(value: std.json.Value, indent: str = "") -> str {
+    let out = std.bytes.Bytes.new()
+    push_json(mut out, value, indent, 0)
+    text_of(out)
+}
+
+/// JSON text with DEL and each C1 control, U+007F through U+009F, written as its four-digit
+/// lowercase `\uXXXX` escape. JSON escapes the C0 controls itself and leaves these raw.
+pub fn escape_json_controls(text: str) -> str {
+    // DEL is the byte 0x7F, and every C1 control starts with the byte 0xC2.
+    let bytes: [u8] = text
+    if !bytes.any({ b => b == 0x7f || b == 0xc2 }) { return text.clone() }
+    let out = std.text.Builder.with_capacity(text.len())
+    for c in text.chars() {
+        if c >= 0x7f && c <= 0x9f {
+            out.push_str("\\u")
+            out.push_hex(c.to_u64(), 4, .Lower)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+/// JSON text as marked text that shows as written.
+priv fn marked_json(text: str) -> str { escape_json_controls(loom.style.escape(text)) }
+
+/// The writer puts only whole strings and ASCII in the bytes, so they are always UTF-8.
+priv fn text_of(bytes: std.bytes.Bytes) -> str { bytes.to_str() ?? "" }
+
+priv fn push_break(mut out: std.bytes.Bytes, indent: str, depth: u64) {
+    if indent.is_empty() { return }
+    out.push_byte('\n')
+    for _ in 0..depth { out.push_str(indent) }
+}
+
+priv fn push_json(mut out: std.bytes.Bytes, value: std.json.Value, indent: str, depth: u64) {
+    match value {
+        .Null => out.push_str("null")
+        .Bool { value: flag } => out.push_str(if flag { "true" } else { "false" })
+        .Number { value: number } => {
+            let text = number_text(number.text)
+            out.push_str(if text.is_empty() { "null" } else { text })
+        }
+        .Str { value: text } => std.json.push_str(mut out, text)
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                push_break(mut out, indent, depth + 1)
+                push_json(mut out, items.get(i), indent, depth + 1)
+            }
+            if items.len() > 0 { push_break(mut out, indent, depth) }
+            out.push_byte(']')
+        }
+        .Object { values, .. } => {
+            let members = members_of(value)
+            out.push_byte('{')
+            let written: u64 = 0
+            members.for_each { key, at =>
+                if written > 0 { out.push_byte(',') }
+                written += 1
+                push_break(mut out, indent, depth + 1)
+                std.json.push_str(mut out, key)
+                out.push_str(if indent.is_empty() { ":" } else { ": " })
+                push_json(mut out, values.get(at), indent, depth + 1)
+            }
+            if written > 0 { push_break(mut out, indent, depth) }
+            out.push_byte('}')
+        }
+    }
+}
+
+/// An object's keys in first-seen order, each with the index of its last value.
+priv fn members_of(object: std.json.Value) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    if object is .Object { keys, .. } {
+        for i in 0..object.len() { out.insert(keys.get(i).clone(), i) }
+    }
+    out
+}
+
+/// A JSON number's text as `String(value)` writes it, or nothing for text that is no JSON number
+/// or that no double holds, such as `1e400`.
+/// A whole number in the range of `i64` or `u64` keeps its digits, which a double would round.
+priv fn number_text(text: str) -> str {
+    let number: std.json.Value = .Number { value: std.json.Number { text: text.clone() } }
+    if number.as_u64().is_some() { return text.clone() }
+    if number.as_i64() is .Some(n) { return if n == 0 { "0" } else { text.clone() } }
+    if number.as_f64() is .Some(x) { double_text(x) } else { "" }
+}
+
+/// A finite double as JavaScript's `String(number)` writes it: plain decimal from 1e-6 up to 1e21, an
+/// exponent beyond, and `0` for either zero.
+priv fn double_text(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    let sign = if x < 0.0 { "-" } else { "" }
+    // `std` writes the same shortest digits, with `.0` on a whole number and another exponent form.
+    let shown = std.json.encode(x)
+    let digits: str = ""
+    // Where the decimal point falls, counted from the first digit kept.
+    let point: i64 = 0
+    let fraction = false
+    for i in 0..shown.len() {
+        let b = shown.byte(i)
+        if b == 'e' {
+            point += std.num.parse_i64(if shown.byte(i + 1) == '+' { shown[i + 2..] } else { shown[i + 1..] }) ?? 0
+            break
+        }
+        if b == '.' { fraction = true }
+        if b < '0' || b > '9' { continue }
+        let leading = digits.is_empty() && b == '0'
+        if !leading { digits.push_scalar(b.to_u32()) }
+        if leading && fraction { point -= 1 }
+        if !leading && !fraction { point += 1 }
+    }
+    let kept = digits.len()
+    while kept > 1 && digits.byte(kept - 1) == '0' { kept -= 1 }
+    let all = digits[0..kept]
+    let count = kept.to_i64()
+    if point > 21 || point <= -6 {
+        let power = point - 1
+        let rest = if kept > 1 { ".${all[1..]}" } else { "" }
+        return "$sign${all[0..1]}${rest}e${if power < 0 { "" } else { "+" }}$power"
+    }
+    if point <= 0 { return "${sign}0.${std.text.repeat("0", (0 - point).to_u64())}$all" }
+    if count <= point { return "$sign$all${std.text.repeat("0", (point - count).to_u64())}" }
+    let whole = point.to_u64()
+    "$sign${all[0..whole]}.${all[whole..]}"
+}
