@@ -1,0 +1,51 @@
+/// Asks PowerShell 7 for the path of its profile, which it alone knows.
+namespace loom.completion
+
+/// No profile is read and nobody is asked anything. The answer is Base64, so no encoding of the
+/// console changes it.
+priv const WORDS: [str; 5] = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($$PROFILE))"]
+
+/// The first program named `pwsh` in an absolute entry of `PATH`, so one in the working folder never
+/// runs. An entry that cannot be read holds none.
+priv fn pwsh_program(s: Site) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let .Some(all) = std.sys.Env.var_bytes("PATH") else { return .None }
+    let bytes = all.view_of()
+    let start: u64 = 0
+    for i in 0..=bytes.len {
+        if i < bytes.len && bytes[i] != ':' { continue }
+        let entry = bytes[start..i]
+        start = i + 1
+        if entry.len == 0 || entry[0] != '/' { continue }
+        let path = std.bytes.Bytes.new()
+        path.push_bytes(entry)
+        path.push_str(if entry[entry.len - 1] == '/' { "pwsh" } else { "/pwsh" })
+        let .Ok(st) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_bytes(path))) else { continue }
+        if !(st.kind is .File) || st.mode.to_u32() & 0o111 == 0 { continue }
+        return .Some(loom.installation.required_text(s.name, path.view_of())?)
+    }
+    .None
+}
+
+/// The absolute path an answer reports, or `.None` for anything else.
+priv fn profile_in(answer: str) -> Option<str> {
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(answer), .Standard)
+    let .Some(found) = bytes else { return .None }
+    let .Ok(path) = (try std.text.from_utf8_slice(found)) else { return .None }
+    if path.starts_with("/") { .Some(std.path.normalize(path)) } else { .None }
+}
+
+/// The profile of PowerShell 7, which runs from the home folder and takes no input.
+priv fn ask_profile(s: Site, home: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    let program = pwsh_program(s)? ?? fail fatal(profile_not_found(s.name, NOT_STARTED))
+    let command = std.sys.Command { args: [w.clone() for w in WORDS], cwd: home.clone(), stderr: .Inherit, ..std.sys.command(program) }
+    let ran = std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => fail fatal(profile_not_found(s.name, NOT_STARTED)) }
+    match ran.status {
+        .Code { code: 0 } => ()
+        .Code { code } => fail fatal(profile_not_found(s.name, exited("$code")))
+        .Signal { number } => fail fatal(profile_not_found(s.name, exited("${number.to_u64() + 128}")))
+        .Unknown => fail fatal(profile_not_found(s.name, NOT_STARTED))
+    }
+    let answer = std.text.strip_suffix(ran.stdout, "\n") ?? ran.stdout.clone()
+    answer = std.text.strip_suffix(answer, "\r") ?? answer
+    profile_in(answer) ?? fail fatal(profile_not_found(s.name, reported(answer)))
+}

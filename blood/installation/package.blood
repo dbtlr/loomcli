@@ -1,0 +1,8 @@
+/// `loom.installation`: the files an application installs outside itself, and the record of them.
+Package {
+    name: "loom.installation"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "loom", caps: [] }, Dep { name: "loom.style", caps: [] }]
+}

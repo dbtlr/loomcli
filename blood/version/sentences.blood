@@ -1,0 +1,16 @@
+/// The labels of the extended version, each with its id in one place.
+namespace loom.version
+
+priv const CHANNEL: loom.Sentence = loom.Sentence { id: "version.channelLabel", english: "channel" }
+priv const BUILD: loom.Sentence = loom.Sentence { id: "version.buildLabel", english: "build" }
+priv const ASSET: loom.Sentence = loom.Sentence { id: "version.assetLabel", english: "asset" }
+priv const METHOD: loom.Sentence = loom.Sentence { id: "version.installationMethodLabel", english: "installation method" }
+priv const RUNTIME: loom.Sentence = loom.Sentence { id: "version.runtimeLabel", english: "runtime" }
+priv const PLATFORM: loom.Sentence = loom.Sentence { id: "version.platformLabel", english: "platform" }
+
+/// Every sentence this package says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        CHANNEL, BUILD, ASSET, METHOD, RUNTIME, PLATFORM
+    ]
+}

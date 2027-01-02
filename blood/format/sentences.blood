@@ -1,0 +1,16 @@
+/// The sentences of this package, each with its id and its placeholders in one place. Those
+/// about the fields of a result are core's, which selects them.
+namespace loom.format
+
+priv const FORMAT_ISSUE: loom.Sentence = loom.Sentence { id: "format.formatIssue", english: "Supply one of {names}." }
+priv const FIELDS_ISSUE: loom.Sentence = loom.Sentence { id: "format.fieldsIssue", english: "Supply field names separated by commas, such as name,size." }
+priv const FIELDS_NEED_ENCODING: loom.Sentence = loom.Sentence { id: "format.fieldsNeedEncoding", english: "Option \"{spelling}\" applies only to the {views} output the formatter provides. Remove the option, or select {choices} with \"{format}\"." }
+priv const FIELDS_WITHOUT_SELECTOR: loom.Sentence = loom.Sentence { id: "format.fieldsWithoutSelector", english: "Option \"{spelling}\" applies only to the {views} output the formatter provides. Remove the option." }
+priv const EITHER: loom.Sentence = loom.Sentence { id: "format.either", english: "{first} or {last}" }
+
+/// Every sentence this package says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        FORMAT_ISSUE, FIELDS_ISSUE, FIELDS_NEED_ENCODING, FIELDS_WITHOUT_SELECTOR, EITHER
+    ]
+}

@@ -1,0 +1,92 @@
+/// A typed line: the text so far, and a cursor that never splits a grapheme.
+namespace loom.prompts
+
+/// One editable line, with its cursor as a grapheme index.
+pub struct TypedLine { pub value: str = "", pub cursor: u64 = 0 }
+
+priv fn first_char(part: str) -> Option<std.text.Char> {
+    if part.is_empty() { .None } else { .Some(std.text.decode_char(part, 0).c) }
+}
+
+priv fn is_word(part: str) -> bool { if first_char(part) is .Some(c) { std.text.is_alphanumeric(c) } else { false } }
+priv fn is_space(part: str) -> bool { if first_char(part) is .Some(c) { std.text.is_whitespace(c) } else { false } }
+
+/// Where the word before the cursor starts. `space` takes whitespace as the only boundary.
+priv fn word_before(parts: [str], cursor: u64, space: bool) -> u64 {
+    let i = cursor
+    while i > 0 && (if space { is_space(parts[i - 1]) } else { !is_word(parts[i - 1]) }) { i -= 1 }
+    while i > 0 && (if space { !is_space(parts[i - 1]) } else { is_word(parts[i - 1]) }) { i -= 1 }
+    i
+}
+
+priv fn word_after(parts: [str], cursor: u64) -> u64 {
+    let i = cursor
+    while i < parts.len() && !is_word(parts[i]) { i += 1 }
+    while i < parts.len() && is_word(parts[i]) { i += 1 }
+    i
+}
+
+/// Replaces the line, with the cursor at its end.
+pub fn TypedLine.set(mut l: TypedLine, value: str) {
+    l.value = value.clone()
+    l.cursor = loom.style.graphemes(value).len()
+}
+
+/// Applies one key: a move, a deletion or an insertion. Any other key does nothing.
+pub fn TypedLine.edit(mut l: TypedLine, key: Key) {
+    let parts = loom.style.graphemes(l.value)
+    let count = parts.len()
+    let cursor = std.num.min(l.cursor, count)
+    let start = cursor
+    let end = cursor
+    let inserted = ""
+    match key {
+        .Left => {
+            l.cursor = if cursor > 0 { cursor - 1 } else { 0 }
+            return
+        }
+        .Right => {
+            l.cursor = std.num.min(count, cursor + 1)
+            return
+        }
+        .Home => {
+            l.cursor = 0
+            return
+        }
+        .End => {
+            l.cursor = count
+            return
+        }
+        .WordLeft => {
+            l.cursor = word_before(parts, cursor, false)
+            return
+        }
+        .WordRight => {
+            l.cursor = word_after(parts, cursor)
+            return
+        }
+        .Backspace => start = if cursor > 0 { cursor - 1 } else { 0 }
+        .Delete | .Eof => end = std.num.min(count, cursor + 1)
+        .KillWhitespace => start = word_before(parts, cursor, true)
+        .KillWord => start = word_before(parts, cursor, false)
+        .KillStart => start = 0
+        .KillEnd => end = count
+        .Text(text) => inserted = text.clone()
+        .Paste(text) => inserted = text.clone()
+        _ => return
+    }
+    let value = std.text.join(parts.slice(0, start), "")
+    value.push(inserted)
+    let before = value.len()
+    value.push(std.text.join(parts.slice(end, count), ""))
+    // What was inserted may join the grapheme beside it.
+    let position: u64 = 0
+    let offset: u64 = 0
+    for part in loom.style.graphemes(value) {
+        if offset >= before { break }
+        offset += part.len()
+        position += 1
+    }
+    l.value = value
+    l.cursor = position
+}

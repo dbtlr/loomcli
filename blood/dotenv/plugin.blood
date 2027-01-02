@@ -1,0 +1,45 @@
+/// Installs the dotenv files of the working folder into a run.
+namespace loom.dotenv
+
+pub const IDENTITY: str = "@loomcli/plugins/dotenv"
+
+/// Adds the variables `names` chooses from the dotenv files to the run's environment. A variable the
+/// operator set is never replaced, and a child process sees only the operator's own.
+pub layer Plugin(names: Names): loom.App needs { loom.App, loom.Out, std.Log, std.sys.Fs } {
+    fn environment(mut env: loom.Environment) -> () fails { loom.Failure } {
+        loom.App.environment(mut env)?
+        add_files(mut env, names)?
+    }
+    ..
+}
+
+priv fn add_files(mut env: loom.Environment, names: Names) needs { loom.Out, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let found = load(names, std.path.OsPath.from_str("."), env.entries()) catch {
+        Refused { message, warnings } => {
+            warn_all(warnings)?
+            fail loom.Failure.saying("fatal", message)
+        }
+    }
+    warn_all(found.warnings)?
+    for n in found.notes { note(n) }
+    for a in found.additions { let _ = env.add(a.name, std.bytes.of_str(a.value)) }
+}
+
+/// The environment is read before any plugin sees the graph, so the destination says the language.
+priv fn warn_all(warnings: Vec<loom.Phrase>) needs { loom.Out } fails { loom.Failure } {
+    if warnings.len() == 0 { return }
+    let book = loom.Out.screens().book
+    for w in warnings { loom.warn(book.say(w))? }
+}
+
+priv fn note(n: Note) needs { std.Log } {
+    let line = sentence_of(n).english
+    match n {
+        .Imported { count, file } => std.Log.log(.Debug, IDENTITY, line, [.Uint("count", count), .Str("file", file)])
+        .Skipped { name, file, why } => if why is .Specific { file: from } {
+            std.Log.log(.Trace, IDENTITY, line, [.Str("name", name), .Str("file", file), .Str("specific", from)])
+        } else {
+            std.Log.log(.Trace, IDENTITY, line, [.Str("name", name), .Str("file", file)])
+        }
+    }
+}

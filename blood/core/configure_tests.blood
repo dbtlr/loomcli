@@ -1,0 +1,95 @@
+namespace loom.configure_tests
+
+@derive(loom.Command)
+enum App { Read(ReadArgs), Sum(SumArgs) }
+
+@derive(loom.Command, Copy)
+struct ReadArgs {
+    /// Keep at most this many.
+    @loom.Command(default: "9") limit: u64
+    /// The size to use.
+    size: u64
+}
+
+@derive(loom.Command)
+struct SumArgs {
+    /// The numbers to add.
+    add: Vec<u64>
+    /// The notes to read.
+    notes: Option<loom.Content>
+}
+
+/// Answers from a file in `/etc/app` whose values a test chooses. `--size` is strict.
+layer Live(values: Vec<(str, str)>): loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+        g.globals.push(loom.OptionNode { name: "verbose", short: "v", kind: .Count, mark: .Verbose })
+    }
+    fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
+        let out: Vec<loom.Answer> = []
+        for o in wanted {
+            for (name, value) in values {
+                if name != o.name { continue }
+                out.push(loom.Answer { option: name.clone(), value: std.json.Value.parse(value) ?? .Null, label: "$name in app.toml", strict: name == "size", directory: "/etc/app" })
+            }
+        }
+        out
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Read(a) => loom.print("${a.limit} ${a.size}")?
+            .Sum(a) => {
+                let total: u64 = 0
+                for n in a.add { total += n }
+                let text = if a.notes is .Some(c) { "${c.name} ${c.text()?}" } else { "none" }
+                loom.print("$total $text")?
+            }
+        }
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.MemFs, loom.NoTerminal, std.sys.Env.Test, std.Log.Null, loom.Out.Live, loom.LogLines }
+
+fn run(line: str) -> (u8, str, str) needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    let exit = loom.run([std.bytes.of_str(w) for w in line.split(" ")])
+    (exit, std.sys.Stdio.Capture.stdout_text() ?? "", std.sys.Stdio.Capture.stderr_text() ?? "")
+}
+
+test "a file's value its option rejects falls back to the default" {
+    provide { World, Live([("limit", "\"many\""), ("size", "3")]) } {
+        let (exit, out, err) = run("read -v")
+        assert exit == 0 && out == "9 3\n"
+        assert err == "\u{203a} Ignored option \"--limit\" from limit in app.toml: Expected a whole number of at least 0.\n"
+    }
+    // One wrong item drops the list, which is one value.
+    provide { World, Live([("add", "[1,\"x\"]")]) } {
+        let (exit, out, err) = run("sum -v")
+        assert exit == 0 && out == "0 none\n"
+        assert err == "\u{203a} Ignored option \"--add\" at 1 from add in app.toml: Expected a whole number of at least 0.\n"
+    }
+}
+
+test "a strict value fails the run and names its place" {
+    provide { World, Live([("size", "\"big\"")]) } {
+        let (exit, out, err) = run("read")
+        assert exit == 2 && out == ""
+        assert err == "app: Option \"--size\" (from size in app.toml): Expected a whole number of at least 0.\n"
+    }
+}
+
+test "a path in the file starts from the file's folder and keeps its name" {
+    provide { World, Live([("notes", "\"a.txt\"")]) } {
+        std.sys.Fs.make_dir_all("/etc/app")?
+        std.sys.write_text("/etc/app/a.txt", "hello")?
+        let (exit, out, _) = run("sum")
+        assert exit == 0 && out == "0 a.txt hello\n"
+    }
+    provide { World, Live([("notes", "\"gone.txt\"")]) } {
+        let (exit, out, err) = run("sum -v")
+        assert exit == 0 && out == "0 none\n"
+        assert err == "\u{203a} Ignored option \"--notes\" from notes in app.toml: Expected a readable file that exists.\n"
+    }
+}

@@ -1,0 +1,138 @@
+/// Options that plugins add to Commands and the application renames.
+namespace attached_options
+
+const STAMP: str = "attached-options/stamp"
+const DOCTOR: str = "attached-options/doctor"
+
+@derive(loom.Command)
+@loom.Command(require: "log_group stamp")
+struct StampOptions {
+    /// Group related runs.
+    log_group: Option<LogGroup>
+    /// Label this run.
+    stamp: Option<str>
+}
+
+const GROUPS: [str; 2] = ["build", "deploy"]
+
+struct LogGroup { name: str }
+
+impl loom.Value for LogGroup {
+    fn read(word: str) -> LogGroup fails { loom.Issues } { LogGroup { name: loom.validators.one_of(word, GROUPS)? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(GROUPS) }
+}
+
+/// Adds its options to every Command, and says what it read under its own names.
+layer Stamp: loom.App needs { loom.App, loom.Out } {
+    fn attach(mut g: loom.Graph) -> () {
+        g.attach_options<StampOptions>(STAMP)
+        loom.App.attach(mut g)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        loom.check_options<StampOptions>(inv, STAMP, mut issues)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let done = loom.App.dispatch(inv, invoke)?
+        if loom.own_options<StampOptions>(inv, STAMP)?.stamp.is_some() { loom.info("Stamped this run.")? }
+        done
+    }
+    ..
+}
+
+@derive(loom.Command, Copy)
+enum DoctorCommand {
+    /// Check the projectors.
+    Doctor
+}
+
+/// Another plugin's Command, which the stamp plugin leaves alone.
+layer Doctor: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_plugin_commands<DoctorCommand>(DOCTOR)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(DOCTOR) { return loom.App.dispatch(inv, invoke)? }
+        loom.print("ready")?
+        .Done
+    }
+    ..
+}
+
+@derive(loom.Command)
+enum App {
+    /// List the screenings.
+    Shows(ShowsArgs)
+    /// Count the halls.
+    Halls
+    /// Work with days.
+    Days(Days)
+}
+
+@derive(loom.Command)
+struct ShowsArgs {
+    /// Keep one film format.
+    format: Vec<str>
+}
+
+@derive(loom.Command, Copy)
+enum Days {
+    /// List the days.
+    List
+}
+
+@derive(std.Json)
+struct Screening { film: str, screen: str, start: str }
+
+impl loom.Row for Screening {
+    fn text(row: Screening, view: str, c: loom.views.Context) -> str { "${row.start} ${row.film}\n" }
+}
+
+@derive(std.Json, Copy)
+struct Halls { halls: u64 }
+
+impl loom.Row for Halls {
+    fn text(row: Halls, view: str, c: loom.views.Context) -> str { "${row.halls} halls\n" }
+}
+
+const PROGRAMME: [(str, str, str); 3] = [("35mm", "02", "17:10"), ("dcp", "03", "18:00"), ("35mm", "01", "19:20")]
+
+fn result(kind: loom.ResultKind, view: str) -> Option<loom.ResultNode> {
+    .Some(loom.ResultNode { kind, default: view.clone(), piped: view.clone(), views: [loom.ViewNode { name: view.clone() }] })
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "attached-options"
+        g.root.description = "Rename options that plugins attach."
+        loom.Command.declare<App>(mut g.root)
+        let _ = g.command_mut(["shows"]) { mut c => c.result = result(.Rows, "list") }
+        let _ = g.command_mut(["halls"]) { mut c => c.result = result(.Value, "text") }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Shows(a) => loom.rows<Screening>(inv) { mut out =>
+                for (film, screen, start) in PROGRAMME {
+                    if a.format.len() > 0 && !a.format.contains(film) { continue }
+                    out.push(Screening { film: film.clone(), screen: screen.clone(), start: start.clone() })?
+                }
+            }?
+            .Halls => loom.result(inv, Halls { halls: 3 })?
+            .Days(.List) => loom.print("sat")?
+        }
+        .Done
+    }
+}
+
+/// `--format` is the film's format here, so the formatter's own option takes another name.
+pub fn main() -> u8 {
+    provide {
+        loom.Host, Live, Doctor, Stamp
+        loom.format.Plugin(loom.format.Settings {}), loom.manifest.Plugin(loom.manifest.Settings {}), loom.help.Plugin(loom.help.Settings {})
+        loom.Edits([loom.edit(loom.format.IDENTITY, "format").renamed("output"), loom.edit(STAMP, "stamp").renamed("label")])
+    } {
+        loom.main_with_args()
+    }
+}

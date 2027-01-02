@@ -1,0 +1,112 @@
+namespace loom.mcp
+
+/// Coding agents that hold registrations in memory. None of a real client's files is ever near.
+shareable service Agents {
+    fn set(agent: str, code: Option<u8>) -> ()
+    /// Answers every call that starts with `verb`, such as `add`, with this code and these errors.
+    fn answer(verb: str, code: u8, err: str) -> ()
+    fn calls() -> Vec<str>
+}
+
+struct AgentBook { present: Vec<str> = ["claude", "codex"], answers: Vec<(str, u8, str)> = [], calls: Vec<str> = [] }
+
+layer FakeAgents: std.sys.Process, Agents {
+    let book: std.sync.Shared<std.sync.Mutex<AgentBook>> = std.sync.Shared.new_mutex<AgentBook>(AgentBook {})
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let said: Option<(u8, str)> = std.sync.Shared.with_mutex(book) { mut b =>
+            b.calls.push("${cmd.program} ${std.text.join(cmd.args, " ")}")
+            let out: Option<(u8, str)> = if b.present.contains(cmd.program) { .Some((if cmd.args.len() > 1 && cmd.args[1] == "get" { 1 } else { 0 }, "")) } else { .None }
+            for (verb, code, err) in b.answers { if out.is_some() && cmd.args.len() > 1 && cmd.args[1] == verb { out = .Some((code, err.clone())) } }
+            out
+        }
+        let .Some((code, err)) = said else { fail std.sys.io(.NotFound, cmd.program) }
+        std.sys.Output { status: .Code { code }, stdout: "", stderr: err, timed_out: false, elapsed_ms: 0 }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/opt/desk.app/bin/desk.app" }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+    fn set(agent: str, code: Option<u8>) -> () { std.sync.Shared.with_mutex(book) { mut b => b.present = [a.clone() for a in b.present if a != agent || code.is_some()] } }
+    fn answer(verb: str, code: u8, err: str) -> () { std.sync.Shared.with_mutex(book) { mut b => b.answers = [(verb.clone(), code, err.clone())] } }
+    fn calls() -> Vec<str> { std.sync.Shared.with_mutex(book) { mut b => std.mem.take(mut b.calls) } }
+}
+
+layer Registrar: loom.App {
+    fn declare(mut g: loom.Graph) -> () { g.name = "desk.app" }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+layer Machine = {
+    Registrar, FakeAgents, Authorize.Anyone, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines
+    std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.Signals.Live
+}
+
+priv const STATE: str = "/home/me/.local/state/desk.app/installation"
+priv const RUNS: str = "to run /opt/desk.app/bin/desk.app mcp."
+
+/// Runs one line, and answers its exit code and what it told the operator.
+fn told(line: str) -> (u8, str) needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = loom.run(words(line))
+    (code, std.sys.Stdio.Capture.stderr_text() ?? "")
+}
+
+test "install registers with each agent, records it, and uninstall takes back exactly that" {
+    provide { Machine, Serial, Plugin(Settings { build: .Distributed }) } {
+        assert told("mcp install") == (0, "✔ Registered desk_app with claude $RUNS\n✔ Registered desk_app with codex $RUNS\n")
+        assert Agents.calls() == [
+            "claude --version", "codex --version", "codex mcp get desk_app --json"
+            "claude mcp add -s user desk_app -- /opt/desk.app/bin/desk.app mcp", "codex mcp add desk_app -- /opt/desk.app/bin/desk.app mcp"
+        ]
+        assert std.sys.Fs.exists("$STATE/mcp.claude.json")? && std.sys.Fs.exists("$STATE/mcp.codex.json")?
+        // A recorded registration is replaced, and no longer needs a name check.
+        let _ = told("mcp install --agent claude")
+        assert Agents.calls() == ["claude --version", "claude mcp remove -s user desk_app", "claude mcp add -s user desk_app -- /opt/desk.app/bin/desk.app mcp"]
+        assert told("mcp uninstall") == (0, "✔ Removed desk_app from claude.\n✔ Removed desk_app from codex.\n")
+        assert !std.sys.Fs.exists("$STATE/mcp.claude.json")?
+        assert told("mcp uninstall --agent codex") == (0, "✔ desk_app is not registered with codex by desk.app mcp install, so there is nothing to remove.\n")
+    }
+}
+
+test "a name in the way is left alone unless the operator forces it" {
+    provide { Machine, Serial, Plugin(Settings { build: .Distributed }) } {
+        Agents.answer("get", 0, "")
+        let (code, said) = told("mcp install")
+        assert code == 1 && said == "⚠ codex already has an MCP server named desk_app, which desk.app mcp install did not register.\ndesk.app mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove desk_app, or run desk.app mcp install --force to replace it.\n"
+        assert !std.sys.Fs.exists("$STATE/mcp.claude.json")?
+        let (forced, why) = told("mcp install --agent codex --force")
+        assert forced == 0 && why == "ℹ Replaced the desk_app server codex had, which desk.app mcp install did not register.\n✔ Registered desk_app with codex $RUNS\n"
+    }
+}
+
+test "an agent that fails or is missing is named, and nothing false is recorded" {
+    provide { Machine, Serial, Plugin(Settings { build: .Distributed }) } {
+        Agents.answer("add", 1, "already exists\r\n\n")
+        let (code, said) = told("mcp install --agent claude")
+        assert code == 1 && said == "⚠ already exists\ndesk.app could not register with claude, because claude mcp add exited with code 1. If claude already has a server named desk_app, remove it with claude mcp remove desk_app -s user, or run desk.app mcp install --force to replace it.\n"
+        assert !std.sys.Fs.exists("$STATE/mcp.claude.json")?
+        Agents.answer("", 0, "")
+        assert told("mcp install").0 == 0
+        Agents.set("claude", .None)
+        assert told("mcp install").1 == "ℹ Skipped claude, because claude could not start.\n✔ Registered desk_app with codex $RUNS\n"
+        let (left, why) = told("mcp uninstall")
+        assert left == 1 && why.starts_with("⚠ claude could not start, so desk_app stays registered with it.\n✔ Removed desk_app from codex.\n")
+        assert why.ends_with("Make claude available and run desk.app mcp uninstall again, or remove desk_app from claude's MCP configuration yourself.\n")
+        assert std.sys.Fs.exists("$STATE/mcp.claude.json")?
+        Agents.set("codex", .None)
+        assert told("mcp install").1.starts_with("desk.app mcp install found no agent to register with")
+        std.sys.write_text("$STATE/mcp.claude.json", "{")?
+        assert told("mcp install").1 == "$STATE/mcp.claude.json cannot be read, so desk.app will not change the registration it lists. Remove it, then run desk.app mcp install again.\n"
+    }
+}
+
+test "the configuration is what a client reads, byte for byte" {
+    provide { Machine, Serial, Plugin(Settings {}) } {
+        assert told("mcp config").0 == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\n  \"mcpServers\": {\n    \"desk_app\": {\n      \"command\": \"/opt/desk.app/bin/desk.app\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}\n"
+        assert told("mcp install --agent nope").1 == "desk.app: Option \"--agent\": Expected one of: claude, codex.\n"
+        assert told("mcp install --agent codex").1.ends_with("desk.app is a source build, so the registration runs it from this checkout. Run mcp install from an installed desk.app to register that one instead.\n")
+    }
+}

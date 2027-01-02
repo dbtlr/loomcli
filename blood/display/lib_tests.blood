@@ -1,0 +1,74 @@
+namespace loom.display_tests
+
+@derive(loom.Command, Copy)
+enum App { Say }
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        loom.info("one\n\ntwo")?
+        loom.warn("careful")?
+        loom.print(loom.style.new().highlight().apply("done"))?
+        .Done
+    }
+}
+
+layer World = { loom.testing.World, Live, loom.display.Color, loom.display.Verbose }
+
+test "a message keeps its margin and one quiet step hides notes" {
+    provide { World, loom.display.Theme(loom.style.Theme.new()) } {
+        let r = loom.testing.run("say")
+        assert r.out == "done\n"
+        assert r.err.contains(" one\n  \n  two\n") && r.err.ends_with(" careful\n")
+        assert loom.testing.run("say -q").err.ends_with(" careful\n") && !loom.testing.run("say -q").err.contains("one")
+        assert loom.testing.run("say -qv").err.contains("one")
+    }
+}
+
+test "the color choice holds for a result and for a bad command line" {
+    provide { World, loom.display.Theme(loom.style.Theme.new()) } {
+        assert loom.testing.run("say --color").out.contains("\u{1b}[") && loom.testing.run("say --color").out.ends_with("\n")
+        assert loom.testing.run("say --no-color").out == "done\n"
+        let both = loom.testing.run("say --color --no-color")
+        assert both.out == ""
+        assert both.err == "app: Option \"--no-color\" can be supplied only once. Remove the repeated option.\n"
+    }
+}
+
+test "every core token has a color" {
+    let t = loom.display.loom_theme()
+    for name in loom.style.CORE_TOKENS { assert t.names().contains(name) }
+    assert t.adapts()
+}
+
+/// Says what the run's switches came to.
+layer Switches: loom.App needs { loom.App, loom.Out } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        loom.print("${inv.marked(.Interaction) ?? true} ${loom.Out.screens().background}")?
+        .Done
+    }
+    ..
+}
+
+test "--no-input and its variable turn questions off" {
+    provide { World, loom.display.Interaction(["APP_INPUT"]), Switches } {
+        assert loom.testing.run("say").out.starts_with("true ")
+        assert loom.testing.run("say --no-input").out.starts_with("false ")
+        std.sys.Env.Test.set("APP_INPUT", "false")
+        assert loom.testing.run("say").out.starts_with("false ")
+    }
+}
+
+test "--background picks a side of an adaptive color, attached or as the next word" {
+    provide { World, loom.display.Theme(loom.style.Theme.new()), loom.display.Background } {
+        std.sys.Env.Test.set("COLORTERM", "truecolor")
+        let dark = loom.testing.run("say --color").out
+        let light = loom.testing.run("say --color --background=light").out
+        assert dark != light && loom.testing.run("say --color --background light").out == light
+        assert loom.testing.run("say --color --background dark").out == dark
+        assert loom.testing.run("say --background=blue").err == "app: Option \"--background\": Supply dark or light.\n"
+    }
+}

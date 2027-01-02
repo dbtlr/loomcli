@@ -1,0 +1,155 @@
+/// The views over a string: the rule, prose, the step, the heading and the box. The string is
+/// marked text its author owns, so raw data in it goes through [[loom.style.escape]] first. Every
+/// line a view writes ends with a line break.
+namespace loom.views
+
+/// A section heading over its text, styled `dim`. Text that shows nothing prints nothing.
+@derive(Copy, std.Eq, std.Show)
+pub struct Heading { pub level: HeadingLevel = .One }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum HeadingLevel {
+    /// The text with a line under it, as wide as its widest line.
+    One
+    /// The text alone.
+    Two
+}
+
+pub fn Heading.render(h: Heading, text: str, c: Context) -> str {
+    if is_blank(c, text) { return "" }
+    let lines = wrapped_lines(text, 0, c)
+    let out: Vec<str> = [dim(line) for line in lines]
+    if h.level == .One { out.push(dim(line_glyphs(width_of(c, std.text.join(lines, "\n"))))) }
+    ended(out)
+}
+
+/// How wide a rule is where the destination states no width.
+priv const RULE_WIDTH: u64 = 80
+
+/// The columns a rule's label gives up: the two lines and a space before it, and at least a space
+/// and one line after it.
+priv const RULE_LEAD: u64 = 3
+priv const RULE_INSET: u64 = 5
+
+/// A horizontal line across the terminal, 80 columns wide off one, that carries `text` as its
+/// label. Text that shows nothing draws a bare line.
+pub fn rule(text: str, c: Context) -> str {
+    let width = room_of(c) ?? RULE_WIDTH
+    if is_blank(c, text) { return "${dim(line_glyphs(width))}\n" }
+    let indent = spaces(RULE_LEAD)
+    let lines = wrapped_lines(text, RULE_INSET, c)
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let last = i + 1 == lines.len()
+        // A later line starts under the label. A blank one stays bare, unless the line after the
+        // label has to follow it.
+        let placed = if i == 0 { "${dim("${line_glyphs(2)} ")}$line" } else if last { "$indent$line" } else { continuation(line, indent, c) }
+        if last {
+            let used = RULE_LEAD + width_of(c, line) + 1
+            placed.push(dim(" ${line_glyphs(std.num.max(width - std.num.min(width, used), 1))}"))
+        }
+        out.push(placed)
+    }
+    ended(out)
+}
+
+/// Paragraphs wrapped to the terminal, with the author's line breaks kept and no style added. Off
+/// a terminal the text prints as written, ended with a line break when it has none. Text that
+/// shows nothing prints nothing.
+pub fn prose(text: str, c: Context) -> str {
+    let shown = c.renderer.plain(text)
+    if shown.is_empty() { return "" }
+    if c.columns.is_some() { return ended(wrapped_lines(text, 0, c)) }
+    if shown.ends_with("\n") { text.clone() } else { "$text\n" }
+}
+
+/// A stage of the work: a pointer styled `primary`, then the text in bold, its later lines under
+/// its first. Text that shows nothing prints nothing.
+pub fn step(text: str, c: Context) -> str {
+    if is_blank(c, text) { return "" }
+    let pointer = loom.style.Glyph.Pointer.marked()
+    let inset = width_of(c, pointer) + 1
+    let indent = spaces(inset)
+    let lines: Vec<str> = []
+    for line in wrapped_lines(text, inset, c) {
+        let bold = if is_blank(c, line) { line.clone() } else { loom.style.new().bold().apply(line) }
+        lines.push(if lines.is_empty() { "${loom.style.new().primary().apply(pointer)} $bold" } else { continuation(bold, indent, c) })
+    }
+    ended(lines)
+}
+
+/// A rounded border with an optional title, around text or around what another view renders.
+///
+/// To frame another view, render it for [[Boxed.inside]] and pass the result to [[Boxed.frame]]:
+/// `b.frame(table.render(rows, b.inside(c)), c)`.
+@derive(std.Eq, std.Show)
+pub struct Boxed {
+    /// Marked text its author owns, which the box styles `primary` and bold.
+    pub title: Option<str> = .None
+}
+
+/// The columns a frame takes from a line: a border and a space on each side.
+priv const FRAME: u64 = 4
+
+/// The box around `text`, which wraps to fit inside it on a terminal. Text that shows nothing
+/// prints nothing.
+pub fn Boxed.render(b: Boxed, text: str, c: Context) -> str {
+    let inner = b.inside(c)
+    b.frame(terminal_wrap(text, inner.columns, inner), c)
+}
+
+/// The context for a view this box frames: `c`, narrowed by the frame.
+pub fn Boxed.inside(_b: Boxed, c: Context) -> Context {
+    let columns: Option<u64> = if room_of(c) is .Some(n) { .Some(std.num.max(n - std.num.min(n, FRAME), 1)) } else { .None }
+    Context { renderer: c.renderer.clone(), columns }
+}
+
+/// The box around `rendered`, a view's output. `c` is the context the box itself prints to. A line
+/// wider than the box offers widens it, and output that shows nothing prints nothing.
+pub fn Boxed.frame(b: Boxed, rendered: str, c: Context) -> str {
+    if is_blank(c, rendered) { return "" }
+    let laid = terminal_wrap(rendered, .None, c)
+    let content = width_of(c, laid)
+    // A title keeps a space and at least one line after it.
+    let inner = if b.title is .Some(title) { std.num.max(content, width_of(c, title) + 2) } else { content }
+    let side = dim(loom.style.Glyph.LineVertical.marked())
+    let out: Vec<str> = [b.top(inner, c)]
+    for line in loom.style.split_lines(laid) { out.push("$side ${padded(line, inner, .Left)} $side") }
+    out.push(dim("${loom.style.Glyph.LineUpRightArc.marked()}${line_glyphs(inner + 2)}${loom.style.Glyph.LineUpLeftArc.marked()}"))
+    ended(out)
+}
+
+/// A box around another view of the same rows, as one value to store.
+pub struct BoxedRows {
+    pub title: Option<str> = .None
+    pub content: Content = .Table { view: Table {} }
+}
+
+/// The view a [[BoxedRows]] frames.
+pub enum Content {
+    Table { view: Table }
+    Records { view: Records }
+    List { view: List }
+}
+
+pub fn BoxedRows.render(b: BoxedRows, rows: [std.json.Value], c: Context) -> str {
+    let box = Boxed { title: b.title.clone() }
+    let inside = box.inside(c)
+    let rendered = match b.content {
+        .Table { view } => view.render(rows, inside)
+        .Records { view } => view.render(rows, inside)
+        .List { view } => view.render(rows, inside)
+    }
+    box.frame(rendered, c)
+}
+
+priv fn Boxed.top(b: Boxed, inner: u64, c: Context) -> str {
+    let left = loom.style.Glyph.LineDownRightArc.marked()
+    let right = loom.style.Glyph.LineDownLeftArc.marked()
+    let .Some(title) = b.title else { return dim("$left${line_glyphs(inner + 2)}$right") }
+    // The line before the title and the space on each side of it.
+    let used = width_of(c, title) + 3
+    let rest = line_glyphs(inner + 2 - std.num.min(inner + 2, used))
+    "${dim("$left${line_glyphs(1)} ")}${loom.style.new().primary().bold().apply(title)}${dim(" $rest$right")}"
+}

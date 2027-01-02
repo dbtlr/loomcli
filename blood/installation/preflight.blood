@@ -1,0 +1,107 @@
+/// Checks that a run may write everything it will, before it changes anything.
+///
+/// The reference asks the system with `access(2)`, which a package with no FFI cannot call. A check
+/// here creates an empty file in the folder and removes it at once, under a staging name, which also
+/// answers for a read-only file system. It changes the folder's own times and nothing else. A run
+/// killed between the two steps leaves that empty file, which goes with the folder it checks or with a
+/// recovery that names the path.
+namespace loom.installation
+
+priv fn kind_of(e: Error) -> Option<std.sys.IoKind> {
+    match e {
+        .Io { error } => .Some(error.kind)
+        .Told { kind, .. } => .Some(kind)
+        .Cancelled | .Defect { .. } => .None
+    }
+}
+
+priv fn probe(beside: str) needs { std.sys.Fs } fails { Error } {
+    let at = marked_path(beside, STAGING)?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(at), .CreateNew, 0o600) catch { e => fail io(e) }
+    std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.remove(at) catch { e => if e.kind is .NotFound { () } else { fail io(e) } }
+}
+
+/// Whether the folder that holds `beside` takes a new entry. A refusal names `named`. `false` when
+/// the folder is gone. A failure that says nothing about permission, such as a full disk, passes,
+/// and the write itself meets it.
+priv fn accepts(named: str, beside: str) -> bool needs { std.sys.Fs } fails { Error } {
+    probe(beside) catch {
+        e => {
+            let .Some(kind) = kind_of(e) else { fail e.clone() }
+            if kind is .NotFound {
+                if has_dangling_link(parent_of(beside))? { fail dangling(named) }
+                return false
+            }
+            let mapped = write_failure(named, .Io { error: std.sys.io(kind, named) })
+            if mapped is .Told { .. } { fail mapped }
+        }
+    }
+    true
+}
+
+/// Checks that `path` can be written or removed, and answers the folders a write would create,
+/// outermost first. A refusal names the first of those, or the path. `seen` holds the folders that
+/// already answered.
+priv fn check_writable(path: str, mut seen: Set<str>) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let missing = missing_parents(path)?
+    let named = if missing.len() > 0 { missing[0].clone() } else { path.clone() }
+    let folder = parent_of(named)
+    if seen.contains(folder) { return missing }
+    if !accepts(named, named)? { fail overtaken(named) }
+    let _ = seen.insert(folder)
+    missing
+}
+
+/// Checks that each leftover staging file beside `path` can be removed. The folder has to be
+/// listable even when there is none.
+priv fn check_staging(path: str) needs { std.sys.Fs } fails { Error } {
+    if staging_files(path)?.len() > 0 { let _ = accepts(path, path)? }
+}
+
+/// Checks that a folder and every one below it can be emptied, read without following a link. One
+/// another run takes away meanwhile has nothing left to empty. `std.sys.Fs` lists no folder whose own
+/// name is not UTF-8, so one of those is left for the removal to meet.
+priv fn check_emptiable(path: str) needs { std.sys.Fs } fails { Error } {
+    let left: Vec<str> = []
+    if is_dir(path)? { left.push(path.clone()) }
+    while (try left.pop()) is .Ok(folder) {
+        if !accepts(folder, std.path.join(folder, "loom"))? { continue }
+        for e in entries_of(folder)? {
+            let inner = std.path.join(folder, e)
+            if lstat(inner)? is .Some(st) && st.kind is .Dir { left.push(inner) }
+        }
+    }
+}
+
+/// Whether `kind` says that this run may not write, rather than that something went wrong.
+priv fn forbids(kind: std.sys.IoKind) -> bool { is_denied(kind) || (kind is .Other { code } && code == std.os.EROFS) }
+
+priv fn takes_entries(folder: str) -> bool needs { std.sys.Fs } fails { Error } {
+    probe(std.path.join(folder, "loom")) catch {
+        e => if kind_of(e) is .Some(kind) && forbids(kind) { return false } else { fail write_failure(folder, e) }
+    }
+    true
+}
+
+/// Whether this run may change the startup file at `path`, which [[inspect_startup_file]] read as
+/// text or as absent: it can write the file and the folder that holds it, or can create it. A file
+/// of another user counts as one it may not change, because replacing it would change its owner.
+/// That is asked by setting the mode the file already has, which only its owner and root may do, so
+/// root is never refused.
+pub fn may_change(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if !exists(path)? {
+        let folder = parent_of(path)
+        while !exists(folder)? && parent_of(folder) != folder { folder = parent_of(folder) }
+        return takes_entries(folder)?
+    }
+    let real = real_file(path)?
+    let fd = std.sys.Fs.open(real, .Append) catch { e => if forbids(e.kind) { return false } else { fail io(e) } }
+    let owned = try {
+        let mode = std.sys.Fs.stat_fd(fd)?.mode.to_u32() & PERMISSION_BITS
+        set_mode(fd, mode)?
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if owned is .Err(e) { if forbids(e.kind) { return false } else { fail io(e) } }
+    takes_entries(parent_of(real))?
+}

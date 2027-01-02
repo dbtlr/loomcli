@@ -1,0 +1,115 @@
+/// What the file system says of the paths an operator named.
+///
+/// Reading a value is pure, so the run asks about every path before any input is read, and keeps what
+/// it finds beside the words. Nothing is created or changed.
+namespace loom
+
+/// A path that does not allow what its input needs. `at` counts the input's words from 0.
+pub struct RefusedPath { pub name: str, pub argument: bool, pub global: bool, pub at: u64, pub phrase: Phrase }
+
+/// Checks every path input the run may read. A relative path in a configuration file starts from that
+/// file's folder, and its word becomes the whole path.
+priv fn check_paths(mut inv: Invocation) needs { std.sys.Fs } {
+    let wanted: Vec<(OptionNode, bool)> = [(o.clone(), true) for o in inv.graph.globals]
+    if inv.graph.at(inv.path) is .Some(c) {
+        for o in c.options { wanted.push((o.clone(), false)) }
+        for a in c.arguments {
+            if a.path_checks.len() == 0 { continue }
+            let words: Vec<Vec<u8>> = []
+            for b in inv.parsed.arguments { if b.name == a.name { words = b.words.clone() } }
+            judge_words(mut inv, a.name, true, false, a.path_checks, if words.len() == 0 { default_words(a.default, 1) } else { words })
+        }
+    }
+    for (o, global) in wanted {
+        if o.path_checks.len() == 0 || inv.parsed.faulted.contains(o.name) { continue }
+        let words: Vec<Vec<u8>> = []
+        for i in 0..inv.parsed.options.len() {
+            let h = inv.parsed.options[i].clone()
+            if h.name != o.name || h.global != global { continue }
+            if !h.directory.is_empty() { h.values = [v.starting_from(h.directory, o.path_checks) for v in h.values] }
+            words = h.all_words()
+            inv.parsed.options[i] = h
+        }
+        judge_words(mut inv, o.name, false, global, o.path_checks, if words.len() == 0 { default_words(o.default, o.path_checks.len()) } else { words })
+    }
+}
+
+/// The value with each relative path in it starting from `folder`.
+priv fn Supplied.starting_from(v: Supplied, folder: str, checks: Vec<PathCheck>) -> Supplied {
+    match v {
+        .Word { bytes } => .Word { bytes: path_from(folder, bytes) }
+        .Words { all } => .Words { all: [if checks[i] == .None { all[i].clone() } else { path_from(folder, all[i]) } for i in 0..all.len()] }
+        .Flag { value } => .Flag { value }
+        .Count { times } => .Count { times }
+    }
+}
+
+/// Every word an option holds, in order.
+pub fn Held.all_words(h: Held) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for v in h.values {
+        match v { .Word { bytes } => out.push(bytes.clone()), .Words { all } => { for w in all { out.push(w.clone()) } }, _ => () }
+    }
+    out
+}
+
+/// The words a default stands for. Spaces part those of an option that takes several.
+priv fn default_words(default: Option<std.json.Value>, count: u64) -> Vec<Vec<u8>> {
+    let .Some(v) = default else { return [] }
+    let .Str(text) = v else { return [] }
+    if count <= 1 { return [std.bytes.of_str(text)] }
+    [std.bytes.of_str(w) for w in text.split(" ") if !w.is_empty()]
+}
+
+priv fn judge_words(mut inv: Invocation, name: str, argument: bool, global: bool, checks: Vec<PathCheck>, words: Vec<Vec<u8>>) needs { std.sys.Fs } {
+    for i in 0..words.len() {
+        let check = checks[i % checks.len()]
+        // The type itself refuses a word that is no path.
+        if !is_path(words[i]) { continue }
+        if !allows(check, std.path.OsPath.from_bytes(words[i])) {
+            inv.refused_paths.push(RefusedPath { name: name.clone(), argument, global, at: i, phrase: check.phrase() })
+        }
+    }
+}
+
+priv fn allows(check: PathCheck, path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    match check {
+        .None | .Any => true
+        .Readable { kind } => match move (try std.sys.Fs.stat_follow_os(path)) { .Ok(st) => is_kind(st, kind) && opens(path, st), .Err(_) => false }
+        .Writable { kind } => match move (try std.sys.Fs.stat_follow_os(path)) {
+            .Ok(st) => is_kind(st, kind) && takes_writes(path, st)
+            .Err(e) => e.kind is .NotFound && (try std.sys.Fs.stat_follow_os(folder_above(path))) is .Ok(up) && up.kind is .Dir && takes_writes(folder_above(path), up)
+        }
+    }
+}
+
+priv fn is_kind(st: std.sys.Stat, kind: PathKind) -> bool {
+    match kind { .Any => true, .Folder => st.kind is .Dir, .File => !(st.kind is .Dir) }
+}
+
+priv fn folder_above(path: std.path.OsPath) -> std.path.OsPath {
+    // `..` would lead out of a link, so the last name is dropped instead.
+    if path.parent() is .Some(up) && up.len() > 0 { std.path.OsPath.from_bytes(up) } else { std.path.OsPath.from_str(if path.is_absolute() { "/" } else { "." }) }
+}
+
+/// Whether the process can open a path to read it. A pipe or a device is taken at its word, because
+/// opening one could wait for a writer or consume what it holds.
+priv fn opens(path: std.path.OsPath, st: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    if st.kind is .Other { return true }
+    match move (try std.sys.Fs.open_os(path, .Read)) {
+        .Ok(fd) => { std.sys.Fs.close_quiet(move fd); true }
+        .Err(_) => false
+    }
+}
+
+/// Whether the process can write to what is there. A file is opened, and nothing is written. Asking
+/// about a folder takes `access(2)`, which needs native code, so one that has a write bit for anyone is
+/// taken at its word and fails when it is used.
+priv fn takes_writes(path: std.path.OsPath, st: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    if st.mode & 0o222 == 0 { return false }
+    if !(st.kind is .File) { return true }
+    match move (try std.sys.Fs.open_os(path, .WriteOnly)) {
+        .Ok(fd) => { std.sys.Fs.close_quiet(move fd); true }
+        .Err(_) => false
+    }
+}

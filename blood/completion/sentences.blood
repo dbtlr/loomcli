@@ -1,0 +1,60 @@
+/// What the plugin tells an operator. A path stays whole where a line wraps.
+namespace loom.completion
+
+priv const COMPLETER_FAILED: str = "A completer failed, so completion offered no values."
+priv const OPEN_NEW_SHELL: str = "Open a new shell to use it."
+
+priv fn fatal(move message: str) -> loom.Failure { loom.Failure.fatal(message) }
+priv fn named(name: str) -> str { loom.shown(name) }
+priv fn path_of(path: str) -> str { loom.shown_whole(path) }
+
+priv fn scripts_in_the_way(name: str, verb: str, shell: str) -> str {
+    let n = named(name)
+    "$n completion $verb changed nothing, because files it did not install are in the way. Remove them, then run $n completion install $shell again."
+}
+priv fn startup_not_a_file(name: str, startup: str) -> str {
+    "${path_of(startup)} is not a file, so ${named(name)} cannot add its startup line. Remove it, then run ${named(name)} completion install again."
+}
+priv fn not_on_windows(name: str, printer: str) -> str {
+    let n = named(name)
+    "$n completion installs bash, zsh, fish, pwsh, and nu completion on Linux and macOS. Print the script with $n completion $printer and load it yourself."
+}
+priv fn profile_not_found(name: str, why: str) -> str { "${named(name)} cannot find the profile of pwsh, because $why" }
+priv const NOT_STARTED: str = "pwsh could not start. Install pwsh, or name the shell you use."
+priv fn exited(code: str) -> str { "pwsh exited with code $code. Install pwsh, or name the shell you use." }
+priv fn reported(answer: str) -> str {
+    "pwsh reported ${loom.shown(answer)}. Check that pwsh -NoProfile -Command $$PROFILE prints the path of your profile."
+}
+priv fn record_unreadable(name: str, record: str, verb: str) -> str {
+    let n = named(name)
+    "${path_of(record)} cannot be read, so $n will not change the files and line it lists. Remove it, the files it lists, and the line it added, then run $n completion $verb again."
+}
+/// A usage failure, which the run escapes as a whole.
+priv fn shell_unknown(name: str, login: str) -> str {
+    let n = loom.escape_controls(name)
+    "$n cannot tell your shell from SHELL (${loom.escape_controls(login)}). Name it: $n completion install bash, zsh, fish, pwsh, or nu."
+}
+priv fn add_line_in_place(startup: str) -> str { "Add this line to ${path_of(startup)} in its place:" }
+priv fn add_line_yourself(name: str, startup: str) -> str { "${named(name)} cannot change ${path_of(startup)}, so add this line to it yourself:" }
+priv fn remove_line_yourself(name: str, startup: str) -> str { "${named(name)} cannot change ${path_of(startup)}, so remove this line from it yourself:" }
+priv fn added_line(startup: str) -> str { "Added a line to ${path_of(startup)} that loads it." }
+priv fn updated_line(startup: str) -> str { "Updated the line in ${path_of(startup)}." }
+priv fn removed_line(startup: str) -> str { "Removed the line from ${path_of(startup)}." }
+priv fn already_loads(startup: str) -> str { "${path_of(startup)} already loads it." }
+priv fn line_no_longer_held(name: str, startup: str) -> str {
+    "${path_of(startup)} no longer holds the line ${named(name)} completion install added, so it was left as it is."
+}
+priv fn script_changed(name: str, script: str) -> str { "${path_of(script)} changed since ${named(name)} completion install wrote it." }
+priv fn script_left(name: str, script: str) -> str {
+    "${path_of(script)} changed since ${named(name)} completion install wrote it, so it was left in place."
+}
+priv fn script_not_installed(name: str, script: str) -> str { "${path_of(script)} was not installed by ${named(name)} completion install." }
+priv fn script_gone(script: str) -> str { "${path_of(script)} was already gone." }
+priv fn script_unchanged(script: str) -> str { "${path_of(script)} is unchanged." }
+priv fn installed_script(shell: str, script: str) -> str { "Installed the $shell completion script in ${path_of(script)}." }
+priv fn updated_script(shell: str, script: str) -> str { "Updated the $shell completion script in ${path_of(script)}." }
+priv fn removed_file(path: str) -> str { "Removed ${path_of(path)}." }
+priv fn nothing_to_remove(name: str) -> str { "${named(name)} has no completion installed, so there is nothing to remove." }
+priv fn nothing_to_update(name: str) -> str {
+    "${named(name)} has no completion installed, so there is nothing to update. Run ${named(name)} completion install to install it."
+}

@@ -1,0 +1,123 @@
+/// The application `notes` and the machine it runs on, for the suites beside it. Nothing here
+/// reaches the real home folder, a program or an agent.
+namespace loom.agent_hooks
+
+priv const PROGRAM: str = "/home/me/.local/bin/notes"
+priv const CLAUDE: str = "/home/me/.claude/settings.json"
+priv const CODEX: str = "/home/me/.codex/hooks.json"
+priv const RECORDS: str = "/home/me/.local/state/notes/installation"
+
+priv const REVIEW: str = "ℹ Codex runs a new or changed hook only after you review it. Start codex and open /hooks to review it.\n"
+priv const REMOVED: str = "ℹ Codex keeps an approval by a hook's place in its file, so a hook listed after the one removed may need your review again. Start codex and open /hooks to check.\n"
+priv const SESSION: str = "ℹ Start a new agent session to use it.\n"
+
+/// One run: what the version declares, where its program is, and how it was built.
+priv struct Version { hooks: Vec<Hook>, program: str = "/home/me/.local/bin/notes", build: loom.version.Build = .Distributed }
+
+priv fn guide() -> Hook { matching(.SessionStart, "startup", ["guide", "--hook"]) }
+priv fn stop() -> Hook { hook(.Stop, ["save"]) }
+priv fn usual() -> Version { Version { hooks: [guide()] } }
+priv fn with(hooks: Vec<Hook>) -> Version { Version { hooks: hooks.clone() } }
+/// The usual version at another path.
+priv fn moved() -> Version { Version { program: "/opt/notes", ..usual() } }
+
+/// The version that runs. A helper may not supply the plugin, so one plugin reads it from here.
+shareable service Stage {
+    fn set(v: Version) -> ()
+    fn version() -> Version
+}
+
+layer Stage.Live: Stage {
+    let state: std.sync.Shared<std.sync.Mutex<Version>> = std.sync.Shared.new_mutex<Version>(Version { hooks: [] })
+    fn set(v: Version) -> () { std.sync.Shared.with_mutex(state) { mut s => s = v.clone() } }
+    fn version() -> Version { std.sync.Shared.with_mutex(state) { mut s => s.clone() } }
+}
+
+layer Program: std.sys.Process needs { std.sys.Process, Stage } {
+    fn self_path() -> str fails { std.sys.IoError } {
+        let path = Stage.version().program
+        if path.is_empty() { fail std.sys.io(.Invalid, "") }
+        path
+    }
+    ..
+}
+
+layer Notes: loom.App {
+    fn declare(mut g: loom.Graph) -> () { g.name = "notes" }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+/// [[Plugin]] with the settings of the version that runs.
+layer Staged: loom.App needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, Stage } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        add_commands(mut g)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check_options<Root>(inv, IDENTITY, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let v = Stage.version()
+        act(inv, Settings { hooks: v.hooks.clone(), build: v.build })?
+        .Done
+    }
+    ..
+}
+
+/// A machine in memory with no application on it.
+layer Bare = { loom.testing.World, std.sys.Process.Test, std.sys.Clock.Fixed, Stage.Live, Program }
+
+/// A machine in memory.
+layer Machine = { Bare, Notes, Staged, loom.display.Verbose }
+
+/// A machine on the disk around it, for what links and permissions do.
+layer RealMachine = {
+    std.sys.Stdio.Capture, std.sys.Env.Test, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines
+    std.sys.Process.Test, std.sys.Clock.Fixed, Stage.Live, Program, Notes, Staged, loom.display.Verbose
+}
+
+/// Runs `notes hooks <line>`.
+priv fn run(v: Version, line: str) -> loom.testing.Ran needs { loom.App, loom.System, Stage, std.sys.Stdio.CaptureControl } {
+    Stage.set(v)
+    loom.testing.run("hooks $line")
+}
+
+priv fn ran(exit: u8, out: str, err: str) -> loom.testing.Ran { loom.testing.Ran { exit, out: out.clone(), err: err.clone() } }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "<none>" }
+
+/// Sets the home and makes the folder of each agent named.
+priv fn home(agents: Vec<str>) needs { std.sys.Fs, std.sys.Env.TestControl } fails { std.sys.IoError } {
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Fs.make_dir_all("/home/me")?
+    for a in agents { std.sys.Fs.make_dir_all("/home/me/.$a")? }
+}
+
+/// Every file below a folder with its text, to show that a run changed none.
+priv fn snapshot(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [(e.path.clone(), text_at(e.path)) for e in std.fs_ops.walk_dir(folder)? if !e.is_dir]
+}
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+/// The value an agent's file holds.
+priv fn value_at(path: str) -> std.json.Value needs { std.sys.Fs } { json(text_at(path)) }
+
+/// A matcher group whose one handler runs `command` at the start of a session.
+priv fn startup(command: str) -> str {
+    "{\"matcher\":\"startup\",\"hooks\":[{\"type\":\"command\",\"command\":${std.json.encode<str>(command)}}]}"
+}
+
+/// A file with `items` at one event.
+priv fn holding(event: str, items: str) -> str { "{\"hooks\":{\"$event\":[$items]}}" }
+
+/// The text member `name` of each row of a run in its JSON form.
+priv fn member(out: str, name: str) -> Vec<str> {
+    let rows = json(out)
+    let found: Vec<str> = []
+    for i in 0..rows.len() { if rows.at_view(i) is .Some(row) { found.push(text_member(row, name) ?? "<none>") } }
+    found
+}

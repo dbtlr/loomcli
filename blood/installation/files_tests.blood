@@ -1,0 +1,210 @@
+/// Installs, updates and uninstalls in memory: what is written, refused, kept and recorded.
+namespace loom.installation
+
+layer Memory = { std.sys.MemFs, std.Log.Sim }
+
+priv fn script(content: str) -> Install { Install { files: [File { path: "/share/notes/notes.bash", content: bytes(content) }] } }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_of(path))?
+    std.sys.Fs.write(path, bytes(text))?
+}
+
+priv fn done(r: Record, request: Install) -> Installed needs { std.sys.Fs, std.Log } fails { Error } {
+    match r.install(request)? {
+        .Installed(x) => x.clone()
+        .Refused(x) => fail .Defect { sentence: "$x" }
+    }
+}
+
+priv fn refused(r: Record, request: Install) -> Vec<Refusal> needs { std.sys.Fs, std.Log } fails { Error } {
+    match r.install(request)? {
+        .Installed(_) => []
+        .Refused(x) => x.clone()
+    }
+}
+
+priv fn undone(r: Record, request: Uninstall) -> Uninstalled needs { std.sys.Fs, std.Log } fails { Error } {
+    match r.uninstall(request)? {
+        .Uninstalled(x) => x.clone()
+        .Refused(x) => fail .Defect { sentence: "$x" }
+    }
+}
+
+priv fn found(r: Record) -> Recorded needs { std.sys.Fs } fails { Error } {
+    match r.read()? {
+        .Found(x) => x.clone()
+        .Refused(x) => fail .Defect { sentence: "$x" }
+    }
+}
+
+priv fn plugin() -> Record { Record { folder: "/state", plugin: "notes" } }
+
+/// The change events since the last call, each as its message and its path.
+priv fn changes() -> Vec<str> needs { std.sim.Log } {
+    let out: Vec<str> = []
+    for e in std.sim.Log.drain() {
+        for f in e.fields { if f.value is .Str(path) { out.push("${e.msg} $path") } }
+    }
+    out
+}
+
+priv const LINE: str = "source notes"
+
+test "the record holds the reference's exact bytes" {
+    provide { Memory } {
+        put("/home/rc", "x")?
+        put("/home/s.json", "{}")?
+        let request = Install {
+            files: [File { path: "/share/notes/notes.bash", content: bytes("hello") }]
+            lines: [Line { path: "/home/rc", line: "a \"b\"" }]
+            entries: [ListedEntry { entry: Entry { path: "/home/s.json", pointer: ["hooks", "Stop"], value: read_strict("{\"n\":1.0}") ?? .Null } }]
+        }
+        let _ = done(plugin(), request)?
+        assert text_at("/state/notes.json") == "{\"format\":1,\"state\":\"committed\",\"directories\":[\"/share\",\"/share/notes\"],\"files\":[{\"path\":\"/share/notes/notes.bash\",\"digest\":\"sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"}],\"lines\":[{\"path\":\"/home/rc\",\"line\":\"a \\\"b\\\"\"}],\"entries\":[{\"path\":\"/home/s.json\",\"pointer\":[\"hooks\",\"Stop\"],\"value\":{\"n\":1}}]}\n"
+    }
+}
+
+test "every shape of record reads and writes back byte for byte" {
+    let d = "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    let texts: Vec<str> = [
+        "{\"format\":1,\"state\":\"pending\",\"directories\":[\"/a\"],\"files\":[{\"path\":\"/a/b\",\"prior\":null,\"intended\":\"$d\"}],\"lines\":[{\"path\":\"/rc\",\"prior\":\"x\",\"intended\":null}]}\n",
+        "{\"format\":2,\"state\":\"pending\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/s/n\",\"prior\":\"path\",\"intended\":[{\"path\":\"SKILL.md\",\"digest\":\"$d\"},{\"path\":\"r/i.md\",\"digest\":\"$d\",\"generated\":true}]},{\"path\":\"/s/m\",\"prior\":null,\"intended\":null}]}\n",
+        "{\"format\":2,\"state\":\"committed\",\"directories\":[\"/s\"],\"files\":[],\"folders\":[{\"path\":\"/s/n\",\"files\":[{\"path\":\"SKILL.md\",\"digest\":\"$d\"}]},{\"path\":\"/s/old\"}]}\n",
+        "{\"format\":1,\"state\":\"pending\",\"directories\":[],\"files\":[],\"registrations\":[{\"name\":\"notes\",\"prior\":null,\"intended\":[\"/bin/notes\",\"mcp\"]}]}\n",
+        "{\"format\":1,\"state\":\"committed\",\"directories\":[],\"files\":[],\"registrations\":[{\"name\":\"notes\",\"command\":[\"/bin/notes\",\"mcp\"]}]}\n",
+        "{\"format\":1,\"state\":\"pending\",\"directories\":[],\"files\":[],\"entries\":[{\"path\":\"/s.json\",\"pointer\":[\"hooks\"],\"prior\":null,\"intended\":{\"a\":[1]}}]}\n",
+    ]
+    for text in texts { assert parsed(text) is .Found(file) && serialize(file) == text }
+}
+
+test "a file that is not the record's shape refuses and nothing is written" {
+    let good = "\"state\":\"committed\",\"directories\":[],\"files\":[]"
+    let cases: Vec<(str, Reason)> = [
+        ("{", .Damaged), ("[]", .Damaged), ("{}", .UnknownFormat), ("{\"format\":3,$good}", .UnknownFormat), ("{\"format\":\"1\",$good}", .UnknownFormat),
+        ("{\"format\":1,\"state\":\"done\",\"directories\":[],\"files\":[]}", .Damaged),
+        ("{\"format\":1,\"state\":\"committed\",\"directories\":[\"a\"],\"files\":[]}", .Damaged),
+        ("{\"format\":1,\"state\":\"committed\",\"directories\":[],\"files\":[{\"path\":\"/a\",\"digest\":\"sha256:AB\"}]}", .Damaged),
+        ("{\"format\":1,$good,\"lines\":[{\"path\":\"/a\",\"line\":\"x\\ny\"}]}", .Damaged),
+        ("{\"format\":1,$good,\"entries\":[{\"path\":\"/a\",\"pointer\":[],\"value\":1}]}", .Damaged),
+        ("{\"format\":1,$good,\"entries\":[{\"path\":\"/a\",\"pointer\":[\"b\"],\"value\":null}]}", .Damaged),
+        ("{\"format\":2,$good,\"folders\":[{\"path\":\"/a\",\"files\":[{\"path\":\"../b\",\"digest\":\"x\"}]}]}", .Damaged),
+        ("{\"format\":2,\"state\":\"pending\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/a\"}]}", .Damaged),
+    ]
+    for c in cases {
+        provide { Memory } {
+            put("/state/notes.json", c.0)?
+            assert refused(plugin(), script("x"))? == [Refusal { path: "/state/notes.json", reason: c.1 }]
+            assert plugin().uninstall(Uninstall {})? is .Refused(_)
+            assert text_at("/state/notes.json") == c.0
+            assert !exists("/share")?
+        }
+    }
+}
+
+test "an install, an update and an uninstall report and log each change" {
+    provide { Memory } {
+        let r = plugin()
+        put("/home/rc", "x\n")?
+        let request = script("one")
+        request.lines = [Line { path: "/home/rc", line: LINE.clone() }]
+        let first = done(r, request)?
+        assert first.written == ["/share/notes/notes.bash"]
+        assert first.lines is .Some(l) && l.added == [Line { path: "/home/rc", line: LINE.clone() }]
+        assert changes() == ["File written. /state/notes.json", "File written. /share/notes/notes.bash", "File written. /home/rc", "File written. /state/notes.json"]
+        assert text_at("/home/rc") == "x\nsource notes\n"
+        // A file that already holds its content is left in place.
+        let again = done(r, request)?
+        assert again.lines is .Some(l) && l.held.len() == 1
+        assert changes() == ["File written. /state/notes.json", "File written. /state/notes.json"]
+        let _ = done(r, script("two"))?
+        assert text_at("/share/notes/notes.bash") == "two" && text_at("/home/rc") == "x\n"
+        let _ = changes()
+        let gone = undone(r, Uninstall {})?
+        assert gone.removed == ["/share/notes/notes.bash"] && gone.kept == []
+        assert changes() == ["File removed. /share/notes/notes.bash", "File removed. /state/notes.json"]
+        assert !exists("/share")? && !exists("/state/notes.json")?
+        assert undone(r, Uninstall {})? == Uninstalled {}
+        assert changes() == []
+    }
+}
+
+priv fn for_path(path: str) -> File { File { path: path.clone(), content: bytes("x") } }
+
+test "a target the record does not list refuses the whole install" {
+    provide { Memory } {
+        put("/share/notes/notes.bash", "mine")?
+        std.sys.Fs.make_dir_all("/dir")?
+        std.sys.Fs.symlink("/dir", "/link")?
+        let request = Install { files: [for_path("/new"), for_path("/share/notes/notes.bash"), for_path("/dir"), for_path("/link")] }
+        let seen = refused(plugin(), request)?
+        assert seen == [
+            Refusal { path: "/share/notes/notes.bash", reason: .Unrecorded },
+            Refusal { path: "/dir", reason: .Directory },
+            Refusal { path: "/link", reason: .Link },
+        ]
+        assert !exists("/new")? && !exists("/state")?
+        assert text_at("/share/notes/notes.bash") == "mine"
+    }
+}
+
+test "a file the operator edited is never replaced or removed" {
+    provide { Memory } {
+        let r = plugin()
+        let _ = done(r, script("one"))?
+        put("/share/notes/notes.bash", "edited")?
+        assert refused(r, script("two"))? == [Refusal { path: "/share/notes/notes.bash", reason: .Changed }]
+        assert undone(r, Uninstall {})?.kept == ["/share/notes/notes.bash"]
+        assert text_at("/share/notes/notes.bash") == "edited"
+    }
+    provide { Memory } {
+        // An install that no longer lists it leaves it too, and no longer records it.
+        let r = plugin()
+        let _ = done(r, script("one"))?
+        put("/share/notes/notes.bash", "edited")?
+        assert done(r, Install {})?.kept == ["/share/notes/notes.bash"]
+        assert text_at("/share/notes/notes.bash") == "edited"
+        assert found(r)?.files.len() == 0
+    }
+}
+
+test "a pending file is resolved by what is on disk" {
+    let one = digest_of(bytes("one"))
+    let two = digest_of(bytes("two"))
+    for c in [("one", 1u64), ("two", 1), ("other", 0), ("", 0)] {
+        provide { Memory } {
+            if !c.0.is_empty() { put("/f", c.0)? }
+            put("/.f.0123456789abcdef.loom-staging", "half")?
+            put("/.f.0123456789abcdeF.loom-staging", "not ours")?
+            put("/.g.0123456789abcdef.loom-staging", "another's")?
+            put("/state/notes.json", "{\"format\":1,\"state\":\"pending\",\"directories\":[\"/state\",\"/gone\"],\"files\":[{\"path\":\"/f\",\"prior\":\"$one\",\"intended\":\"$two\"}]}")?
+            let r = plugin()
+            // Reading recovers nothing.
+            assert r.has_pending()?
+            assert found(r)?.files.len() == c.1
+            assert r.has_pending()?
+            assert r.directories()? == ["/state"]
+            assert r.adopt_directories(["/more"])?
+            assert !r.has_pending()?
+            assert r.directories()? == ["/state", "/more"]
+            assert found(r)?.files.len() == c.1
+            assert !exists("/.f.0123456789abcdef.loom-staging")?
+            assert exists("/.f.0123456789abcdeF.loom-staging")? && exists("/.g.0123456789abcdef.loom-staging")?
+        }
+    }
+}
+
+test "a registration is recorded around the agent's own command" {
+    provide { Memory } {
+        let r = plugin()
+        let command: Vec<str> = ["/bin/notes", "mcp"]
+        r.write_pending_registration("notes", .None, .Some(command.clone()))?
+        assert r.read_registration()? is .Found(.Some(x)) && x.command == command
+        r.write_committed_registration(Registration { name: "notes", command: command.clone() })?
+        r.write_pending_registration("notes", .Some(command.clone()), .None)?
+        // Removed or not, it stays recorded until the plugin says, so the next uninstall removes it.
+        assert r.read_registration()? is .Found(.Some(_))
+        r.delete()?
+        assert r.read_registration()? is .Found(.None)
+    }
+}

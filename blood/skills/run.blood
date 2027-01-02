@@ -1,0 +1,75 @@
+/// What one Command below `skills` acts with: the application, its settings, and how an operator types
+/// the plugin's options, which an application may have renamed or taken away.
+namespace loom.skills
+
+/// How a sentence names one option, and whether an operator can type it.
+priv struct Spelling { text: str, cli: bool }
+
+priv fn spelling(g: loom.Graph, child: str, declared: str) -> Spelling {
+    if g.option([GROUP, child.clone()], IDENTITY, declared) is .Some(o) { Spelling { text: o.spelling(), cli: o.cli } } else { Spelling { text: "--$declared", cli: false } }
+}
+
+priv struct Run {
+    graph: loom.Graph
+    settings: Settings
+    /// `install`'s options, which every suggested install types.
+    agent: Spelling
+    directory: Spelling
+    force: Spelling
+    project: Spelling
+    uninstall_agent: Spelling
+    /// The running Command's own.
+    own_directory: Spelling
+    own_project: Spelling
+}
+
+priv fn run_of(inv: loom.Invocation, s: Settings) -> Run {
+    let g = inv.graph
+    let own = if inv.path.len() > 1 { inv.path[1].clone() } else { "" }
+    Run {
+        graph: g.clone(), settings: s.clone()
+        agent: spelling(g, "install", "agent"), directory: spelling(g, "install", "directory")
+        force: spelling(g, "install", "force"), project: spelling(g, "install", "project")
+        uninstall_agent: spelling(g, "uninstall", "agent")
+        own_directory: spelling(g, own, "directory"), own_project: spelling(g, own, "project")
+    }
+}
+
+/// The step that installs skills at one target, or at both. `.None` when the option it needs cannot be
+/// typed.
+fn Run.install_step(r: Run, skills: str, target: Option<Target>) -> Option<str> {
+    let step = "${r.graph.name} skills install $skills"
+    let .Some(t) = target else { return .Some(step) }
+    if r.agent.cli { .Some("$step ${r.agent.text} ${t.text()}") } else { .None }
+}
+
+fn Run.uninstall_step(r: Run, skill: str, target: Target) -> Option<str> {
+    if r.uninstall_agent.cli { .Some("${r.graph.name} skills uninstall $skill ${r.uninstall_agent.text} ${target.text()}") } else { .None }
+}
+
+/// The skills a Command acts on: those the operator named, each once, or those it takes when none is.
+priv struct Choice { named: Vec<str>, left_out: Vec<str> = [] }
+
+priv fn choice_of(names: Vec<str>, left_out: Vec<str>) -> Choice {
+    let named: Vec<str> = []
+    for n in names { if !named.contains(n) { named.push(n.clone()) } }
+    Choice { named, left_out: left_out.clone() }
+}
+
+fn Choice.is_plain(c: Choice) -> bool { c.named.len() == 0 }
+
+fn Choice.acts(c: Choice, name: str) -> bool { if c.is_plain() { !c.left_out.contains(name) } else { c.named.contains(name) } }
+
+/// Fails for each name the operator gave that the application does not declare.
+fn Choice.judge(c: Choice, application: str, declared: Vec<str>) fails { loom.Failure } {
+    let lines: Vec<str> = []
+    let issues: Vec<loom.Issue> = []
+    let rest = "is not a skill of ${loom.escape_controls(application)}. Name one of: ${loom.escape_controls(std.text.join(declared, ", "))}."
+    for name in c.named {
+        if declared.contains(name) { continue }
+        let shown = loom.escape_controls(name)
+        lines.push("Argument \"skill\" names $shown, which $rest")
+        issues.push(loom.Issue { subject: "Argument \"skill\"", message: "$shown $rest", received: .Some(name.clone()) })
+    }
+    if lines.len() > 0 { fail loom.Failure { code: "invalid-input", exit: 2, usage: true, message: std.text.join(lines, "\n"), issues } }
+}

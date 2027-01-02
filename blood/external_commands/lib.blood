@@ -1,0 +1,138 @@
+/// Lets an operator add a word to an application by putting a program on PATH: `notes sync --all` runs
+/// `notes-sync --all`, as `git foo` runs `git-foo`.
+///
+/// Only the very first word runs a program, and only when nothing in the application has that name. The
+/// program gets the words after it, the terminal and the run's environment, and its exit code is the
+/// run's.
+namespace loom.external_commands
+
+pub const IDENTITY: str = "@loomcli/plugins/external-commands"
+
+/// The plugin and the system's own way to start a program.
+pub layer Plugin = { Programs.Live, Search }
+
+/// The plugin over whatever [[Programs]] is provided beside it, which is how a test replaces the system.
+pub layer Search: loom.App needs { loom.App, std.Log, std.sys.Env, std.sys.Fs, Programs } {
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        if word_of(inv) is .Some(word) { if run_external(inv, word)? is .Some(done) { return .Some(done) } }
+        loom.App.answer(inv)?
+    }
+    ..
+}
+
+/// The word that may name a program: the first one typed, when it names no Command. An option before it
+/// belongs to the application, and a program would silently drop it.
+priv fn word_of(inv: loom.Invocation) -> Option<str> {
+    if inv.by_name || inv.parsed.unknown.is_none() || inv.parsed.unknown_at > 0 { return .None }
+    let .Some(.UnknownCommand { word, .. }) = inv.parsed.fault else { return .None }
+    if is_portable(word) { .Some(word.clone()) } else { .None }
+}
+
+/// Whether a word is spelled as a Command's name may be, so it never names a path.
+priv fn is_portable(word: str) -> bool {
+    if word.is_empty() || word.starts_with("-") || word.starts_with(".") { return false }
+    for b in std.bytes.of_str(word) { if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false } }
+    true
+}
+
+/// Runs the first program on PATH that answers to the word, or answers `.None` when there is none.
+priv fn run_external(inv: loom.Invocation, word: str) -> Option<loom.Outcome>
+    needs { std.Log, std.sys.Env, std.sys.Fs, Programs } fails { loom.Failure }
+{
+    // Windows finds a program by other rules, and nothing here has run there.
+    if Programs.platform() == "win32" { return .None }
+    let name = "${inv.graph.name}-$word"
+    let .Some(path) = inv.env.get("PATH") else { return .None }
+    // PATH is read by its bytes, so a folder outside UTF-8 is searched and never the one its text spells.
+    for folder in split_path(path) {
+        // An entry that is not absolute would let the working folder supply a program.
+        if !folder.is_absolute() { continue }
+        let file = folder.normalize().join_str(name)
+        if access_of(file) is .Some(access) { if start(inv, file, access)? is .Some(done) { return .Some(done) } }
+        std.Log.log(.Trace, IDENTITY, "No {program} in {folder}.", [
+            .Str("folder", loom.escape_controls(loom.display_word(folder.view_of()))), .Str("program", loom.escape_controls(name))
+        ])
+    }
+    .None
+}
+
+priv fn split_path(path: [u8]) -> Vec<std.path.OsPath> {
+    let out: Vec<std.path.OsPath> = []
+    let from: u64 = 0
+    for i in 0..path.len {
+        if path[i] != ':' { continue }
+        out.push(std.path.OsPath.from_bytes(path[from..i]))
+        from = i + 1
+    }
+    out.push(std.path.OsPath.from_bytes(path[from..path.len]))
+    out
+}
+
+/// Who may run a file.
+@derive(Copy)
+priv enum Access { Everyone, Certain }
+
+/// Whether a path leads to a regular file that someone may run. A file in memory has no mode and may run.
+priv fn access_of(file: std.path.OsPath) -> Option<Access> needs { std.sys.Fs } {
+    let found: Option<std.sys.Stat> = try std.sys.Fs.stat_follow_os(file)
+    let .Some(st) = found else { return .None }
+    let bits = st.mode & 0o111
+    if !(st.kind is .File) || (st.mode != 0 && bits == 0) { return .None }
+    .Some(if st.mode == 0 || bits == 0o111 { .Everyone } else { .Certain })
+}
+
+/// Runs one file to its end. Answers `.None` for a file this user may not run, which the search passes
+/// over.
+priv fn start(inv: loom.Invocation, file: std.path.OsPath, access: Access) -> Option<loom.Outcome>
+    needs { std.Log, std.sys.Env, Programs } fails { loom.Failure }
+{
+    let text: Option<str> = try file.to_str()
+    let .Some(program) = text else { fail loom.Failure.fatal(not_utf8(inv.graph.name, file.view_of())) }
+    let args: Vec<str> = []
+    for word in inv.parsed.unknown ?? [] {
+        args.push(std.text.from_utf8_slice(word) catch {
+            std.Malformed { .. } => fail loom.Failure { code: "invalid-input", message: UTF8_ARGUMENTS.clone(), exit: 2, usage: true }
+        })
+    }
+    if std.tasks.scope_cancelled() { fail loom.Failure.cancelled() }
+    std.Log.log(.Debug, IDENTITY, "Running {program}.", [.Str("program", loom.escape_controls(program))])
+    let call = Call { program, args, env: child_environment(inv.env), watches: !inv.unwinds }
+    let ended = Programs.run(call)
+    if ended is .Unstarted { error } && error == NOT_A_PROGRAM && Programs.platform() == "linux" {
+        // As `execvp` and git do, a script with no `#!` line goes to the shell, as a file and never as text.
+        let script = Call { program: "/bin/sh", args: [call.program.clone()], ..call.clone() }
+        script.args.append_move(call.args.clone())
+        let shell = Programs.run(script)
+        if !(shell is .Unstarted { .. }) { ended = shell }
+    }
+    match ended {
+        .Exited { code } => .Some(.Answered { exit: code })
+        .Cancelled => fail loom.Failure.cancelled()
+        .Signalled { number } => {
+            Programs.end_by(number)
+            .Some(.Answered { exit: 128 + number })
+        }
+        .Unstarted { error } => {
+            // Without native code only the start tells whose execute bit it is, when not everyone has one.
+            if error is .Denied && access is .Certain { return .None }
+            fail loom.Failure.fatal(cannot_run(inv.graph.name, call.program, error))
+        }
+    }
+}
+
+/// The run's variables for a program, or `.None` for it to inherit this process's. A program takes its
+/// variables as text, so one that is not text survives only by inheritance, and is left out when a plugin
+/// added a variable too.
+priv fn child_environment(env: loom.Environment) -> Option<Vec<str>> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let whole = true
+    let added = false
+    for e in env.entries() {
+        let name: Option<str> = try e.key.to_str()
+        let value: Option<str> = try e.value.to_str()
+        let .Some(n) = name else { continue }
+        if std.sys.Env.var_bytes(n).is_none() { added = true }
+        if value is .Some(v) { out.push("$n=$v") } else { whole = false }
+    }
+    if whole || added { .Some(out) } else { .None }
+}

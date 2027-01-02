@@ -1,0 +1,316 @@
+/// Keeps a record of what an application did: each event as a line of JSON, in files that rotate by
+/// size or on stderr, and a pointer to the file under a failure.
+///
+/// An application and its plugins log through `std.Log`, and three layers keep the record:
+///
+///     provide {
+///         loom.Host
+///         loom.logging.Live(loom.logging.Settings {}), loom.logging.Log, Live, loom.logging.Plugin
+///     } { .. }
+///
+/// [[Log]] has to come after `loom.Host`, so that it sees every event. The file never fails a run: a
+/// record that cannot be written is lost, and [[Records.trouble]] says why.
+namespace loom.logging
+
+/// An event `target` that names a plugin is that plugin's in the record. This one's own are never
+/// recorded, so a line about a record does not lead to another.
+pub const IDENTITY: str = "@loomcli/plugins/logging"
+
+/// What happened to a file, for `-v` and `-vv`.
+pub enum Note { LoggingTo { path: str }, Rotated { path: str } }
+
+/// The log of this process, which [[Log]] and [[Plugin]] share.
+pub shareable service Records {
+    fn settings() -> Settings
+    /// Starts a run. Its events wait until [[Records.enter]] says where they belong.
+    fn begin() -> ()
+    /// Says which run and Command the events that follow belong to, and writes the ones that waited.
+    fn enter(inv: loom.Invocation) -> Vec<Note>
+    /// Restores the run around this one after its last report.
+    fn leave() -> ()
+    fn wants(level: std.log.Level) -> bool
+    fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note>
+    /// Records a failure once, and answers the files that hold it and the run's name.
+    fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str)
+    /// Send a worker's record through the destinations of the outer run.
+    fn publish(record: Record) -> (Vec<Note>, Vec<str>)
+    /// Why the last record that was lost could not be written.
+    fn trouble() -> Option<Trouble>
+}
+
+/// A record whose run has already been assigned by the producing task.
+pub struct Record { priv event: Event, priv run: Run }
+
+/// A run's name, and the files its failure went to once it has failed.
+priv struct Scope { run: Run, reported: Option<Vec<str>> }
+
+priv struct State {
+    /// Events from before the run knew its environment.
+    waiting: Option<Vec<Event>>
+    env: loom.Environment
+    plan: Option<Plan>
+    current: Option<Scope>
+    parents: Vec<Option<Scope>>
+    trouble: Option<Trouble>
+}
+
+/// Built here because the compiler refuses this literal inside the layer.
+priv fn fresh() -> State {
+    State { waiting: .None, env: loom.Environment.new(), plan: .None, current: .None, parents: [], trouble: .None }
+}
+
+pub layer Live(settings: Settings): Records needs { loom.Out, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let state: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(fresh())
+    fn settings() -> Settings { settings.clone() }
+    fn begin() -> () {
+        begin_scope(state)
+    }
+    fn enter(inv: loom.Invocation) -> Vec<Note> {
+        enter_scope(state, inv) { record => deliver_to(settings, state, record.event, record.run) }
+    }
+    fn leave() -> () {
+        leave_scope(state)
+    }
+    fn wants(level: std.log.Level) -> bool {
+        let (waiting, ready, lowest) = std.sync.Shared.with_mutex(state) { mut s => (s.waiting.is_some(), s.current.is_some(), lowest_of(s.plan)) }
+        // The first event settles the files, and says so when a variable is wrong.
+        waiting || (ready && (lowest is .None || lowest is .Some(l) && level >= l))
+    }
+    fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note> {
+        write_in(state, level, target, message, fields) { record => deliver_to(settings, state, record.event, record.run) }
+    }
+    fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str) {
+        failed_in(state, f) { record => deliver_to(settings, state, record.event, record.run) }
+    }
+    fn publish(record: Record) -> (Vec<Note>, Vec<str>) {
+        deliver_to(settings, state, record.event, record.run)
+    }
+    fn trouble() -> Option<Trouble> { std.sync.Shared.with_mutex(state) { mut s => s.trouble.clone() } }
+}
+
+/// Install around the server's Records inside a worker. The run stack belongs to this task,
+/// while the server chooses destinations, announces files and handles fallback exactly once.
+pub layer PerCall: Records needs { Records, std.sys.Clock, std.sys.Random, loom.Out } {
+    let state: std.sync.Shared<std.sync.Mutex<State>> = std.sync.Shared.new_mutex<State>(fresh())
+    fn begin() -> () { begin_scope(state) }
+    fn enter(inv: loom.Invocation) -> Vec<Note> {
+        enter_scope(state, inv) { record => Records.publish(record) }
+    }
+    fn leave() -> () { leave_scope(state) }
+    fn write(level: std.log.Level, target: str, message: str, fields: [std.log.Field]) -> Vec<Note> {
+        write_in(state, level, target, message, fields) { record => Records.publish(record) }
+    }
+    fn failed(f: loom.Failure, inv: loom.Invocation) -> (Vec<Note>, Vec<str>, str) {
+        failed_in(state, f) { record => Records.publish(record) }
+    }
+    ..
+}
+
+priv fn begin_scope(state: view std.sync.Shared<std.sync.Mutex<State>>) {
+    std.sync.Shared.with_mutex(state) { mut s =>
+        if s.parents.len() == 0 { s.plan = .None }
+        let parent = std.mem.replace(mut s.current, .None)
+        s.parents.push(move parent)
+        s.waiting = .Some([])
+    }
+}
+
+priv fn enter_scope(state: view std.sync.Shared<std.sync.Mutex<State>>, inv: loom.Invocation, publish: Record -> (Vec<Note>, Vec<str>)) -> Vec<Note> needs { std.sys.Clock, std.sys.Random } {
+    // A run says where it stands twice, before and after its files fill it.
+    let known = std.sync.Shared.with_mutex(state) { mut s => s.current.is_some() }
+    if known { return [] }
+    let fresh = Scope { run: run_of(inv), reported: .None }
+    let waited: Vec<Event> = std.sync.Shared.with_mutex(state) { mut s =>
+        s.current = .Some(fresh.clone())
+        if s.parents.len() == 1 { s.env = inv.env.clone() }
+        let held: Vec<Event> = s.waiting.clone() ?? []
+        s.waiting = .None
+        held
+    }
+    let notes: Vec<Note> = []
+    for e in waited {
+        let (more, _) = deliver(state, e, publish)
+        notes.append_move(more)
+    }
+    notes
+}
+
+priv fn leave_scope(state: view std.sync.Shared<std.sync.Mutex<State>>) {
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.current = s.parents.pop() ?? .None
+        s.waiting = .None
+    }
+}
+
+priv fn write_in(state: view std.sync.Shared<std.sync.Mutex<State>>, level: std.log.Level, target: str, message: str, fields: [std.log.Field], publish: Record -> (Vec<Note>, Vec<str>)) -> Vec<Note> needs { std.sys.Clock } {
+    let e = Event { time: std.sys.Clock.wall(), level: .Some(level), message: message.clone(), fields: std.log.own_fields(fields), plugin: target.clone() }
+    let waits = std.sync.Shared.with_mutex(state) { mut s =>
+        if s.waiting is .Some(held) {
+            let all = held.clone()
+            all.push(e.clone())
+            s.waiting = .Some(all)
+            true
+        } else { false }
+    }
+    if waits { [] } else { deliver(state, e, publish).0 }
+}
+
+priv fn failed_in(state: view std.sync.Shared<std.sync.Mutex<State>>, f: loom.Failure, publish: Record -> (Vec<Note>, Vec<str>)) -> (Vec<Note>, Vec<str>, str) needs { loom.Out, std.sys.Clock } {
+    let held = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
+    let .Some(scope) = held else { return ([], [], "") }
+    if scope.reported is .Some(files) { return ([], files.clone(), scope.run.id.clone()) }
+    let message = loom.Out.screens().err.renderer.plain(f.message)
+    if f.usage { message = f.message.clone() }
+    let e = Event {
+        time: std.sys.Clock.wall(), level: if is_defect(f) { .None } else { .Some(.Error) }, message: message.clone(), fields: []
+        failure: .Some(loom.FailureForm { code: f.code.clone(), exit: f.exit, message, hints: [] })
+    }
+    // A reader that closed the pipe ended the run on purpose.
+    let notes: Vec<Note> = []
+    let files: Vec<str> = []
+    if !f.message.is_empty() {
+        let (told, taken) = publish(Record { event: e, run: scope.run.clone() })
+        notes = told
+        files = taken
+    }
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.current = .Some(Scope { run: scope.run.clone(), reported: .Some(files.clone()) })
+    }
+    (notes, files, scope.run.id.clone())
+}
+
+priv fn is_defect(f: loom.Failure) -> bool { f.code == "internal" }
+
+priv fn run_of(inv: loom.Invocation) -> Run needs { std.sys.Clock, std.sys.Random } {
+    let random: Option<Vec<u8>> = try std.sys.Random.bytes(16)
+    let bytes = random ?? std.crypto.sha256(std.bytes.of_str("${std.sys.Clock.wall().ns} ${std.sys.Clock.now()}"))[0..16].to_vec()
+    let g = inv.graph
+    Run { id: std.enc.hex_str(bytes), application: g.name.clone(), version: if g.version.is_empty() { "0.0.0" } else { g.version.clone() }, path: inv.path.clone() }
+}
+
+priv fn lowest_of(p: Option<Plan>) -> Option<std.log.Level> {
+    let .Some(plan) = p else { return .None }
+    let out: std.log.Level = .Error
+    for r in plan.routes { if r.level < out { out = r.level } }
+    .Some(out)
+}
+
+priv fn deliver(state: view std.sync.Shared<std.sync.Mutex<State>>, e: Event, publish: Record -> (Vec<Note>, Vec<str>)) -> (Vec<Note>, Vec<str>) {
+    let at = std.sync.Shared.with_mutex(state) { mut s => s.current.clone() }
+    if at is .Some(scope) { publish(Record { event: e.clone(), run: scope.run.clone() }) } else { ([], []) }
+}
+
+/// Serialize the complete append and fallback decision across workers sharing this run.
+priv fn deliver_to(settings: Settings, state: view std.sync.Shared<std.sync.Mutex<State>>, e: Event, run: Run) -> (Vec<Note>, Vec<str>) needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    std.sync.Shared.with_mutex(state) { mut s => append_record(settings, mut s, e, run) }
+}
+
+priv fn append_record(settings: Settings, mut s: State, e: Event, run: Run) -> (Vec<Note>, Vec<str>) needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    let plan = std.mem.replace(mut s.plan, .None) ?? plan_of(settings, run.application, s.env)
+    // Nothing more can be said once stderr is gone, and the run goes on.
+    for w in plan.warnings { loom.warn(w) ?? () }
+    plan.warnings = []
+    let record = record_of(e, run)
+    let notes: Vec<Note> = []
+    let files: Vec<str> = []
+    let trouble: Option<Trouble> = .None
+    for r in mut plan.routes {
+        if e.level is .Some(l) && l < r.level { continue }
+        let .Some(f) = r.file else {
+            if !loom.Out.screens().log_screen().captured { std.sys.Stdio.write_err_bytes_no_sigpipe(record) ?? () }
+            continue
+        }
+        let out = written(f, record)
+        if f.fallback is .Some(own) {
+            if !out.appended {
+                // The operator's file refused its first record, so the author's takes this one.
+                if plan.given is .Some((name, value)) { loom.warn(bad_file(name, value)) ?? () }
+                f.path = own.clone()
+                out = written(f, record)
+            }
+            f.fallback = .None
+        }
+        if out.trouble is .Some(t) { trouble = .Some(t.clone()) }
+        if f.path is .Ok(path) {
+            if out.rotated { notes.push(.Rotated { path: path.clone() }) }
+            if out.appended {
+                if !f.announced { notes.push(.LoggingTo { path: path.clone() }) }
+                f.announced = true
+                if !files.contains(path) { files.push(path.clone()) }
+            }
+        }
+        r.file = .Some(f.clone())
+    }
+    s.plan = .Some(move plan)
+    if trouble.is_some() { s.trouble = trouble.clone() }
+    (notes, files)
+}
+
+priv fn written(f: FileRoute, record: str) -> Outcome needs { std.sys.Fs } {
+    match f.path { .Ok(path) => write_record(path, f.settings, f.mode, record), .Err(t) => Outcome { trouble: .Some(t.clone()) } }
+}
+
+/// Records each event and passes it on, with the values of redacted fields replaced for every reader.
+pub layer Log: std.Log needs { std.Log, Records } {
+    fn enabled(level: std.log.Level, target: str) -> bool {
+        std.Log.enabled(level, target) || (target != IDENTITY && Records.wants(level))
+    }
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let settings = Records.settings()
+        let safe: Vec<std.log.Field> = [if is_redacted(settings, key_of(f)) { .Str(key_of(f), "[Redacted]") } else { f } for f in fields]
+        if std.Log.enabled(level, target) { std.Log.emit(level, target, ctx, msg, safe) }
+        if target == IDENTITY { return }
+        for n in Records.write(level, target, msg, safe) { tell(n) }
+    }
+    ..
+}
+
+priv fn key_of(f: std.log.Field) -> view str {
+    match f { .Str(k, _) => k, .Int(k, _) => k, .Uint(k, _) => k, .Float(k, _) => k, .Bool(k, _) => k }
+}
+
+priv fn tell(n: Note) needs { std.Log } {
+    match n {
+        .LoggingTo { path } => std.Log.log(.Debug, IDENTITY, "Logging to {path}.", [.Str("path", path)])
+        .Rotated { path } => std.Log.log(.Trace, IDENTITY, "Rotated {path}.", [.Str("path", path)])
+    }
+}
+
+/// Tells the log where the run stands, records how it failed, and names the file under the failure.
+pub layer Plugin: loom.App needs { loom.App, Records, std.Log } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let s = Records.settings()
+        if s.fault() is .Some(f) { g.faults.push(f.clone()) }
+        g.root.extensions.push(s.facts().extension())
+    }
+    fn begin_call() -> () {
+        Records.begin()
+        loom.App.begin_call()
+    }
+    fn end_call() -> () {
+        loom.App.end_call()
+        Records.leave()
+    }
+    fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
+        for n in Records.enter(inv) { tell(n) }
+        loom.App.configure(inv, wanted)?
+    }
+    fn prepare(mut inv: loom.Invocation) -> () {
+        for n in Records.enter(inv) { tell(n) }
+        loom.App.prepare(mut inv)
+    }
+    fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
+        // A run that failed while its environment was prepared has not said where it stands yet.
+        for n in Records.enter(inv) { tell(n) }
+        let (notes, files, run) = Records.failed(f, inv)
+        for n in notes { tell(n) }
+        let out = loom.App.hints(f, inv)
+        let shows = match Records.settings().failure_hint {
+            .Runtime => !f.usage, .Always => true, .Defects => is_defect(f), .Off => false
+        }
+        if shows { for path in files { out.push("Read the log of this run in ${loom.shown(path)} (run ${loom.shown(run)}).") } }
+        out
+    }
+    ..
+}

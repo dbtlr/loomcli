@@ -1,0 +1,9 @@
+/// `loom.views`: the display views that turn rows and text into marked text, and the JSON text.
+Package {
+    name: "loom.views"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "loom.style", caps: [] }
+    ]
+}

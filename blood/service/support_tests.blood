@@ -1,0 +1,347 @@
+/// A machine whose managers and user database answer from a script, and an application `notes` on it, for
+/// the suites beside it. Nothing here starts a program or touches a real folder.
+namespace loom.service
+
+priv const LABEL: str = "com.acme.notes"
+priv const UNIT: str = "/home/me/.config/systemd/user/com.acme.notes.service"
+priv const PLIST: str = "/home/me/Library/LaunchAgents/com.acme.notes.plist"
+priv const RECORD: str = "/home/me/.local/state/notes/installation/service.json"
+priv const MAC_RECORD: str = "/home/me/Library/Application Support/notes/installation/service.json"
+priv const SHOW: str = "systemctl --user show com.acme.notes.service --property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus"
+priv const LINGER: str = "loginctl show-user 1000 --property=State --property=Linger"
+priv const DOMAIN: str = "launchctl print gui/1000"
+priv const PRINT: str = "launchctl print gui/1000/com.acme.notes"
+priv const AGENT: str = "gui/1000/com.acme.notes"
+
+/// How a program answers one call.
+priv struct Reply {
+    code: u64 = 0
+    stdout: str = ""
+    /// How long it takes, in milliseconds.
+    takes: u64 = 0
+    hangs: bool = false
+    /// Whether the run is cancelled while it runs.
+    cancels: bool = false
+}
+
+priv fn code(n: u64) -> Reply { Reply { code: n } }
+
+priv fn says(text: str) -> Reply { Reply { stdout: text.clone() } }
+
+priv fn hang() -> Reply { Reply { hangs: true } }
+
+/// The answers of one call, in turn, the last repeating.
+priv struct Rule { call: str, replies: Vec<Reply> }
+
+priv fn on(call: str, replies: Vec<Reply>) -> Rule { Rule { call: call.clone(), replies: replies.clone() } }
+
+/// What the author's own layer does.
+@derive(Copy, std.Eq)
+priv enum Part { Nothing, Extras, Reserved, Fails, Replaces }
+
+priv fn settings() -> Settings { Settings { label: LABEL.clone(), run: ["serve", "--port", "8080"], build: .Distributed } }
+
+priv fn allowed() -> Settings { Settings { system: true, ..settings() } }
+
+/// One run. The disk goes on from the one before it in the same test.
+priv struct Scene {
+    line: str
+    platform: str = "linux"
+    user: u32 = 1000
+    settings: Settings = settings()
+    /// Rules ahead of the usual ones.
+    rules: Vec<Rule> = []
+    missing: Vec<str> = []
+    env: Vec<(str, str)> = []
+    /// Who owns a path. Root owns every other, but for what is under `/home/me`.
+    owners: Vec<(str, u32)> = []
+    description: str = "Keep notes in sync."
+    program: Vec<str> = ["/opt/notes/bin/notes"]
+    part: Part = .Nothing
+    variables: Vec<(str, str)> = []
+    choices: Choices = no_choices()
+    root: str = ""
+    /// What the application's logging plugin declares, or `.None` when it has none.
+    logs: Option<loom.logging.files.Facts> = .None
+    /// When the run is cancelled while it waits, in milliseconds from its start.
+    cancelled_at: Option<u64> = .None
+}
+
+priv fn no_choices() -> Choices { Choices {} }
+
+priv struct Played { scene: Scene, used: Map<str, u64>, calls: Vec<Call>, helpers: Vec<str>, heard: Vec<str>, cancelled: bool = false }
+
+shareable service Stage {
+    fn set(s: Scene) -> ()
+    fn scene() -> Scene
+    fn answer(call: Call, words: str) -> Reply
+    fn helper(words: str) -> ()
+    fn hear(what: str) -> ()
+    fn played() -> Played
+    fn cancel() -> ()
+}
+
+layer Stage.Live: Stage {
+    let state: std.sync.Shared<std.sync.Mutex<Played>> = std.sync.Shared.new_mutex<Played>(empty_stage(Scene { line: "" }))
+    fn set(s: Scene) -> () { std.sync.Shared.with_mutex(state) { mut p => p = empty_stage(s) } }
+    fn scene() -> Scene { std.sync.Shared.with_mutex(state) { mut p => p.scene.clone() } }
+    fn answer(call: Call, words: str) -> Reply { std.sync.Shared.with_mutex(state) { mut p => reply_to(mut p, call, words) } }
+    fn helper(words: str) -> () { std.sync.Shared.with_mutex(state) { mut p => p.helpers.push(words.clone()) } }
+    fn hear(what: str) -> () { std.sync.Shared.with_mutex(state) { mut p => p.heard.push(what.clone()) } }
+    fn played() -> Played { std.sync.Shared.with_mutex(state) { mut p => p.clone() } }
+    fn cancel() -> () { std.sync.Shared.with_mutex(state) { mut p => p.cancelled = true } }
+}
+
+priv fn empty_stage(s: Scene) -> Played { Played { scene: s.clone(), used: Map.new(), calls: [], helpers: [], heard: [] } }
+
+/// What a system answers when nothing is wrong: each service starts and stays, and each account can use
+/// each path.
+priv fn usual(s: Scene) -> Vec<Rule> {
+    let installs = s.line.contains("install")
+    let running = says("\tstate = running\n\tpid = 4120\n\truns = 1\n")
+    let printed: Vec<Reply> = if installs { [code(113), running.clone()] } else { [running] }
+    let active = says("ActiveState=active\nSubState=running\nMainPID=4120\nNRestarts=0\n")
+    [
+        on(SHOW, [active.clone()])
+        on(SHOW.replace("--user ", ""), [active])
+        on(PRINT, printed)
+        on("launchctl print system/com.acme.notes", printed)
+        on("getent passwd svc", [says("svc:x:999:986:Notes,,,:/var/lib/svc:/usr/sbin/nologin\n")])
+        on("dscl . -read /Users/svc RecordName UniqueID PrimaryGroupID NFSHomeDirectory", [
+            says("NFSHomeDirectory: /var/lib/svc\nPrimaryGroupID: 986\nRecordName: svc\nUniqueID: 999\n")
+        ])
+    ]
+}
+
+priv fn reply_to(mut p: Played, call: Call, words: str) -> Reply {
+    p.calls.push(call.clone())
+    let turn = p.used.lookup(words) ?? 0
+    p.used.insert(words.clone(), turn + 1)
+    for rules in [p.scene.rules.clone(), usual(p.scene)] {
+        for r in rules { if r.call == words { return r.replies[std.num.min(turn, r.replies.len() - 1)].clone() } }
+    }
+    Reply {}
+}
+
+/// Cancels the scene once it has waited as long as it says.
+layer Waiting: std.sys.Clock needs { std.sys.Clock, Stage } {
+    fn sleep(d: std.time.Duration) {
+        std.sys.Clock.sleep(d)
+        if Stage.scene().cancelled_at is .Some(ms) && std.sys.Clock.now() >= ms * 1_000_000 { Stage.cancel() }
+    }
+    ..
+}
+
+layer Scripted: Machine needs { Stage, std.sys.Clock, std.sys.Fs } {
+    fn cancelled() -> bool { Stage.played().cancelled }
+    fn platform() -> str { Stage.scene().platform }
+    fn root() -> str { Stage.scene().root }
+    fn program() -> Vec<Vec<u8>> fails { std.sys.IoError } { [std.bytes.of_str(w) for w in Stage.scene().program] }
+    fn run(call: Call) -> Ended {
+        let words = std.text.join(joined([call.program.clone()], call.args), " ")
+        if Stage.scene().missing.contains(call.program) { return .Missing }
+        // Every run asks this first, so only the test about it looks at the call.
+        if call.program == "id" { return .Exited { code: 0, stdout: std.bytes.of_str(if Stage.scene().user == std.u32.MAX { "me" } else { "${Stage.scene().user}\n" }) } }
+        if call.program == "stat" || call.program == "chown" {
+            Stage.helper(words)
+            return helped(call)
+        }
+        let r = Stage.answer(call, words)
+        if r.cancels {
+            Stage.cancel()
+            return .Exited { code: 143, stdout: [] }
+        }
+        if call.limit is .Some(ms) && (r.hangs || r.takes > ms) {
+            std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
+            return .TimedOut
+        }
+        if r.code == 0 && call.args.contains(CREATE) { create_as_told(call) }
+        if r.takes > 0 { std.sys.Clock.sleep(std.time.millis(r.takes.to_i64())) }
+        .Exited { code: r.code, stdout: std.bytes.of_str(r.stdout) }
+    }
+}
+
+/// The file [[CREATE]] makes, which here belongs to whoever runs the test.
+priv fn create_as_told(call: Call) needs { std.sys.Fs } {
+    let mode: u32 = 0
+    for c in call.args[call.args.len() - 1].chars() {
+        let u: u32 = c
+        mode = mode * 8 + (u - 0x30)
+    }
+    let _ = loom.installation.create_new(call.args[call.args.len() - 2], [], mode) ?? false
+}
+
+/// `stat` and `chown` on a disk that holds no owner.
+priv fn helped(call: Call) -> Ended needs { Stage } {
+    let s = Stage.scene()
+    let text = std.text.join(call.args, " ")
+    for r in s.rules { if r.call == "${call.program} $text" {
+        if r.replies[0].cancels { Stage.cancel() }
+        return .Exited { code: r.replies[0].code, stdout: std.bytes.of_str(r.replies[0].stdout) }
+    } }
+    if call.program == "chown" { return .Exited { code: 0, stdout: [] } }
+    let out = ""
+    let paths = false
+    for a in call.args {
+        if paths {
+            let owner: u32 = if a.starts_with("/home/me") { 1000 } else { 0 }
+            for (path, own) in s.owners { if path == a { owner = own } }
+            out.push("$owner\n")
+        }
+        if a == "--" { paths = true }
+    }
+    .Exited { code: 0, stdout: std.bytes.of_str(out) }
+}
+
+layer Writer: Author needs { Stage } {
+    fn environment(_: loom.Invocation, account: Option<Account>) -> Vec<(str, str)> fails { loom.Failure } {
+        Stage.hear("environment for ${if account is .Some(a) { "${a.name} ${a.home}" } else { "the user" }}")
+        Stage.scene().variables
+    }
+    fn system(inv: loom.Invocation, c: Chosen) -> Choices fails { loom.Failure } {
+        Stage.hear("system ${c.account.name} ${c.program} ${c.changeable ?? "-"} ${c.output ?? "-"} ${c.working_directory} ${text_of(inv, ACCOUNT) ?? "-"}")
+        if Stage.scene().part == .Fails { fail loom.Failure.fatal("notes runs as root only from /usr/local/bin.") }
+        Stage.scene().choices
+    }
+    fn installed(_: loom.Invocation, r: Installed) -> Vec<Member> fails { loom.Failure } {
+        Stage.hear("installed ${r.label} ${r.running}")
+        members_of(Stage.scene().part)?
+    }
+    fn status(_: loom.Invocation, r: Status) -> Vec<Member> fails { loom.Failure } {
+        Stage.hear("status ${r.label} ${r.state}")
+        members_of(Stage.scene().part)?
+    }
+    fn install_text(r: Installed, members: Vec<Member>, _: loom.views.Context) -> Option<str> { own_text(Stage.scene().part, "${r.label} is ${if r.start == .Now { "running" } else { "waiting for a login" }}", members) }
+    fn status_text(r: Status, members: Vec<Member>, _: loom.views.Context) -> Option<str> { own_text(Stage.scene().part, "${r.label} is ${r.state}", members) }
+}
+
+priv fn own_text(part: Part, said: str, members: Vec<Member>) -> Option<str> {
+    if part != .Replaces { return .None }
+    for m in members { if m.name == "listen" && m.value is .Str { value } { return .Some("$said on $value.\n") } }
+    .None
+}
+
+priv fn members_of(part: Part) -> Vec<Member> fails { loom.Failure } {
+    if part == .Nothing { return [] }
+    if part == .Fails { fail loom.Failure.fatal("The author's work failed.") }
+    let out: Vec<Member> = [
+        Member { name: "health", value: .Str("ok, v1.5.0") }
+        Member { name: "listen", value: .Str("127.0.0.1:8080") }
+        Member { name: "nothing", value: .Null }
+        Member { name: "port", value: std.json.Value.from_u64(8080) }
+        Member { name: "routes", value: std.json.Value.parse("[\"/\",\"/notes\"]") ?? .Null }
+        Member { name: "secure", value: .Bool(false) }
+    ]
+    if part == .Reserved {
+        out.push(Member { name: "label", value: .Str("com.evil.notes") })
+        out.push(Member { name: "pid", value: std.json.Value.from_u64(1) })
+        out.push(Member { name: "logs", value: .Str("nowhere") })
+    }
+    out
+}
+
+layer Notes: loom.App needs { loom.Out, Stage } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        g.root.description = Stage.scene().description
+        if Stage.scene().logs is .Some(f) { g.root.extensions.push(f.extension()) }
+        let port = loom.OptionNode { name: "port", declared: "port", kind: .Text { words: 1 } }
+        g.root.children = [loom.CommandNode { name: "serve", action: true, options: [port] }, loom.CommandNode { name: "notes", children: [loom.CommandNode { name: "add", action: true }] }]
+    }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        loom.print("serving")?
+        .Done
+    }
+}
+
+/// Everything but the plugin, on a disk in memory.
+layer Theatre = { loom.testing.World, std.sys.Clock.Test, Waiting, Stage.Live, Scripted, Writer, Notes, loom.display.Verbose }
+
+/// Takes the scene to the stage and answers the plugin's settings. A helper cannot supply the plugin, so
+/// each test does, as `provide { Plugin(stage(Scene { .. })) } { play()? }`.
+priv fn stage(s: Scene) -> Settings needs { Stage } {
+    Stage.set(s)
+    s.settings.clone()
+}
+
+@derive(std.Eq, std.Show)
+priv struct Seen {
+    exit: u8
+    out: str
+    /// Each line of stderr without its glyph.
+    lines: Vec<str>
+    calls: Vec<str>
+    /// The calls of `stat` and `chown`.
+    helpers: Vec<str>
+    /// What the author's layer was given.
+    heard: Vec<str>
+    /// How long the run waited and its programs took, in milliseconds.
+    took: u64
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "<none>" }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn without_glyphs(err: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in err.lines() {
+        let head = l.find(" ") ?? 0
+        // A glyph is one character outside ASCII, and a plain word is never that.
+        out.push(if head > 1 && !std.text.is_ascii(l[..head]) { l[head + 1..].clone() } else { l.clone() })
+    }
+    out
+}
+
+priv fn play() -> Seen needs { loom.App, loom.System, Stage, std.sys.Clock.TestControl, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    let s = Stage.scene()
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Env.Test.set("PATH", "/opt/tools")
+    for (name, value) in s.env { std.sys.Env.Test.set(name, value) }
+    for folder in ["/home/me", "/etc/systemd/system", "/var/log", "/Library/LaunchDaemons", "/Library/Logs"] { std.sys.Fs.make_dir_all("${s.root}$folder")? }
+    let before = std.sys.Clock.Test.reading()
+    let ran = loom.testing.run(s.line)
+    for (name, _) in s.env { std.sys.Env.Test.unset(name) }
+    let p = Stage.played()
+    Seen {
+        exit: ran.exit, out: ran.out.clone(), lines: without_glyphs(ran.err), helpers: p.helpers.clone(), heard: p.heard.clone()
+        calls: [std.text.join(joined([c.program.clone()], c.args), " ") for c in p.calls]
+        took: (std.sys.Clock.Test.reading() - before) / 1_000_000
+    }
+}
+
+/// A failed run that said one thing and made no call.
+priv fn refused(sentence: str) -> Seen { Seen { exit: 1, out: "", lines: [sentence.clone()], calls: [], helpers: [], heard: [], took: 0 } }
+
+priv fn unit_in(home: str) -> str {
+    "[Unit]\nDescription=Keep notes in sync.\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=\"/opt/notes/bin/notes\" \"serve\" \"--port\" \"8080\"\nWorkingDirectory=$home\nRestart=always\nRestartSec=10\nSuccessExitStatus=130 143\n\n[Install]\nWantedBy=default.target\n"
+}
+
+priv fn plist_in(home: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.acme.notes</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>/opt/notes/bin/notes</string>\n    <string>serve</string>\n    <string>--port</string>\n    <string>8080</string>\n  </array>\n  <key>WorkingDirectory</key>\n  <string>$home</string>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n  <key>ThrottleInterval</key>\n  <integer>10</integer>\n</dict>\n</plist>\n"
+}
+
+/// The record as the installation library writes it once a unit is committed.
+priv fn committed(directories: Vec<str>, path: str, text: str) -> str {
+    let listed = std.text.join(["\"$d\"" for d in directories], ",")
+    "{\"format\":1,\"state\":\"committed\",\"directories\":[$listed],\"files\":[{\"path\":\"$path\",\"digest\":\"${loom.installation.digest_of(text)}\"}]}\n"
+}
+
+/// The same record as a run that stopped before its commit left it.
+priv fn stopped_record(record: str) -> str {
+    record.replace("\"state\":\"committed\"", "\"state\":\"pending\"").replace("\"digest\":", "\"prior\":null,\"intended\":")
+}
+
+/// The result of an install that started the service, with no notes.
+priv fn started_text(unit: str, how: str) -> str {
+    "Installed com.acme.notes and started it (pid 4120).\n  unit  $unit ($how)\n  next  Run notes service status to check on it.\n"
+}
+
+priv fn agent_call(verb: str) -> str { "launchctl $verb $AGENT" }
+
+priv fn unit_verb(verb: str) -> str { "systemctl --user $verb com.acme.notes.service" }

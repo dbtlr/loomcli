@@ -1,0 +1,144 @@
+namespace loom.config.lookup_tests
+
+@derive(std.Json, std.JsonSchema)
+struct Held { from: Option<str> }
+
+layer Holds: loom.config.Schema {
+    fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<Held>(json) }
+    fn schema() -> Option<std.json.Value> { loom.config.schema_of<Held>() }
+}
+
+/// Prints which file answered.
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        g.root.action = true
+        g.root.options.push(loom.OptionNode { name: "from", declared: "from", kind: .Text { words: 1 }, extensions: [loom.config.link("from")] })
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let text: Option<str> = if inv.held("", "from") is .Some(h) { h.text() } else { .None }
+        loom.print(text ?? "none")?
+        .Done
+    }
+}
+
+layer Installed = { Holds, Live, loom.config.Plugin, loom.display.Verbose }
+
+fn in_project(s: loom.config.Settings) -> loom.config.Settings {
+    loom.config.Settings { directory: .Some(loom.config.Directory { name: "project" }), ..s.clone() }
+}
+
+/// Writes files that each hold their own path, and runs one line with `/h` as home.
+fn ran(files: Vec<str>, line: str, env: Vec<(str, str)> = []) -> loom.testing.Ran needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    // The runs of one test share a file system.
+    for path in ["/h", "/x", "/.app.json", "/named.json", "/env.json"] { std.sys.Fs.remove_tree(path) ?? () }
+    for name in ["APP_CONFIG", "XDG_CONFIG_HOME"] { std.sys.Env.Test.unset(name) }
+    std.sys.Env.Test.set("HOME", "/h")
+    for (name, value) in env { std.sys.Env.Test.set(name, value) }
+    for f in files {
+        std.sys.Fs.make_dir_all(std.path.parent(f) ?? "/") ?? ()
+        std.sys.write_text(f, "{\"from\":\"$f\"}") ?? ()
+    }
+    loom.testing.run(line)
+}
+
+const HERE: str = "--project /h/w/d"
+
+test "the walk ends below home, and home and the user's folder answer after it" {
+    provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings {})) } {
+        let every: Vec<str> = ["/h/w/d/.app.json", "/h/w/.app.json", "/h/.app.json", "/h/.config/app/config.json", "/.app.json"]
+        for i in 0..4 { assert ran(every.view_of()[i..5].to_vec(), HERE).out == "${every[i]}\n" }
+        // The root is above home, so a start inside home never reaches it.
+        assert ran(["/.app.json"], HERE).out == "none\n"
+        assert ran(["/.app.json"], "--project /p/a").out == "/.app.json\n"
+        assert ran(["/x/app/config.json", "/h/.config/app/config.json"], HERE, [("XDG_CONFIG_HOME", "/x")]).out == "/x/app/config.json\n"
+    }
+}
+
+test "a scope and a marker bound the search" {
+    provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings { scopes: [.User, .Project { root: [".git"] }] })) } {
+        let files: Vec<str> = ["/h/w/.app.json", "/h/.app.json"]
+        assert (provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings { scopes: [.User] })) } { ran(files, HERE) }).out == "/h/.app.json\n"
+        assert (provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings { scopes: [.Project { root: [] }] })) } { ran(["/h/.app.json"], HERE) }).out == "none\n"
+        assert ran(files, HERE).out == "/h/w/.app.json\n"
+        assert ran(["/h/w/.app.json", "/h/.app.json", "/h/w/d/.git/HEAD"], HERE).out == "/h/.app.json\n"
+    }
+}
+
+test "the option beats the variable, which beats the search" {
+    provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings { env: "APP_CONFIG" })) } {
+        let files: Vec<str> = ["/named.json", "/env.json", "/h/w/d/.app.json"]
+        assert ran(files, "$HERE --config /named.json", [("APP_CONFIG", "/env.json")]).out == "/named.json\n"
+        assert ran(files, HERE, [("APP_CONFIG", "/env.json")]).out == "/env.json\n"
+        assert ran(files, HERE, [("APP_CONFIG", "")]).out == "/h/w/d/.app.json\n"
+        let gone = ran(files, "$HERE -v", [("APP_CONFIG", "/gone.json")])
+        assert gone.exit == 0 && gone.out == "none\n" && gone.err == "\u{203a} Found no configuration file.\n"
+        let unread = ran([], HERE, [("APP_CONFIG", "x.toml")])
+        assert unread.err == "\u{26a0} Skipped x.toml: the file is TOML, which this application does not read, so this run reads no configuration. Supply a JSON file.\n"
+    }
+}
+
+test "the first of a folder's files answers and the others are named" {
+    provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings { file: ".app.*" })) } {
+        let r = ran(["/h/w/d/.app.json", "/h/w/d/.app.jsonc"], HERE)
+        assert r.out == "/h/w/d/.app.json\n"
+        assert r.err == "\u{26a0} Skipped /h/w/d/.app.jsonc: /h/w/d/.app.json matches the same pattern first. Keep one of the files, and remove the others.\n"
+    }
+}
+
+test "the search says what it looked for" {
+    provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings { notice: true })) } {
+        let r = (provide { loom.testing.World, Installed, loom.config.Live(in_project(loom.config.Settings {})) } { ran(["/h/.app.json"], "$HERE -vv") })
+        assert r.err == "  \u{2506} Looked for /h/w/d/.app.json: not found.\n  \u{2506} Looked for /h/w/.app.json: not found.\n\u{203a} Read configuration from /h/.app.json.\n"
+        let notice = ran([], HERE)
+        assert notice.exit == 0 && notice.err.ends_with(" Found no configuration file. Create /h/w/d/.app.json to configure app.\n")
+        assert ran([], "$HERE --no-config").err == ""
+    }
+}
+
+test "a path that is not text opens the file its bytes name" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings {}) } {
+        let word = std.bytes.of_str("--config=caf")
+        word.push(0xe9)
+        std.sys.Stdio.Capture.clear_stderr()
+        assert loom.run([word]) == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "app: Option \"--config\": File \"caf\\xE9\" does not exist. Supply the path of an existing file.\n"
+    }
+}
+
+test "an application renames the options and its failures follow" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings {}), loom.Edits([loom.edit(loom.config.IDENTITY, "config").renamed("settings")]) } {
+        assert loom.testing.run("--settings x.json").err == "app: Option \"--settings\": File \"x.json\" does not exist. Supply the path of an existing file.\n"
+        let reply = loom.call(loom.Call { path: [], options: std.json.Value.parse(r#"{"settings":"x.json"}"#)? })
+        assert reply.failure is .Some(f) && f.message == "Option \"settings\": File \"x.json\" does not exist. Supply the path of an existing file."
+    }
+}
+
+test "each run reads its own file" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings {}) } {
+        std.sys.write_text(".app.json", "{\"from\":\"one\"}")?
+        assert loom.testing.run("").out == "one\n"
+        std.sys.write_text(".app.json", "{\"from\":\"two\"}")?
+        assert loom.testing.run("").out == "two\n"
+    }
+}
+
+layer Nested: loom.App needs { loom.App, loom.config.File, loom.Out } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.by_name { return loom.App.dispatch(inv, invoke)? }
+        let before = loom.config.read<Held>(inv)?
+        let child = invoke(loom.Call { path: [], options: std.json.Value.parse(r#"{"config":"child.json"}"#) ?? .Null })
+        let after = loom.config.read<Held>(inv)?
+        loom.print("${before.from ?? "-"} ${child.out.trim()} ${after.from ?? "-"}")?
+        .Done
+    }
+    ..
+}
+
+test "a nested call with its own config restores the parent file" {
+    provide { loom.testing.World, Installed, loom.config.Live(loom.config.Settings {}), Nested } {
+        std.sys.write_text(".app.json", r#"{"from":"parent"}"#)?
+        std.sys.write_text("child.json", r#"{"from":"child"}"#)?
+        assert loom.testing.run("").out == "parent child parent\n"
+    }
+}

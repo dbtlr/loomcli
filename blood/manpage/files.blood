@@ -1,0 +1,149 @@
+/// `generate`, `install`, `update` and `uninstall`.
+namespace loom.manpage
+
+priv const PAGE_MODE: u32 = 0o644
+priv const FOLDER_MODE: u32 = 0o755
+
+/// The name of the plugin's file in the installation record, and of its lock.
+priv const RECORD: str = "manpage"
+
+priv fn files_in(folder: str, pages: Vec<Page>) -> Vec<loom.installation.File> {
+    [loom.installation.File { path: std.path.join(folder, p.file), content: std.bytes.of_str(p.text), mode: .Some(PAGE_MODE) } for p in pages]
+}
+
+/// Whether `path` is something other than a folder, or the nearest thing above it that exists is. A
+/// link to nothing is no folder.
+priv fn is_not_folder(path: str) -> bool needs { std.sys.Fs } fails { loom.installation.Error } {
+    let at = path.clone()
+    loop {
+        match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))) {
+            .Ok(st) => return !(st.kind is .Dir)
+            .Err(e) => if !(e.kind is .NotFound | .NotDir) { fail loom.installation.read_failure(at, e) }
+        }
+        if (try std.sys.Fs.stat(at)).is_ok() { return true }
+        let up = std.path.parent_in(std.path.host_flavor(), at) ?? return false
+        if up == at { return false }
+        at = up
+    }
+}
+
+/// `generate`: the pages in the folder `out` names, which nothing records.
+priv fn generate(g: loom.Graph, out: str) needs { loom.Out, std.Log, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let here = std.sys.Fs.resolve(".") ?? "/"
+    let folder = std.path.normalize(std.path.anchor_in(std.path.host_flavor(), here, if out.is_empty() { "." } else { out }))
+    if is_not_folder(folder)? { fail fatal(not_folder(g.name, folder)) }
+    let files = files_in(folder, pages_of(g)?)
+    for f in loom.installation.missing_parents(std.path.join(folder, RECORD))? {
+        loom.installation.create_directory(f, .Some(FOLDER_MODE)) catch { e => fail loom.installation.write_failure(f, e) }
+    }
+    for f in files {
+        loom.installation.replace_file(f.path, f.content, f.mode) catch { e => fail loom.installation.write_failure(f.path, e) }
+        std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", f.path)])
+    }
+    loom.success(wrote(files.len(), folder))?
+}
+
+/// The plugin's file, and the pages it lists as recovery would resolve it.
+priv struct Recorded { record: loom.installation.Record, files: Vec<loom.installation.FileDigest> }
+
+priv fn read_record(name: str, folder: str, verb: str) -> Recorded needs { std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let record = loom.installation.Record { folder: folder.clone(), plugin: RECORD.clone() }
+    match record.read()? {
+        .Refused(r) => fail fatal(record_unreadable(name, r.path, verb))
+        .Found(f) => Recorded { record, files: f.files.clone() }
+    }
+}
+
+/// Whether a finished run recorded exactly these pages and each is still as it was written.
+priv fn is_unchanged(r: Recorded, wanted: Vec<loom.installation.File>) -> bool needs { std.sys.Fs } fails { loom.installation.Error } {
+    if r.record.has_pending()? || r.files.len() != wanted.len() { return false }
+    for w in wanted {
+        let own = loom.installation.digest_of(w.content)
+        if !r.files.any({ f => f.path == w.path && f.digest == own }) { return false }
+        if !(loom.installation.observe(w.path)? is .File { digest, .. } && digest == own) { return false }
+    }
+    true
+}
+
+/// Writes the pages through the record, or says that nothing changed.
+priv fn write_set(g: loom.Graph, r: Recorded, folder: str, verb: str) needs { loom.Out, std.Log, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let wanted = files_in(folder, pages_of(g)?)
+    if is_unchanged(r, wanted)? { return loom.info(unchanged(wanted.len(), folder))? }
+    let done = match r.record.install(loom.installation.Install { files: wanted.clone(), directory_mode: .Some(FOLDER_MODE) })? {
+        .Installed(done) => done.clone()
+        .Refused(all) => {
+            for x in all {
+                if x.reason is .Damaged | .UnknownFormat { fail fatal(record_unreadable(g.name, x.path, "install")) }
+                loom.warn(if x.reason == .Changed { changed(g.name, x.path) } else { not_installed(g.name, x.path) })?
+            }
+            fail fatal(in_the_way(g.name, verb))
+        }
+    }
+    loom.success(if verb == "update" { updated(wanted.len(), folder) } else { installed(wanted.len(), folder) })?
+    for p in done.removed { loom.info(removed(p))? }
+    for p in done.kept { loom.warn(kept(g.name, p))? }
+}
+
+priv fn variable(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// `install`: the pages under the home, and how to read them.
+priv fn install(g: loom.Graph) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let home = loom.installation.required_home(g.name)?
+    let man = man_folder(home)
+    install_set(g, std.path.join(man, "man1"))?
+    if man_finds(home, variable("MANPATH"), variable("PATH")) { return loom.info(read_them(g.name))? }
+    loom.warn(not_found(man))?
+    loom.print(loom.style.escape(manpath_line(man, variable("SHELL"))))?
+}
+
+priv fn install_set(g: loom.Graph, folder: str) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let records = loom.installation.record_directory(g.name)?
+    let turn = loom.installation.take_turn(records, RECORD)?
+    defer turn.end()
+    write_set(g, read_record(g.name, records, "install")?, folder, "install")?
+}
+
+priv fn folder_of(path: str) -> str { std.path.parent_in(std.path.host_flavor(), path) ?? "/" }
+
+/// `update`: the pages in the folder that holds the recorded ones, wherever the home is now.
+priv fn update(g: loom.Graph) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let records = loom.installation.record_directory(g.name)?
+    let turn = loom.installation.take_turn(records, RECORD)?
+    defer turn.end()
+    let r = read_record(g.name, records, "install")?
+    let folders: Vec<str> = []
+    for f in r.files {
+        let folder = folder_of(f.path)
+        if !folders.contains(folder) { folders.push(folder) }
+    }
+    if folders.len() == 0 { return loom.success(nothing_to_update(g.name))? }
+    if folders.len() > 1 { fail fatal(many_folders(g.name, r.record.path())) }
+    write_set(g, r, folders[0], "update")?
+}
+
+/// `uninstall`: every recorded page nobody edited.
+priv fn uninstall(g: loom.Graph) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    let records = loom.installation.record_directory(g.name)?
+    let turn = loom.installation.take_turn(records, RECORD)?
+    defer turn.end()
+    let record = read_record(g.name, records, "uninstall")?.record
+    record.check_uninstall(loom.installation.Uninstall {})?
+    let done = match record.uninstall(loom.installation.Uninstall {})? {
+        .Uninstalled(done) => done.clone()
+        .Refused(all) => fail fatal(record_unreadable(g.name, if all.len() > 0 { all[0].path.clone() } else { record.path() }, "uninstall"))
+    }
+    if done.removed.len() + done.kept.len() == 0 { return loom.success(nothing_to_remove(g.name))? }
+    let folders: Vec<str> = []
+    let counts: Vec<u64> = []
+    for p in done.removed {
+        let folder = folder_of(p)
+        let at: Option<u64> = .None
+        for i in 0..folders.len() { if folders[i] == folder { at = .Some(i) } }
+        if at is .Some(i) { counts[i] += 1 } else {
+            folders.push(folder)
+            counts.push(1)
+        }
+    }
+    for i in 0..folders.len() { loom.success(removed_from(counts[i], folders[i]))? }
+    for p in done.kept { loom.warn(kept(g.name, p))? }
+}

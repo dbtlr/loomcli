@@ -1,0 +1,17 @@
+/// `loom.service`: the `service` Commands, which run an application in the background under systemd or
+/// launchd.
+Package {
+    name: "loom.service"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty]
+    test_deps: [Dep { name: "loom.testing", caps: [] }, Dep { name: "loom.format", caps: [] }, Dep { name: "loom.display", caps: [] }]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.installation", caps: [] }
+        Dep { name: "loom.logging.files", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+        Dep { name: "loom.version", caps: [] }
+        Dep { name: "loom.views", caps: [] }
+    ]
+}

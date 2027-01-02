@@ -1,0 +1,95 @@
+/// A repository that releases two applications. `notes` owns the latest release and `sync` does not.
+namespace loom.self_update
+
+priv const TOOLS: str = "https://github.com/acme/tools"
+priv const SYNC: str = "sync-linux-x64"
+
+priv fn sync_facts(prefix: str) -> Facts {
+    Facts { build: .Distributed, version: "1.5.0", repository: "acme/tools", asset: .Some(SYNC.clone()), tag_prefix: prefix.clone() }
+}
+
+priv fn tagged(tag: str) -> Vec<http.StubRoute> { release_with(TOOLS, tag, SYNC, "${sha(binary(tag))}  $SYNC\n", binary(tag)) }
+
+/// The feed writes a tag's `/` as `%2F`.
+priv fn tools(pages: Vec<http.StubRoute>) -> Vec<http.StubRoute> {
+    routes([[latest(TOOLS, "notes/v1.5.1")], pages.clone(), tagged("sync/v1.6.0-next.2"), tagged("sync/v1.5.1"), tagged("sync/v1.4.0"), tagged("v9.0.0"), tagged("v1.4.0")])
+}
+
+/// `count` tags of the other application, newest first, the last one `v1.1.0`.
+priv fn others(count: u64) -> Vec<str> { [ "notes%2Fv1.${count - i}.0" for i in 0..count] }
+
+test "the feed gives the release of an application that does not own the latest one" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let first = feed(TOOLS, "", ["notes%2Fv1.5.1", "v9.0.0", "sync%2Fv1.5.1", "sync%2Fv1.5.0"])
+        let s = provide { Plugin(stage(Scene { facts: sync_facts("sync/"), github: tools([first]) })) } { play()? }
+        assert s.exit == 0 && s.binary == "notes sync/v1.5.1 binary\n"
+        assert s.lines == ["Downloading $SYNC from sync/v1.5.1 of acme/tools.", "Updated notes from 1.5.0 to 1.5.1."]
+        assert s.requests == [
+            "$TOOLS/releases/latest", "$TOOLS/releases.atom"
+            "$TOOLS/releases/download/sync/v1.5.1/SHA256SUMS", "$ASSETS/sync/v1.5.1/SHA256SUMS"
+            "$TOOLS/releases/download/sync/v1.5.1/$SYNC", "$ASSETS/sync/v1.5.1/$SYNC"
+        ]
+    }
+}
+
+test "the owner of the latest release reads no feed" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let facts = Facts { asset: .Some(ASSET.clone()), ..sync_facts("notes/") }
+        let github = routes([[latest(TOOLS, "notes/v1.5.1")], release_with(TOOLS, "notes/v1.5.1", ASSET, "${sha("n")}  $ASSET\n", "n")])
+        let s = provide { Plugin(stage(Scene { facts, github })) } { play()? }
+        assert s.exit == 0 && s.binary == "n" && s.requests.len() == 5 && s.lines[0] == "Downloading $ASSET from notes/v1.5.1 of acme/tools."
+    }
+}
+
+test "a later page gives the release, and its address is encoded once" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let github = tools([feed(TOOLS, "", others(10)), feed(TOOLS, "?after=notes%2Fv1.1.0", ["sync%2Fv1.5.1", "sync%2Fv1.6.0-next.2"])])
+        let stable = provide { Plugin(stage(Scene { facts: sync_facts("sync/"), github: github.clone() })) } { play()? }
+        assert stable.exit == 0 && stable.requests[2] == "$TOOLS/releases.atom?after=notes%2Fv1.1.0" && stable.lines[1] == "Updated notes from 1.5.0 to 1.5.1."
+        let next = provide { Plugin(stage(Scene { line: "self-update --channel next", facts: sync_facts("sync/"), github })) } { play()? }
+        assert next.exit == 0 && next.lines[1] == "Updated notes from 1.5.0 to 1.6.0-next.2."
+    }
+}
+
+test "the feed is read for ten pages at most, and a page with no tag ends it" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let none = "notes found no release on the stable channel of acme/tools. Name a version to install, such as notes self-update 1.4.0.\n"
+        // Each page leads to itself, so only the limit ends the lookup.
+        let endless = tools([feed(TOOLS, "", others(1)), feed(TOOLS, "?after=notes%2Fv1.1.0", others(1))])
+        let s = provide { Plugin(stage(Scene { facts: sync_facts("sync/"), github: endless })) } { play()? }
+        assert s.exit == 1 && s.err == none && s.requests.len() == 11
+        let short = provide { Plugin(stage(Scene { facts: sync_facts("sync/"), github: tools([feed(TOOLS, "", others(3)), feed(TOOLS, "?after=notes%2Fv1.1.0", [])]) })) } { play()? }
+        assert short.err == none && short.requests.len() == 3
+    }
+}
+
+test "a named version is read under the prefix, and a 404 names that tag" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(Scene { line: "self-update v1.4.0", facts: sync_facts("sync/"), github: tools([]) })) } { play()? }
+        assert s.exit == 0 && s.lines[0] == "Downloading $SYNC from sync/v1.4.0 of acme/tools."
+        let gone = provide { Plugin(stage(Scene { line: "self-update 1.3.0", facts: sync_facts("sync/"), github: tools([]) })) } { play()? }
+        assert gone.err == "notes could not download $TOOLS/releases/download/sync/v1.3.0/SHA256SUMS (404). Check that release sync/v1.3.0 exists, then run self-update again.\n"
+        assert gone.exit == 1 && gone.untouched()
+    }
+}
+
+test "an application with no prefix passes over a prefixed latest release" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(Scene { facts: sync_facts(""), github: tools([]) })) } { play()? }
+        assert s.exit == 1 && s.requests == ["$TOOLS/releases/latest"]
+        let named = provide { Plugin(stage(Scene { line: "self-update 1.4.0 --check", facts: sync_facts(""), github: tools([]) })) } { play()? }
+        assert named.lines == ["notes can install 1.4.0 in place of 1.5.0."]
+        assert named.requests == ["$TOOLS/releases/download/v1.4.0/SHA256SUMS", "$ASSETS/v1.4.0/SHA256SUMS"]
+    }
+}
+
+test "after a rename the feed starts from the repository the latest lookup reached" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let old = "https://github.com/acme/old-tools"
+        let first = feed(TOOLS, "", ["sync%2Fv1.5.1"])
+        let facts = Facts { repository: "acme/old-tools", ..sync_facts("sync/") }
+        let s = provide { Plugin(stage(Scene { facts, github: routes([[redirect("$old/releases/latest", "$TOOLS/releases/latest")], tools([first])]) })) } { play()? }
+        assert s.exit == 0 && s.requests.slice(0, 3) == ["$old/releases/latest", "$TOOLS/releases/latest", "$TOOLS/releases.atom"]
+        for i in 1..s.requests.len() { assert !s.requests[i].starts_with(old) }
+    }
+}

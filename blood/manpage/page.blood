@@ -1,0 +1,212 @@
+/// The man pages of a graph: one for the root and for each Command a listing shows, made from the
+/// graph and the facts help reads on it. They hold nothing of the host, so one graph gives the same
+/// bytes everywhere.
+namespace loom.manpage
+
+/// A page's file name, such as `notes-add.1`, and its roff text, which is ASCII.
+@derive(std.Eq, std.Show)
+pub struct Page { pub file: str, pub text: str }
+
+/// Every page of the graph, the root's first and then in authoring order. It fails when two
+/// Commands give one page name, and when a fact on the graph is not one help can read.
+pub fn pages_of(g: loom.Graph) -> Vec<Page> fails { loom.Failure } {
+    if taken_name(g) is .Some(fault) { fail loom.Failure.new("internal", loom.style.escape(fault)) }
+    let out: Vec<Page> = []
+    for path in findable(g) { out.push(Page { file: "${page_name(g, path)}.1", text: page(g, path)? }) }
+    out
+}
+
+/// The path of every Command with a page. A hidden one has none, and neither has one below it.
+priv fn findable(g: loom.Graph) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    push_findable(mut out, g.root, [])
+    out
+}
+
+priv fn push_findable(mut out: Vec<Vec<str>>, c: loom.CommandNode, path: Vec<str>) {
+    out.push(path.clone())
+    for child in c.children { if !child.hidden { push_findable(mut out, child, child_path(path, child.name)) } }
+}
+
+priv fn child_path(path: [str], name: str) -> Vec<str> {
+    let out = path.to_vec()
+    out.push(name.clone())
+    out
+}
+
+priv fn page_name(g: loom.Graph, path: [str]) -> str {
+    let out = g.name.clone()
+    for p in path { out.push("-$p") }
+    out
+}
+
+/// The sentence about two Commands whose pages would be one file, as `config-set` and `config set`.
+priv fn taken_name(g: loom.Graph) -> Option<str> {
+    let seen: Map<str, str> = Map.new()
+    for path in findable(g) {
+        let name = page_name(g, path)
+        let spelled = std.text.join(path, " ")
+        if seen.get_view(name) is .Some(earlier) {
+            return .Some("Commands ${loom.quoted(earlier)} and ${loom.quoted(spelled)} both give the man page $name. Rename one of them, or hide one.")
+        }
+        seen.insert(name, spelled)
+    }
+    .None
+}
+
+// ── One page ────────────────────────────────────────────────────────────────────────────────
+
+priv fn request(name: str, args: [str]) -> str { loom.markdown.roff.request(name, args) }
+priv fn escape(text: str) -> str { loom.markdown.roff.escape(text) }
+priv fn bold(text: str) -> str { loom.markdown.roff.in_font(text, .Bold) }
+
+/// Adds a text line, which never reads as a request.
+priv fn push_text(mut out: Vec<str>, line: str) { out.push(loom.markdown.roff.text_line(line)) }
+
+/// Adds a section, or nothing when it has no lines.
+priv fn push_section(mut out: Vec<str>, heading: str, move lines: Vec<str>) {
+    if lines.len() == 0 { return }
+    out.push(request("SH", [heading.clone()]))
+    out.append_move(move lines)
+}
+
+/// The page of the Command at `path`. The root's lists the global options, which every other page
+/// leaves to it.
+priv fn page(g: loom.Graph, path: [str]) -> str fails { loom.Failure } {
+    let o = loom.help.outline(g, path, path.len() == 0)?
+    let name = page_name(g, path)
+    let version = if g.version.is_empty() { "0.0.0" } else { g.version.clone() }
+    let out: Vec<str> = [request("TH", [std.text.ascii_upper_str(name), "1", "", "${g.name} $version", ""])]
+    let named: Vec<str> = []
+    push_text(mut named, if o.description.is_empty() { escape(name) } else { "${escape(name)} \\- ${escape(o.description)}" })
+    push_section(mut out, "NAME", move named)
+    push_section(mut out, "SYNOPSIS", synopsis(o.usage))
+    push_section(mut out, "DESCRIPTION", description(o))
+    push_sections(mut out, o.command_sections, o.commands)
+    let arguments: Vec<str> = []
+    for a in o.arguments { push_entry(mut arguments, a) }
+    push_section(mut out, "ARGUMENTS", move arguments)
+    let input: Vec<str> = []
+    for line in o.stdin { push_text(mut input, escape(line)) }
+    push_section(mut out, "INPUT", move input)
+    push_sections(mut out, o.option_sections, o.options)
+    for rule in o.rules {
+        out.push(".PP")
+        push_text(mut out, escape(rule))
+    }
+    push_section(mut out, "EXAMPLES", examples(g.name, o.examples))
+    push_section(mut out, "ENVIRONMENT", environment(o))
+    push_section(mut out, "NOTES", loom.markdown.roff.notes(o.epilogs))
+    push_section(mut out, "SEE ALSO", see_also(g, path, o))
+    "${std.text.join([std.text.trim_end(line) for line in out], "\n")}\n"
+}
+
+/// Each way to call the Command, in text man does not fill, so a long one is not broken.
+priv fn synopsis(forms: Vec<loom.help.UsageForm>) -> Vec<str> {
+    if forms.len() == 0 { return [] }
+    let out: Vec<str> = [".nf"]
+    for f in forms {
+        let lead = if f.producer { loom.markdown.roff.escape("<producer> | ", .NoFill) } else { "" }
+        push_text(mut out, "$lead${loom.markdown.roff.in_font(f.path, .Bold, .NoFill)} ${loom.markdown.roff.escape(f.rest, .NoFill)}")
+    }
+    out.push(".fi")
+    out
+}
+
+priv fn description(o: loom.help.Outline) -> Vec<str> {
+    let out: Vec<str> = []
+    for note in o.notes {
+        if out.len() > 0 { out.push(".PP") }
+        push_text(mut out, escape(note))
+    }
+    if !o.details.is_empty() { out.append_move(loom.markdown.roff.details(o.details, out.len() > 0)) }
+    out
+}
+
+priv fn tag_of(e: loom.help.Entry) -> str {
+    let out = ""
+    for p in e.tag {
+        out.push(match p.kind { .Name => bold(p.text), .Value => loom.markdown.roff.in_font(p.text, .Italic), .Mark => escape(p.text) })
+    }
+    out
+}
+
+/// A tag, then its text and what supplies the option, each on a line of its own.
+priv fn push_entry(mut out: Vec<str>, e: loom.help.Entry) {
+    out.push(".TP")
+    push_text(mut out, tag_of(e))
+    let lines: Vec<str> = []
+    if !e.text.is_empty() { lines.push(escape(e.text)) }
+    if e.binding is .Some(b) {
+        if b.env.len() > 0 {
+            let split = if b.noun.is_empty() { "" } else { " (${b.noun} separated by ${loom.markdown.roff.escape_unbroken(b.delimiter)})" }
+            lines.push("Environment: ${std.text.join([bold(v) for v in b.env], ", ")}$split")
+        }
+        if !b.config.is_empty() { lines.push("Configuration: ${bold(b.config)}") }
+    }
+    for i in 0..lines.len() {
+        if i > 0 { out.push(".br") }
+        push_text(mut out, lines[i])
+    }
+}
+
+priv fn push_sections(mut out: Vec<str>, sections: Vec<loom.help.Section>, entries: Vec<loom.help.Entry>) {
+    for s in sections {
+        out.push(request("SH", [s.heading.clone()]))
+        for i in s.rows { push_entry(mut out, entries[i]) }
+        for below in s.below {
+            out.push(request("SS", [below.heading.clone()]))
+            for i in below.rows { push_entry(mut out, entries[i]) }
+        }
+    }
+}
+
+/// The rows in the order their sections list them.
+priv fn listed(sections: Vec<loom.help.Section>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in sections {
+        for i in s.rows { out.push(i) }
+        for below in s.below { for i in below.rows { out.push(i) } }
+    }
+    out
+}
+
+priv fn examples(name: str, all: Vec<loom.help.Example>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in all {
+        if out.len() > 0 { out.push(".PP") }
+        out.push(".nf")
+        push_text(mut out, loom.markdown.roff.in_font("$$ $name ${e.command}", .Bold, .NoFill))
+        out.push(".fi")
+        if e.note.is_empty() { continue }
+        out.push(".RS 4")
+        push_text(mut out, escape(e.note))
+        out.push(".RE")
+    }
+    out
+}
+
+/// Each variable that supplies an option the page lists.
+priv fn environment(o: loom.help.Outline) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in listed(o.option_sections) {
+        let .Some(b) = o.options[i].binding else { continue }
+        let split = if b.noun.is_empty() { "" } else { " as ${b.noun} separated by ${loom.markdown.roff.escape_unbroken(b.delimiter)}" }
+        let empty = if b.allows_empty { ", even with an empty value" } else { "" }
+        for v in b.env {
+            out.push(".TP")
+            push_text(mut out, bold(v))
+            push_text(mut out, "Supplies ${bold(b.spelling)}$split$empty.")
+        }
+    }
+    out
+}
+
+/// The root's page, the page above when that is another one, and then each child's.
+priv fn see_also(g: loom.Graph, path: [str], o: loom.help.Outline) -> Vec<str> {
+    let names: Vec<str> = []
+    if path.len() > 0 { names.push(page_name(g, [])) }
+    if path.len() > 1 { names.push(page_name(g, path[0..path.len() - 1])) }
+    for i in listed(o.command_sections) { names.push(page_name(g, child_path(path, o.commands[i].name))) }
+    if names.len() == 0 { [] } else { [std.text.join(["${bold(n)}(1)" for n in names], ", ")] }
+}

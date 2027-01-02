@@ -1,0 +1,125 @@
+namespace loom.edits_tests
+
+const TOOL: str = "@acme/tool"
+
+@derive(loom.Command)
+@loom.Command(require: "group stamp", together: "user token")
+struct Attached { stamp: Option<str>, group: Option<str>, user: Option<str>, token: Option<str> }
+
+@derive(loom.Command)
+struct Everywhere { @loom.Command(short: "t", default: "plain") tone: str }
+
+@derive(loom.Command)
+enum Tools { Report(ReportArgs) }
+
+@derive(loom.Command)
+struct ReportArgs { tone: Option<str> }
+
+@derive(loom.Command)
+enum App { List(ListArgs) }
+
+@derive(loom.Command)
+struct ListArgs { stamp: Option<str> }
+
+layer Live: loom.App {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+        g.add_plugin_commands<Tools>(TOOL)
+        g.add_global_options<Everywhere>(TOOL)
+    }
+    fn attach(mut g: loom.Graph) -> () {
+        g.attach_options<Attached>(TOOL)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+fn names(options: Vec<loom.OptionNode>) -> Vec<str> { [o.name.clone() for o in options] }
+
+test "an edit reaches an option wherever its plugin put it, and nothing of the same name" {
+    let edits: Vec<loom.Edit> = [
+        loom.edit(TOOL, "stamp").renamed("label"), loom.edit(TOOL, "tone").renamed("voice").with_short("")
+        loom.edit(TOOL, "tone").on(["report"]).renamed("style")
+    ]
+    provide { Live, loom.Edits(edits) } {
+        let g = loom.graph()
+        assert g.faults == []
+        assert names(g.globals) == ["voice"] && g.globals[0].short == ""
+        let .Some(list) = g.at(["list"]) else { assert false; return }
+        assert names(list.options) == ["stamp", "label", "group", "user", "token"]
+        assert list.groups.any({ g => g.members == ["group", "label"] })
+        let .Some(report) = g.at(["report"]) else { assert false; return }
+        assert names(report.options) == ["style", "label", "group", "user", "token"]
+    }
+}
+
+/// An edit beside the two that keep the plugin's `stamp` and `tone` apart from options of those names.
+fn apart(e: loom.Edit) -> Vec<loom.Edit> { [loom.edit(TOOL, "stamp").renamed("label"), loom.edit(TOOL, "tone").renamed("voice"), e.clone()] }
+
+test "removing an option drops the rules it ends and refuses the ones it breaks" {
+    provide { Live, loom.Edits(apart(loom.edit(TOOL, "group").removed())) } {
+        let g = loom.graph()
+        let .Some(list) = g.at(["list"]) else { assert false; return }
+        assert g.faults == []
+        assert list.groups.len() == 1
+    }
+    provide { Live, loom.Edits(apart(loom.edit(TOOL, "token").removed())) } { assert loom.graph().faults.len() > 0 }
+    provide { Live, loom.Edits(apart(loom.edit(TOOL, "nope").removed())) } {
+        assert loom.graph().faults == ["Plugin \"@acme/tool\" declares no option \"nope\" to edit."]
+    }
+}
+
+@derive(loom.Command)
+@loom.Command(require: "from to")
+struct Ends { from: Option<str>, to: Option<str> }
+
+@derive(loom.Command)
+enum Moves { Move(Ends) }
+
+@derive(loom.Command)
+@loom.Command(exclusive: "red blue")
+struct Ruled { red: bool, blue: bool, file: Option<loom.Content> }
+
+@derive(loom.Command)
+struct Needed { stamp: str }
+
+layer Mover: loom.App {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<Moves>(mut g.root)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+layer Stamper: loom.App needs { loom.App } {
+    fn attach(mut g: loom.Graph) -> () {
+        g.attach_options<Needed>(TOOL)
+        loom.App.attach(mut g)
+    }
+    ..
+}
+
+test "two options swap names, and their rule follows them" {
+    provide { Mover, loom.Edits([loom.edit("", "from").renamed("to"), loom.edit("", "to").renamed("from")]) } {
+        let g = loom.graph()
+        assert g.faults == []
+        let .Some(c) = g.at(["move"]) else { assert false; return }
+        assert names(c.options) == ["to", "from"]
+        assert c.groups[0].members == ["to", "from"]
+    }
+}
+
+test "what nothing could supply any more cannot be removed" {
+    provide { Mover, Stamper, loom.Edits([loom.edit(TOOL, "stamp").removed()]) } {
+        assert loom.graph().faults == ["Option \"stamp\" is required, so it cannot be removed. Leave it, or give it a value with a variable and take it off the command line."]
+    }
+}
+
+test "global options hold only what every Command can take" {
+    let g = loom.Graph { name: "app", root: loom.CommandNode { name: "" } }
+    g.add_global_options<Ruled>(TOOL)
+    assert g.faults == [
+        "Plugin \"@acme/tool\"'s global options have a rule over several of them, which only a Command's own options can. Check it in the action."
+        "Plugin \"@acme/tool\"'s global options read arguments, files or piped input, which only a Command can. Declare those on the Command."
+    ]
+}

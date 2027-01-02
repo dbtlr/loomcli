@@ -1,0 +1,221 @@
+/// The manifest and the MCP tools an agent reads and calls, over a fixed roster of agents.
+namespace agents
+
+@derive(loom.Command)
+enum App {
+    @loom.Command(root: true) Names(NoInputs)
+    /// Show one agent.
+    Show(ShowArgs)
+    /// List the agents, or those in one role.
+    @loom.Command(alias: "ls") List(ListArgs)
+    /// List the agents.
+    @loom.Command(deprecated: "Use list instead.") Roster(NoInputs)
+    /// Assign tasks to an agent.
+    Assign(AssignArgs)
+    /// Print a brief for the team.
+    Brief(BriefArgs)
+    /// Report on the team.
+    Team(Team)
+    /// Print the roster as one JSON line.
+    @loom.Command(hidden: true) Dump(NoInputs)
+}
+
+@derive(loom.Command, Copy)
+struct NoInputs {}
+
+@derive(loom.Command)
+struct ShowArgs {
+    /// The agent to show.
+    @loom.Command(positional: true) name: str
+}
+
+@derive(loom.Command)
+struct ListArgs {
+    /// The role to keep. Omit it for every agent.
+    @loom.Command(positional: true) role: Option<str>
+}
+
+@derive(loom.Command)
+struct AssignArgs {
+    /// The agent who takes the tasks.
+    agent: str
+    /// A task to assign. Repeat it for several.
+    @loom.Command(required: true) task: Vec<Task>
+    urgency: Urgency
+    /// Leave the level out of the answer.
+    @loom.Command(polarity: "negative") level: bool
+    /// Announce the assignment on stderr.
+    notify: bool
+}
+
+/// The urgency of an assignment: urgent, or a priority, never both.
+@derive(loom.Command, Copy)
+@loom.Command(exclusive: "urgent priority")
+struct Urgency {
+    /// Set the priority, from 0 to 8.
+    @loom.Command(default: "2") priority: Priority
+    /// Mark the tasks urgent.
+    urgent: bool
+}
+
+@derive(loom.Command)
+struct BriefArgs {
+    /// The brief to print. Omit it to read piped text.
+    @loom.Command(short: "f", stdin: true) file: loom.Content
+}
+
+@derive(loom.Command)
+enum Team {
+    /// Report on roles.
+    Role(Role)
+}
+
+@derive(loom.Command)
+enum Role {
+    /// Count the agents in one role, or every agent.
+    Count(CountArgs)
+}
+
+@derive(loom.Command)
+struct CountArgs {
+    /// The role to count. Omit it for every agent.
+    @loom.Command(positional: true) role: Option<str>
+}
+
+@derive(Copy)
+struct Priority { level: i64 }
+
+const PRIORITIES: loom.validators.Bounds<i64> = loom.validators.Bounds { min: .Some(0), max: .Some(8) }
+
+impl loom.Value for Priority {
+    fn read(word: str) -> Priority fails { loom.Issues } { Priority { level: loom.validators.integer(word, PRIORITIES)? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.integer_schema(PRIORITIES) }
+}
+
+/// A task names work, so the empty string never names one.
+struct Task { text: str }
+
+impl loom.Value for Task {
+    fn read(word: str) -> Task fails { loom.Issues } { Task { text: loom.validators.text(word, loom.validators.TextRules {})? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.text_schema(loom.validators.TextRules {}) }
+}
+
+@derive(std.Json)
+struct Agent { name: str, role: str, tasks: u64 }
+
+impl loom.Row for Agent {
+    fn text(a: Agent, view: str, c: loom.views.Context) -> str { if view == "one" { "${a.name}  ${a.role}  ${a.tasks} tasks\n" } else { "${a.name}  ${a.role}\n" } }
+}
+
+fn roster() -> Vec<Agent> {
+    [Agent { name: "ada", role: "reviewer", tasks: 2 }, Agent { name: "lin", role: "builder", tasks: 3 }, Agent { name: "kai", role: "builder", tasks: 0 }]
+}
+
+fn in_role(role: Option<str>) -> Vec<Agent> {
+    let .Some(wanted) = role else { return roster() }
+    [a.clone() for a in roster() if a.role == wanted]
+}
+
+fn find_agent(name: str) -> Agent fails { loom.Failure } {
+    for a in roster() { if a.name == name { return a.clone() } }
+    fail loom.Failure { code: "unknown-agent", exit: 65, message: "No agent is named \"${loom.shown(name)}\". Run agents list to see the roster." }
+}
+
+fn assign(a: AssignArgs) needs { loom.Out } fails { loom.Failure } {
+    let agent = find_agent(a.agent)?
+    let level = if !a.level { "" } else if a.urgency.urgent { " as urgent" } else { " at priority ${a.urgency.priority.level}" }
+    loom.print("Assigned ${loom.shown(std.text.join([t.text.clone() for t in a.task], ", "))} to ${agent.name}$level.")?
+    if a.notify { loom.info("Told ${agent.name} about the tasks.")? }
+}
+
+/// A tool that only reads the roster.
+fn reads(view: str = "") -> loom.Extension {
+    loom.mcp.CommandFacts { view: view.clone(), annotations: loom.mcp.Annotations { read_only: .Some(true), open_world: .Some(false) } }.extension()
+}
+
+fn looks_up() -> loom.manifest.Facts {
+    loom.manifest.Facts { failures: [loom.manifest.DeclaredFailure { code: "unknown-agent", exitCode: 65, meaning: "The roster holds no agent by that name." }] }
+}
+
+fn rows(piped: str) -> loom.ResultNode { loom.ResultNode { kind: .Rows, default: "text", piped: piped.clone(), views: [loom.ViewNode { name: "text" }] } }
+
+layer Live: loom.App needs { loom.Out, std.Log, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "agents"
+        g.version = "0.0.0"
+        loom.Command.declare<App>(mut g.root)
+        g.root.description = "Assign work to a small roster of agents."
+        g.root.extensions = [
+            loom.manifest.extension(loom.manifest.Facts { examples: [loom.manifest.Example { command: "show ada" }, loom.manifest.Example { command: "list builder" }] })
+            reads()
+        ]
+        let _ = g.command_mut(["show"]) { mut c =>
+            c.result = .Some(loom.ResultNode { kind: .Value, default: "text", piped: "text", views: [loom.ViewNode { name: "text" }] })
+            c.extensions = [
+                loom.manifest.extension(loom.manifest.Facts { details: .Some("Names are lowercase."), ..looks_up() })
+                loom.help.CommandFacts { details: "Prints the agent, its role, and its open tasks.", examples: [loom.help.Example { command: "show ada" }] }.extension()
+                reads("json")
+            ]
+        }
+        let _ = g.command_mut(["list"]) { mut c =>
+            c.result = .Some(rows("jsonl"))
+            c.extensions = [reads("json")]
+        }
+        let _ = g.command_mut(["roster"]) { mut c => c.result = .Some(rows("text")) }
+        let _ = g.command_mut(["assign"]) { mut c =>
+            c.extensions = [
+                loom.manifest.extension(looks_up())
+                loom.mcp.CommandFacts { annotations: loom.mcp.Annotations { destructive: .Some(false), open_world: .Some(false) } }.extension()
+            ]
+            // An announcement is for a person at the command line, so no tool call can ask for one.
+            let _ = c.edit(loom.edit("", "notify").with_extension(loom.mcp.InputFacts { exclude: true }.extension()))
+        }
+        let _ = g.command_mut(["brief"]) { mut c => c.extensions = [reads()] }
+        let _ = g.command_mut(["team", "role", "count"]) { mut c => c.extensions = [reads()] }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Names(_) => {
+                loom.print(std.text.join([a.name.clone() for a in roster()], "\n"))?
+                loom.info("${roster().len()} agents.")?
+            }
+            .Show(a) => {
+                std.Log.debug("Looking up {name}.", [.Str("name", a.name)])
+                let found = find_agent(a.name)?
+                if inv.view == "text" { loom.print("${found.name}  ${found.role}  ${found.tasks} tasks")? } else { loom.result<Agent>(inv, found)? }
+            }
+            .List(a) => loom.rows<Agent>(inv) { mut out => for r in in_role(a.role) { out.push(r.clone())? } }?
+            .Roster(_) => loom.rows<Agent>(inv) { mut out => for r in roster() { out.push(r.clone())? } }?
+            .Assign(a) => assign(a)?
+            .Brief(a) => {
+                let text = a.file.text()?
+                loom.print(loom.style.escape(std.text.strip_suffix(text, "\n") ?? text))?
+            }
+            .Team(.Role(.Count(a))) => loom.print("${in_role(a.role).len()}")?
+            .Dump(_) => loom.print(loom.style.escape(std.json.encode<Vec<Agent>>(roster())))?
+        }
+        .Done
+    }
+}
+
+layer Tools: loom.mcp.Worker needs { loom.mcp.SharedHost, loom.mcp.Authorize } {
+    fn run(entry: loom.mcp.Entry) -> loom.Reply {
+        provide { loom.mcp.Local, loom.mcp.Snapshot(entry) } { application(entry) }
+    }
+}
+
+fn application(entry: loom.mcp.Entry) -> loom.Reply needs { loom.Host, loom.mcp.Authorize, loom.mcp.Worker } {
+    provide {
+        Live
+        loom.display.Verbose, loom.display.Color
+        loom.manifest.Plugin(loom.manifest.Settings { short: "M" }), loom.format.Plugin(loom.format.Settings {})
+        loom.help.Plugin(loom.help.Settings {}), loom.mcp.Plugin(loom.mcp.Settings {})
+    } {
+        entry.run()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { loom.Host, loom.mcp.Authorize.Anyone, Tools } { loom.mcp.main_with_args(application) }
+}

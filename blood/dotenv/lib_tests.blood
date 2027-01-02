@@ -1,0 +1,259 @@
+namespace loom.dotenv
+
+/// The environment as the host gives it.
+priv fn environment(pairs: [(str, str)]) -> Vec<std.sys.EnvEntryBytes> {
+    let out: Vec<std.sys.EnvEntryBytes> = []
+    for p in pairs { out.push(entry(p.0, std.bytes.of_str(p.1))) }
+    out
+}
+
+priv fn entry(name: str, value: [u8]) -> std.sys.EnvEntryBytes {
+    let key = std.bytes.Bytes.new()
+    key.push_str(name)
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(value)
+    std.sys.EnvEntryBytes { key, value: bytes }
+}
+
+priv fn load_from(names: Names, files: [(str, str)], env: Vec<std.sys.EnvEntryBytes>) -> Imported fails { Refused, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        for f in files { std.sys.Fs.write("/work/${f.0}", std.bytes.of_str(f.1))? }
+        load(names, std.path.OsPath.from_str("/work"), env)?
+    }
+}
+
+priv fn added(i: Imported) -> str { std.text.join([ "${v.name}=${v.value}" for v in i.additions ], ";") }
+
+priv fn said(all: Vec<loom.Phrase>) -> Vec<str> { [p.text() for p in all] }
+
+priv fn notes(i: Imported) -> Vec<str> { [n.text() for n in i.notes] }
+
+priv fn malformed(name: str, line: u64, file: str) -> str {
+    "Skipped $name on line $line of $file: the line is not a valid assignment. Correct the line, or remove it."
+}
+
+/// What `TOKEN` reads as in one file.
+priv fn token(text: str) -> str fails { Refused, std.sys.IoError } {
+    let i = load_from(.All, [(".env", text.clone())], [])?
+    assert i.warnings.len() == 0
+    for v in i.additions { if v.name == "TOKEN" { return v.value.clone() } }
+    "(none)"
+}
+
+test "each form of a value reads" {
+    let cases: [(str, str); 18] = [
+        ("\u{feff} \texport\t TOKEN \t= \t value \t # comment\r\n", "value")
+        ("TOKEN=\n", "")
+        ("TOKEN='  a\\n$${HOME}#b  '\n", "  a\\n$${HOME}#b  ")
+        ("TOKEN='a\r\n\\n \"b\"\r\nc' # comment\r\n", "a\n\\n \"b\"\nc")
+        ("TOKEN=\"a\\nb\\rc\\td\\\"e\\\\f\"\n", "a\nb\rc\td\"e\\f")
+        ("TOKEN=\"a\r\nb\r\nc\" # comment\r\n", "a\nb\nc")
+        ("TOKEN=\"a\\qb\\$$c\"\n", "a\\qb$$c")
+        ("TOKEN=\"a\\\nb\"\n", "a\\\nb")
+        ("TOKEN=a#b # comment\n", "a")
+        ("TOKEN=\"a#b\" # comment\n", "a#b")
+        ("TOKEN=# comment\n", "")
+        ("TOKEN=a\"b'c\n", "a\"b'c")
+        ("TOKEN=first\nTOKEN=last\n", "last")
+        ("OTHER=\"hello\u{2028}world\nTOKEN=hidden\nend\"\n", "(none)")
+        ("TOKEN=\"a\rb\" # c\rd\n", "a\rb")
+        ("TOKEN=https://x.test/p#frag\n", "https://x.test/p")
+        ("export=1\nTOKEN=x", "x")
+        ("1TOKEN=x\n=\n\n", "(none)")
+    ]
+    for c in cases { assert "${c.0} => ${token(c.0)?}" == "${c.0} => ${c.1}" }
+}
+
+test "a value expands its references" {
+    let cases: [(str, str); 28] = [
+        ("ALT=x\nTOKEN=a-$$ALT-b", "a-x-b")
+        ("ALT=x\nTOKEN=a$${ALT}b", "axb")
+        ("TOKEN=a$${MISSING}b$$MISSING", "ab")
+        ("TOKEN=$${MISSING:-fallback}", "fallback")
+        ("ALT=x\nTOKEN=$${ALT:-fallback}", "x")
+        ("ALT=\nTOKEN=$${ALT:-fallback}", "")
+        ("ALT=x\nTOKEN=$${MISSING:-<$${ALT}>}", "<x>")
+        ("TOKEN=$${A:-$${B:-deep}}end", "deepend")
+        ("TOKEN=$${MISSING:-\\$${}", "$${")
+        ("ALT=x\nTOKEN=\"$$ALT\n$${ALT}\\n\"", "x\nx\n")
+        ("ALT=x\nTOKEN='$$ALT $${ALT} $${ALT:-d} \\$$'", "$$ALT $${ALT} $${ALT:-d} \\$$")
+        ("ALT=x\nTOKEN=\\$$ALT-\\$${ALT}", "$$ALT-$${ALT}")
+        ("ALT=x\nTOKEN=\"\\$$ALT \\\\$$ALT\"", "$$ALT \\x")
+        ("TOKEN=a\\n\\x", "a\\n\\x")
+        ("TOKEN=$$(echo hi) and `x`", "$$(echo hi) and `x`")
+        ("TOKEN=a$$ b$$", "a$$ b$$")
+        ("ALT=x\nTOKEN=$${ALT", "$${ALT")
+        ("TOKEN=$${a b} $${} $${-x}", "$${a b} $${} $${-x}")
+        ("ALT=x\nTOKEN=$${A$$ALT} $${$$ALT}-$$ALT", "$${A$$ALT} $${$$ALT}-x")
+        ("TOKEN=$$1abc-$${2:-d}", "-d")
+        ("ALT='$$TOKEN'\nTOKEN=$$ALT", "$$TOKEN")
+        ("TOKEN=[$$ALT]\nALT=x", "[]")
+        ("ALT=1\nALT=2\nTOKEN=$$ALT\nALT=3", "2")
+        ("ALT=x\nTOKEN=$$ALT#$${ALT}", "x")
+        ("ALT=x\nTOKEN=\u{e9}$$ALT\u{1f600}", "\u{e9}x\u{1f600}")
+        ("TOKEN=a\\", "a\\")
+        ("TOKEN=$${A:-x\\$${y}}", "x$${y}")
+        ("ALT=x\nTOKEN=}$${ALT}}", "}x}")
+    ]
+    for c in cases { assert "${c.0} => ${token(c.0)?}" == "${c.0} => ${c.1}" }
+}
+
+test "a malformed line warns without its value and the others stand" {
+    let cases: [(str, str); 7] = [
+        ("TOKEN secret\nNEXT=ok\n", "NEXT=ok")
+        ("export TOKEN\nNEXT=ok\n", "NEXT=ok")
+        ("TOKEN='secret\nNEXT=hidden\n", "")
+        ("TOKEN=\"secret\nNEXT=hidden\n", "")
+        ("TOKEN=\"value\" secret\nNEXT=ok\n", "NEXT=ok")
+        ("TOKEN=secret\u{0}\nNEXT=ok\n", "NEXT=ok")
+        ("TOKEN=\"a\\", "")
+    ]
+    for c in cases {
+        let i = load_from(.All, [(".env", c.0.clone())], [])?
+        assert said(i.warnings) == [malformed("TOKEN", 1, ".env")]
+        assert added(i) == c.1
+    }
+}
+
+test "a warning names the line an assignment starts on" {
+    let text = "# comment\r\nOTHER=\"a\r\nb\"\r\nTOKEN no-equals\r\nNEXT=\"bad\" trailing\r\nA-B=1\n"
+    let i = load_from(.All, [(".env", text)], [])?
+    assert said(i.warnings) == [malformed("TOKEN", 4, ".env"), malformed("NEXT", 5, ".env")]
+}
+
+test "a list decides what is imported and what warns" {
+    let files: [(str, str); 1] = [(".env", "OTHER no-equals\nNEXT=ok\nSECRET=s3\nTOKEN=<$$SECRET>\n")]
+    let only = load_from(.Only { listed: ["NEXT", "TOKEN"] }, files, [])?
+    assert only.warnings.len() == 0 && added(only) == "NEXT=ok;TOKEN=<s3>"
+    let except = load_from(.Except { listed: ["OTHER", "SECRET"] }, files, [])?
+    assert except.warnings.len() == 0 && added(except) == "NEXT=ok;TOKEN=<s3>"
+    let all = load_from(.Except { listed: ["NEXT"] }, files, [])?
+    assert said(all.warnings) == [malformed("OTHER", 1, ".env")]
+}
+
+test "a list refuses a name no assignment could match" {
+    let fault: fn(str) -> str = { s => "Plugin \"@loomcli/plugins/dotenv\" setting \"$s\" lists a name that is not an environment variable name." }
+    assert Names.Only { listed: ["TOKEN", "API-TOKEN"] }.fault() == .Some(fault("only"))
+    assert Names.Except { listed: ["1ABC"] }.fault() == .Some(fault("except"))
+    assert Names.Only { listed: [""] }.fault().is_some()
+    assert Names.Only { listed: ["_A1", "_A1", "a"] }.fault().is_none() && Names.All.fault().is_none()
+}
+
+test "the most specific file wins and the environment beats them all" {
+    let files: [(str, str); 4] = [
+        (".env", "TOKEN=base\nALT=base\nNEXT=base\nLAST=base")
+        (".env.local", "TOKEN=local\nALT=local\nNEXT=local")
+        (".env.production", "TOKEN=mode\nALT=mode\nLAST=mode")
+        (".env.production.local", "TOKEN=both")
+    ]
+    assert added(load_from(.All, files, environment([("NODE_ENV", "production")]))?) == "ALT=local;LAST=mode;NEXT=local;TOKEN=both"
+    assert added(load_from(.All, files, environment([("NODE_ENV", ""), ("TOKEN", "")]))?) == "ALT=local;LAST=base;NEXT=local"
+    assert added(load_from(.All, files, environment([("NODE_ENV", "test")]))?) == "ALT=base;LAST=base;NEXT=base;TOKEN=base"
+}
+
+test "a file the mode names twice is read once" {
+    let files: [(str, str); 3] = [(".env", "TOKEN=base"), (".env.local", "TOKEN=local\nBAD no-equals"), (".env.local.local", "ALT=deep")]
+    let i = load_from(.All, files, environment([("NODE_ENV", "local")]))?
+    assert said(i.warnings) == [malformed("BAD", 2, ".env.local")]
+    assert added(i) == "ALT=deep;TOKEN=local"
+}
+
+test "a reference reads the environment, then the more specific files" {
+    let files: [(str, str); 2] = [(".env", "ALT=file\nTOKEN=$$ALT-$${NEXT}-$$DEEP"), (".env.local", "DEEP=local")]
+    let i = load_from(.All, files, environment([("ALT", "$$NEXT"), ("NEXT", "")]))?
+    assert added(i) == "DEEP=local;TOKEN=$$NEXT--local"
+}
+
+test "a missing file and a folder are silent and an unreadable file warns" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/.env.production")?
+        std.sys.Fs.symlink(".env.local", "/work/.env.local")?
+        std.sys.Fs.write("/work/.env", std.bytes.of_str("TOKEN=base"))?
+        let i = load(.All, std.path.OsPath.from_str("/work"), environment([("NODE_ENV", "production")]))?
+        assert said(i.warnings) == ["Skipped .env.local: the file could not be read. Make it readable, or remove it."]
+        assert added(i) == "TOKEN=base"
+    }
+}
+
+test "bytes outside UTF-8 in a file are replaced" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        let bytes = std.bytes.of_str("TOKEN=a")
+        bytes.push(0xff)
+        std.sys.Fs.write("/work/.env", bytes)?
+        assert added(load(.All, std.path.OsPath.from_str("/work"), [])?) == "TOKEN=a\u{fffd}"
+    }
+}
+
+test "the notes count imports and say why each other name was skipped" {
+    let files: [(str, str); 2] = [
+        (".env", "DATABASE_URL=postgres://localhost/notes\nLOG_LEVEL=info\n")
+        (".env.development", "API_TOKEN=from-file\nDATABASE_URL=postgres://dev/notes\nSYNC_URL=https://dev\n")
+    ]
+    let env = environment([("NODE_ENV", "development"), ("API_TOKEN", "set")])
+    assert notes(load_from(.All, files, env)?) == [
+        "Imported 2 variables from .env.development."
+        "Skipped API_TOKEN from .env.development: already set."
+        "Imported 1 variable from .env."
+        "Skipped DATABASE_URL from .env: already set from .env.development."
+    ]
+    let one: [(str, str); 1] = [(".env", "API_TOKEN=a\nPATH=/opt/bin\n")]
+    assert notes(load_from(.Except { listed: ["PATH"] }, one, environment([("PATH", "/usr/bin")]))?)
+        == ["Imported 1 variable from .env.", "Skipped PATH from .env: on the except list."]
+    assert notes(load_from(.Only { listed: ["PATH"] }, one, environment([("PATH", "/usr/bin")]))?)
+        == ["Skipped API_TOKEN from .env: not on the only list.", "Skipped PATH from .env: already set."]
+    let bell = load_from(.All, [(".env.te\u{7}st", "A=1\n")], environment([("NODE_ENV", "te\u{7}st")]))?
+    assert notes(bell) == ["Imported 1 variable from .env.te\\u0007st."]
+}
+
+/// The refusal of a run that leaves `UNLISTED` out, with how many warnings came before it.
+priv fn refusal_of(files: [(str, str)], env: Vec<std.sys.EnvEntryBytes>) -> (str, u64) fails { std.sys.IoError } {
+    try {
+        let _ = load_from(.Except { listed: ["UNLISTED"] }, files, env)?
+        ("", 0)
+    } catch {
+        Refused { message, warnings } => (message.text(), warnings.len())
+        _ => ?
+    }
+}
+
+test "a reference to a variable outside UTF-8 refuses only a value it would import" {
+    let env: Vec<std.sys.EnvEntryBytes> = [entry("DATA", [47, 100, 0xff])]
+    let refusal: fn(str) -> str = { f => "The value of DATA is not UTF-8, so $f cannot refer to it. Set DATA to a UTF-8 value, or remove the reference from $f." }
+    let bad: [(str, str, str); 5] = [
+        ("", "CONFIG=$${DATA}/c.json", ".env")
+        ("", "CONFIG=$${DATA:-/data}", ".env")
+        ("", "CONFIG=$${NONE:-$$DATA}", ".env")
+        ("UNLISTED=$$DATA", "CONFIG=$$UNLISTED", ".env.local")
+        ("", "BAD line\nUNLISTED=$$DATA\nCONFIG=$$UNLISTED/c.json", ".env")
+    ]
+    for c in bad {
+        let found = refusal_of([(".env.local", c.0.clone()), (".env", c.1.clone())], env)?
+        assert found.0 == refusal(c.2)
+        assert found.1 == (if c.1.starts_with("BAD") { 1 } else { 0 })
+    }
+    for text in ["DATA=$$DATA:/opt", "UNLISTED=$$DATA", "TOKEN=$$DATA\nTOKEN=x", "TOKEN='$$DATA'"] {
+        assert refusal_of([(".env", text.clone())], env)?.0 == ""
+    }
+}
+
+test "a default may nest without limit" {
+    let text = ""
+    for _ in 0..1000 { text.push("$${A:-") }
+    text.push("x")
+    for _ in 0..1000 { text.push("}") }
+    assert expand(text, .Unquoted) { _ => .None } == "x"
+}
+
+test "no dotenv text traps" (seed: u64, mut t: std.Tape) {
+    let parts: [str; 28] = [
+        "A", "B", "export ", "=", "\"", "'", "$$", "$${", "}", ":-", "\\", "#", " ", "\t", "\n", "\r\n", "\r", "1", "_"
+        "\u{e9}", "\u{1f600}", "\u{0}", "\u{feff}", "$$A", "$${B:-", "A=", "\nB=", "\\$$"
+    ]
+    let text = ""
+    for _ in 0..t.pick(24) { text.push(if t.pick(10) == 0 { t.utf8(6) } else { parts[t.pick(28)].clone() }) }
+    let i = load_from(.All, [(".env", text.clone()), (".env.local", text.clone())], environment([("A", "$$B")]))?
+    for v in i.additions { assert is_variable_name(v.name) && v.name != "A" }
+    for m in parse(text).malformed { assert m.line >= 1 && m.line <= text.split("\n").len() }
+}

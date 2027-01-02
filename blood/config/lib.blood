@@ -1,0 +1,259 @@
+/// Reads the one configuration file a run uses, fills the options linked to its keys, and hands an
+/// action the rest.
+///
+/// An application says what its file holds with a layer of [[Schema]], links an option with
+/// [[link_option]], and installs three layers:
+///
+///     layer Holds: loom.config.Schema {
+///         fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<Collector>(json) }
+///         fn schema() -> Option<std.json.Value> { loom.config.schema_of<Collector>() }
+///     }
+///     provide { loom.Host, Holds, loom.config.Live(loom.config.Settings {}), Live, loom.config.Plugin } { .. }
+///
+/// An action that needs the rest of the file names [[File]] and calls [[read]].
+namespace loom.config
+
+pub const IDENTITY: str = "@loomcli/plugins/config"
+
+/// The identity a link travels under, which help prints as `config: <path>`.
+pub const INPUT: str = "@loomcli/plugins/config/input"
+
+/// What an application's file may hold.
+pub shareable service Schema {
+    /// Why the application's type cannot read the file, as [[rejected_by]] answers it. The type has to
+    /// accept `{}`, because most operators have no file.
+    fn reject(json: str) -> Option<std.json.Bad>
+    /// The JSON Schema the manifest publishes. Without one, links and unknown keys are not checked.
+    fn schema() -> Option<std.json.Value> { .None }
+}
+
+pub fn rejected_by<T: std.Json>(json: str) -> Option<std.json.Bad> {
+    match move (try std.json.decode<T>(json)) { .Ok(_) => .None, .Err(b) => .Some(b.clone()) }
+}
+
+/// The schema of a type that derives `std.JsonSchema`, which names its dialect.
+pub fn schema_of<T: std.JsonSchema>() -> Option<std.json.Value> { loom.with_dialect(.Some(std.JsonSchema.json_schema<T>())) }
+
+/// Fills an option from the value at a dotted path of keys, such as `limits.bytes`, when the command
+/// line and the environment leave it out. Push it onto the option's `extensions`.
+pub fn link(path: str) -> loom.Extension {
+    let o = std.json.object()
+    o.push("path", .Str(path.clone()))
+    loom.Extension { identity: INPUT.clone(), value: std.json.ObjectBuilder.finish(move o) }
+}
+
+/// Links the option `name` of a Command, and answers whether the Command has it.
+pub fn link_option(mut c: loom.CommandNode, name: str, path: str) -> bool {
+    for o in mut c.options {
+        if o.name != name { continue }
+        o.extensions.push(link(path))
+        return true
+    }
+    false
+}
+
+priv fn linked_path(o: loom.OptionNode) -> Option<str> {
+    let found: Option<str> = .None
+    for e in o.extensions { if e.identity == INPUT { found = .Some(text_at(e.value, "path") ?? "") } }
+    found
+}
+
+/// What a run read, with every rejected value gone.
+pub struct Loaded {
+    pub document: loom.formats.Document
+    /// The file as a sentence names it; empty when the run read none.
+    pub file: str = ""
+    /// The folder of the file, or empty.
+    pub directory: str = ""
+    /// Why strict settings fail the run, as whole lines.
+    pub problems: Vec<loom.Phrase> = []
+}
+
+/// The file of the run, which its plugin and its action share. It is read once, when something first
+/// needs it.
+pub shareable service File {
+    fn settings() -> Settings
+    /// Start with an unread file and restore the enclosing file on return.
+    fn begin() -> ()
+    fn end() -> ()
+    fn load(inv: loom.Invocation) -> Loaded fails { loom.Failure }
+}
+
+priv enum Kept { Nothing, Read { file: Loaded }, Failed { failure: loom.Failure } }
+
+priv struct Memory { parents: Vec<Kept>, kept: Kept }
+
+/// The reader, and the settings [[Plugin]] works by.
+pub layer Live(settings: Settings): File needs { Schema, loom.Out, std.Log, std.sys.Fs } {
+    let memory: std.sync.Shared<std.sync.Mutex<Memory>> = std.sync.Shared.new_mutex<Memory>(Memory { parents: [], kept: .Nothing })
+    fn settings() -> Settings { settings.clone() }
+    fn begin() -> () {
+        std.sync.Shared.with_mutex(memory) { mut m =>
+            let parent = std.mem.replace(mut m.kept, .Nothing)
+            m.parents.push(move parent)
+        }
+    }
+    fn end() -> () {
+        std.sync.Shared.with_mutex(memory) { mut m => m.kept = m.parents.pop() ?? .Nothing }
+    }
+    fn load(inv: loom.Invocation) -> Loaded fails { loom.Failure } {
+        let kept = std.sync.Shared.with_mutex(memory) { mut m => m.kept.clone() }
+        match kept {
+            .Read { file } => return file.clone()
+            .Failed { failure } => fail failure.clone()
+            .Nothing => ()
+        }
+        let read = try load_file(settings, inv)
+        std.sync.Shared.with_mutex(memory) { mut m =>
+            m.kept = match read { .Ok(file) => .Read { file: file.clone() }, .Err(failure) => .Failed { failure: failure.clone() } }
+        }
+        match read { .Ok(file) => file.clone(), .Err(failure) => fail failure.clone() }
+    }
+}
+
+/// The file as the application's type reads it, or as it reads an empty one when the run has none.
+pub fn read<T: std.Json>(inv: loom.Invocation) -> T needs { File } fails { loom.Failure } {
+    let f = File.load(inv)?
+    if f.problems.len() > 0 { fail told(f.problems) }
+    std.json.decode<T>(json_of(f.document)) catch {
+        std.json.Bad { .. } => fail loom.Failure.new("internal", "The configuration type an action reads is not the one the application's schema checks. Read the file with one type.")
+    }
+}
+
+/// Adds `--config` and `--no-config`, and fills linked options from the file.
+pub layer Plugin: loom.App needs { loom.App, File, Schema, std.Log } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let s = File.settings()
+        let schema = Schema.schema()
+        if s.fault() is .Some(f) { g.faults.push(f.clone()) }
+            else if strict_fault(s.strict, schema) is .Some(f) { g.faults.push(f.clone()) }
+        g.add_globals(own_options(s))
+        let published: Option<std.json.Value> = if schema is .Some(x) { .Some(loom.formats.with_pointer(x)) } else { .None }
+        g.configuration = .Some(loom.ConfigurationNode { schema: published })
+    }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if first_link_fault(g, Schema.schema()) is .Some(f) { faults.push(f.clone()) }
+        loom.App.judge(g, mut faults)
+    }
+    fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
+        let out = loom.App.configure(inv, wanted)?
+        let asked = [o.clone() for o in wanted if linked_path(o).is_some() && in_scope(inv, o)]
+        if asked.len() == 0 { return out }
+        out.append_move(answers(inv, asked, File.load(inv)?, File.settings().strict)?)
+        out
+    }
+    fn begin_call() -> () {
+        File.begin()
+        loom.App.begin_call()
+    }
+    fn end_call() -> () {
+        loom.App.end_call()
+        File.end()
+    }
+    ..
+}
+
+/// A command line that is already wrong fills only the options every Command takes, which another
+/// plugin may still act on. One that names no Command fills none.
+priv fn in_scope(inv: loom.Invocation, o: loom.OptionNode) -> bool {
+    if inv.parsed.unknown.is_some() { return false }
+    let runs = if inv.graph.at(inv.path) is .Some(c) { c.action } else { false }
+    (inv.parsed.fault.is_none() && runs) || inv.graph.globals.any({ g => g.name == o.name })
+}
+
+priv fn own_options(s: Settings) -> Vec<loom.OptionNode> {
+    let out = [
+        loom.OptionNode { short: s.short.clone(), control: true, ..option("config", "Read configuration from this file alone.", .Text { words: 1 }) }
+        loom.OptionNode { control: true, ..option("no-config", "Read no configuration file.", .Boolean { polarity: .Positive }) }
+    ]
+    if s.directory is .Some(d) { out.push(loom.OptionNode { short: d.short.clone(), ..option(d.name, d.description, .Text { words: 1 }) }) }
+    out
+}
+
+priv fn option(name: str, about: str, kind: loom.OptionKind) -> loom.OptionNode {
+    loom.OptionNode { name: name.clone(), declared: name.clone(), plugin: IDENTITY.clone(), kind, description: about.clone() }
+}
+
+priv fn load_file(s: Settings, inv: loom.Invocation) -> Loaded needs { Schema, loom.Out, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let lines: Vec<Line> = []
+    let found = try find(s, inv, mut lines)
+    // What the search said comes before the failure that ended it.
+    for l in lines { write_line(l, inv)? }
+    let usable: Option<Opened> = match found { .Ok(f) => f.clone(), .Err(failure) => fail failure.clone() }
+    let out = Loaded { document: empty_document() }
+    if usable is .Some(u) {
+        out.document = u.document.clone()
+        out.file = u.shown.clone()
+        if u.path.parent() is .Some(folder) { out.directory = std.text.from_utf8_slice(folder) ?? "" }
+    }
+    // The pointer to a hosted schema is an editor's, and never a setting.
+    out.document.remove([.Key { key: loom.formats.POINTER_KEY.clone() }])
+    judge(s.strict, mut out, Schema.schema())?
+    out
+}
+
+/// Drops what the type rejects and names the keys the schema lacks. What `strict` covers becomes a
+/// problem in place of a line.
+priv fn judge(strict: loom.formats.Strict, mut out: Loaded, schema: Option<std.json.Value>) needs { Schema, std.Log } fails { loom.Failure } {
+    let original = out.document.clone()
+    let removals: Vec<Removal> = []
+    let fails_run: Vec<bool> = []
+    let none = out.file.is_empty()
+    drop_rejected(mut out.document, schema, { r, round =>
+        let covered = !none
+        if covered {
+            match coverage(strict, r, round, original, schema) {
+                .Covered => ()
+                .Uncovered => { covered = false }
+                .MissingListed => if cause_of(removals, r) is .Some(i) {
+                    // The value that went first is what the operator has to correct.
+                    fails_run[i] = true
+                    return
+                }
+            }
+        }
+        removals.push(r.clone())
+        fails_run.push(covered)
+    })?
+    for i in 0..removals.len() {
+        let r = removals[i].clone()
+        if fails_run[i] {
+            out.problems.push(rejected(shown_path(r.about), out.file, r.message))
+        } else if none {
+            // A run without a file has nothing to name.
+            continue
+        } else if r.path.len() == 0 {
+            say(IGNORED_EVERY_KEY_IN.english, [.Str("file", out.file), .Str("issue", r.message)])
+        } else {
+            say(IGNORED_KEY_IN.english, [.Str("file", out.file), .Str("issue", r.message), .Str("key", shown_path(r.path))])
+        }
+    }
+    let .Some(root) = schema else { return }
+    if none { return }
+    for path in unknown_keys(out.document, root) {
+        let key = shown_unknown(path)
+        if strict.covers(path) {
+            out.problems.push(UNKNOWN_KEY_LINE.say().with("path", loom.escape_controls(key)).with("file", loom.escape_controls(out.file)))
+        } else {
+            say(IGNORED_KEY_IN.english, [.Str("file", out.file), .Str("issue", "Unknown key. Check its spelling, or remove it."), .Str("key", key)])
+        }
+    }
+}
+
+priv fn rejected(path: str, file: str, message: str) -> loom.Phrase {
+    let why = ended(loom.escape_controls(message))
+    let name = loom.escape_controls(file)
+    if path.is_empty() { return FILE_LINE.say().with("file", name).with("issue", why) }
+    VALUE_LINE.say().with("path", loom.escape_controls(path)).with("file", name).with("issue", why)
+}
+
+priv fn write_line(l: Line, inv: loom.Invocation) needs { loom.Out, std.Log } fails { loom.Failure } {
+    match l {
+        .Warn { phrase } => loom.warn(inv.say(phrase))?
+        .Info { phrase } => loom.info(inv.say(phrase))?
+        .Read { file } => say(READ_FROM.english, [.Str("file", file)])
+        .Missing { file } => std.Log.log(.Trace, IDENTITY, LOOKED_FOR.english, [.Str("file", file)])
+        .NoFile => say(NO_FILE_FOUND.english, [])
+    }
+}

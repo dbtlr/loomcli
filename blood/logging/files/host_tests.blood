@@ -1,0 +1,16 @@
+/// What only a real file system shows of a path.
+namespace loom.logging.files
+
+test "a path that cannot take a record is refused before one is lost" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("loom-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        std.sys.write_text(std.path.join(root, "file"), "x")?
+        assert takes_records(std.path.join(root, "a/b/new.jsonl")) && takes_records(std.path.join(root, "file"))
+        assert !takes_records(root.clone()) && !takes_records(std.path.join(root, "file/new.jsonl"))
+        assert takes_records("/dev/null")
+        // The judgement creates nothing.
+        assert !std.sys.Fs.exists(std.path.join(root, "a"))?
+    }
+}

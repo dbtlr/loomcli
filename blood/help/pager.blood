@@ -1,0 +1,150 @@
+/// Opens a page that is longer than the screen in the operator's pager.
+namespace loom.help
+
+/// Opens a help page that is longer than the screen in `PAGER`, or in `less` when it is unset.
+///
+/// List it after [[Plugin]], which still prints every other page. It is a layer of its own because
+/// it needs the right to start a program, and an application without it does not.
+pub layer Paging: loom.App needs { loom.App, loom.Out, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Tty } {
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        if asked(inv) is .Some(variant) { if paged(inv, inv.path, variant)? is .Some(done) { return .Some(done) } }
+        loom.App.answer(inv)?
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if is_own_command(inv) { if paged(inv, named_path(inv)?, .Extended)? is .Some(done) { return done } }
+        loom.App.dispatch(inv, invoke)?
+    }
+    ..
+}
+
+/// How a page left for the pager.
+@derive(Copy)
+priv enum Shown {
+    /// The operator read it and quit.
+    Read
+    /// No pager started, so the page still has to print.
+    Unstarted
+    /// A signal ended the run while the pager was open. `exit` is the run's exit code.
+    Stopped { exit: u8 }
+}
+
+/// Opens a page in the pager when the run may page and the page is longer than the screen.
+priv fn paged(inv: loom.Invocation, path: [str], variant: Variant) -> Option<loom.Outcome>
+    needs { loom.Out, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Tty } fails { loom.Failure }
+{
+    let screens = loom.Out.screens()
+    let .Some(command) = pager_command(screens.terminal, inv.env) else { return .None }
+    let text = screens.out.renderer.resolve(page(inv.graph, path, variant, screens.out)?)
+    if !outgrows(text, terminal_rows()) { return .None }
+    match run_pager(command, text, inv.env) ?? .Unstarted {
+        .Read => .Some(.Answered { exit: 0 })
+        .Stopped { exit } => .Some(.Answered { exit })
+        .Unstarted => .None
+    }
+}
+
+/// The command line that pages, when this run may: stdout is a terminal that can redraw, nobody is
+/// running it in CI, and `PAGER` is not empty or `cat`, which is how an operator turns paging off.
+pub fn pager_command(terminal: bool, env: loom.Environment) -> Option<str> {
+    let term = env.text("TERM") ?? ""
+    let ci = env.text("CI") ?? ""
+    if !terminal || term.is_empty() || term == "dumb" || !(ci.is_empty() || ci == "false") { return .None }
+    if env.get("PAGER").is_none() { return .Some("less") }
+    // A value that is not text cannot be a command line here.
+    let .Some(pager) = env.text("PAGER") else { return .None }
+    let command = trimmed(pager)
+    if command.is_empty() || command == "cat" { .None } else { .Some(pager) }
+}
+
+/// Whether a page has at least as many lines as the terminal has rows.
+pub fn outgrows(page: str, rows: Option<u64>) -> bool {
+    let .Some(height) = rows else { return false }
+    let lines: u64 = 0
+    for b in std.bytes.of_str(page) { if b == '\n' { lines += 1 } }
+    lines >= height
+}
+
+/// The rows of the terminal that controls the process, which is stdout's whenever a page may go to
+/// the pager. Asking stdout itself needs native code, because std opens descriptors only by name.
+priv fn terminal_rows() -> Option<u64> needs { std.sys.Fs, std.sys.Tty } {
+    let opened: Option<std.os.Fd> = try std.sys.Fs.open("/dev/tty", .Read)
+    let .Some(fd) = move opened else { return .None }
+    let size: Option<std.sys.Winsize> = try std.sys.Tty.winsize(fd)
+    std.sys.Fs.close_quiet(move fd)
+    if size is .Some(s) && s.rows > 0 { .Some(s.rows.to_u64()) } else { .None }
+}
+
+/// How long each wait for the pager lasts before signals are looked at again.
+priv const WAIT_NS: u64 = 50_000_000
+priv const SIGTERM: i32 = 15
+
+/// `exec` puts the pager in the shell's place, so ending the child ends the pager. A `PAGER` that
+/// is a pipeline keeps the shell, and then only the shell ends.
+priv fn run_pager(command: str, page: str, env: loom.Environment) -> Shown needs { std.sys.Process, std.sys.Signals } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "exec $command")
+    cmd.env = .Some(pager_environment(env))
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    // less stays open on Ctrl-C, so this run has to outlive the signal and end it.
+    let watcher = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let shown = try std.sys.spawn_io(cmd, options)
+    let out: Shown = match move shown {
+        .Ok(child) => wait_for(move child, std.bytes.of_str(page), watcher)
+        .Err(_) => .Unstarted
+    }
+    // The pager has ended either way, and how it ended is what the run needs.
+    std.sys.Signals.close(move watcher) catch { std.sys.IoError { .. } => return out }
+    out
+}
+
+priv fn wait_for(move child: std.sys.IoChild, page: [u8], watcher: std.sys.SignalWatcher) -> Shown needs { std.sys.Process, std.sys.Signals } {
+    let sent: u64 = 0
+    let open = true
+    let stopped: Option<u8> = .None
+    loop {
+        if open {
+            // The pager reads as the operator scrolls, so a full pipe is no reason to wait here.
+            match move (try child.write_some(page[sent..page.len()])) {
+                .Ok(n) => { sent += n }
+                .Err(e) => if e.kind != .WouldBlock { sent = page.len() }
+            }
+            if sent >= page.len() { child.close_stdin(); open = false }
+        }
+        let signal: Option<std.sys.Signal> = (try std.sys.Signals.try_recv(watcher)).ok() ?? .None
+        if signal is .Some(s) && stopped.is_none() {
+            stopped = .Some(match s { .Hup => 129, .Int => 130, _ => 143 })
+            // It fails when the pager has already gone, which is what the signal was for.
+            let killed = try std.sys.Process.kill(child.pid().to_u64(), SIGTERM)
+            if killed.is_err() { break }
+        }
+        let more = open && sent < page.len()
+        let waited = try child.wait_within(if more { WAIT_NS / 10 } else { WAIT_NS })
+        match move waited {
+            .Ok(.None) => ()
+            .Ok(.Some(_)) | .Err(_) => break
+        }
+    }
+    let exit = try child.close_exit()
+    if stopped is .Some(code) { return .Stopped { exit: code } }
+    match move exit {
+        // The shell's answers for a command it could not run and one it could not find.
+        .Ok(.Code { code }) => if code == 126 || code == 127 { .Unstarted } else { .Read }
+        // Something else ended the pager after it drew the page.
+        .Ok(_) => .Read
+        .Err(_) => .Unstarted
+    }
+}
+
+/// The run's variables. An operator's own `LESS` stands. Without one, less passes color on, quits
+/// when the page fits the screen, and leaves the page there.
+priv fn pager_environment(env: loom.Environment) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in env.entries() {
+        let name: Option<str> = try e.key.to_str()
+        let value: Option<str> = try e.value.to_str()
+        if name is .Some(n) && value is .Some(v) { out.push("$n=$v") }
+    }
+    if env.get("LESS").is_none() { out.push("LESS=FRX") }
+    out
+}

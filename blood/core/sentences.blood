@@ -1,0 +1,159 @@
+/// The sentences core says, each with its id and its placeholders in one place.
+///
+/// A value a sentence repeats is escaped for the text it stands in: a plain sentence takes
+/// [[escape_controls]], and marked text, which is a warning or an action's failure, takes [[shown]].
+namespace loom
+
+// Failures of a command line.
+priv const UNKNOWN_COMMAND: Sentence = Sentence { id: "failures.unknownCommand", english: "Unknown command \"{token}\". Use one of: {candidates}." }
+priv const UNKNOWN_COMMAND_NONE: Sentence = Sentence { id: "failures.unknownCommand.none", english: "Unknown command \"{token}\". Supply the name of a declared command." }
+priv const MISSING_COMMAND: Sentence = Sentence { id: "failures.missingSubcommand.root", english: "A command is required. Use one of: {candidates}." }
+priv const MISSING_COMMAND_NONE: Sentence = Sentence { id: "failures.missingSubcommand.root.none", english: "A command is required. Supply the name of a declared command." }
+priv const MISSING_SUBCOMMAND: Sentence = Sentence { id: "failures.missingSubcommand", english: "{command} requires a subcommand. Use one of: {candidates}." }
+priv const MISSING_SUBCOMMAND_NONE: Sentence = Sentence { id: "failures.missingSubcommand.none", english: "{command} requires a subcommand. Supply the name of a declared subcommand." }
+priv const PASS_AS_ARGUMENT: Sentence = Sentence { id: "failures.passAsArgument", english: "{sentence} To pass \"{argument}\" as an argument, write -- before it." }
+priv const UNKNOWN_OPTION: Sentence = Sentence { id: "failures.unknownOption", english: "Unknown option \"{spelling}\". Supply a declared option; prefix a hyphenated path with \"./\"." }
+priv const UNKNOWN_OPTION_BEFORE_ARGUMENTS: Sentence = Sentence { id: "failures.unknownOptionBeforeArguments", english: "Unknown option \"{spelling}\". Supply a declared option, or pass it as an argument after \"--\"." }
+priv const UNKNOWN_OPTION_NAME: Sentence = Sentence { id: "failures.unknownOptionName", english: "Unknown option \"{name}\". Supply the name of a declared option." }
+priv const MISPLACED_OPTION: Sentence = Sentence { id: "failures.misplacedOption", english: "Option \"{spelling}\" belongs to command \"{command}\". Supply it after \"{command}\"." }
+priv const MISPLACED_OPTION_SEVERAL: Sentence = Sentence { id: "failures.misplacedOption.several", english: "Option \"{spelling}\" belongs to commands {commands}. Supply it after the command name." }
+priv const OPTION_NOT_TAKEN: Sentence = Sentence { id: "failures.optionNotTaken", english: "{command} does not take \"{spelling}\". Commands that take it: {commands}." }
+priv const MISSING_VALUE: Sentence = Sentence { id: "failures.missingValue", english: "Option \"{spelling}\" requires a value. Supply a value after \"{spelling}\"." }
+priv const MISSING_ATTACHED_VALUE: Sentence = Sentence { id: "failures.missingAttachedValue", english: "Option \"{spelling}\" requires a value. Supply a value after \"{spelling}\", or attach one that starts with a hyphen as \"{spelling}=<value>\"." }
+priv const MISSING_ARITY_VALUES: Sentence = Sentence { id: "failures.missingArityValues", english: "Option \"{spelling}\" requires {arity} values and received {received}. Supply {arity} values after \"{spelling}\"." }
+priv const MISSING_ARITY_REFUSED: Sentence = Sentence { id: "failures.missingArityRefused", english: "Option \"{spelling}\" requires {arity} values, and \"{refused}\" reads as an option. Supply {arity} values after \"{spelling}\"; a value that reads as an option cannot be one of them." }
+priv const BOOLEAN_VALUE: Sentence = Sentence { id: "failures.booleanValue", english: "Boolean option \"{spelling}\" does not accept a value. Supply the flag alone." }
+priv const COUNTED_VALUE: Sentence = Sentence { id: "failures.countedValue", english: "Counted option \"{spelling}\" does not accept a value. Repeat \"{spelling}\" to raise its count." }
+priv const SEPARATE_VALUES: Sentence = Sentence { id: "failures.separateValues", english: "Option \"{spelling}\" takes its values as separate words. Supply each one after \"{spelling}\" as its own word." }
+priv const REPEATED_OPTION: Sentence = Sentence { id: "failures.repeatedOption", english: "Option \"{spelling}\" can be supplied only once. Remove the repeated option." }
+priv const NO_ARGUMENTS: Sentence = Sentence { id: "failures.unexpectedArguments.none", english: "{command} accepts no arguments. Remove the supplied values." }
+priv const ONE_ARGUMENT: Sentence = Sentence { id: "failures.unexpectedArguments.one", english: "{command} accepts 1 argument. Remove the extra values." }
+priv const UNEXPECTED_ARGUMENTS: Sentence = Sentence { id: "failures.unexpectedArguments", english: "{command} accepts {accepted} arguments. Remove the extra values." }
+priv const UNDECLARED_ARGUMENT: Sentence = Sentence { id: "failures.undeclaredArgument", english: "{command} declares no argument \"{name}\". Supply the name of a declared argument." }
+priv const NO_PASSTHROUGH: Sentence = Sentence { id: "failures.declaredNoPassthrough", english: "{command} declares no passthrough. Remove passthrough from the values." }
+
+priv const TERMINAL_UNAVAILABLE: Sentence = Sentence { id: "failures.terminalUnavailable", english: "{command} needs a terminal. Run {words} with stdin and stderr at a terminal, outside CI." }
+
+// Inputs that do not read.
+priv const ISSUE_LINE: Sentence = Sentence { id: "inputs.issueLine", english: "{subject}: {issue}" }
+pub const UTF8_TEXT: Sentence = Sentence { id: "inputs.utf8Text", english: "Supply valid UTF-8 text." }
+priv const IGNORED_FILL: Sentence = Sentence { id: "inputs.ignoredFill", english: "Ignored option \"{option}\" from {label}: {issue}" }
+priv const IGNORED_FILL_AT: Sentence = Sentence { id: "inputs.ignoredFillAt", english: "Ignored option \"{option}\" at {position} from {label}: {issue}" }
+pub const REQUIRED_ARGUMENT: Sentence = Sentence { id: "inputs.requiredArgument", english: "Argument \"{name}\" requires a value. Supply a value for \"{name}\"." }
+pub const REQUIRED_ARGUMENTS: Sentence = Sentence { id: "inputs.requiredArgument.collected", english: "Argument \"{name}\" requires at least one value. Supply a value for \"{name}\"." }
+pub const REQUIRED_OPTION: Sentence = Sentence { id: "inputs.requiredOption", english: "Option \"{spelling}\" is required. Supply a value." }
+pub const REQUIRED_OPTION_COLLECTED: Sentence = Sentence { id: "inputs.requiredOption.collected", english: "Option \"{spelling}\" is required. Supply at least one value." }
+pub const REQUIRED_ARGUMENT_ASKED: Sentence = Sentence { id: "inputs.requiredArgument.conditional", english: "Argument \"{name}\" requires a value when input is not interactive. Supply a value for \"{name}\"." }
+pub const REQUIRED_OPTION_ASKED: Sentence = Sentence { id: "inputs.requiredOption.conditional", english: "Option \"{spelling}\" is required when input is not interactive. Supply a value." }
+pub const REQUIRED_OPTION_WORDS: Sentence = Sentence { id: "inputs.requiredOption.arity", english: "Option \"{spelling}\" is required. Supply {arity} values." }
+pub const REQUIRED_OPTION_SETS: Sentence = Sentence { id: "inputs.requiredOption.arity.collected", english: "Option \"{spelling}\" is required. Supply at least one set of {arity} values." }
+priv const REQUIRED_FLAG: Sentence = Sentence { id: "inputs.requiredOption.spelling", english: "Option \"{spelling}\" is required. Supply \"{spelling}\"." }
+priv const REQUIRED_HOST_VARIABLE: Sentence = Sentence { id: "inputs.requiredHostOption.variable", english: "Option \"{spelling}\" is required. Set \"{variable}\" in the environment." }
+priv const REQUIRED_HOST_OPTION: Sentence = Sentence { id: "inputs.requiredHostOption", english: "Option \"{spelling}\" is required. Supply it through the application." }
+priv const ENVIRONMENT_BOOLEAN: Sentence = Sentence { id: "inputs.environmentBoolean", english: "Use true, false, yes, no, y, n, on, off, 1, or 0." }
+priv const ENVIRONMENT_COUNT: Sentence = Sentence { id: "inputs.environmentCount", english: "Use a whole number of 0 or more." }
+priv const ENVIRONMENT_TUPLE: Sentence = Sentence { id: "inputs.environmentTuple", english: "Use {arity} values separated by \"{delimiter}\"." }
+priv const UNREADABLE_FILE: Sentence = Sentence { id: "inputs.unreadableFile", english: "Expected a readable file that exists." }
+priv const FILE_PATHS_ONLY: Sentence = Sentence { id: "inputs.filePathsOnly", english: "This input accepts file paths only. Use ./- for a file named -." }
+pub const PIPED_STDIN: Sentence = Sentence { id: "inputs.pipedStdin", english: "Expected piped or redirected stdin." }
+priv const TOO_FEW_SOURCES_ONE: Sentence = Sentence { id: "inputs.tooFewSources.one", english: "Expected at least 1 readable source." }
+priv const TOO_FEW_SOURCES: Sentence = Sentence { id: "inputs.tooFewSources", english: "Expected at least {minimum} readable sources." }
+priv const TOO_MANY_SOURCES_ONE: Sentence = Sentence { id: "inputs.tooManySources.one", english: "Expected at most 1 readable source." }
+priv const TOO_MANY_SOURCES: Sentence = Sentence { id: "inputs.tooManySources", english: "Expected at most {maximum} readable sources." }
+priv const SOURCE_GONE: Sentence = Sentence { id: "inputs.sourceGone", english: "Cannot read {name}. Check that the file still exists and can be read." }
+priv const STDIN_GONE: Sentence = Sentence { id: "inputs.stdinGone", english: "Cannot read stdin. Run the command again." }
+
+// Rules over several options.
+priv const EXCLUSIVE: Sentence = Sentence { id: "inputs.groupSentence.exclusive", english: "Options {members} cannot be used together. Supply only one of them." }
+priv const ONE_REQUIRED: Sentence = Sentence { id: "inputs.groupSentence.oneRequired", english: "One of options {members} is required. Supply at least one of them." }
+priv const TOGETHER: Sentence = Sentence { id: "inputs.groupSentence.requiredTogether", english: "Options {members} must be supplied together. Supply all of them, or none." }
+priv const HOST_ONE_REQUIRED: Sentence = Sentence { id: "inputs.hostGroup.oneRequired", english: "One of options {members} is required. Have the host supply at least one of them." }
+priv const CALLER_ONE_REQUIRED: Sentence = Sentence { id: "inputs.hostGroup.oneRequired.caller", english: "One of options {members} is required. Supply {caller}." }
+priv const CALLERS_ONE_REQUIRED: Sentence = Sentence { id: "inputs.hostGroup.oneRequired.callers", english: "One of options {members} is required. Supply at least one of {caller}." }
+priv const HOST_TOGETHER: Sentence = Sentence { id: "inputs.hostGroup.requiredTogether", english: "Options {members} must be supplied together. Have the host supply {host}, or omit the whole group." }
+priv const CALLER_TOGETHER: Sentence = Sentence { id: "inputs.hostGroup.requiredTogether.caller", english: "Options {members} must be supplied together. Supply {caller} and have the host supply {host}, or omit the whole group." }
+priv const REQUIREMENT_ONE: Sentence = Sentence { id: "inputs.requirementSentence.one", english: "Option {option} requires option {lacking}. Supply it as well, or remove \"{spelling}\"." }
+priv const REQUIREMENT: Sentence = Sentence { id: "inputs.requirementSentence", english: "Option {option} requires options {lacking}. Supply them as well, or remove \"{spelling}\"." }
+priv const HOST_REQUIREMENT_ONE: Sentence = Sentence { id: "inputs.hostRequirement.one", english: "Option {option} requires option {lacking}. Remove \"{spelling}\", or have the host supply {host}." }
+priv const HOST_REQUIREMENT: Sentence = Sentence { id: "inputs.hostRequirement", english: "Option {option} requires options {lacking}. Remove \"{spelling}\", or have the host supply {host}." }
+priv const CALLER_REQUIREMENT_ONE: Sentence = Sentence { id: "inputs.hostRequirement.caller.one", english: "Option {option} requires option {lacking}. Supply {caller} and have the host supply {host}, or remove \"{spelling}\"." }
+priv const CALLER_REQUIREMENT: Sentence = Sentence { id: "inputs.hostRequirement.caller", english: "Option {option} requires options {lacking}. Supply {caller} and have the host supply {host}, or remove \"{spelling}\"." }
+priv const GROUP_SOURCE: Sentence = Sentence { id: "inputs.groupSource", english: "The host can supply \"{name}\" through the \"{variable}\" environment variable." }
+
+// Values a call by name gives.
+priv const TAKES_BOOLEAN: Sentence = Sentence { id: "invocation.takesBoolean", english: "Use true or false." }
+priv const TAKES_COUNT: Sentence = Sentence { id: "invocation.takesCount", english: "Use a whole number of 0 or more." }
+priv const TAKES_IMPLIED: Sentence = Sentence { id: "invocation.takesImplied", english: "Use a string, a number, or true." }
+priv const TAKES_LIST: Sentence = Sentence { id: "invocation.takesList", english: "Use a string, a number, or a list of them." }
+priv const TAKES_LIST_OR_IMPLIED: Sentence = Sentence { id: "invocation.takesListOrImplied", english: "Use a string, a number, true, or a list of strings and numbers." }
+priv const TAKES_SCALAR: Sentence = Sentence { id: "invocation.takesScalar", english: "Use a string or a number." }
+priv const TAKES_TUPLE: Sentence = Sentence { id: "invocation.takesTuple", english: "Use a list of {arity} strings or numbers." }
+priv const TAKES_TUPLES: Sentence = Sentence { id: "invocation.takesTuple.multiple", english: "Use a list of {arity} strings or numbers, or a list of such lists." }
+
+// Results.
+priv const BROKEN_DESTINATION: Sentence = Sentence { id: "output.brokenDestination", english: "Could not write invocation output." }
+priv const INCOMPLETE_OUTPUT: Sentence = Sentence { id: "output.incompleteOutput", english: "Output is incomplete: {command} stopped after {yielded} rows, {written} written." }
+priv const UNKNOWN_FIELDS: Sentence = Sentence { id: "format.unknownFields", english: "Option \"{spelling}\" names {unknown}, which the output does not hold. The output holds {available}." }
+priv const NO_FIELDS_HELD: Sentence = Sentence { id: "format.noFieldsHeld", english: "Option \"{spelling}\" names {unknown}, but the output holds no fields." }
+priv const UNKNOWN_ROW_FIELDS: Sentence = Sentence { id: "format.unknownRowFields", english: "Option \"{spelling}\" names {unknown}, which the first row does not hold. The first row holds {available}." }
+priv const NO_ROW_FIELDS_HELD: Sentence = Sentence { id: "format.noRowFieldsHeld", english: "Option \"{spelling}\" names {unknown}, but the first row holds no fields." }
+priv const FIELDS_NEED_OBJECTS_ARRAY: Sentence = Sentence { id: "format.fieldsNeedObjects.array", english: "Option \"{spelling}\" selects fields of objects, but the output holds an array, which is printed unchanged." }
+priv const FIELDS_NEED_OBJECTS_BOOLEAN: Sentence = Sentence { id: "format.fieldsNeedObjects.boolean", english: "Option \"{spelling}\" selects fields of objects, but the output holds a Boolean, which is printed unchanged." }
+priv const FIELDS_NEED_OBJECTS_NULL: Sentence = Sentence { id: "format.fieldsNeedObjects.null", english: "Option \"{spelling}\" selects fields of objects, but the output holds null, which is printed unchanged." }
+priv const FIELDS_NEED_OBJECTS_NUMBER: Sentence = Sentence { id: "format.fieldsNeedObjects.number", english: "Option \"{spelling}\" selects fields of objects, but the output holds a number, which is printed unchanged." }
+priv const FIELDS_NEED_OBJECTS_STRING: Sentence = Sentence { id: "format.fieldsNeedObjects.string", english: "Option \"{spelling}\" selects fields of objects, but the output holds a string, which is printed unchanged." }
+priv const ONE_RECORD: Sentence = Sentence { id: "common.recordCount.one", english: "1 record" }
+priv const RECORD_COUNT: Sentence = Sentence { id: "common.recordCount", english: "{count} records" }
+
+// Kinds of value core reads itself. `loom.validators` says these too.
+pub const EXPECTED_INTEGER: Sentence = Sentence { id: "common.expectedInteger", english: "Expected a whole number." }
+pub const EXPECTED_INTEGER_MIN: Sentence = Sentence { id: "common.expectedIntegerMin", english: "Expected a whole number of at least {min}." }
+pub const EXPECTED_PATH: Sentence = Sentence { id: "common.expectedPath", english: "Expected a nonempty path with no NUL character." }
+pub const EXPECTED_READABLE_FILE: Sentence = Sentence { id: "common.expectedReadablePath.file", english: "Expected a readable file that exists." }
+pub const EXPECTED_READABLE_FOLDER: Sentence = Sentence { id: "common.expectedReadablePath.directory", english: "Expected a readable directory that exists." }
+pub const EXPECTED_READABLE_PATH: Sentence = Sentence { id: "common.expectedReadablePath.any", english: "Expected a readable file or directory that exists." }
+pub const EXPECTED_WRITABLE_FILE: Sentence = Sentence { id: "common.expectedWritablePath.file", english: "Expected a writable file, or a new file in a writable directory." }
+pub const EXPECTED_WRITABLE_FOLDER: Sentence = Sentence { id: "common.expectedWritablePath.directory", english: "Expected a writable directory, or a new directory in a writable directory." }
+pub const EXPECTED_WRITABLE_PATH: Sentence = Sentence { id: "common.expectedWritablePath.any", english: "Expected a writable path, or a new path in a writable directory." }
+
+// Parts several sentences share.
+priv const QUOTED: Sentence = Sentence { id: "wording.quoted", english: "\"{name}\"" }
+priv const QUOTED_FROM: Sentence = Sentence { id: "wording.quotedFrom", english: "\"{name}\" (from {origin})" }
+priv const PAIR: Sentence = Sentence { id: "wording.list.two", english: "{first} and {last}" }
+priv const LIST: Sentence = Sentence { id: "wording.list.more", english: "{first}, and {last}" }
+priv const COMMAND_SUBJECT: Sentence = Sentence { id: "wording.commandSubject", english: "Command \"{name}\"" }
+priv const ROOT_SENTENCE: Sentence = Sentence { id: "wording.rootCommand.start", english: "The root Command" }
+priv const ROOT_SUBJECT: Sentence = Sentence { id: "wording.rootCommand", english: "the root Command" }
+pub const OPTION_SUBJECT: Sentence = Sentence { id: "wording.optionSubject", english: "Option \"{spelling}\"" }
+pub const OPTION_SUBJECT_FROM: Sentence = Sentence { id: "wording.optionSubject.from", english: "Option \"{spelling}\" (from {origin})" }
+pub const ARGUMENT_SUBJECT: Sentence = Sentence { id: "wording.argumentSubject", english: "Argument \"{name}\"" }
+pub const STDIN_SUBJECT: Sentence = Sentence { id: "wording.stdinSubject", english: "Stdin" }
+pub const SUBJECT_AT: Sentence = Sentence { id: "wording.subjectAt", english: "{subject} at {place}" }
+
+/// Every sentence core says, which a phrasebook for core is checked against.
+pub fn sentences() -> Vec<Sentence> {
+    [
+        BROKEN_DESTINATION, TERMINAL_UNAVAILABLE, REQUIRED_ARGUMENT_ASKED, REQUIRED_OPTION_ASKED, REQUIRED_OPTION_WORDS, REQUIRED_OPTION_SETS, STDIN_SUBJECT
+        UNKNOWN_COMMAND, UNKNOWN_COMMAND_NONE, MISSING_COMMAND, MISSING_COMMAND_NONE, MISSING_SUBCOMMAND,
+        MISSING_SUBCOMMAND_NONE, PASS_AS_ARGUMENT, UNKNOWN_OPTION, UNKNOWN_OPTION_BEFORE_ARGUMENTS,
+        UNKNOWN_OPTION_NAME, MISPLACED_OPTION, MISPLACED_OPTION_SEVERAL, OPTION_NOT_TAKEN, MISSING_VALUE,
+        MISSING_ATTACHED_VALUE, MISSING_ARITY_VALUES, MISSING_ARITY_REFUSED, BOOLEAN_VALUE, COUNTED_VALUE,
+        SEPARATE_VALUES, REPEATED_OPTION, NO_ARGUMENTS, ONE_ARGUMENT, UNEXPECTED_ARGUMENTS,
+        UNDECLARED_ARGUMENT, NO_PASSTHROUGH, ISSUE_LINE, UTF8_TEXT, IGNORED_FILL, IGNORED_FILL_AT,
+        REQUIRED_ARGUMENT, REQUIRED_ARGUMENTS, REQUIRED_OPTION, REQUIRED_OPTION_COLLECTED, REQUIRED_FLAG,
+        REQUIRED_HOST_VARIABLE, REQUIRED_HOST_OPTION, ENVIRONMENT_BOOLEAN, ENVIRONMENT_COUNT,
+        ENVIRONMENT_TUPLE, UNREADABLE_FILE, FILE_PATHS_ONLY, PIPED_STDIN, TOO_FEW_SOURCES_ONE,
+        TOO_FEW_SOURCES, TOO_MANY_SOURCES_ONE, TOO_MANY_SOURCES, SOURCE_GONE, STDIN_GONE, EXCLUSIVE,
+        ONE_REQUIRED, TOGETHER, HOST_ONE_REQUIRED, CALLER_ONE_REQUIRED, CALLERS_ONE_REQUIRED, HOST_TOGETHER,
+        CALLER_TOGETHER, REQUIREMENT_ONE, REQUIREMENT, HOST_REQUIREMENT_ONE, HOST_REQUIREMENT,
+        CALLER_REQUIREMENT_ONE, CALLER_REQUIREMENT, GROUP_SOURCE, TAKES_BOOLEAN, TAKES_COUNT, TAKES_IMPLIED,
+        TAKES_LIST, TAKES_LIST_OR_IMPLIED, TAKES_SCALAR, TAKES_TUPLE, TAKES_TUPLES, INCOMPLETE_OUTPUT,
+        UNKNOWN_FIELDS, NO_FIELDS_HELD, UNKNOWN_ROW_FIELDS, NO_ROW_FIELDS_HELD, FIELDS_NEED_OBJECTS_ARRAY,
+        FIELDS_NEED_OBJECTS_BOOLEAN, FIELDS_NEED_OBJECTS_NULL, FIELDS_NEED_OBJECTS_NUMBER,
+        FIELDS_NEED_OBJECTS_STRING, ONE_RECORD, RECORD_COUNT, EXPECTED_INTEGER, EXPECTED_INTEGER_MIN,
+        EXPECTED_PATH, EXPECTED_READABLE_FILE, EXPECTED_READABLE_FOLDER, EXPECTED_READABLE_PATH,
+        EXPECTED_WRITABLE_FILE, EXPECTED_WRITABLE_FOLDER, EXPECTED_WRITABLE_PATH, QUOTED, QUOTED_FROM, PAIR,
+        LIST, COMMAND_SUBJECT, ROOT_SENTENCE, ROOT_SUBJECT, OPTION_SUBJECT, OPTION_SUBJECT_FROM,
+        ARGUMENT_SUBJECT, SUBJECT_AT
+    ]
+}

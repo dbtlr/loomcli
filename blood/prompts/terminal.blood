@@ -1,0 +1,344 @@
+/// The terminal a run asks at: reading keys in raw mode, and writing what the live regions show.
+///
+/// [[Keyboard]] reads and [[Stage]] writes. Everything that decides what to write is a plain function
+/// of the [[Scene]], so the layers here only carry bytes.
+namespace loom.prompts
+
+priv const HIDE_CURSOR: str = "\u{1b}[?25l"
+priv const SHOW_CURSOR: str = "\u{1b}[?25h"
+priv const PASTE_ON: str = "\u{1b}[?2004h"
+priv const PASTE_OFF: str = "\u{1b}[?2004l"
+
+/// What the terminal is and how this run may use it.
+pub struct Surface {
+    pub context: loom.views.Context
+    /// The terminal's own width, which `COLUMNS` can narrow for a view and never for the terminal.
+    pub columns: Option<u64> = .None
+    pub rows: Option<u64> = .None
+    /// Whether progress lines redraw in place.
+    pub redraws: bool = false
+}
+
+/// Everything a run shows at the bottom of its terminal, and the keys nobody has read yet.
+pub struct Scene {
+    priv screen: Screen
+    priv surface: Surface
+    priv keys: KeyQueue
+    priv trees: Vec<Tree> = []
+    priv next_tree: u64 = 1
+    priv seats: Vec<Seat> = []
+    /// How many captures are open, while which nothing is shown.
+    priv captures: u64 = 0
+    /// Whether the terminal is in raw mode, where a line feed only moves the cursor down.
+    priv raw: bool = false
+    /// Whether a question is open, which is the one to act on a signal.
+    priv asking: bool = false
+    /// Whether the operator ended the run.
+    priv cancelled: bool = false
+}
+
+priv fn empty_scene() -> Scene {
+    let context = loom.Screens.plain().err
+    Scene { screen: Screen.new(context.renderer, .None), surface: Surface { context }, keys: KeyQueue.new() }
+}
+
+priv fn fit(mut s: Scene, surface: Surface) {
+    s.surface = surface.clone()
+    s.screen.fit(surface.context.renderer, surface.columns)
+}
+
+pub shareable service Stage {
+    /// Changes the scene at the time given in nanoseconds, and writes the bytes `f` answers to stderr.
+    /// Nothing else is written between the two.
+    fn change(f: (mut Scene, u64) -> str) -> () fails { loom.Failure }
+    /// Writes `text` above the live regions by calling `write`.
+    fn above(text: str, write: () -> ()) -> ()
+    /// Waits for the time to pass, or for one of the signals, each given with what it is read from.
+    fn rest(signals: Vec<(i32, u8)>, ns: u64) -> Rested
+    fn exit(code: u8) -> ()
+}
+
+/// What ended a rest. `Cancelled` is the end of the work it ran beside.
+@derive(Copy, std.Eq, std.Show)
+pub enum Rested { Passed, Signal(u8), Cancelled }
+
+pub layer Stage.Live: Stage needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks } {
+    let state: std.sync.Shared<std.sync.Mutex<Scene>> = std.sync.Shared.new_mutex<Scene>(empty_scene())
+    fn change(f: (mut Scene, u64) -> str) -> () fails { loom.Failure } {
+        let gone = std.sync.Shared.with_mutex(state) { mut s =>
+            let text = f(mut s, std.sys.Clock.now())
+            !say(if s.raw { returned(text) } else { text })
+        }
+        if gone { fail loom.Failure { code: "closed-pipe", message: "", exit: 141 } }
+    }
+    fn above(text: str, write: () -> ()) -> () {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let (before, after) = s.screen.around(text)
+            let _ = say(before)
+            write()
+            let _ = say(if s.raw { returned(after) } else { after })
+        }
+    }
+    fn rest(signals: Vec<(i32, u8)>, ns: u64) -> Rested {
+        if !signals.is_empty() && (try await_signal(signals, ns)) is .Ok(found) { if found > 0 { return .Signal(found) } }
+        if signals.is_empty() && (try std.tasks.sleep(std.time.nanos(ns))).is_err() { return .Cancelled }
+        if std.tasks.scope_cancelled() { .Cancelled } else { .Passed }
+    }
+    fn exit(code: u8) -> () { std.sys.Process.exit(code) }
+}
+
+/// The signal that arrived in time, or 0.
+priv fn await_signal(signals: Vec<(i32, u8)>, ns: u64) -> u8 needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    for (fd, number) in signals { std.sys.Poll.register(mut p, fd, std.sys.Token { raw: number.to_u64() }, std.sys.Interest.of(.Readable))? }
+    let ready: Vec<std.sys.PollEvent> = []
+    let n = std.sys.Poll.wait(mut p, mut ready, .Some(ns))?
+    std.sys.Poll.close(mut p)?
+    if n > 0 { ready[0].token.raw.to_u8() } else { 0 }
+}
+
+/// Text for a terminal in raw mode: Blood's `raw_mode` also turns off the terminal's own habit of
+/// returning to the first column at a line feed.
+priv fn returned(text: str) -> str { text.replace("\r\n", "\n").replace("\n", "\r\n") }
+
+/// Changes the scene where a closed stderr is no reason to stop: what comes next says so itself.
+priv fn quietly(f: (mut Scene, u64) -> str) needs { Stage } {
+    if (try Stage.change(f)).is_err() { return }
+}
+
+/// Whether stderr took the bytes.
+priv fn say(text: str) -> bool needs { std.sys.Stdio } {
+    if text.is_empty() { return true }
+    (try std.sys.Stdio.write_err_bytes_no_sigpipe(text)).is_ok()
+}
+
+/// Writes what the run says above its live regions, so a note never lands inside one.
+pub layer Above: loom.Out needs { loom.Out, Stage } {
+    fn write(to: loom.Stream, text: str) -> () fails { loom.Failure } {
+        let screens = loom.Out.screens()
+        let captured = false
+        let raw = false
+        Stage.change() { mut s, _ =>
+            captured = s.captures > 0
+            raw = s.raw
+            ""
+        }?
+        // Stdout on another device moves nothing on this terminal.
+        if captured || (to == .Out && !screens.terminal) {
+            loom.Out.write(to, text)?
+            return
+        }
+        let shown = match to { .Out => screens.out.renderer.resolve(text), .Err => screens.err.renderer.resolve(text) }
+        let failed: Option<loom.Failure> = .None
+        Stage.above(shown) {
+            if (try loom.Out.write(to, if raw { returned(text) } else { text.clone() })) is .Err(f) { failed = .Some(f.clone()) }
+        }
+        if failed is .Some(f) { fail f.clone() }
+    }
+    fn capture() -> () {
+        quietly() { mut s, _ =>
+            s.captures += 1
+            ""
+        }
+        loom.Out.capture()
+    }
+    fn release() -> loom.Captured {
+        quietly() { mut s, _ =>
+            s.captures = less(s.captures, 1)
+            ""
+        }
+        loom.Out.release()
+    }
+    ..
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────────────────────────
+
+/// Raw mode, held while a question is open. Only the layer that opened it gives it up.
+pub linear struct Hold {
+    priv fd: Option<std.os.Fd>
+    priv mode: std.sys.TtyMode
+    /// One, or none where a test answers in place of a terminal.
+    priv poller: Vec<std.sys.Poller>
+    priv signals: Option<std.sys.SignalWatcher>
+}
+
+/// The signals a progress line listens for, and the descriptor and number of each.
+pub linear struct Watch { priv watchers: Vec<std.sys.SignalWatcher>, pub fds: Vec<(i32, u8)> }
+
+/// What ended a wait for keys.
+@derive(Copy, std.Eq, std.Show)
+pub enum Arrived {
+    Read
+    /// The time passed.
+    Nothing
+    /// The terminal is gone.
+    End
+    /// The run around the question is over.
+    Cancelled
+    Signal(std.sys.Signal)
+}
+
+@derive(Copy)
+pub struct Size { pub columns: Option<u64> = .None, pub rows: Option<u64> = .None }
+
+pub service Keyboard {
+    fn is_terminal(fd: i32) -> bool
+    /// The size of the terminal stderr is on.
+    fn size() -> Size
+    /// Enters raw mode. With `signals` it first takes those that would end the process in that mode,
+    /// and without it core has them already.
+    fn open(signals: bool) -> Hold fails { loom.Failure }
+    /// Waits for one read, for a signal or for the time to pass.
+    fn wait(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) -> Arrived fails { loom.Failure }
+    /// Leaves raw mode, and keeps the hold.
+    fn cook(h: Hold) -> ()
+    fn raw(h: Hold) -> ()
+    /// Leaves raw mode and hands the signals back, ahead of a close that has to wait.
+    fn leave(mut h: Hold) -> ()
+    /// Stops the process as Ctrl-Z does, and returns when it goes on.
+    fn stop() -> ()
+    /// Runs a program that takes the terminal over, with its output on stderr.
+    fn run(words: Vec<str>) -> std.sys.Exit fails { std.sys.IoError }
+    /// Takes the signals that end a run while progress lines show, each on its own so that which one
+    /// came can be told without reading it.
+    fn watch(on: bool) -> Watch
+    fn unwatch(move w: Watch) -> ()
+    /// Leaves raw mode for good, and answers what was typed and never read.
+    fn close(move h: Hold) -> std.bytes.Bytes
+}
+
+/// The signals that end a run.
+priv const WATCHED: [std.sys.Signal; 4] = [std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit]
+
+priv const KEYS: u64 = 1
+priv const SIGNALS: u64 = 2
+
+pub layer Keyboard.Live: Keyboard needs { std.sys.Stdio, std.sys.Fs, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Process } {
+    fn is_terminal(fd: i32) -> bool { std.sys.Stdio.is_tty(fd) }
+    fn size() -> Size {
+        let found: Option<std.sys.Winsize> = try terminal_size()
+        let .Some(w) = found else { return Size {} }
+        Size {
+            columns: if w.cols > 0 { .Some(w.cols.to_u64()) } else { .None }
+            rows: if w.rows > 0 { .Some(w.rows.to_u64()) } else { .None }
+        }
+    }
+    fn open(signals: bool) -> Hold fails { loom.Failure } {
+        hold_terminal(signals) catch { std.sys.IoError { .. } => fail loom.Failure.fatal("Interactive stdin has no setRawMode method.") }
+    }
+    fn wait(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) -> Arrived fails { loom.Failure } {
+        arrived(mut h, mut into, timeout) catch { std.sys.IoError { kind, .. } => fail loom.Failure.fatal(kind.message()) }
+    }
+    fn cook(h: Hold) -> () { if h.fd is .Some(fd) { if (try std.sys.Tty.restore(fd, h.mode)).is_err() { return } } }
+    fn raw(h: Hold) -> () { if h.fd is .Some(fd) { if (try std.sys.Tty.raw_mode(fd)).is_err() { return } } }
+    fn leave(mut h: Hold) -> () {
+        if h.fd is .Some(fd) { restore(fd, h.mode) }
+        let signals: Option<std.sys.SignalWatcher> = .None
+        match move std.mem.replace(mut h.signals, move signals) { .Some(w) => unwatch_one(move w), .None => () }
+    }
+    fn stop() -> () { if (try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTSTP)).is_err() { return } }
+    fn run(words: Vec<str>) -> std.sys.Exit fails { std.sys.IoError } {
+        std.sys.run_raw_inherit(
+            std.sys.RawCommand { argv: [std.bytes.Bytes.from_vec(std.bytes.of_str(w)) for w in words], cwd: "" },
+            std.sys.SpawnOptions { stdin: .Inherit, stdout: .Null, stderr: .Inherit, own_group: false, reset_sigpipe: true },
+        )?
+    }
+    fn watch(on: bool) -> Watch {
+        let w = Watch { watchers: Vec.new_linear<std.sys.SignalWatcher>(), fds: [] }
+        if on { for signal in WATCHED { watch_one(mut w, signal) } }
+        move w
+    }
+    fn unwatch(move w: Watch) -> () { end_watch(move w) }
+    fn close(move h: Hold) -> std.bytes.Bytes { let_go(move h) }
+}
+
+/// The terminal behind a standard stream. Taking descriptor 0 itself needs native code, and opening
+/// the device the stream is on gives another handle on the same terminal. After `su` that device
+/// belongs to someone else, and the process's own terminal still opens.
+priv fn open_terminal(stream: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    match move (try std.sys.Fs.open(stream, .Read)) {
+        .Ok(fd) => move fd
+        .Err(_) => std.sys.Fs.open("/dev/tty", .Read)?
+    }
+}
+
+priv fn shut(move fd: std.os.Fd) needs { std.sys.Fs } { if (try std.sys.Fs.close(move fd)).is_err() { return } }
+
+priv fn close_poller(mut p: std.sys.Poller) needs { std.sys.Poll } { if (try std.sys.Poll.close(mut p)).is_err() { return } }
+
+priv fn terminal_size() -> std.sys.Winsize needs { std.sys.Fs, std.sys.Tty } fails { std.sys.IoError } {
+    let fd = open_terminal("/dev/stderr")?
+    defer shut(move fd)
+    std.sys.Tty.winsize(fd)?
+}
+
+priv fn unwatch_one(move w: std.sys.SignalWatcher) needs { std.sys.Signals } { if (try std.sys.Signals.close(move w)).is_err() { return } }
+
+priv fn end_watch(move w: Watch) needs { std.sys.Signals } {
+    let Watch { watchers, fds } = move w
+    watchers.drain_with { move one => unwatch_one(move one) }
+}
+
+priv fn watch_one(mut w: Watch, signal: std.sys.Signal) needs { std.sys.Signals } {
+    match move (try std.sys.Signals.open([signal])) {
+        .Ok(one) => {
+            if std.sys.Signals.poll_fd(one) is .Some(fd) { w.fds.push((fd.raw_fd(), signal.number().to_u8())) }
+            w.watchers.push_linear(move one)
+        }
+        .Err(_) => ()
+    }
+}
+
+priv fn restore(fd: std.os.Fd, mode: std.sys.TtyMode) needs { std.sys.Tty } { if (try std.sys.Tty.restore(fd, mode)).is_err() { return } }
+
+priv fn hold_terminal(watches: bool) -> Hold needs { std.sys.Fs, std.sys.Tty, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let fd = open_terminal("/dev/stdin")?
+    errdefer shut(move fd)
+    // The signals are taken first, so none can end the process while the terminal is raw.
+    let signals = std.sys.Signals.open(if watches { WATCHED[..].to_vec() } else { [] })?
+    errdefer unwatch_one(move signals)
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: KEYS }, std.sys.Interest.of(.Readable))?
+    if std.sys.Signals.poll_fd(signals) is .Some(s) {
+        std.sys.Poll.register_fd(mut poller, s, std.sys.Token { raw: SIGNALS }, std.sys.Interest.of(.Readable))?
+    }
+    let mode = std.sys.Tty.raw_mode(fd)?
+    Hold { fd: .Some(move fd), mode, poller: [move poller], signals: .Some(move signals) }
+}
+
+priv fn arrived(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) -> Arrived needs { std.sys.Stdio, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let ready: Vec<std.sys.PollEvent> = []
+    while !h.poller.is_empty() {
+        let n = std.sys.Poll.wait(mut h.poller[0], mut ready, timeout)?
+        let keys = false
+        for e in ready {
+            if e.token.raw == KEYS { keys = true }
+            if e.token.raw != SIGNALS { continue }
+            if h.signals is .Some(w) { if std.sys.Signals.try_recv(w)? is .Some(s) { return .Signal(s) } }
+        }
+        if keys { return if std.sys.Stdio.read_in(mut into)? == 0 { .End } else { .Read } }
+        if n == 0 && std.tasks.scope_cancelled() { return .Cancelled }
+        if n == 0 && timeout.is_some() { return .Nothing }
+    }
+    .End
+}
+
+/// Entering or leaving raw mode drops input the process has not read, so it is read first: a key
+/// typed ahead answers the next question.
+priv fn let_go(move h: Hold) -> std.bytes.Bytes needs { std.sys.Stdio, std.sys.Fs, std.sys.Tty, std.sys.Poll, std.sys.Signals } {
+    let rest = std.bytes.Bytes.new()
+    // What cannot be read any more was not typed ahead.
+    if (try arrived(mut h, mut rest, .Some(0))).is_err() { rest.clear() }
+    let Hold { fd, mode, poller, signals } = move h
+    match move fd {
+        .Some(f) => {
+            restore(f, mode)
+            shut(move f)
+        }
+        .None => ()
+    }
+    for p in mut poller { close_poller(mut p) }
+    match move signals { .Some(w) => unwatch_one(move w), .None => () }
+    rest
+}

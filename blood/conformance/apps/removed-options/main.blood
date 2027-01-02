@@ -1,0 +1,100 @@
+/// An application that removes options from its plugins and from a set, and takes one of the released
+/// names for an option of its own.
+namespace removed_options
+
+@derive(loom.Command)
+enum App {
+    /// List the notes.
+    List(ListArgs)
+    /// Export the notes.
+    Export(Encodings)
+    /// Keep notes in a box.
+    Box(BoxCommand)
+}
+
+@derive(loom.Command)
+enum BoxCommand {
+    /// Open a box.
+    Open(OpenArgs)
+}
+
+@derive(loom.Command)
+struct ListArgs {
+    /// Search these fields.
+    fields: Option<str>
+}
+
+@derive(loom.Command)
+struct OpenArgs { @loom.Command(positional: true) name: str }
+
+@derive(loom.Command, Copy)
+@loom.Command(one_required: "json yaml", exclusive: "json yaml")
+struct Encodings {
+    /// Print JSON.
+    json: bool
+    /// Print YAML.
+    yaml: bool
+}
+
+@derive(loom.Command)
+struct Globals {
+    /// Choose the application mode.
+    @loom.Command(env: "STAMPS_MODE") mode: Option<str>
+}
+
+@derive(std.Json)
+struct Note { id: u64, title: str }
+
+impl loom.Row for Note {
+    fn text(row: Note, view: str, c: loom.views.Context) -> str { "${row.id} ${row.title}\n" }
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "removed"
+        g.version = "1.0.0"
+        g.root.description = "Show what removing an option leaves."
+        loom.Command.declare<App>(mut g.root)
+        g.add_global_options<Globals>("")
+        let _ = g.command_mut(["list"]) { mut c =>
+            c.result = .Some(loom.ResultNode { kind: .Rows, default: "list", piped: "list", views: [loom.ViewNode { name: "list" }] })
+        }
+        let _ = g.command_mut(["export"]) { mut c => let _ = c.edit(loom.edit("", "yaml").removed()) }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .List(a) => {
+                let mode = loom.own_options<Globals>(inv, "")?.mode ?? "none"
+                loom.info("mode $mode")?
+                loom.rows<Note>(inv) { mut out =>
+                    for (id, title) in [(1u64, "Groceries"), (2u64, "Ideas")] {
+                        if title.contains(a.fields ?? "") { out.push(Note { id, title: title.clone() })? }
+                    }
+                }?
+            }
+            .Export(_) => loom.print("exported")?
+            .Box(.Open(a)) => loom.print(a.name)?
+        }
+        .Done
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, Live, Stamps
+        loom.manifest.Plugin(loom.manifest.Settings {}), loom.format.Plugin(loom.format.Settings {})
+        loom.help.Plugin(loom.help.Settings { command: true })
+        loom.Edits([
+            loom.edit(loom.help.IDENTITY, "help").removed()
+            loom.edit(loom.format.IDENTITY, "fields").removed()
+            loom.edit(STAMPS, "audit").removed()
+            loom.edit(STAMPS, "mode").removed()
+            loom.edit(STAMPS, "cache").removed()
+            loom.edit(STAMPS, "limit").removed()
+            loom.edit(STAMPS, "group").removed()
+        ])
+    } {
+        loom.main_with_args()
+    }
+}

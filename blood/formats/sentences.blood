@@ -1,0 +1,99 @@
+/// What an operator is told about a configuration file that cannot be used. Each sentence has its id
+/// and its placeholders in one place.
+namespace loom.formats
+
+priv const REASON_DOES_NOT_EXIST: loom.Sentence = loom.Sentence { id: "config.reason.doesNotExist", english: "does not exist" }
+priv const REASON_COULD_NOT_BE_READ: loom.Sentence = loom.Sentence { id: "config.reason.couldNotBeRead", english: "could not be read" }
+priv const REASON_INVALID_JSON: loom.Sentence = loom.Sentence { id: "config.reason.invalidJson", english: "is not valid JSON" }
+priv const REASON_NOT_JSON_OBJECT: loom.Sentence = loom.Sentence { id: "config.reason.notJsonObject", english: "does not hold a JSON object" }
+priv const REASON_INVALID_TOML: loom.Sentence = loom.Sentence { id: "config.reason.invalidToml", english: "is not valid TOML" }
+priv const REASON_INVALID_YAML: loom.Sentence = loom.Sentence { id: "config.reason.invalidYaml", english: "is not valid YAML" }
+priv const REASON_NOT_YAML_MAPPING: loom.Sentence = loom.Sentence { id: "config.reason.notYamlMapping", english: "does not hold a YAML mapping" }
+priv const REASON_UNREAD_TOML: loom.Sentence = loom.Sentence { id: "config.reason.unreadToml", english: "is TOML, which this application does not read" }
+priv const REASON_UNREAD_YAML: loom.Sentence = loom.Sentence { id: "config.reason.unreadYaml", english: "is YAML, which this application does not read" }
+priv const REASON_AT: loom.Sentence = loom.Sentence { id: "config.reasonAt", english: "{reason} at line {line}, column {column}" }
+priv const FIX_UNREAD: loom.Sentence = loom.Sentence { id: "config.fix.unread", english: "Supply a {formats} file." }
+priv const FIX_NAMED_MISSING: loom.Sentence = loom.Sentence { id: "config.fix.named.doesNotExist", english: "Supply the path of an existing file." }
+priv const FIX_NAMED_UNREADABLE: loom.Sentence = loom.Sentence { id: "config.fix.named.couldNotBeRead", english: "Supply a file this process can read." }
+priv const FIX_NAMED_OBJECT: loom.Sentence = loom.Sentence { id: "config.fix.named.notJsonObject", english: "Write its settings as one JSON object." }
+priv const FIX_NAMED_MAPPING: loom.Sentence = loom.Sentence { id: "config.fix.named.notYamlMapping", english: "Write its settings as one YAML mapping." }
+priv const FIX_NAMED_SYNTAX: loom.Sentence = loom.Sentence { id: "config.fix.named.syntax", english: "Correct its syntax, or supply another file." }
+priv const FIX_FOUND_UNREADABLE: loom.Sentence = loom.Sentence { id: "config.fix.discovered.couldNotBeRead", english: "Make it readable, or remove it." }
+priv const FIX_FOUND_OBJECT: loom.Sentence = loom.Sentence { id: "config.fix.discovered.notJsonObject", english: "Write its settings as one JSON object, or remove it." }
+priv const FIX_FOUND_MAPPING: loom.Sentence = loom.Sentence { id: "config.fix.discovered.notYamlMapping", english: "Write its settings as one YAML mapping, or remove it." }
+priv const FIX_FOUND_SYNTAX: loom.Sentence = loom.Sentence { id: "config.fix.discovered.syntax", english: "Correct its syntax, or remove it." }
+priv const NAMED_FILE_ISSUE: loom.Sentence = loom.Sentence { id: "config.namedFileIssue", english: "File \"{file}\" {reason}. {fix}" }
+priv const SKIPPED_UNUSABLE: loom.Sentence = loom.Sentence { id: "config.skippedUnusable", english: "Skipped {file}: the file {reason}, so this run reads no configuration. {fix}" }
+priv const BROKEN_FILE_LINE: loom.Sentence = loom.Sentence { id: "config.brokenFileLine", english: "Configuration file {file} {reason}. {fix}" }
+
+/// Every sentence this package says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        REASON_DOES_NOT_EXIST, REASON_COULD_NOT_BE_READ, REASON_INVALID_JSON, REASON_NOT_JSON_OBJECT,
+        REASON_INVALID_TOML, REASON_INVALID_YAML, REASON_NOT_YAML_MAPPING, REASON_UNREAD_TOML,
+        REASON_UNREAD_YAML, REASON_AT, FIX_UNREAD, FIX_NAMED_MISSING, FIX_NAMED_UNREADABLE, FIX_NAMED_OBJECT,
+        FIX_NAMED_MAPPING, FIX_NAMED_SYNTAX, FIX_FOUND_UNREADABLE, FIX_FOUND_OBJECT, FIX_FOUND_MAPPING,
+        FIX_FOUND_SYNTAX, NAMED_FILE_ISSUE, SKIPPED_UNUSABLE, BROKEN_FILE_LINE
+    ]
+}
+
+priv fn Clause.phrase(c: Clause) -> loom.Phrase {
+    match c {
+        .DoesNotExist => REASON_DOES_NOT_EXIST.say()
+        .CouldNotBeRead => REASON_COULD_NOT_BE_READ.say()
+        .InvalidJson => REASON_INVALID_JSON.say()
+        .NotJsonObject => REASON_NOT_JSON_OBJECT.say()
+        .InvalidToml => REASON_INVALID_TOML.say()
+        .InvalidYaml => REASON_INVALID_YAML.say()
+        .NotYamlMapping => REASON_NOT_YAML_MAPPING.say()
+        .Unread { format: .Yaml } => REASON_UNREAD_YAML.say()
+        .Unread { .. } => REASON_UNREAD_TOML.say()
+    }
+}
+
+/// The clause and the place, such as `is not valid TOML at line 2, column 5`.
+priv fn Unusable.reason(u: Unusable) -> loom.Phrase {
+    let .Some(p) = u.at else { return u.clause.phrase() }
+    REASON_AT.say().holding("reason", u.clause.phrase()).with("line", "${p.line}").with("column", "${p.column}")
+}
+
+/// The same words in English.
+pub fn Unusable.text(u: Unusable) -> str { u.reason().text() }
+
+/// `readable` lists the extensions the application reads.
+priv fn unread_fix(readable: Vec<str>) -> loom.Phrase { FIX_UNREAD.say().with("formats", loom.shown(std.text.join(readable, " or "))) }
+
+/// The issue of a file the operator named, for the option that named it.
+pub fn Unusable.named(u: Unusable, file: str, readable: Vec<str>) -> loom.Phrase {
+    let fix = match u.clause {
+        .DoesNotExist => FIX_NAMED_MISSING.say()
+        .CouldNotBeRead => FIX_NAMED_UNREADABLE.say()
+        .NotJsonObject => FIX_NAMED_OBJECT.say()
+        .NotYamlMapping => FIX_NAMED_MAPPING.say()
+        .InvalidJson | .InvalidToml | .InvalidYaml => FIX_NAMED_SYNTAX.say()
+        .Unread { .. } => unread_fix(readable)
+    }
+    NAMED_FILE_ISSUE.say().with("file", loom.escape_controls(file)).holding("reason", u.reason()).holding("fix", fix)
+}
+
+/// What to do about a file the run found by itself. One that does not exist was never found.
+priv fn found_fix(clause: Clause, readable: Vec<str>) -> loom.Phrase {
+    match clause {
+        .DoesNotExist => loom.Phrase {}
+        .CouldNotBeRead => FIX_FOUND_UNREADABLE.say()
+        .NotJsonObject => FIX_FOUND_OBJECT.say()
+        .NotYamlMapping => FIX_FOUND_MAPPING.say()
+        .InvalidJson | .InvalidToml | .InvalidYaml => FIX_FOUND_SYNTAX.say()
+        .Unread { .. } => unread_fix(readable)
+    }
+}
+
+/// The warning for a file the run found and skips.
+pub fn Unusable.skipped(u: Unusable, file: str, readable: Vec<str>) -> loom.Phrase {
+    SKIPPED_UNUSABLE.say().with("file", loom.shown_whole(file)).holding("reason", u.reason()).holding("fix", found_fix(u.clause, readable))
+}
+
+/// The failure of a file the run found, when strict configuration is on.
+pub fn Unusable.strict_failure(u: Unusable, file: str, readable: Vec<str>) -> loom.Phrase {
+    BROKEN_FILE_LINE.say().with("file", loom.escape_controls(file)).holding("reason", u.reason()).holding("fix", found_fix(u.clause, readable))
+}

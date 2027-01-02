@@ -1,0 +1,244 @@
+/// Progress lines against what the Rust crate wrote for the same calls.
+namespace loom.prompts
+
+priv fn still(label: str) -> Progress { Progress { label: label.clone(), spinner: .Some(Spinner { frames: ["◐"], interval_ms: 3_600_000 }) } }
+
+priv fn open(inv: loom.Invocation, p: Progress) -> Line needs { Terminal } { open_progress(look(inv), p, style_of(inv)) }
+
+priv fn done(n: f64) -> Update { Update { completed: .Some(n) } }
+
+priv fn after_ms(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(ms)) }
+
+/// The four terminals each scenario was recorded on.
+priv fn places(scenario: str) -> Vec<(Place, str)> {
+    [
+        (Place { columns: 60 }, scenario.clone()), (Place { columns: 60, color: true }, "$scenario color")
+        (Place { columns: 60, env: [("ACCESSIBLE", "1")] }, "$scenario line"), (Place { columns: 18, rows: 6 }, "$scenario narrow")
+    ]
+}
+
+/// Whether a scenario writes what was recorded on each terminal.
+@inline
+priv fn assert_recorded(scenario: str, act: (loom.Invocation) -> () fails E) -> () needs { Bench } fails { E } {
+    for (p, name) in places(scenario) {
+        let inv = at(p)
+        act(inv)?
+        assert recorded(.Ok("")) == golden(name)
+    }
+}
+
+test "a bar counts, and a note lands above it" {
+    provide { Bench } {
+        assert_recorded("progress bar") { inv =>
+            let line = open(inv, Progress { total: .Some(10.0), ..still("Fetching records") })
+            after_ms(1500)
+            line.update(done(6.0))
+            loom.info("lane line")?
+            line.end(.Some("Fetched 10 records"))?
+        }
+    }
+}
+
+test "each end leaves its own line, once" {
+    provide { Bench } {
+        assert_recorded("progress ends") { inv =>
+            for label in ["Ended", "Failed", "Skipped", "Warned", "Cleared"] {
+                let line = open(inv, still(label))
+                match label {
+                    "Ended" => line.end()?
+                    "Failed" => line.fail(.Some("It failed"))?
+                    "Skipped" => line.skip()?
+                    "Warned" => line.warn()?
+                    _ => line.clear()?
+                }
+                line.update(Update { label: .Some("Too late") })
+                line.end(.Some("Too late"))?
+            }
+        }
+    }
+}
+
+test "two lines redraw together" {
+    provide { Bench } {
+        assert_recorded("progress two lines") { inv =>
+            let above = open(inv, still("Above"))
+            let below = open(inv, Progress { total: .Some(4.0), ..still("Below") })
+            above.update(done(1204.0))
+            below.update(done(1.5))
+            above.end()?
+            below.end()?
+        }
+    }
+}
+
+test "a log shows its newest rows, and a failure keeps it" {
+    provide { Bench } {
+        assert_recorded("progress log") { inv =>
+            let line = open(inv, Progress { log_rows: 2, log_limit: 3, ..still("Building") })
+            line.log("one\ntwo\tx\rTWO\nthree")
+            line.update(Update {})
+            line.log("four \u{1b}[31mred\u{1b}[0m and a row that is wider than the narrow terminal, and then some")
+            line.update(Update {})
+            line.fail()?
+            let quiet = open(inv, still("Quiet"))
+            quiet.log("gone")
+            quiet.end()?
+        }
+    }
+}
+
+test "tasks draw under their line and end with it" {
+    provide { Bench } {
+        assert_recorded("progress tree") { inv =>
+            let root = open(inv, still("Release"))
+            let build = root.task(still("Build"))
+            let compile = build.task(Progress { total: .Some(4.0), ..still("Compile") })
+            let publish = root.task(Progress { log_rows: 3, ..still("Publish") })
+            publish.log("uploading\nhashing")
+            compile.update(Update { completed: .Some(3.0), label: .Some("Compile the crates") })
+            compile.end()?
+            build.warn(.Some("Built with warnings"))?
+            publish.clear()?
+            let last = root.task(still("Tag"))
+            last.update(Update {})
+            root.end()?
+        }
+        assert_recorded("progress kept tree") { inv =>
+            let root = open(inv, Progress { keep_tasks: true, ..still("Release") })
+            let build = root.task(still("Build"))
+            build.log("a\nb")
+            build.fail()?
+            let _ = root.task(still("Publish"))
+            root.skip()?
+        }
+    }
+}
+
+test "an estimate states a rate and the time left" {
+    provide { Bench } {
+        assert_recorded("progress estimate") { inv =>
+            let line = open(inv, Progress { total: .Some(100.0), estimate: true, unit: "files", ..still("Copying") })
+            for n in [0.0f64, 5.0, 20.0, 21.0] {
+                line.update(done(n))
+                after_ms(700)
+            }
+            after_ms(61_000)
+            line.update(done(22.0))
+            line.end()?
+        }
+    }
+}
+
+test "lines share a short terminal, and a spinner turns" {
+    provide { Bench } {
+        let inv = at(Place { columns: 40, rows: 5 })
+        let a = open(inv, still("One"))
+        a.log("1\n2\n3\n4\n5")
+        a.update(Update {})
+        let b = open(inv, still("Two"))
+        b.log("6\n7\n8\n9")
+        b.update(Update {})
+        a.update(Update {})
+        for n in 0..3 { b.task(still("t$n")).end()? }
+        a.end()?
+        b.end()?
+        assert recorded(.Ok("")) == golden("progress short terminal")
+        let turning = at(Place {})
+        let line = open(turning, Progress { label: "Spinning", spinner: .Some(Spinner { frames: ["a", "b", "c"], interval_ms: 100 }) })
+        for _ in 0..4 {
+            after_ms(100)
+            Stage.change() { mut s, now => spin(mut s, line.tree, now) }?
+        }
+        line.end()?
+        assert recorded(.Ok("")) == golden("progress spins")
+    }
+}
+
+test "a question holds the lines still until it is answered" {
+    provide { Bench } {
+        let inv = at(Place { columns: 60 })
+        let line = open(inv, still("First"))
+        ScriptControl.play(keys(["y\r"]))
+        let said = text<str>(inv, Text { message: "Continue" })?
+        loom.info("said")?
+        line.end(.Some(said))?
+        assert recorded(.Ok("")) == golden("progress under a question")
+    }
+}
+
+priv fn second_line(inv: loom.Invocation) -> u64 needs { Bench } fails { loom.Failure } { progress<u64>(inv, still("Second")) { _ => 7 }? }
+
+test "a line closes however its work ends" {
+    provide { Bench } {
+        let inv = at(Place { columns: 60 })
+        let n: u64 = progress<u64>(inv, still("First")) { _ => second_line(inv)? }?
+        assert n == 7
+        assert shown().ends_with("✔ Second · 0.0s\n◐ First · 0.0s\r\u{1b}[J✔ First · 0.0s\n")
+        let failing = at(Place { columns: 60 })
+        let failed = try progress<()>(failing, still("First")) { _ => fail loom.Failure.fatal("It failed.") }
+        assert failed is .Err(f) && f.message == "It failed."
+        assert shown() == "◐ First · 0.0s\r\u{1b}[J✘ First · 0.0s\n"
+        let ended = at(Place { columns: 60 })
+        ScriptControl.play(keys(["\u{3}"]))
+        let cancelled = try progress<str>(ended, still("Waiting")) { _ => text<str>(ended, Text { message: "Name" })? }
+        assert cancelled is .Err(f) && f.exit == 130
+        assert shown().ends_with("\r\u{1b}[J■ Waiting (cancelled)\n")
+        // The last end wins over the one the scope would add.
+        let early = at(Place { columns: 60, env: [("TERM", "dumb")] })
+        progress<()>(early, still("Checking")) { line => line.warn(.Some("Checked 2 of 3"))? }?
+        assert shown() == "ℹ Checking\n⚠ Checked 2 of 3\n"
+    }
+}
+
+/// An application that adds nothing.
+priv layer Bare: loom.App {
+    fn declare(mut g: loom.Graph) -> () {}
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+test "the application's style reaches every line" {
+    provide { Bench } {
+        let inv = at(Place { columns: 60 })
+        let style = Style { spinner: Spinner { frames: ["⠋", "⠙"], interval_ms: 90 }, bar: Bar { complete: "#", incomplete: "-" } }
+        provide { Bare, ProgressStyle(style) } { loom.App.declare(mut inv.graph) }
+        let line = open(inv, Progress { label: "Counting", total: .Some(4.0) })
+        line.update(done(1.0))
+        line.clear()?
+        assert shown().contains("⠋ Counting ##-------- 1/4 · 0.0s")
+        assert style_of(inv).spinner.interval_ms == 90
+    }
+}
+
+priv fn row(completed: Option<f64>, total: Option<f64>, elapsed_ms: u64) -> str {
+    let c = loom.Screens.plain().err
+    c.renderer.plain((LineFrame { state: .Running, label: "Work", completed, total, frame: "*", bar: Bar { complete: "#", incomplete: "-" }, elapsed_ms }).render(c))
+}
+
+test "counts, times and shares read as the reference's" {
+    assert row(.Some(1.0), .Some(3.0), 0) == "* Work ###------- 1/3 · 0.0s"
+    assert row(.Some(12.0), .Some(10.0), 0) == "* Work ########## 12/10 · 0.0s"
+    assert row(.Some(0.0), .Some(0.0), 0) == "* Work ########## 0/0 · 0.0s"
+    assert row(.Some(1.5), .Some(4.5), 0) == "* Work ###------- 33% · 0.0s"
+    assert row(.None, .Some(5.0), 0) == "* Work ---------- 0/5 · 0.0s"
+    assert row(.None, .None, 59_999) == "* Work · 59.9s"
+    assert row(.None, .None, 65_999) == "* Work · 1m 05s"
+    assert row(.None, .None, 3_779_999) == "* Work · 1h 02m"
+    assert row_shares(8, [5, 5]) == [4, 4] && row_shares(19, [5, 5, 5, 5, 5]) == [4, 4, 4, 4, 3] && row_shares(4, [1, 5]) == [1, 3]
+    assert row_shares(7, [5, 0, 5]) == [4, 0, 3] && row_shares(20, [2, 5, 1]) == [2, 5, 1] && row_shares(8, [5, 5, 1]) == [4, 3, 1] && row_shares(5, []) == []
+}
+
+test "each step of a line is an event for a host that watches, in plain words" {
+    provide { Bench } {
+        let inv = at(Place { terminal: false })
+        loom.Out.watch(true)
+        progress<()>(inv, Progress { label: loom.style.new().bold().apply("Fetching"), total: .Some(2.0) }) { line =>
+            line.update(Update { completed: .Some(1.0) })
+            let task = line.task(Progress { label: "one" })
+            task.skip(.Some("none"))?
+        }?
+        loom.Out.watch(false)
+        let seen: Vec<str> = []
+        while loom.Out.next_progress() is .Some(p) { seen.push("${p.state} ${p.label} ${p.completed ?? -1.0}/${p.total ?? -1.0}") }
+        assert std.text.join(seen, "\n") == "ProgressState.Started Fetching 0.0/2.0\nProgressState.Updated Fetching 1.0/2.0\nProgressState.Started one -1.0/-1.0\nProgressState.Skipped none -1.0/-1.0\nProgressState.Ended Fetching 1.0/2.0"
+    }
+}

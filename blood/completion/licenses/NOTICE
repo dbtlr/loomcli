@@ -1,0 +1,167 @@
+loom.completion
+
+This package includes software from Cobra. The four ported scripts named below stay
+under the Apache License, Version 2.0, and every other file is under the MIT License
+in the repository LICENSE.
+
+Cobra
+Copyright 2013-2023 The Cobra Authors
+Licensed under the Apache License, Version 2.0.
+A copy of the License is in licenses/cobra-LICENSE.txt, and at
+http://www.apache.org/licenses/LICENSE-2.0
+Source: https://github.com/spf13/cobra at commit adbc8813901bba65827259daa8e22ff94ec1f30e
+
+The Bash, Zsh, Fish, and PowerShell completion scripts the package prints, in
+template_bash.blood, template_zsh.blood, template_fish.blood, and
+template_powershell.blood, are ported from these Cobra files:
+
+- bash_completionsV2.go
+- zsh_completions.go
+- fish_completions.go
+- powershell_completions.go
+
+Changes made to the Cobra scripts:
+
+- Every eval is removed. The program is called with an argument array, so a
+  typed word reaches it as its characters and pressing Tab never runs it.
+- Every construct that expands an operand is removed, Bash's compgen -W
+  included. Offered words are filtered by string comparison.
+- Quoting is removed without evaluation or expansion: by a string-only decoder
+  in the Bash script, written for Bash 3.2, by the (Q) flag in Zsh, and in
+  Fish by its own tokenizer (commandline -opc) for the words before the cursor
+  and by string unescape --style=script for the word under it. When the word
+  under the cursor holds an unclosed quote, the script offers nothing and does
+  not call the program.
+- The request carries every word before the cursor and the word under it, cut
+  at the cursor, so no empty word is appended afterward.
+- A nonzero exit, or an answer whose last line is not ":" followed by decimal
+  digits, offers nothing. An error directive offers nothing, file names
+  included.
+- ActiveHelp handling is removed, including the ActiveHelp environment variable
+  on the Fish and PowerShell requests.
+- The application name enters a script only as data: as a single-quoted string
+  in the shell's own quoting, as the suffix of function and variable
+  identifiers in which
+  every character outside A-Z, a-z, and 0-9 is encoded by its code point, and
+  in the Zsh #compdef line and autoload check as it is.
+- Offered values already carry the option's lead, such as --format=, so no
+  script adds a flag prefix, and the Bash script no longer trims the current
+  word after "=".
+- The Bash script's dequoter reads $'...' as a "$" and a single-quoted string,
+  so such a word reaches the program with its escapes undecoded. Nothing in it
+  is evaluated.
+- Bash escapes every offered word with printf %q, and every "~" too, which the
+  printf of Bash 3.2 leaves bare and Bash expands after "=" or ":" in a word
+  shaped like an assignment. With several matches each entry holds its
+  word escaped, so the common prefix readline inserts is escaped text, and the
+  list shows the escaped words.
+- Bash calls no compgen -f or compgen -d, because in a completion Bash 3.2
+  expands the directory part of their word. Where it lists file names itself,
+  the script lists them by pathname expansion of the dequoted word with only a
+  trailing "*" unquoted, so nothing typed is expanded or run and a $HOME or "~"
+  in the word is never rewritten. It escapes each name itself rather than
+  setting -o filenames.
+- Bash without the bash-completion package builds its words from COMP_WORDS the
+  way _get_comp_words_by_ref -n =: does.
+- Bash honors directives 8 and 16 with that file listing and a string
+  comparison of file extensions, with or without the bash-completion package,
+  rather than through _filedir, and turns default file completion off under
+  both where compopt exists, so no other file name is offered.
+- Bash without compopt, such as Bash 3.2, registers without -o default, so an
+  error or a failed call never falls through to file names. The script
+  completes file names itself with that file listing, only when the directive
+  allows files and no word was offered. Bash with compopt keeps Cobra's
+  registration.
+- Zsh no longer splits words with ${=...} and passes _describe its arguments as
+  an array.
+- Zsh escapes "\" and then ":" in each word and description it passes to
+  _describe, which reads a backslash as an escape.
+- Zsh sends $PREFIX, the word under the cursor cut at the cursor, rather than
+  the whole word under the cursor.
+- Zsh names its completion function _loom_<identifier> and its debug function
+  __loom_<identifier>_debug, so no application name shadows a completion system
+  function such as _describe, _files, or _arguments. The file still runs the
+  function when compinit autoloads it as _<name>.
+- Zsh calls no _files or _path_files, because both expand the folder part of
+  the typed word. It lists file names itself: the folder part moves to IPREFIX
+  and is inserted as typed, its quoting is removed with (Q), and it is listed
+  by a glob of the quoted folder with only a trailing "*" live, so nothing
+  typed is expanded or run. Only a leading "~/" is read as the home folder,
+  and only the last path component is matched. Each name is quoted with
+  compquote, which escapes a leading "~" or "=" too, and offered with
+  compadd -Q -f and the name as its display, with the operator's styles for the
+  files or directories tag read through _description. Directive 0 offers every
+  name, directive 16 the folders, and directive 8 the folders and the names
+  that end in an offered extension, compared as strings.
+- Fish filters by prefix with a string comparison, keeps trailing empty lines
+  in the answer, and offers nothing rather than file names after an error. Fish
+  honors directives 8 and 16 by listing the names that start with the typed
+  word through its own expansion of a variable, which expands nothing the word
+  holds, rather than completing every file name.
+- Under directives 8 and 16, every script reads a first answer word that starts
+  with - as the lead of a value attached to its option, such as --config= or
+  -c, lists the file names for the rest of the word, and inserts each behind
+  the lead. No answer word names a folder to list in, so the handling of one
+  under directive 16 is removed.
+- Under directive 0, the Bash, Zsh, Fish, and PowerShell scripts read a first
+  answer word that starts with - as such a lead too, because no Command name
+  starts with -, list every file name for the rest of the word with the same
+  listing, and insert each behind the lead, rather than listing file names
+  for the whole word, which starts with the lead and so matched none for a
+  short spelling's attached value.
+- Under directive 0 with no answer word, the Zsh and PowerShell scripts read a
+  word under the cursor that is -- and a name of ASCII letters, digits, _, .,
+  and - that starts with a letter or digit, or - and ASCII letters, followed by
+  = and nothing else, such as --path= or -p=, as such a lead, compared as text,
+  and list every name that does not start with . behind it, rather than listing
+  file names for the whole word, which matched none.
+- Directive numbers are written as literals, and comments are adjusted.
+- PowerShell's Invoke-Expression is removed. The program is resolved with
+  Get-Command, an application alone off Windows. On Windows it is called
+  through & with an argument array. On PowerShell 7 off Windows, & expands a
+  "~" and a wildcard in every word an array passes to a program, so there the
+  script starts the program through ProcessStartInfo with each word in its
+  ArgumentList, reads its output as UTF-8, and reads its stderr to the end and
+  discards it. A program that resolves to a .bat or .cmd file is never called,
+  because cmd.exe reads its arguments again as commands, and offers nothing.
+- The PowerShell completer registers with -Native and reads its request from
+  the elements of the command PowerShell's parser hands it, placed by their
+  offsets: a constant string passes its value, any other element, such as a
+  variable or a subexpression, the text typed, and the word under the cursor
+  is its text cut at the cursor and read again by the parser, which runs
+  nothing. A word that does not parse, such as one holding an unclosed quote,
+  offers nothing.
+- PowerShell's parser splits a bare word that starts with one - at its first
+  ., so -pnotes. reaches the completer as the parameter -pnotes and a touching
+  ".". The PowerShell script reads a word under the cursor that starts with .
+  and touches the parameter before it, judged by their offsets, as one word
+  with that parameter: the parameter as typed, and the touching part read as
+  any word under the cursor is, so -pnotes.` j reads as "-pnotes. j".
+  PowerShell replaces only the part after the parameter, so each word is
+  inserted without the parameter and with the rest single-quoted, as in
+  -pnotes'.txt', which a program receives as one word.
+- On Windows, under Legacy argument passing, which Cobra detected to pass an
+  empty last word, the PowerShell script escapes every word: an empty word as "", and
+  each " with a backslash, the backslashes before it doubled. The Windows
+  style counts as Legacy for the files and commands PowerShell passes Legacy
+  arguments to.
+- On Windows, the PowerShell script reads the program's output as UTF-8 and
+  restores the last exit code after the call. A failure of any kind, an error directive, or
+  a directive that allows no files with no word offered returns one empty
+  string, which keeps PowerShell from completing file names.
+- The PowerShell script filters by an ordinal string comparison rather than
+  -like, removes the directive line by its position, and no longer handles a
+  flag with an equal sign. Its PSReadLine mode switch is removed: each word is
+  one CompletionResult whose text is the word, bare when it holds only ASCII
+  letters, digits, and - _ . / : = and does not start with one - and hold a .,
+  which PowerShell would split at that ., and otherwise single-quoted with each '
+  and each of U+2018 through U+201B written twice. After a parameter
+  PowerShell split from the word under the cursor, the text is the rest of the
+  word alone, always single-quoted, such as '.txt'. Its list text is the word
+  and its tooltip the description. A sole word takes a space after it, as in
+  Cobra's Complete mode, unless directive 2 is set; no description is written
+  into the text, and no other word takes a space.
+- The PowerShell script honors directives 8 and 16 by listing the folder that
+  the word under the cursor names, read literally, rather than completing every
+  file name.
+- Each script refuses an application name outside the portable name set.

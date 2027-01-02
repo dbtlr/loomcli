@@ -1,0 +1,245 @@
+/// What an operator reads. Each sentence is the reference's, and each value it repeats is escaped.
+///
+/// `command` is a whole `service` Command as it can be typed, which for a system service opens with
+/// `sudo` and names its options.
+namespace loom.service
+
+priv fn build_kind(b: loom.version.Build) -> str { if b is .Development { "a development build" } else { "a source build" } }
+
+priv fn not_distributed(name: str, b: loom.version.Build, next: str) -> str {
+    "${loom.shown(name)} is ${build_kind(b)}, so it cannot install a service that would outlive it. Build it with loom build, then $next"
+}
+
+priv fn home_not_absolute(name: str) -> str {
+    "${loom.shown(name)} cannot find its service unit because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
+}
+
+priv fn no_manager(name: str, platform: str) -> str {
+    "${loom.shown(name)} cannot run a service on ${loom.shown(platform)}. Run it on Linux with systemd or macOS with launchd."
+}
+
+// ── A unit that install or uninstall leaves alone ───────────────────────────────────────────
+
+priv fn changed(name: str, path: str, command: str) -> str {
+    "${loom.shown_whole(path)} changed since ${loom.shown(name)} service install wrote it, so install leaves it alone. Remove it, then run ${loom.shown(command)} again."
+}
+
+priv fn irregular(path: str, command: str) -> str {
+    "${loom.shown_whole(path)} is not a regular file, so install leaves it alone. Remove it, then run ${loom.shown(command)} again."
+}
+
+priv fn unrecorded(name: str, path: str, command: str) -> str {
+    "${loom.shown_whole(path)} was not written by ${loom.shown(name)} service install, so install leaves it alone. Remove it, or uninstall it with whatever installed it, then run ${loom.shown(command)} again."
+}
+
+priv fn unrecorded_uninstall(name: str, path: str) -> str {
+    "${loom.shown_whole(path)} was not written by ${loom.shown(name)} service install, so uninstall leaves it alone. Remove it with whatever installed it."
+}
+
+priv fn unreadable_record(name: str, record: str, command: str) -> str {
+    "${loom.shown_whole(record)} cannot be read, so ${loom.shown(name)} will not change the files it lists. Remove it and the files it lists, then run ${loom.shown(command)} again."
+}
+
+priv fn owned_by_another(path: str, command: str) -> str {
+    "Cannot set the mode of ${loom.shown_whole(path)} because another account owns the file. Remove it or change its owner, then run ${loom.shown(command)} again."
+}
+
+// ── A value the unit cannot hold ────────────────────────────────────────────────────────────
+
+priv fn control_character(name: str, command: str) -> str {
+    "${loom.shown(name)} cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run ${loom.shown(command)} again."
+}
+
+priv fn variable_not_text(name: str, variable: str, command: str) -> str {
+    let v = loom.shown(variable)
+    "${loom.shown(name)} cannot write the value of $v into its service unit, because the value is not UTF-8. Set $v to a UTF-8 value, then run ${loom.shown(command)} again."
+}
+
+// ── The output ──────────────────────────────────────────────────────────────────────────────
+
+priv fn output_folder_blocked(folder: str, command: str) -> str {
+    "Cannot create the service output folder ${loom.shown_whole(folder)} because a file sits where a folder is needed. Remove or rename the file, then run ${loom.shown(command)} again."
+}
+
+priv fn output_folder_read_only(folder: str, command: str) -> str {
+    "Cannot create the service output folder ${loom.shown_whole(folder)} because the file system is read-only. Make the location writable, then run ${loom.shown(command)} again."
+}
+
+priv fn output_folder_unwritable(folder: str, command: str) -> str {
+    "Cannot create the service output folder ${loom.shown_whole(folder)} because you do not have permission to write or search there. Make the location writable and searchable, then run ${loom.shown(command)} again."
+}
+
+priv fn output_folder_changeable(name: str, folder: str) -> str {
+    "${loom.shown(name)} cannot keep its service output in ${loom.shown_whole(folder)}, because an account other than root can change that folder. Give the folder to root and let only root write to it, then run the command again."
+}
+
+priv fn output_not_owned(account: str, path: str) -> str {
+    "${loom.shown_whole(path)} is not a file that ${loom.shown(account)} owns. Remove it, then run the command again."
+}
+
+priv fn output_missing(path: str, command: str) -> str {
+    "${loom.shown_whole(path)} is missing, and only install creates it. Run ${loom.shown(command)}."
+}
+
+// ── A system service and its account ────────────────────────────────────────────────────────
+
+priv const ACCOUNT_ISSUE: str = "Expected an account name with no \"/\" or space that does not start with \"-\"."
+
+priv fn needs_root(name: str, child: str) -> str {
+    "${loom.shown(name)} cannot ${loom.shown(child)} a system service without root. Run the command again with sudo."
+}
+
+/// `option` is how an operator types the account, or `.None` when only the host can give it.
+priv fn account_missing(account: str, option: Option<str>) -> str {
+    let step = if option is .Some(o) { "name another one with ${loom.shown(o)}" } else { "choose another account through the host" }
+    "There is no account ${loom.shown(account)} that can run a service on this computer. Create the account, or $step."
+}
+
+priv fn account_cannot_run(name: str, account: str, path: str) -> str {
+    "${loom.shown(account)} cannot run ${loom.shown_whole(path)}. Install ${loom.shown(name)} in a folder every account can open, such as /usr/local/bin, then run the command again."
+}
+
+priv fn account_cannot_open(account: str, label: str, path: str) -> str {
+    let a = loom.shown(account)
+    "$a cannot open ${loom.shown_whole(path)}, which ${loom.shown(label)} runs from. Give $a access to that folder, then run the command again."
+}
+
+priv fn installed_as_system(label: str, command: str) -> str {
+    "${loom.shown(label)} is installed as a system service. Run ${loom.shown(command)}."
+}
+
+/// `system` is the Command that installs a system service, when an operator may have meant that.
+priv fn root_in_another_home(name: str, home: str, system: Option<str>) -> str {
+    let other = if system is .Some(c) { ", or run ${loom.shown(c)} for a system service" } else { "" }
+    "${loom.shown(name)} cannot install a user service as root in ${loom.shown_whole(home)}. Run the command again without sudo$other."
+}
+
+priv fn not_absolute_choice(what: str) -> str {
+    "Plugin \"$IDENTITY\" received a $what from the application's system choices that is not an absolute path. Return an absolute path."
+}
+
+// ── Programs ────────────────────────────────────────────────────────────────────────────────
+
+priv fn program_missing(name: str, program: str) -> str {
+    "${loom.shown(name)} cannot start ${loom.shown(program)}. Check that it is installed and that root can run it, then run the command again."
+}
+
+priv fn program_exited(call: str, code: u64) -> str { "${loom.shown(call)} exited with $code. Run it as root to see why." }
+
+priv fn exited(call: str, code: u64, report: str) -> str { "${loom.shown(call)} exited with $code. Run ${loom.shown(report)} to see why." }
+
+// ── What a Command did ──────────────────────────────────────────────────────────────────────
+
+priv fn wrote(path: str) -> str { "Wrote ${loom.shown_whole(path)}." }
+
+priv fn unchanged(path: str) -> str { "${loom.shown_whole(path)} is unchanged." }
+
+priv fn removed(path: str) -> str { "Removed ${loom.shown_whole(path)}." }
+
+priv fn gone(path: str) -> str { "${loom.shown_whole(path)} was already gone." }
+
+priv fn kept(name: str, path: str) -> str {
+    "Kept ${loom.shown_whole(path)} because it changed since ${loom.shown(name)} service install wrote it. Remove it yourself when it is no longer needed."
+}
+
+priv fn nothing_to_remove(label: str) -> str { "${loom.shown(label)} is not installed, so there is nothing to remove." }
+
+priv fn stopped(label: str) -> str { "Stopped ${loom.shown(label)}." }
+
+priv fn started(label: str, again: bool, pid: Option<u64>) -> str {
+    let verb = if again { "Restarted" } else { "Started" }
+    "$verb ${loom.shown(label)}${in_process(pid)}."
+}
+
+priv fn in_process(pid: Option<u64>) -> str { if pid is .Some(p) { " (pid $p)" } else { "" } }
+
+// ── The state of a service ──────────────────────────────────────────────────────────────────
+
+priv fn not_installed(label: str, system: bool, command: str) -> str {
+    let how = if system { " as a system service" } else { "" }
+    "${loom.shown(label)} is not installed$how. Run ${loom.shown(command)} first."
+}
+
+priv fn replaced_during_check(label: str, report: str, exit: Option<u64>) -> str {
+    let previous = if exit is .Some(code) { "exited with $code and " } else { "" }
+    "${loom.shown(label)} ${previous}restarted during the check. Run ${loom.shown(report)} to see why."
+}
+
+priv fn keeps_restarting(label: str, manager: str, report: str, exit: Option<u64>, command: str) -> str {
+    let code = if exit is .Some(c) { " with $c" } else { "" }
+    "${loom.shown(label)} started, then exited$code, and ${loom.shown(manager)} keeps restarting it. Run ${loom.shown(report)} to see why, or ${loom.shown(command)} to stop it."
+}
+
+priv fn not_running(label: str, state: str, report: str, exit: Option<u64>) -> str {
+    let previous = if exit is .Some(code) { "exited with $code and is now" } else { "is" }
+    "${loom.shown(label)} $previous ${loom.shown(state)}. Run ${loom.shown(report)} to see why."
+}
+
+priv fn check_stopped(label: str, state: str, command: str) -> str {
+    "${loom.shown(label)} is ${loom.shown(state)}. Run ${loom.shown(command)} to start it."
+}
+
+priv fn check_state(label: str, state: str, report: str) -> str {
+    "The state of ${loom.shown(label)} is ${loom.shown(state)}. Run ${loom.shown(report)} to see why."
+}
+
+priv fn no_session_to_start(label: str, verb: str) -> str {
+    "${loom.shown(label)} cannot ${loom.shown(verb)} because there is no login session. Log in to start it."
+}
+
+priv fn check_no_session(label: str) -> str {
+    "${loom.shown(label)} is not loaded because there is no login session. Log in to start it."
+}
+
+// ── Notes ───────────────────────────────────────────────────────────────────────────────────
+//
+// A note is data, so it holds no marked text. The text view escapes each one, and so does a failure
+// that says the same.
+
+priv fn plain(text: str) -> str { loom.escape_controls(text) }
+
+priv fn linger_note(label: str) -> str {
+    "Lingering is off, so ${plain(label)} stops when you log out. Run loginctl enable-linger to keep it running."
+}
+
+priv fn no_session_note(label: str) -> str { "There is no login session, so ${plain(label)} starts when you log in." }
+
+priv fn installed_as_system_note(label: str, command: str) -> str {
+    "${plain(label)} is installed as a system service. Run ${plain(command)} to check on it."
+}
+
+priv fn root_program_note(t: Target, path: str) -> str {
+    "An account other than root can change ${plain(path)}, so it can run a program of its own as root through ${plain(t.label)}. Install ${plain(t.name)} in a folder that root alone can change, such as /usr/local/bin, then run ${plain(t.command(.Install))} again."
+}
+
+/// The notes about a log name its folder, and `output` or `below` is the file that keeps it root's.
+priv fn log_unwritable_note(t: Target, account: str, path: str) -> str {
+    let a = plain(account)
+    "$a cannot write to ${plain(path)}, so ${plain(t.label)} keeps no log there. Create the folder ${plain(folder_of(path))} if it is missing, give $a write access to it, and move away any file already at that path."
+}
+
+priv fn log_beside_output_note(t: Target, path: str, output: str) -> str {
+    "${plain(t.label)} keeps no log at ${plain(path)}, because only root can change ${plain(folder_of(path))}, which holds its output, ${plain(output)}. Give the log a folder that does not hold the output."
+}
+
+priv fn log_above_log_note(t: Target, path: str, below: str) -> str {
+    "${plain(t.label)} keeps no log at ${plain(path)}, because only root can change ${plain(folder_of(path))}, which holds the folder of another log, ${plain(below)}. Give each log a folder that does not hold another's."
+}
+
+priv fn unreadable_note(manager: str, target: str, report: str, code: u64) -> str {
+    "${plain(manager)} could not report ${plain(target)} (exit $code). Run ${plain(report)} to see why."
+}
+
+priv fn system_service_only_note(label: str) -> str {
+    "${plain(label)} is installed as a system service. Use the system service manager to control it."
+}
+
+priv fn manager_missing_note(name: str, program: str) -> str {
+    let package = match program { "launchctl" => "launchd", "loginctl" | "systemctl" => "systemd", _ => program.clone() }
+    "${plain(name)} cannot find ${plain(program)}. Install ${plain(package)}, or run the command where it is available."
+}
+
+/// `child` is the Command that ended the read.
+priv fn timed_out_note(u: Unreadable, child: str) -> str {
+    "${plain(u.manager)} did not report ${plain(u.target)} within ${READ_LIMIT / 1000} seconds, so $child ended the call. Run ${plain(u.asked.explained())} to see why."
+}

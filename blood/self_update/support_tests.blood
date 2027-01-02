@@ -1,0 +1,233 @@
+/// A fake GitHub, an application `notes` and the machine it is installed on, for the suites beside it.
+/// Nothing here reaches a network, a program or the real home folder.
+namespace loom.self_update
+
+priv const BIN: str = "/home/me/.local/bin/notes"
+priv const RECORD: str = "/home/me/.local/state/notes/installation/install.json"
+priv const CACHE: str = "/home/me/.cache/notes/update.json"
+priv const ASSET: str = "notes-linux-x64"
+priv const OLD: str = "notes 1.4.2 binary\n"
+priv const ASSETS: str = "https://release-assets.example"
+priv const ACME: str = "https://github.com/acme/notes"
+
+/// 2026-08-18T12:00:00Z.
+priv const NOW: i64 = 1_787_054_400_000_000_000
+
+priv fn sha(text: str) -> str { std.enc.hex_str(std.crypto.sha256(text)) }
+
+/// The bytes the fake serves for a tag.
+priv fn binary(tag: str) -> str { "notes $tag binary\n" }
+
+priv fn redirect(from: str, to: str) -> http.StubRoute {
+    let headers = http.ClientHeaders.new()
+    headers.set("Location", to) ?? ()
+    http.StubRoute.ok(.Get, .Url { url: from.clone() }, 302, headers, [])
+}
+
+priv fn page(url: str, status: u16, body: str) -> http.StubRoute { http.StubRoute.text(.Get, .Url { url: url.clone() }, status, body) }
+
+/// A file of a release, which GitHub redirects to another host.
+priv fn hosted(repo: str, tag: str, file: str, body: str) -> Vec<http.StubRoute> {
+    [redirect("$repo/releases/download/$tag/$file", "$ASSETS/$tag/$file"), page("$ASSETS/$tag/$file", 200, body)]
+}
+
+priv fn release_with(repo: str, tag: str, asset: str, sums: str, body: str) -> Vec<http.StubRoute> {
+    let out = hosted(repo, tag, "SHA256SUMS", sums)
+    for r in hosted(repo, tag, asset, body) { out.push(r.clone()) }
+    out
+}
+
+priv fn release(tag: str) -> Vec<http.StubRoute> { release_with(ACME, tag, ASSET, "${sha(binary(tag))}  $ASSET\n", binary(tag)) }
+
+priv fn feed(repo: str, query: str, tags: Vec<str>) -> http.StubRoute {
+    let body = "<feed><link href=\"$repo/releases\"/>"
+    for t in tags { body.push("<entry><link href=\"$repo/releases/tag/$t\"/><content>&lt;a href=&quot;$repo/releases/tag/v99.0.0&quot;&gt;</content></entry>") }
+    page("$repo/releases.atom$query", 200, body)
+}
+
+priv fn latest(repo: str, tag: str) -> http.StubRoute { redirect("$repo/releases/latest", "$repo/releases/tag/$tag") }
+
+/// The routes in order, where the first that matches answers.
+priv fn routes(groups: Vec<Vec<http.StubRoute>>) -> Vec<http.StubRoute> {
+    let out: Vec<http.StubRoute> = []
+    for g in groups { for r in g { out.push(r.clone()) } }
+    out
+}
+
+/// A repository whose latest release is 1.5.0.
+priv fn usual() -> Vec<http.StubRoute> { routes([[latest(ACME, "v1.5.0")], release("v1.5.0"), release("v1.4.2"), release("v1.4.0")]) }
+
+priv fn released_facts(version: str) -> Facts {
+    Facts { build: .Distributed, version: version.clone(), repository: "acme/notes", asset: .Some(ASSET.clone()) }
+}
+
+/// What the installer script recorded for the old program.
+priv fn old_record() -> str { record_line(BIN, "sha256:${sha(OLD)}") }
+
+/// One run, and what it finds. Each starts from an empty disk unless it says otherwise.
+priv struct Scene {
+    line: str = "self-update"
+    facts: Facts = released_facts("1.4.2")
+    github: Vec<http.StubRoute> = usual()
+    env: Vec<(str, str)> = []
+    files: Vec<(str, str)> = []
+    /// What the record holds; empty for no record.
+    record: str = old_record()
+    program: str = "/home/me/.local/bin/notes"
+    terminal: bool = false
+    notices: bool = true
+    notice_env: str = ""
+    /// Whether the author's work fails.
+    broken_hook: bool = false
+    /// Whether a refresh can start.
+    starts: bool = true
+    now: i64 = NOW
+    /// Whether the disk is the one the scene before left.
+    goes_on: bool = false
+}
+
+priv struct Seen {
+    exit: u8
+    out: str
+    /// Each line of stderr, with the glyph and the space after it removed.
+    lines: Vec<str>
+    err: str
+    requests: Vec<str>
+    binary: str
+    record: str
+    cache: str
+    /// The names beside the program.
+    beside: Vec<str>
+    /// Each refresh that was started, as its folder and its words.
+    started: Vec<str>
+}
+
+/// The scene being played. A helper may not supply the plugin, so each test does, as
+/// `provide { Plugin(stage(Scene { .. })) } { play()? }`.
+shareable service Stage {
+    fn set(s: Scene) -> ()
+    fn scene() -> Scene
+    fn started(line: str) -> ()
+    fn starts() -> Vec<str>
+}
+
+struct Played { scene: Scene, starts: Vec<str> }
+
+layer Stage.Live: Stage {
+    let state: std.sync.Shared<std.sync.Mutex<Played>> = std.sync.Shared.new_mutex<Played>(Played { scene: Scene {}, starts: [] })
+    fn set(s: Scene) -> () { std.sync.Shared.with_mutex(state) { mut p => p = Played { scene: s.clone(), starts: [] } } }
+    fn scene() -> Scene { std.sync.Shared.with_mutex(state) { mut p => p.scene.clone() } }
+    fn started(line: str) -> () { std.sync.Shared.with_mutex(state) { mut p => p.starts.push(line.clone()) } }
+    fn starts() -> Vec<str> { std.sync.Shared.with_mutex(state) { mut p => p.starts.clone() } }
+}
+
+priv fn stage(s: Scene) -> Settings needs { Stage } {
+    Stage.set(s)
+    Settings { facts: s.facts.clone(), notices: s.notices, notice_env: s.notice_env.clone() }
+}
+
+/// The scene's program path, over a process that can start nothing.
+layer Running: std.sys.Process needs { std.sys.Process, Stage } {
+    fn self_path() -> str fails { std.sys.IoError } { Stage.scene().program }
+    ..
+}
+
+layer Noon: std.sys.Clock needs { std.sys.Clock, Stage } {
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: Stage.scene().now } }
+    ..
+}
+
+layer Recorder: Refresh needs { Stage } {
+    fn start(program: str, args: Vec<str>, folder: str) -> bool {
+        if Stage.scene().starts { Stage.started("$folder: $program ${std.text.join(args, " ")}") }
+        Stage.scene().starts
+    }
+}
+
+/// An author's work, which writes what it was given to stdout.
+layer Hook: AfterReplace needs { loom.Out, Stage } {
+    fn run(r: Replaced) -> () fails { loom.Failure } {
+        loom.print("${r.name} ${r.previous} ${r.current} ${r.path}")?
+        if Stage.scene().broken_hook { fail loom.Failure.fatal("The service did not restart.") }
+    }
+}
+
+/// Everything but the plugin and the network.
+layer Theatre = {
+    loom.testing.World, std.sys.Process.Test, std.sys.Clock.Fixed, Stage.Live, Running, Noon
+    Recorder, Hook, Notes, loom.display.Verbose
+}
+
+layer Notes: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        g.root.children = [loom.CommandNode { name: "add", action: true }, loom.CommandNode { name: "fail", action: true }]
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path == ["fail"] { fail loom.Failure.fatal("The note could not be added.") }
+        loom.success("Added note 12.")?
+        .Done
+    }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+priv fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = [e.name.clone() for e in std.sys.Fs.list(folder) ?? []]
+    out.sort()
+    out
+}
+
+priv fn without_glyphs(err: str) -> Vec<str> {
+    let out: Vec<str> = []
+    // A terminal shows a trace line faint, even without color.
+    for l in err.replace("\u{1b}[2m", "").replace("\u{1b}[22m", "").lines() {
+        let bare = l.trim()
+        let head = bare.find(" ") ?? 0
+        // A glyph is one character outside ASCII, and a plain word is never that.
+        out.push(if head > 1 && !std.text.is_ascii(bare[..head]) { bare[head + 1..].clone() } else { bare })
+    }
+    out
+}
+
+priv fn set_scene(s: Scene) needs { std.sys.Fs, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Env.Test.set("NO_COLOR", "1")
+    for (name, value) in s.env { std.sys.Env.Test.set(name, value) }
+    std.sys.Stdio.Capture.set_tty(s.terminal)
+    if s.goes_on { return }
+    for folder in ["/home", "/opt"] { std.sys.Fs.remove_tree(folder)? }
+    put(BIN, OLD)?
+    if !s.record.is_empty() { put(RECORD, s.record)? }
+    for (path, text) in s.files { put(path, text)? }
+}
+
+/// Plays the scene in memory.
+priv fn play() -> Seen
+    needs { loom.App, loom.System, http.ClientStubCtrl, Stage, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    let s = Stage.scene()
+    set_scene(s)?
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.clear_requests()
+    for r in s.github { http.ClientStubCtrl.add_route(r) }
+    http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 404 }))
+    let ran = loom.testing.run(s.line)
+    assert http.ClientStubCtrl.open_body_count() == 0
+    for (name, _) in s.env { std.sys.Env.Test.unset(name) }
+    Seen {
+        exit: ran.exit, out: ran.out.clone(), err: ran.err.clone(), lines: without_glyphs(ran.err)
+        requests: [r.url.clone() for r in http.ClientStubCtrl.requests()]
+        binary: text_at(BIN), record: text_at(RECORD), cache: text_at(CACHE)
+        beside: names_in("/home/me/.local/bin"), started: Stage.starts()
+    }
+}
+
+/// Whether a run left the program and its record alone, with nothing beside them.
+fn Seen.untouched(s: Seen) -> bool {
+    s.binary == OLD && s.record == old_record() && s.beside == ["notes"] && s.out == ""
+}

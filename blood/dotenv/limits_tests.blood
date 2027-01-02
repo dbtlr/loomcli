@@ -1,0 +1,12 @@
+/// Defaults nested in defaults.
+namespace loom.dotenv
+
+test "a deep nest of defaults is read once" {
+    let text = ""
+    for _ in 0..40_000 { text.push("$${A:-") }
+    text.push("x")
+    for _ in 0..40_000 { text.push("}") }
+    assert expand(text, .Unquoted) { _ => .None } == "x"
+    // A brace behind a backslash still opens nothing, so the first one after it closes the default.
+    assert expand("$${A:-\\$${B}}", .Unquoted) { _ => .None } == "$${B}"
+}

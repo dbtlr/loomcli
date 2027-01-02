@@ -1,0 +1,100 @@
+namespace loom.style
+
+/// What a view that returns wrapped text writes.
+fn wrapped_by(f: Facts, text: str, columns: u64) -> str fails { Error } {
+    let r = f.renderer()
+    r.resolve(r.wrap(text, .Some(columns))?)
+}
+
+fn wrapped(text: str, columns: u64) -> str fails { Error } { wrapped_by(Facts {}, text, columns)? }
+
+fn expanded_by(f: Facts, text: str) -> str {
+    let r = f.renderer()
+    r.resolve(r.expand_tabs(text))
+}
+
+test "a line takes as many words as fit" {
+    assert wrapped("aaa bbb ccc", 7)? == "aaa bbb\nccc"
+    assert wrapped("aaa bbb ccc", 6)? == "aaa\nbbb\nccc"
+    assert wrapped("see https://example.com/long now", 10)? == "see\nhttps://example.com/long\nnow"
+    assert wrapped("界界 界界", 8)? == "界界\n界界"
+    assert wrapped("中文文本没有空格", 2)? == "中文文本没有空格"
+}
+
+test "only a space between words breaks, and its run is dropped" {
+    assert wrapped("one two   three", 7)? == "one two\nthree"
+    assert wrapped("aaaa\tbbbb", 5)? == "aaaa\tbbbb"
+    assert wrapped("a\tb c", 9)? == "a\tb\nc"
+    assert wrapped("    abc", 2)? == "    abc"
+    assert wrapped("ab cd   ", 5)? == "ab\ncd   "
+}
+
+test "an inserted break matches its line's ending" {
+    assert wrapped("aa bb\r\ncc dd", 2)? == "aa\r\nbb\r\ncc\ndd"
+    assert wrapped("aaaa\nb c", 3)? == "aaaa\nb c"
+}
+
+test "padding and no-wrap frames are one unit" {
+    assert wrapped("${nowrap("a b")} c", 4)? == "a b\nc"
+    assert wrapped("${pad("a b", 6)?} c", 8)? == "a b    c"
+    assert wrapped("${pad("a b", 6)?} c", 7)? == "a b   \nc"
+    assert wrapped("${pad("x\ny z", 5)?} w", 7)? == "x    \ny z   w"
+    assert wrapped("${pad("x\ny z", 5)?} w", 6)? == "x    \ny z  \nw"
+}
+
+test "styles and links continue across a break" {
+    assert wrapped_by(colored(), red("aaa bbb"), 3)? == "\u{1b}[31maaa\nbbb\u{1b}[39m"
+    assert wrapped_by(linked(), "${LINK}aaa bbb$LINK_END", 3)? == "${LINK}aaa\nbbb$LINK_END"
+    assert wrapped_by(Facts { env: [("TERM", "linux")] }, "${Glyph.RadioOn} ab cd", 7)? == "(*) ab\ncd"
+}
+
+test "a wrap width is a positive safe integer" {
+    assert Facts {}.renderer().wrap("aaa bbb", .None)? == "aaa bbb"
+    for columns in [0u64, MAX_SAFE + 1] {
+        let .Err(e) = try wrapped("aaa bbb", columns) else { assert false; return }
+        assert "$e" == "Wrap width must be a positive safe integer."
+        assert (try wrap_plain("aaa bbb", columns)).is_err()
+    }
+}
+
+test "plain text wraps with its frames literal" {
+    assert wrap_plain("aaa bbb ccc", 7)? == "aaa bbb\nccc"
+    assert wrap_plain(nowrap("a b"), 1)? == nowrap("a b").replace(" ", "\n")
+}
+
+test "tabs expand from their own line's start" {
+    assert expanded_by(Facts {}, "ab\tc\r\nabcd\te") == "ab      c\r\nabcd    e"
+    assert expanded_by(Facts { env: [("TERM", "linux")] }, "${Glyph.RadioOn}\tb") == "(*)     b"
+    assert expanded_by(Facts {}, "x${pad("a\tb", 12)?}\tc") == "xa       b      c"
+    let link = "\u{1b}]8;;https://example.com/a\tb\u{1b}\\"
+    assert expanded_by(linked(), "${link}a\tb$LINK_END") == "${link}a       b$LINK_END"
+}
+
+test "split lines each stand alone" {
+    assert split_lines("a\r\n\nb\n") == ["a", "", "b"]
+    assert split_lines("") == [""]
+    assert split_lines(red("a\nb")) == [red("a"), red("b")]
+    assert split_lines("${LINK}a\nb") == ["${LINK}a$LINK_END", "${LINK}b$LINK_END"]
+    assert split_lines("\u{1b}[1ma\nb") == [wire("[\"style\",[]]", "\u{1b}[1ma"), wire("[\"style\",[]]", "\u{1b}[1mb")]
+    assert split_lines("\u{1b}]0;a\nb\u{7}c").len() == 1
+}
+
+test "a streamed message carries its state past finished lines" {
+    let r = styled().renderer()
+    let .Ready(c) = LineCarry.new().through("${LINK}\u{1b}[31m\u{1b}[32ma\n", r) else { assert false; return }
+    assert c.opening() == "\u{1b}[32m$LINK"
+    let .Ready(same) = c.through("plain\n", r) else { assert false; return }
+    assert same.opening() == c.opening()
+    assert LineCarry.new().through("\u{1b}]0;a\n", r) is .Wait
+    assert LineCarry.new().through("\u{e000}[\"style\",\n", r) is .Wait
+    assert LineCarry.new().through(new().token("missing").apply("a\n"), r) is .Stop
+}
+
+test "partial rows and sequences are found by position" {
+    assert unfinished_sequence("é\u{1b}[3") == .Some(2)
+    assert unfinished_sequence("é\u{1b}[3m").is_none()
+    assert controls_after_last_line("a\n\u{1b}[2K\u{1b}[1m") == "\u{1b}[2K"
+    assert controls_after_last_line("a\nb\u{1b}[2K") == ""
+    assert resolved_row_suffix("\u{1b}[1mabé\u{1b}[22m", 1, true) == RowSuffix { text: "bé", shown: 3 }
+    assert resolved_row_suffix("\u{1b}[1mabé\u{1b}[22m", 1, false) == RowSuffix { text: "bé\u{1b}[22m", shown: 3 }
+}

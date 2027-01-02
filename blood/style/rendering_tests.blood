@@ -1,0 +1,102 @@
+namespace loom.style
+
+fn shown(pairs: [(str, str)], tty: bool, policy: Policy = Policy {}) -> str {
+    let c = capabilities(variables(pairs), tty, policy)
+    "${c.color} ${c.modifiers} ${c.hyperlinks}"
+}
+
+test "automatic policy reads the environment and the terminal" {
+    assert shown([], false) == "false false false"
+    assert shown([], true) == "true true true"
+    assert shown([("TERM", "dumb")], true) == "false false true"
+    assert shown([("NO_COLOR", "0")], true) == "false true true"
+    assert shown([("NO_COLOR", "")], true) == "true true true"
+    assert shown([("FORCE_COLOR", "0")], false) == "true true false"
+    assert shown([("FORCE_COLOR", "3"), ("NO_COLOR", "1")], false) == "true true false"
+    assert shown([("CI", "true")], true) == "false false false"
+    assert shown([("CI", "true"), ("TRAVIS", "1")], true) == "true true false"
+    assert shown([("CI", "false")], true) == "true true true"
+}
+
+test "the operator's choice beats every other source of color" {
+    let on = Policy { color: .Some(.Always) }
+    assert shown([("FORCE_COLOR", "1")], true, on.chosen(.Some(.Never))) == "false true true"
+    assert shown([("NO_COLOR", "1")], false, Policy {}.chosen(.Some(.Always))) == "true false false"
+    assert on.chosen(.None) == on
+    assert shown([("FORCE_COLOR", "1")], true, on.plain()) == "false false false"
+    assert Policy.uncaptured(true) == Policy { color: .Some(.Never) }
+    assert Policy.uncaptured(false) == Policy {}
+}
+
+test "a later policy replaces only the fields it sets" {
+    let base = Policy { color: .Some(.Always), modifiers: .Some(.Always), terminal_controls: .Some(.Preserve) }
+    assert base.merged(Policy { color: .Some(.Auto) }) == Policy { color: .Some(.Auto), ..base }
+    assert base.merged(Policy {}) == base
+}
+
+test "depth follows the hints in order" {
+    for term in ["xterm-kitty", "xterm-ghostty", "wezterm"] { assert color_depth(variables([("TERM", term.clone())])) == .Truecolor }
+    for term in ["screen-256", "XTERM-256COLOR"] { assert color_depth(variables([("TERM", term.clone())])) == .Ansi256 }
+    assert color_depth(variables([("COLORTERM", "24bit")])) == .Truecolor
+    assert color_depth(variables([("TERM_PROGRAM", "Apple_Terminal")])) == .Ansi256
+    assert color_depth(variables([("TERM", "xterm")])) == .Ansi16
+    for version in ["3.4.1", "99999999999999999999999"] {
+        assert color_depth(variables([("TERM_PROGRAM", "iTerm.app"), ("TERM_PROGRAM_VERSION", version.clone())])) == .Truecolor
+    }
+    for version in ["2.9", "", "é3"] {
+        assert color_depth(variables([("TERM_PROGRAM", "iTerm.app"), ("TERM_PROGRAM_VERSION", version.clone())])) == .Ansi256
+    }
+}
+
+test "a CI log viewer sets the depth it renders" {
+    let term = ("TERM", "xterm-256color")
+    let github = capabilities(variables([term.clone(), ("CI", "1"), ("GITHUB_ACTIONS", "1")]), true, Policy {})
+    assert github.color && github.depth == .Truecolor
+    let gitlab = capabilities(variables([term.clone(), ("CI", "1"), ("GITLAB_CI", "1")]), true, Policy {})
+    assert gitlab.color && gitlab.depth == .Ansi16
+    let forced = capabilities(variables([term.clone(), ("CI", "1"), ("FORCE_COLOR", "1")]), true, Policy {})
+    assert forced.color && forced.depth == .Ansi256
+}
+
+test "COLUMNS only narrows, and only when it is a positive integer" {
+    for value in [" 60", "+60", "6e1", "0", "-5", "60.5", "", "9007199254740992", "99999999999999999999999999"] {
+        assert columns_variable(value).is_none()
+        assert columns(variables([("COLUMNS", value.clone())]), true, .Some(100)) == .Some(100)
+    }
+    assert columns_variable("9007199254740991") == .Some(MAX_SAFE)
+    assert columns(variables([("COLUMNS", "060")]), true, .Some(100)) == .Some(60)
+    assert columns(variables([("COLUMNS", "150")]), true, .Some(100)) == .Some(100)
+    assert columns(variables([("COLUMNS", "60")]), true, .None) == .Some(60)
+    assert columns(variables([("COLUMNS", "60")]), false, .Some(100)).is_none()
+    assert columns(variables([]), true, .Some(0)).is_none()
+}
+
+test "background sources settle in order" {
+    let ready = BackgroundSources { detects: true, terminals: true, colored: true }
+    let env = variables([("TERM", "xterm")])
+    assert background_before_query(ready, env) == .Query
+    assert background_before_query(BackgroundSources { choice: .Some(.Light), policy: .Some(.Dark), ..ready }, env) == .Settled(.Some(.Light))
+    assert background_before_query(BackgroundSources { policy: .Some(.Dark), stated: .Some(.Light), ..ready }, env) == .Settled(.Some(.Dark))
+    assert background_before_query(BackgroundSources { colored: false, ..ready }, env) == .Settled(.None)
+    assert background_before_query(ready, variables([("TERM", "linux")])) == .Settled(.Some(.Dark))
+    assert background_after_query(.Some(.Dark), variables([("COLORFGBG", "0;15")])) == .Some(.Dark)
+    assert background_after_query(.None, variables([("COLORFGBG", "0;default;15")])) == .Some(.Light)
+    assert color_fg_bg("15;0") == .Some(.Dark)
+    assert color_fg_bg("").is_none()
+}
+
+test "the terminal is asked only where it can answer" {
+    assert query_allowed(variables([("TERM", "xterm")]))
+    assert !query_allowed(variables([]))
+    for name in ["STY", "INSIDE_EMACS", "CI"] { assert !query_allowed(variables([("TERM", "xterm"), (name.clone(), "1")])) }
+}
+
+test "replies answer and everything else is typeahead" {
+    let light = read_replies(b"a\x1b]11;rgb:ffff/ffff/ffff\x1b\\b\x1b[?997;1n\x1b[?62;4cc")
+    assert light == Replies { answer: .Some(.Light), ended: true, typeahead: b"abc" }
+    assert read_replies(b"\x1b]11;rgb:0/0/0\x07").answer == .Some(.Dark)
+    assert read_replies(b"\x1b]11;rgb:bad\x07\x1b[?997;2n").answer == .Some(.Light)
+    assert read_replies(b"\x1b]11;rgb:ffff/ff") == Replies { answer: .None, ended: false, typeahead: b"\x1b]11;rgb:ffff/ff" }
+    assert read_replies(b"\x1b[?1c\x1b]11;rgb:f/f/f\x07").answer.is_none()
+    assert read_replies(b"") == Replies { answer: .None, ended: false, typeahead: [] }
+}

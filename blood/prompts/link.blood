@@ -1,0 +1,170 @@
+/// How a question stands for an input of its Command: what was supplied for it, and what to say when
+/// nothing was and the run cannot ask.
+namespace loom.prompts
+
+/// The input a question answers for: a local option or an argument of the routed Command, by name.
+///
+/// What was supplied for it is the answer Enter takes. In a run that cannot ask, it is the answer,
+/// and a missing one is reported as core reports any missing input.
+pub struct Link {
+    pub option: str = ""
+    pub argument: str = ""
+    /// Takes a supplied value without asking, at a terminal too.
+    pub skip_if_supplied: bool = false
+}
+
+/// What a question starts from.
+priv struct Linked {
+    /// The words supplied for the input, as they were typed.
+    words: Vec<str>
+    flag: Option<bool> = .None
+    supplied: bool = false
+    /// The words the input itself defaults to.
+    declared: Vec<str> = []
+    /// Whether what was supplied is the answer.
+    settled: bool = false
+}
+
+/// A question its author wrote wrong, which the run reports and does not ask.
+priv fn misasked(sentence: str, fix: str) -> loom.Failure { loom.Failure { code: "internal", message: "$sentence $fix" } }
+
+priv fn is_line_break(c: u32) -> bool { (c >= 0x0a && c <= 0x0d) || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+priv fn is_prose_line(text: str) -> bool {
+    let says = false
+    for c in text.chars() {
+        let u: u32 = c
+        if is_line_break(u) { return false }
+        if !std.text.is_whitespace(c) { says = true }
+    }
+    says
+}
+
+priv fn command_phrase(inv: loom.Invocation) -> str {
+    if inv.path.is_empty() { "the root Command" } else { "Command \"${inv.path[inv.path.len() - 1]}\"" }
+}
+
+/// Settles whether a question is asked, and with what.
+priv fn resolve(inv: loom.Invocation, run: Run, kind: Kind, message: str, link: Link) -> Linked fails { loom.Failure } {
+    if !is_prose_line(message) { fail misasked("A question message must be one nonempty line.", "Supply a one-line message.") }
+    if link.option.is_empty() && link.argument.is_empty() {
+        if run.interactive { return Linked { words: [] } }
+        let words: Vec<str> = [inv.graph.name.clone()]
+        for w in inv.path { words.push(w.clone()) }
+        fail loom.Failure { code: "interaction-unavailable", message: interaction_unavailable(message, std.text.join(words, " ")) }
+    }
+    let .Some(c) = inv.graph.at(inv.path) else { return Linked { words: [] } }
+    if !link.argument.is_empty() { return argument_of(inv, c, run, kind, message, link)? }
+    option_of(inv, c, run, kind, message, link)?
+}
+
+priv fn settle(l: Linked, asks: bool, skip: bool, missing: str) -> Linked fails { loom.Failure } {
+    if l.supplied && (!asks || skip) { return Linked { settled: true, ..l.clone() } }
+    if !asks { fail loom.Failure.invalid([loom.Issue { message: missing.clone() }]) }
+    l.clone()
+}
+
+priv fn words_in(default: Option<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = default else { return out }
+    if v is .Str(text) { return [text.clone()] }
+    for i in 0..v.len() { if v.at_view(i) is .Some(item) { if item is .Str(text) { out.push(text.clone()) } } }
+    out
+}
+
+priv fn text_words(words: Vec<Vec<u8>>) -> Vec<str> { [loom.display_word(w) for w in words] }
+
+priv fn argument_of(inv: loom.Invocation, c: loom.CommandNode, run: Run, kind: Kind, message: str, link: Link) -> Linked fails { loom.Failure } {
+    let name = link.argument
+    let about = "The question \"$message\" links argument \"$name\", which"
+    let .Some(at) = c.arguments.find_index({ a => a.name == name }) else {
+        fail misasked("$about ${command_phrase(inv)} does not declare.", "Link an argument of the routed Command.")
+    }
+    let a = c.arguments[at]
+    if kind == .Multiselect && (a.content || !a.variadic) {
+        fail misasked("$about is not a variadic string argument.", "Link a multiple string option or a variadic string argument.")
+    }
+    if kind != .Multiselect && (a.content || a.variadic || kind == .Confirm) {
+        fail misasked("$about is not a string argument that takes one value.", "Link a string option or argument that takes one value.")
+    }
+    let words: Vec<str> = []
+    for b in inv.parsed.arguments { if b.name == name { words = text_words(b.words) } }
+    let when = if run.interactive { "" } else { " when input is not interactive" }
+    let amount = if a.variadic { "at least one value" } else { "a value" }
+    let supplied = !words.is_empty()
+    settle(Linked { words, supplied, declared: words_in(a.default) }, run.interactive, link.skip_if_supplied, "Argument ${loom.quoted(name)} requires $amount$when. Supply a value for ${loom.quoted(name)}.")?
+}
+
+/// A local option by the name its own plugin gave it, and else by its public one.
+priv fn local_option(options: Vec<loom.OptionNode>, name: str) -> Option<u64> {
+    let own = options.find_index({ o => o.declared == name })
+    if own.is_some() { own } else { options.find_index({ o => o.name == name }) }
+}
+
+priv fn option_of(inv: loom.Invocation, c: loom.CommandNode, run: Run, kind: Kind, message: str, link: Link) -> Linked fails { loom.Failure } {
+    let name = link.option
+    let about = "The question \"$message\" links option \"$name\", which"
+    let .Some(at) = local_option(c.options, name) else {
+        if local_option(inv.graph.globals, name).is_some() {
+            fail misasked("The question \"$message\" links global option \"$name\".", "Link a local option of the routed Command.")
+        }
+        fail misasked("$about ${command_phrase(inv)} does not declare.", "Link a local option of the routed Command.")
+    }
+    let o = c.options[at]
+    let one_word = o.kind == .Text { words: 1 } || o.kind == .Text { words: 0 }
+    match kind {
+        .Confirm => if !(o.kind is .Boolean { .. }) { fail misasked("$about is not a Boolean option.", "Link a Boolean option.") }
+        .Multiselect => if !one_word || !o.multiple {
+            fail misasked("$about is not a multiple string option.", "Link a multiple string option or a variadic string argument.")
+        }
+        _ => if !one_word || o.multiple {
+            fail misasked("$about is not a string option that takes one value.", "Link a string option or argument that takes one value.")
+        }
+    }
+    let l = Linked { words: [], declared: words_in(o.default) }
+    for h in inv.parsed.options {
+        if h.global || h.name != o.name { continue }
+        for v in h.values {
+            match v {
+                .Word { bytes } => l.words.push(loom.display_word(bytes))
+                .Flag { value } => l.flag = .Some(value)
+                _ => ()
+            }
+        }
+    }
+    l.supplied = !l.words.is_empty() || l.flag.is_some()
+    // The operator can not answer for a value only the host supplies.
+    let asks = run.interactive && o.cli
+    settle(l, asks, link.skip_if_supplied, missing_option(inv, o, run.interactive))?
+}
+
+/// What core says of a missing option.
+priv fn missing_option(inv: loom.Invocation, o: loom.OptionNode, interactive: bool) -> str {
+    if !inv.caller_can_supply(o) {
+        let fix = if o.env.len() > 0 { "Set ${loom.quoted(o.env[0])} in the environment." } else { "Supply it through the application." }
+        return "Option ${loom.quoted(o.name)} is required. $fix"
+    }
+    let when = if interactive { "" } else { " when input is not interactive" }
+    let fix = if o.kind is .Boolean { polarity } {
+        let longs = o.longs()
+        if longs.is_empty() { "Supply ${loom.quoted(o.spelling())}." } else { "Supply ${std.text.join([loom.quoted(l) for l in longs], " or ")}." }
+    } else if o.multiple {
+        "Supply at least one value."
+    } else {
+        "Supply a value."
+    }
+    "Option ${loom.quoted(o.spelling())} is required$when. $fix"
+}
+
+/// One word as the type its input reads, or the sentence that says why it is not one.
+priv fn judged<T: loom.Value>(word: str) -> Result<T, str> {
+    match move (try loom.Value.read<T>(word)) {
+        .Ok(v) => .Ok(move v)
+        .Err(found) => .Err(if found.all.is_empty() { INVALID_ANSWER.clone() } else { found.all[0].message.clone() })
+    }
+}
+
+/// The value of a word core has already accepted.
+priv fn accepted<T: loom.Value>(word: str) -> T fails { loom.Failure } {
+    loom.Value.read<T>(word) catch { loom.Issues { all } => fail loom.Failure.invalid(all) }
+}

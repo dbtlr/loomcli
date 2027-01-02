@@ -1,0 +1,86 @@
+/// Why an operation stopped, and the sentences an operator reads about it.
+namespace loom.installation
+
+/// Why an operation did not finish. A refusal is not an error: it is an outcome, with nothing
+/// written.
+@derive(std.Show)
+pub enum Error {
+    /// The run was cancelled before its first change.
+    Cancelled
+    /// A failure the operator can correct. `kind` is what the host answered.
+    Told { kind: std.sys.IoKind, sentence: str }
+    /// A startup file a plugin should have judged with [[inspect_startup_file]] first.
+    Defect { sentence: str }
+    /// A host call that failed for a reason no sentence covers. A pending record it leaves is
+    /// recovered by the next run.
+    Io { error: std.sys.IoError }
+}
+
+/// The failure a run reports. A cancelled run ends silently, as its signal does.
+pub fn Error.failure(e: Error) -> loom.Failure {
+    match e {
+        .Cancelled => loom.Failure { code: "cancelled", message: "", exit: 130 }
+        .Told { sentence, .. } => loom.Failure.new("fatal", sentence.clone())
+        .Defect { sentence } => loom.Failure.new("internal", sentence.clone())
+        .Io { error } => loom.Failure.new("internal", "${shown_path(error.path)}: ${error.kind.message()}")
+    }
+}
+
+/// A path as a failure repeats it. A failure's sentence is marked text, so a path that holds one of
+/// the style library's own delimiters is escaped for that too.
+priv fn shown_path(path: str) -> str { loom.shown(path) }
+
+priv fn home_not_absolute(name: str) -> str {
+    "${loom.escape_controls(name)} cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
+}
+
+priv fn record_not_absolute(name: str, variable: str) -> str {
+    let v = loom.escape_controls(variable)
+    "${loom.escape_controls(name)} cannot find its installation record because $v is not an absolute path. Set $v to an absolute path, then run the command again."
+}
+
+priv fn program_not_text(name: str, program: [u8]) -> str {
+    "${loom.escape_controls(name)} cannot write the command that starts it, because the path of its program, ${loom.shown(loom.display_word(program))}, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again."
+}
+
+priv fn path_not_text(name: str, path: [u8]) -> str {
+    "${loom.escape_controls(name)} cannot use ${loom.shown(loom.display_word(path))}, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again."
+}
+
+priv fn startup_unreadable(path: str) -> str { "Startup file ${loom.quoted(path)} is one the process may not read." }
+
+priv fn startup_encoding(path: str) -> str { "Startup file ${loom.quoted(path)} is not in an encoding the module reads." }
+
+priv fn startup_changed(path: str) -> str { "Startup file ${loom.quoted(path)} changed while its line was added." }
+
+priv fn path_blocked(path: str) -> str {
+    "Cannot reach ${shown_path(path)} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again."
+}
+
+priv fn path_unreadable(path: str) -> str {
+    "Cannot read ${shown_path(path)} because you do not have permission to reach or read it. Make it readable, then run the command again."
+}
+
+priv fn path_unwritable(path: str) -> str {
+    "Cannot write ${shown_path(path)} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again."
+}
+
+priv fn path_read_only(path: str) -> str {
+    "Cannot write ${shown_path(path)} because the file system is read-only. Make the location writable, then run the command again."
+}
+
+priv fn path_dangling(path: str) -> str {
+    "Cannot reach ${shown_path(path)} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again."
+}
+
+priv fn folder_overtaken(path: str) -> str {
+    "Cannot write ${shown_path(path)} because another run changed the folder at the same time. Wait for that run to finish, then run the command again."
+}
+
+priv fn json_changed(path: str) -> str {
+    "Cannot change ${shown_path(path)} because it changed while it was being read. Run the command again."
+}
+
+priv const WAITING_FOR_ANOTHER: str = "Waiting for another command to finish changing the same files."
+
+priv const CHANGED_BY_ANOTHER: str = "Cannot change the installed files because another command is still changing them. Wait for that command to finish, then run the command again."

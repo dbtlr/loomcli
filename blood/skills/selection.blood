@@ -1,0 +1,70 @@
+/// The Commands a skill selects, judged against the whole graph and put in its order.
+namespace loom.skills
+
+priv const REFERENCES: str = "references/commands/"
+priv const INDEX: str = "index.md"
+
+/// The Commands at or below each path that get a file, in graph order. A hidden one gets none, and
+/// neither does anything under it.
+priv fn walk(c: loom.CommandNode, path: Vec<str>, inherited: bool, named: Vec<Vec<str>>, mut out: Vec<Vec<str>>) {
+    let selected = inherited || named.contains(path)
+    if selected { out.push(path.clone()) }
+    for child in c.children {
+        if child.hidden { continue }
+        let below = path.clone()
+        below.push(child.name.clone())
+        walk(child, below, selected, named, mut out)
+    }
+}
+
+priv fn reference_name(g: loom.Graph, path: Vec<str>) -> str {
+    if path.len() == 0 { "${g.name}.md" } else { "${g.name}-${std.text.join(path, "-")}.md" }
+}
+
+/// Why a selection cannot be written. `skill` names the one that selects, when one does.
+priv fn unknown_path(skill: Option<str>, path: Vec<str>) -> str {
+    let shown = loom.escape_controls("[${std.text.join([loom.views.stringify(.Str(p.clone())) for p in path], ", ")}]")
+    let what = if skill is .Some(s) { "Skill ${loom.quoted(s)} selects the path $shown, which names no Command." } else { "The path $shown names no Command." }
+    "$what Name each Command on the path from the root down, such as [\"note\", \"add\"], or select [] for the whole application."
+}
+
+priv fn name_taken(skill: Option<str>, earlier: Vec<str>, later: Vec<str>, file: str) -> str {
+    let both = "Commands ${loom.quoted(std.text.join(earlier, " "))} and ${loom.quoted(std.text.join(later, " "))}"
+    let name = loom.escape_controls(file)
+    if skill is .Some(s) {
+        "Skill ${loom.quoted(s)} selects $both, which both give the file $REFERENCES$name. Rename one of them, hide one, or select one of them alone."
+    } else { "$both both give the file $name. Rename one of them, or hide one." }
+}
+
+priv fn root_is_index(skill: Option<str>, name: str) -> str {
+    let app = loom.escape_controls(name)
+    if skill is .Some(s) {
+        "Skill ${loom.quoted(s)} selects the root of $app, whose file references/commands/index.md is the name of the index. Select the root's Commands by their own paths, such as [\"get\"], in place of []."
+    } else { "The root of $app gives the file index.md, which is the name of the index. Rename the application." }
+}
+
+/// A selection that cannot be written, in a whole sentence.
+priv struct Unselectable { why: str }
+
+/// The paths of the Commands that get a file, or the first fault of the selection.
+priv fn selected_commands(g: loom.Graph, paths: Vec<Vec<str>>, skill: Option<str>) -> Vec<Vec<str>> fails { Unselectable } {
+    for p in paths { if g.at(p) is .None { fail Unselectable { why: unknown_path(skill, p) } } }
+    let out: Vec<Vec<str>> = []
+    walk(g.root, [], false, paths, mut out)
+    let seen: Map<str, u64> = Map.new()
+    for i in 0..out.len() {
+        let file = reference_name(g, out[i])
+        if file == INDEX { fail Unselectable { why: root_is_index(skill, g.name) } }
+        if seen.lookup(file) is .Some(earlier) { fail Unselectable { why: name_taken(skill, out[earlier], out[i], file) } }
+        seen.insert(file, i)
+    }
+    out
+}
+
+/// Whether a skill that selects Commands leaves the name at `path` to the plugin.
+priv fn owns_reference(path: str, application: str) -> bool {
+    let file = std.text.strip_prefix(path, REFERENCES) ?? return false
+    if file.contains("/") { return false }
+    let rest = std.text.strip_prefix(file, application) ?? return file == INDEX
+    file == INDEX || rest == ".md" || (rest.starts_with("-") && rest.ends_with(".md"))
+}

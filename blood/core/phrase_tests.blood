@@ -1,0 +1,16 @@
+namespace loom.phrase_tests
+
+const HELLO: loom.Sentence = loom.Sentence { id: "t.hello", english: "Hello \"{name}\", {{you}}." }
+
+test "a phrase is said in the book's words, and each part it lacks in English" {
+    let p = HELLO.say().with("name", "{x}")
+    assert p.text() == "Hello \"{x}\", {you}."
+    let book = loom.Phrasebook { wordings: [loom.Wording { id: "t.hello", text: "Hallo „{name}“." }] }
+    assert book.say(p) == "Hallo „{x}“."
+    assert book.say(loom.listed_phrases([p, loom.verbatim("b"), loom.verbatim("{c}")])) == "Hallo „{x}“., b, and {c}"
+}
+
+test "a brace that opens no name is text" {
+    assert loom.placeholders("{a} {} {b c} {{d}} {e_1} {a} }") == ["a", "e_1"]
+    assert loom.verbatim("{a} {{").text() == "{a} {{"
+}

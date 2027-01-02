@@ -1,0 +1,209 @@
+/// The typed questions against what the Rust crate wrote for the same keys.
+namespace loom.prompts
+
+/// A port number, as the recorded questions read one.
+@derive(Copy)
+priv struct Port { n: u64 }
+
+impl loom.Value for Port {
+    fn read(word: str) -> Port fails { loom.Issues } {
+        let n: Option<u64> = try std.num.parse_u64(word)
+        if n is .Some(n) { if n <= 65535 { return Port { n } } }
+        fail loom.Issues.one("Expected a port number.")
+    }
+    fn schema() -> Option<std.json.Value> { .None }
+}
+
+priv fn name(p: Place, steps: Vec<Step>) -> str needs { Bench } {
+    let inv = at(p)
+    ScriptControl.play(steps)
+    recorded(try text<str>(inv, Text { message: "Name", default: .Some("localhost") }))
+}
+
+priv fn port(p: Place, steps: Vec<Step>) -> str needs { Bench } {
+    let inv = at(p)
+    ScriptControl.play(steps)
+    recorded(match try text<Port>(inv, Text { message: "Service port" }) { .Ok(v) => .Ok("${v.n}"), .Err(f) => .Err(f) })
+}
+
+priv fn token(steps: Vec<Step>) -> str needs { Bench } {
+    let inv = at(Place {})
+    ScriptControl.play(steps)
+    recorded(match try secret<Port>(inv, Secret { message: "Token" }) { .Ok(v) => .Ok("${v.n}"), .Err(f) => .Err(f) })
+}
+
+priv fn sure(default: Option<bool>, steps: Vec<Step>) -> str needs { Bench } {
+    let inv = at(Place {})
+    ScriptControl.play(steps)
+    recorded(match try confirm(inv, Confirm { message: "Deploy now?", default }) { .Ok(v) => .Ok("$v"), .Err(f) => .Err(f) })
+}
+
+priv fn two_texts(steps: Vec<Step>) -> str needs { Bench } {
+    let inv = at(Place {})
+    ScriptControl.play(steps)
+    recorded(try {
+        let first = text<str>(inv, Text { message: "First" })?
+        let second = text<str>(inv, Text { message: "Second" })?
+        Result<str, loom.Failure>.Ok("$first,$second")
+    } catch { f => .Err(f) })
+}
+
+test "text questions draw the recorded frames" {
+    provide { Bench } {
+        assert name(Place {}, keys(["\r"])) == golden("text default")
+        assert name(Place {}, keys(["abcd\u{1b}[D\u{7f}X\r"])) == golden("text edited")
+        assert name(Place {}, keys(["\t!\r"])) == golden("text tab copies")
+        assert name(Place { color: true }, keys(["ab\r"])) == golden("text color")
+        assert port(Place {}, keys(["x\r\u{15}80\r"])) == golden("text issue")
+        assert port(Place { color: true }, keys(["x\r\u{15}80\r"])) == golden("text issue color")
+        assert name(Place { columns: 16 }, keys(["postgres://db.local\u{1b}[H\u{1b}[C\r"])) == golden("text narrow")
+        assert name(Place { columns: 20 }, keys(["日本語e\u{301}👍🏽\u{1b}[D\u{7f}\r"])) == golden("text wide characters")
+        assert name(Place {}, keys(["a\u{e000}\u{202e}\r"])) == golden("text escapes")
+        assert name(Place {}, keys(["ab", "\u{1a}", "c\r"])) == golden("text ctrl-z")
+        assert ScriptControl.stops() == 1
+        assert two_texts(keys(["a\rb\r"])) == golden("two texts")
+        assert two_texts(keys(["a\r\nb\r"])) == golden("two texts")
+    }
+}
+
+test "an interrupt leaves the cancelled line and the terminal as it was" {
+    provide { Bench } {
+        assert name(Place {}, keys(["ab", "\u{3}"])) == cancelled("text ctrl-c")
+        assert name(Place {}, keys(["\u{4}"])) == golden("text ctrl-d")
+        // The Rust crate leaves bracketed paste on after Ctrl-\, which the next program would read.
+        assert name(Place {}, keys(["\u{1c}"])) == "${golden("text ctrl-backslash")}\u{1b}[?2004l"
+        assert name(Place {}, [.Keys("ab"), .Signal(.Int)]) == cancelled("text ctrl-c")
+        assert name(Place {}, [.Keys("ab"), .Signal(.Term)]).starts_with("143||")
+        assert ScriptControl.modes().len() % 2 == 0
+        assert !ScriptControl.modes()[ScriptControl.modes().len() - 1]
+    }
+}
+
+test "a secret is never drawn, and what was typed after it is dropped" {
+    provide { Bench } {
+        assert token(keys(["8080\r"])) == golden("secret")
+        assert token(keys(["hunter2\r\u{15}80\r"])) == golden("secret issue")
+        assert token(keys(["hunter2", "\u{3}"])) == cancelled("secret ctrl-c")
+        let inv = at(Place {})
+        for reads in [keys(["hidden\rleak\r", "safe\r"]), keys(["hidden\r\u{1b}[200~leak", "more\u{1b}[201~safe\r"]), keys(["hidden\r\u{1b}[1", ";5Dsafe\r"]), keys(["hidden\r\u{1b}", "bsafe\r"])] {
+            ScriptControl.play(reads)
+            assert secret<str>(inv, Secret { message: "Password" })? == "hidden"
+            assert text<str>(inv, Text { message: "Name" })? == "safe"
+        }
+        let written = shown()
+        assert !written.contains("hidden") && !written.contains("leak") && !written.contains("more")
+    }
+}
+
+test "a confirmation takes its legend, its default and nothing else" {
+    provide { Bench } {
+        assert sure(.None, keys(["x\r\u{7f}y\r"])) == golden("confirm none")
+        assert sure(.Some(true), keys(["\r"])) == golden("confirm yes")
+        assert sure(.Some(false), keys(["\r"])) == golden("confirm no")
+        assert !sure(.Some(true), keys(["\t\u{1b}[C\u{6}\r"])).contains("Type y or n.")
+        assert sure(.None, keys(["YES\r"])).starts_with("0|true|")
+    }
+}
+
+test "where nothing redraws, each question is a row of its own" {
+    provide { Bench } {
+        let accessible: Vec<(str, str)> = [("ACCESSIBLE", "1")]
+        assert name(Place { env: accessible.clone() }, keys(["ab", "\u{1a}", "c\r"])) == golden("line ctrl-z ACCESSIBLE")
+        assert name(Place { env: [("TERM", "dumb")] }, keys(["ab", "\u{1a}", "c\r"])) == golden("line ctrl-z TERM")
+        assert name(Place { options: [("plain", "true")] }, keys(["ab", "\u{1a}", "c\r"])) == golden("line ctrl-z TERM")
+        assert port(Place { env: accessible.clone(), color: true }, keys(["x\r80\r"])) == golden("line issue color")
+        assert port(Place { env: accessible.clone() }, keys(["ab", "\u{3}"])) == golden("line ctrl-c")
+        assert name(Place { env: accessible.clone() }, keys(["ab\u{e002}👍🏽\u{7f}\u{7f}\u{1b}[Dc\r"])) == golden("line wide characters")
+        let inv = at(Place { env: accessible.clone() })
+        ScriptControl.play(keys(["ab\u{15}cd\u{17}ef\r\ryes\r"]))
+        assert secret<str>(inv, Secret { message: "Token" })? == "ef"
+        ScriptControl.play(keys(["\ryes\r"]))
+        assert confirm(inv, Confirm { message: "Deploy now?" })?
+        assert shown() == "Token: \nDeploy now? [y/n]: \n✘ Type y or n.\nDeploy now? [y/n]: yes\n"
+    }
+}
+
+test "a raw terminal is sent a carriage return with each line feed" {
+    provide { Bench } {
+        let inv = at(Place {})
+        ScriptControl.play(keys(["x\r\u{15}80\r"]))
+        let _ = text<Port>(inv, Text { message: "Port" })?
+        let sent = std.sys.Stdio.Capture.stderr_text()?
+        assert sent.contains("? Port › x \r\n  ✘ Expected a port number.\r\u{1b}[1A")
+        // The answered line is the last thing drawn while the terminal is raw.
+        assert sent.ends_with("? Port · 80\r\n\u{1b}[?25h\u{1b}[?2004l")
+        loom.info("after")?
+        assert std.sys.Stdio.Capture.stderr_text()?.ends_with("ℹ after\n") && !std.sys.Stdio.Capture.stderr_text()?.ends_with("\r\n")
+    }
+}
+
+test "each key edits the line it is typed in" {
+    for (typed, wanted) in [
+        ("abcd\u{1b}[D\u{7f}X", "abXd"), ("postgres://db.local:5432/app\u{1b}b\u{1b}b\u{b}", "postgres://db.local:"), ("abc\u{1b}[H\u{1b}[3~X", "Xbc")
+        ("\t\u{1b}[Hdb.", "db.localhost"), ("\u{1b}[200~first\nsecond\t\u{1b}[201~", "first"), ("connect postgres://db.local:5432/app\u{17}", "connect ")
+        ("connect postgres://db.local:5432/app\u{1b}\u{7f}", "connect postgres://db.local:5432/"), ("abc\u{2}\u{4}", "ab"), ("abc\u{1}\u{6}X", "aXbc")
+        ("abc\u{1b}[D\u{15}", "c"), ("one two\u{1b}[H\u{1b}[1;5CX", "oneX two"), ("one two\u{1b}[H\u{1b}OcX", "oneX two"), ("one two\u{1b}\u{1b}[DX", "one Xtwo")
+        ("é👨‍👩‍👧‍👦\u{1b}[D\u{7f}X", "X👨‍👩‍👧‍👦"), ("a\u{1b}[Dé\u{1b}[CX", "éaX"), ("\u{1b}[CX", "localhostX"), ("\u{6}X", "localhostX"), ("abc\u{8}", "ab")
+        ("ab\u{1b}[1éc", "abéc"), ("ab\u{1b}]x\u{7f}c", "ac"), ("ab\u{1b}[[Ac", "abc"), ("ab\u{1b}OPc\u{1b}O2Pd", "abcd"), ("ab\u{1b}[D\u{1b}O3~", "ab")
+        ("one two\u{1b}OdX", "one Xtwo"), ("ab\u{1b}[dX", "abX"), ("ab\u{1b}\u{1b}bX", "Xab"), ("ab\u{1b}\u{1b}xc", "abc"), ("ab\u{1b}[27uc", "abc")
+        ("\u{1b}[200~a\tb\u{1b}[201~", "a b"), ("\u{1b}[200~first\rsecond\u{1b}[201~", "first"), ("\u{1b}[200~a\u{1b}b\u{1b}[201~", "ab")
+        ("bc\u{1b}[1~a\u{1b}[4~d", "abcd"), ("bc\u{1b}[7~a\u{1b}[8~d", "abcd"), ("bc\u{1b}OHa\u{1b}OFd", "abcd"), ("bc\u{1b}[Ha\u{1b}[Fd", "abcd")
+    ] {
+        let t = Typing { kind: .Text, message: "Name", hint: "localhost" }
+        let q = KeyQueue.new()
+        let _ = q.take("$typed\r", 0)
+        let got = "no answer"
+        while q.next() is .Some((key, _)) { if press(mut t, key) is .Submit(text) { got = text.clone() } }
+        assert got == wanted
+    }
+}
+
+test "a sequence, a paste and a character may be split across reads" {
+    for (reads, wanted) in [
+        (["ab\u{1b}[", "D", "X\r"], "aXb"), (["ab\u{1b}O", "D", "X\r"], "aXb"), (["ab\u{1b}]late report", "\u{7}\u{1b}[D", "X\r"], "aXb")
+        (["ab\u{1b}[200~X\nignored", "\u{1b}[20", "1~\r"], "abX")
+    ] {
+        provide { Bench } {
+            let inv = at(Place {})
+            ScriptControl.play(keys(reads))
+            assert text<str>(inv, Text { message: "Name" })? == wanted
+        }
+    }
+    let q = KeyQueue.new()
+    let whole: [u8] = "é👍"
+    for i in 0..whole.len() { let _ = q.take(whole[i..i + 1], 0) }
+    let _ = q.take(b"\xff\xe2\x82", 0)
+    let _ = q.take(b"(", 0)
+    let got: Vec<str> = []
+    while q.next() is .Some((key, _)) { if key is .Text(t) { got.push(t.clone()) } }
+    assert got == ["é", "👍", "\u{fffd}", "\u{fffd}", "("]
+}
+
+test "an ESC waits fifty milliseconds for what follows it" {
+    let q = KeyQueue.new()
+    let _ = q.take("x\u{1b}", 0)
+    assert q.deadline(10_000_000) == .Some(40_000_000)
+    let _ = q.take("[D", 49_000_000)
+    assert q.keys.len() == 2 && q.keys[1].key == .Left
+    let late = KeyQueue.new()
+    let _ = late.take("\u{1b}", 0)
+    let _ = late.take("[D", 50_000_000)
+    assert late.keys.len() == 3 && late.keys[0].key == .Escape && late.keys[1].key == .Text("[")
+}
+
+test "no bytes a terminal could send trap the reader" {
+    let seed: u64 = 7
+    let pieces = ["\u{1b}", "[", "O", "]", "2", "0", "1", "~", ";", "\u{7}", "\\", "é", "\r", "\n", "A", "\t", "\u{7f}", "x", "P", "👍", "\u{15}", "\u{4}", "\u{1b}[200~", "\u{1b}[201~"]
+    for _ in 0..400 {
+        let q = KeyQueue.new()
+        let t = Typing { kind: .Text, message: "Name", hint: "h" }
+        for turn in 0..12 {
+            seed = (seed * 48_271) % 2_147_483_647
+            let read = std.bytes.of_str(pieces[seed % pieces.len()])
+            read.push((seed / 64 % 256).to_u8())
+            if q.take(read, turn * 30_000_000).is_some() { continue }
+            while q.next() is .Some((key, _)) { let _ = press(mut t, key) }
+        }
+        assert t.line.cursor <= loom.style.graphemes(t.line.value).len()
+    }
+}

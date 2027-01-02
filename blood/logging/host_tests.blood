@@ -1,0 +1,44 @@
+/// What only a real file system shows: permission bits, links, and a folder that refuses a file.
+namespace loom.logging
+
+test "a new file takes its mode and a link keeps leading to it" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("loom-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let real = std.path.join(root, "disk/app.jsonl")
+        let link = std.path.join(root, "app.jsonl")
+        std.sys.Fs.make_dir_all(std.path.join(root, "disk"))?
+        std.sys.Fs.symlink(real, link)?
+        let f = LogFile { max_bytes: 10, keep: 1 }
+        assert write_record(link, f, .Some(0o640), "first line\n").appended
+        assert std.sys.Fs.stat(real)?.mode.to_u32() & 0o777 == 0o640
+        let second = write_record(link, f, .Some(0o640), "second\n")
+        assert second.appended && second.rotated && second.trouble.is_none()
+        assert std.sys.Fs.stat(link)?.kind is .Symlink && std.sys.Fs.read_text(real)? == "second\n"
+        assert std.sys.Fs.read_text(std.path.join(root, "disk/app.1.jsonl"))? == "first line\n"
+    }
+}
+
+test "a path behind a file takes no record and says why" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("loom-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        std.sys.write_text(std.path.join(root, "file"), "x")?
+        let refused = write_record(std.path.join(root, "file/new.jsonl"), LogFile {}, .None, "x\n")
+        assert !refused.appended && refused.trouble == .Some(.Append { path: std.path.join(root, "file/new.jsonl") })
+    }
+}
+
+test "a copy's number goes before the last extension" {
+    for (path, name) in [("/s/a.jsonl", "/s/a.2.jsonl"), ("/s/hub", "/s/hub.2"), ("/s/a.b.log", "/s/a.b.2.log"), ("/s/.hidden", "/s/.hidden.2")] {
+        assert copy_name(path, 2) == name
+    }
+}
+
+test "a record's time has three digits of a second at any instant" {
+    let times: Vec<(i64, str)> = [(0, "1970-01-01T00:00:00.000Z"), (1_005_999_999, "1970-01-01T00:00:01.005Z"), (-1, "1969-12-31T23:59:59.999Z")]
+    for (ns, text) in times { assert time_text(std.time.Timestamp { ns }) == text }
+    for ns in [std.i64.MIN, std.i64.MAX] { assert time_text(std.time.Timestamp { ns }).ends_with("Z") }
+}

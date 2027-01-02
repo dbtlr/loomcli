@@ -1,0 +1,67 @@
+/// The script of each shell, for one application.
+///
+/// The application's name reaches a script as part of a function's name or in the shell's own
+/// quotes, so no name is read as source. No script evaluates an answer or a typed word.
+namespace loom.completion
+
+/// A name as part of a shell function's name: ASCII letters and digits as they are, and every other
+/// character as its code point between underscores, so no two names read alike.
+pub fn identifier(name: str) -> str {
+    let out = std.text.Builder.with_capacity(name.len())
+    for c: u32 in name.chars() {
+        if c < 128 && std.text.is_ascii_alnum(c.to_u8()) { let _ = out.push_scalar(c) } else {
+            out.push_str("_")
+            out.push_hex(c.to_u64(), 1, .Lower)
+            out.push_str("_")
+        }
+    }
+    out.finish()
+}
+
+/// The text in Nushell's double quotes.
+priv fn nu_quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// The text in PowerShell's single quotes, which the apostrophe and U+2018 to U+201B end unless
+/// they are doubled.
+pub fn powershell_quoted(text: str) -> str {
+    let out = "'"
+    for c in text.chars() {
+        let u: u32 = c
+        std.text.push_char(mut out, c)
+        if u == 0x27 || (u >= 0x2018 && u <= 0x201b) { std.text.push_char(mut out, c) }
+    }
+    out.push("'")
+    out
+}
+
+pub fn bash_script(name: str) -> str {
+    BASH.replace("@@ID@@", identifier(name)).replace("@@QUOTED@@", loom.installation.posix_quoted(name))
+}
+
+priv fn zsh_text(name: str, guard: str, loaded_as: str) -> str {
+    ZSH.replace("@@ID@@", identifier(name)).replace("@@QUOTED@@", loom.installation.posix_quoted(name))
+        .replace("@@GUARD@@", guard).replace("@@LOADED_AS@@", loaded_as).replace("@@NAME@@", name)
+}
+
+/// The script an operator sources, or saves as `_<name>` in a folder of `fpath`.
+pub fn zsh_script(name: str) -> str { zsh_text(name, "", "_$name") }
+
+priv const ZSH_GUARD: str = r#"# Start the completion system when no compdef is defined, and register nothing without it.
+(( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }
+(( $+functions[compdef] )) || return 0
+"#
+
+/// The file `completion install` writes. It starts the completion system when `.zshrc` has not,
+/// with `compinit -i`, which passes over an insecure folder and does not ask about it.
+pub fn zsh_installed_script(name: str) -> str { zsh_text(name, ZSH_GUARD, "_loom_${identifier(name)}") }
+
+pub fn fish_script(name: str) -> str {
+    FISH.replace("@@ID@@", identifier(name)).replace("@@QUOTED@@", loom.installation.fish_quoted(name))
+        .replace("@@SPACED@@", loom.installation.fish_quoted("$name "))
+}
+
+pub fn nu_script(name: str) -> str { NU.replace("@@ID@@", identifier(name)).replace("@@QUOTED@@", nu_quoted(name)) }
+
+pub fn powershell_script(name: str) -> str {
+    POWERSHELL.replace("@@ID@@", identifier(name)).replace("@@QUOTED@@", powershell_quoted(name))
+}

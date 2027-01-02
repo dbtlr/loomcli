@@ -1,0 +1,178 @@
+/// What one destination renders, decided from facts the caller supplies: the captured
+/// environment, whether the destination is a terminal, and the width it reports.
+namespace loom.style
+
+/// Detect, force on, or force off.
+@derive(Copy, std.Eq, std.Show)
+pub enum Switch { Auto, Always, Never }
+
+/// What happens to cursor movement, erasure, titles and the bell.
+@derive(Copy, std.Eq, std.Show)
+pub enum TerminalControls { Strip, Preserve }
+
+/// The author's background. `Auto` leaves it to the sources after the author's.
+@derive(Copy, std.Eq, std.Show)
+pub enum BackgroundPolicy { Auto, Dark, Light }
+
+/// What the operator asked of color with `--color` or `--no-color`.
+@derive(Copy, std.Eq, std.Show)
+pub enum ColorChoice { Always, Never }
+
+/// One rendering policy for both streams. A field left `.None` is omitted, so a policy merged over
+/// another keeps the other's setting there.
+@derive(Copy, std.Eq, std.Show)
+pub struct Policy {
+    pub color: Option<Switch> = .None
+    pub modifiers: Option<Switch> = .None
+    pub hyperlinks: Option<Switch> = .None
+    pub terminal_controls: Option<TerminalControls> = .None
+    pub background: Option<BackgroundPolicy> = .None
+}
+
+/// This policy with each field `over` sets in place of its own.
+pub fn Policy.merged(p: Policy, over: Policy) -> Policy {
+    Policy {
+        color: if over.color.is_some() { over.color } else { p.color },
+        modifiers: if over.modifiers.is_some() { over.modifiers } else { p.modifiers },
+        hyperlinks: if over.hyperlinks.is_some() { over.hyperlinks } else { p.hyperlinks },
+        terminal_controls: if over.terminal_controls.is_some() { over.terminal_controls } else { p.terminal_controls },
+        background: if over.background.is_some() { over.background } else { p.background },
+    }
+}
+
+/// This policy with the operator's choice over its color alone.
+pub fn Policy.chosen(p: Policy, choice: Option<ColorChoice>) -> Policy {
+    match choice {
+        .None => p
+        .Some(.Always) => Policy { color: .Some(.Always), ..p }
+        .Some(.Never) => Policy { color: .Some(.Never), ..p }
+    }
+}
+
+/// This policy with no color, modifier or hyperlink, whatever `FORCE_COLOR` says. An invocation by
+/// name resolves its output by it.
+pub fn Policy.plain(p: Policy) -> Policy {
+    Policy {
+        color: .Some(.Never),
+        modifiers: .Some(.Never),
+        hyperlinks: .Some(.Never),
+        terminal_controls: p.terminal_controls,
+    }
+}
+
+/// The policy output follows when the host failed before argv could be read: color off in an
+/// application that marks a color option, and nothing set in any other.
+pub fn Policy.uncaptured(marked: bool) -> Policy {
+    Policy { color: if marked { .Some(.Never) } else { .None } }
+}
+
+/// What one destination renders.
+@derive(Copy, std.Eq, std.Show)
+pub struct Capabilities {
+    pub color: bool = false
+    pub modifiers: bool = false
+    pub hyperlinks: bool = false
+    pub terminal_controls: bool = false
+    pub depth: Depth = .Ansi16
+    /// Whether glyphs take their main forms rather than their compatibility forms.
+    pub main_glyphs: bool = true
+}
+
+priv fn var_is(env: Map<str, str>, name: str, value: str) -> bool {
+    if env.get_view(name) is .Some(v) { v == value } else { false }
+}
+
+/// Whether a variable is set to anything but the empty text.
+priv fn is_active(env: Map<str, str>, name: str) -> bool {
+    if env.get_view(name) is .Some(v) { !v.is_empty() } else { false }
+}
+
+/// The value of ASCII digits alone, or `.None` for any other text. A value no width or parameter
+/// can reach stops at one past the largest safe integer.
+priv fn decimal(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    let value: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        value = std.num.min(value * 10 + (b - '0').to_u64(), MAX_SAFE + 1)
+    }
+    .Some(value)
+}
+
+/// Whether the environment is under CI: `CI` set, nonempty and not `false`.
+pub fn under_ci(env: Map<str, str>) -> bool { is_active(env, "CI") && !var_is(env, "CI", "false") }
+
+/// The depth a CI system's log viewer renders, as supports-color lists them, or `.None` for a CI
+/// system it does not.
+pub fn ci_depth(env: Map<str, str>) -> Option<Depth> {
+    for name in ["GITHUB_ACTIONS", "GITEA_ACTIONS", "CIRCLECI"] {
+        if env.contains(name) { return .Some(.Truecolor) }
+    }
+    for name in ["TRAVIS", "APPVEYOR", "GITLAB_CI", "BUILDKITE", "DRONE"] {
+        if env.contains(name) { return .Some(.Ansi16) }
+    }
+    if var_is(env, "CI_NAME", "codeship") { .Some(.Ansi16) } else { .None }
+}
+
+/// The color depth the environment hints at, and 16 colors without a hint.
+pub fn color_depth(env: Map<str, str>) -> Depth {
+    let term = env.get_cloned("TERM") ?? ""
+    if var_is(env, "COLORTERM", "truecolor") || var_is(env, "COLORTERM", "24bit") { return .Truecolor }
+    if term == "xterm-kitty" || term == "xterm-ghostty" || term == "wezterm" { return .Truecolor }
+    if var_is(env, "TERM_PROGRAM", "iTerm.app") {
+        let version = env.get_cloned("TERM_PROGRAM_VERSION") ?? ""
+        let end = version.skip_bytes(0) { b => b >= '0' && b <= '9' }
+        return if (decimal(version[0..end]) ?? 0) >= 3 { .Truecolor } else { .Ansi256 }
+    }
+    let lower = std.text.ascii_lower_str(term)
+    if var_is(env, "TERM_PROGRAM", "Apple_Terminal") || lower.ends_with("-256") || lower.ends_with("-256color") {
+        return .Ansi256
+    }
+    .Ansi16
+}
+
+/// Whether glyphs take their main forms: everywhere but the Linux console, `TERM=linux`.
+pub fn main_glyphs(env: Map<str, str>) -> bool { !var_is(env, "TERM", "linux") }
+
+priv fn enabled(policy: Option<Switch>, automatic: bool) -> bool {
+    match policy {
+        .Some(.Always) => true
+        .Some(.Never) => false
+        .Some(.Auto) | .None => automatic
+    }
+}
+
+/// What one destination renders under a policy. stdout and stderr each resolve the one policy
+/// with their own `is_tty`.
+pub fn capabilities(env: Map<str, str>, is_tty: bool, policy: Policy) -> Capabilities {
+    let ci = under_ci(env)
+    let viewer: Option<Depth> = if ci { ci_depth(env) } else { .None }
+    let capable = is_tty && !var_is(env, "TERM", "dumb") && (!ci || viewer.is_some())
+    let forced = is_active(env, "FORCE_COLOR")
+    Capabilities {
+        color: enabled(policy.color, forced || capable && !is_active(env, "NO_COLOR")),
+        modifiers: enabled(policy.modifiers, forced || capable),
+        hyperlinks: enabled(policy.hyperlinks, is_tty && !ci),
+        terminal_controls: policy.terminal_controls == .Some(.Preserve),
+        depth: if capable { viewer ?? color_depth(env) } else { color_depth(env) },
+        main_glyphs: main_glyphs(env),
+    }
+}
+
+priv fn safe_width(value: Option<u64>) -> Option<u64> {
+    if value is .Some(n) && n > 0 && n <= MAX_SAFE { .Some(n) } else { .None }
+}
+
+/// The width a `COLUMNS` value states: ASCII digits alone, leading zeros allowed, above zero and at
+/// most `2^53 - 1`.
+pub fn columns_variable(value: str) -> Option<u64> { safe_width(decimal(value)) }
+
+/// The width one destination has: none off a terminal, and otherwise the reported width narrowed by
+/// a valid `COLUMNS`, or `COLUMNS` alone when the terminal reports none.
+pub fn columns(env: Map<str, str>, is_tty: bool, reported: Option<u64>) -> Option<u64> {
+    if !is_tty { return .None }
+    let stated = columns_variable(env.get_cloned("COLUMNS") ?? "")
+    let .Some(real) = safe_width(reported) else { return stated }
+    .Some(std.num.min(real, stated ?? real))
+}

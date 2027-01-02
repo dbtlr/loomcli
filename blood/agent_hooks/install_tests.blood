@@ -1,0 +1,265 @@
+/// `hooks install`: each state's change and line, what it writes, and what it refuses.
+namespace loom.agent_hooks
+
+test "install adds the entry to each agent, records it and says what to do next" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        assert run(usual(), "install") == ran(
+            0
+            "Added the SessionStart (startup) hook to $CLAUDE for claude.\nAdded the SessionStart (startup) hook to $CODEX for codex.\n"
+            "$REVIEW$SESSION"
+        )
+        let entry = startup("$PROGRAM guide --hook")
+        assert value_at(CODEX) == json(holding("SessionStart", entry))
+        assert text_at("$RECORDS/agent-hooks.codex.json") == "{\"format\":1,\"state\":\"committed\",\"directories\":[],\"files\":[],\"entries\":[{\"path\":\"$CODEX\",\"pointer\":[\"hooks\",\"SessionStart\"],\"value\":$entry}]}\n"
+    }
+}
+
+test "an entry holds one group for each event and matcher, and only what was declared" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let sync = matching(.SessionStart, "startup", ["sync"]).timeout_seconds(5).status_message("Syncing")
+        let _ = run(with([guide(), stop(), sync, guide(), hook(.SessionStart, ["it's", "", "$$HOME"])]), "install")
+        let first = "{\"matcher\":\"startup\",\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM guide --hook\"},{\"type\":\"command\",\"command\":\"$PROGRAM sync\",\"timeout\":5,\"statusMessage\":\"Syncing\"}]}"
+        let second = "{\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM 'it'\\\\''s' '' '$$HOME'\"}]}"
+        let third = "{\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM save\"}]}"
+        assert value_at(CLAUDE) == json("{\"hooks\":{\"SessionStart\":[$first,$second],\"Stop\":[$third]}}")
+    }
+}
+
+test "every event is spelled as the agents spell it" {
+    for e in EVENTS { assert std.json.encode<Event>(e) == "\"${e.text()}\"" && event_named(e.text()) == .Some(e) }
+    for f in [Filtered.SessionStart, .SessionEnd, .PreToolUse, .PostToolUse, .PermissionRequest, .PreCompact, .PostCompact, .SubagentStart, .SubagentStop, .Interrupt] {
+        assert "$f".replace("Filtered", "Event") == "${f.event()}"
+    }
+}
+
+test "a second install changes nothing and an uninstall gives the file back" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let before = "{\n\t\"model\": \"opus\",\n\t\"hooks\": {\n\t\t\"SessionStart\": [\n\t\t\t{\"matcher\": \"startup\",  \"hooks\": []}\n\t\t]\n\t}\n}"
+        put(CLAUDE, before)?
+        let _ = run(usual(), "install")
+        let after = snapshot("/home/me")?
+        assert text_at(CLAUDE) != before
+        assert run(usual(), "install") == ran(
+            0, "The SessionStart (startup) hook in $CLAUDE is unchanged.\n", "ℹ Skipped codex, because /home/me/.codex does not exist.\n"
+        )
+        assert snapshot("/home/me")? == after
+        let _ = run(usual(), "uninstall")
+        assert snapshot("/home/me")? == [(CLAUDE.clone(), before)]
+    }
+}
+
+test "install replaces a stale entry where it stands" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["codex"])?
+        let _ = run(usual(), "install")
+        let mine = startup("echo mine")
+        put(CODEX, holding("SessionStart", "$mine,${startup("$PROGRAM guide --hook")},$mine"))?
+        assert run(moved(), "install") == ran(
+            0
+            "Updated the SessionStart (startup) hook in $CODEX for codex.\n"
+            "ℹ Skipped claude, because /home/me/.claude does not exist.\n$REVIEW$SESSION"
+        )
+        assert value_at(CODEX) == json(holding("SessionStart", "$mine,${startup("/opt/notes guide --hook")},$mine"))
+    }
+}
+
+test "install removes the outdated entry where the operator added the new one" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["codex"])?
+        let _ = run(with([hook(.Stop, ["old"])]), "install")
+        let old = "{\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM old\"}]}"
+        let theirs = "{\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM new\"}]}"
+        put(CODEX, holding("Stop", "$theirs,$old"))?
+        let next = with([hook(.Stop, ["new"])])
+        assert run(next, "install --agent codex") == ran(
+            0
+            "$CODEX already holds the Stop hook, which notes hooks install did not add, so it is left as it is.\nRemoved the Stop hook from $CODEX.\n"
+            REMOVED
+        )
+        assert value_at(CODEX) == json(holding("Stop", theirs))
+        let _ = run(next, "uninstall")
+        assert value_at(CODEX) == json(holding("Stop", theirs))
+    }
+}
+
+test "install leaves an entry the operator added and records nothing" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let mine = holding("SessionStart", "{\"hooks\":[{\"command\":\"$PROGRAM guide --hook\",\"type\":\"command\"}],\"matcher\":\"startup\"}")
+        put(CLAUDE, mine)?
+        assert run(usual(), "install").out == "$CLAUDE already holds the SessionStart (startup) hook, which notes hooks install did not add, so it is left as it is.\n"
+        assert snapshot("/home/me")? == [(CLAUDE.clone(), mine)]
+    }
+}
+
+test "install keeps an entry the operator changed and keeps it recorded" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        let own = "$PROGRAM guide --hook"
+        for changed in [
+            "{\"matcher\":\"startup\",\"hooks\":[{\"type\":\"command\",\"command\":\"$own\",\"timeout\":9}]}"
+            startup("env A=1 $own")
+            startup("$PROGRAM other")
+            startup("\"$$HOME/.local/bin/notes\" x")
+            startup("notes x")
+        ] {
+            home(["claude"])?
+            std.sys.Fs.remove_tree("/home/me")?
+            home(["claude"])?
+            let _ = run(usual(), "install")
+            put(CLAUDE, holding("SessionStart", changed))?
+            let before = snapshot("/home/me")?
+            assert run(usual(), "install").out == "The SessionStart (startup) hook in $CLAUDE changed since notes hooks install added it, so it is left as it is. Remove it from the file, then run notes hooks install again to add this version's.\n"
+            assert snapshot("/home/me")? == before
+        }
+    }
+}
+
+test "install adds the entry again once the operator's copy is another hook" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        let handlers = "\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM guide --hook\"}]"
+        for items in ["", "{\"matcher\":\"resume\",$handlers}", "{$handlers}", startup("/bin/notes2 guide")] {
+            home(["claude"])?
+            std.sys.Fs.remove_tree("/home/me")?
+            home(["claude"])?
+            let _ = run(usual(), "install")
+            put(CLAUDE, holding("SessionStart", items))?
+            assert member(run(usual(), "install --format json").out, "change") == ["added"]
+            let comma = if items.is_empty() { "" } else { "," }
+            assert value_at(CLAUDE) == json(holding("SessionStart", "$items$comma${startup("$PROGRAM guide --hook")}"))
+        }
+    }
+}
+
+test "install drops each recorded entry this version does not write" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["codex"])?
+        let _ = run(with([guide(), stop(), hook(.SessionEnd, ["end"]), hook(.PreCompact, ["compact"])]), "install")
+        let changed = "{\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM end\",\"timeout\":3}]}"
+        let kept = startup("$PROGRAM guide --hook")
+        let save = "{\"hooks\":[{\"type\":\"command\",\"command\":\"$PROGRAM save\"}]}"
+        put(CODEX, "{\"hooks\":{\"SessionStart\":[$kept],\"Stop\":[$save],\"SessionEnd\":[$changed],\"PreCompact\":[]}}")?
+        assert run(usual(), "install --agent codex") == ran(
+            0
+            "The SessionStart (startup) hook in $CODEX is unchanged.\nRemoved the Stop hook from $CODEX.\nThe SessionEnd hook in $CODEX changed since notes hooks install added it, so it was left in place. Remove it from the file yourself.\n$CODEX no longer holds the PreCompact hook.\n"
+            REMOVED
+        )
+        assert value_at(CODEX) == json("{\"hooks\":{\"SessionStart\":[$kept],\"Stop\":[],\"SessionEnd\":[$changed],\"PreCompact\":[]}}")
+        assert text_at("$RECORDS/agent-hooks.codex.json").ends_with("\"entries\":[{\"path\":\"$CODEX\",\"pointer\":[\"hooks\",\"SessionStart\"],\"value\":$kept}]}\n")
+    }
+}
+
+test "install moves the entry when the agent's folder variable changed" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let _ = run(usual(), "install")
+        std.sys.Fs.make_dir_all("/home/me/other")?
+        std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", "/home/me/other")
+        assert run(usual(), "install --agent claude").out == "Added the SessionStart (startup) hook to /home/me/other/settings.json for claude.\nRemoved the SessionStart (startup) hook from $CLAUDE.\n"
+        assert text_at(CLAUDE) == "{\n  \"hooks\": {\n    \"SessionStart\": []\n  }\n}\n"
+    }
+}
+
+test "install says what a build that is no release runs" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        assert run(Version { build: .Development, ..usual() }, "install --agent claude").err
+            == "${SESSION}ℹ notes is a development build, so the hooks run it from this checkout. Run hooks install from an installed notes to add that one instead.\n"
+        assert run(Version { build: .Source, ..usual() }, "install --agent claude").err
+            == "ℹ notes is a source build, so the hooks run it from this checkout. Run hooks install from an installed notes to add that one instead.\n"
+    }
+}
+
+test "install fails for an agent that is not there and for a program it cannot name" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home([])?
+        assert run(usual(), "install --agent codex") == ran(
+            1, "", "notes hooks install cannot add its hooks for codex, because /home/me/.codex does not exist. Install codex and start it once, or leave out --agent.\n"
+        )
+        assert run(usual(), "install") == ran(
+            1, "", "notes hooks install found no agent to add its hooks to, because neither /home/me/.claude nor /home/me/.codex exists. Install claude or codex and start it once, then run notes hooks install again.\n"
+        )
+        assert run(Version { program: "", ..usual() }, "install").err
+            == "notes cannot write the command that starts it, because the path of its program is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.\n"
+        let bad = run(usual(), "install --agent vim")
+        assert bad.exit == 2 && bad.err == "notes: Option \"--agent\": Expected one of: claude, codex.\n"
+        assert snapshot("/home/me")?.len() == 0
+    }
+}
+
+test "a damaged record is refused in each Command's own words" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        let record = "$RECORDS/agent-hooks.codex.json"
+        put(record, "damaged")?
+        for child in ["install", "uninstall"] {
+            assert run(usual(), child) == ran(1, "", "$record cannot be read, so notes will not change the entries it lists. Remove it, then run notes hooks $child again.\n")
+        }
+        assert run(usual(), "status") == ran(1, "", "$record cannot be read, so notes cannot tell which entries it added. Remove it, then run notes hooks install again.\n")
+        assert snapshot("/home/me")? == [(record, "damaged")]
+    }
+}
+
+test "an agent's file that cannot be used is refused with neither agent changed" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude", "codex"])?
+        for (text, sentence) in [
+            ("{\n  // mine\n}", "$CODEX is not valid JSON at line 2, column 3, so notes cannot change its agent hooks. Correct its syntax")
+            ("{\"model\": \"opus\",\r\n}", "$CODEX is not valid JSON at line 2, column 1, so notes cannot change its agent hooks. Correct its syntax")
+            ("{\"é😀\": 1.}", "$CODEX is not valid JSON at line 1, column 10, so notes cannot change its agent hooks. Correct its syntax")
+            ("", "$CODEX is not valid JSON at line 1, column 1, so notes cannot change its agent hooks. Correct its syntax")
+            ("[]", "$CODEX does not hold a JSON object, so notes cannot change its agent hooks. Write its settings as one JSON object")
+            ("{\"hooks\": 1, \"hooks\": \"last\"}", "The hooks member of $CODEX is not a JSON object, so notes cannot change its agent hooks. Correct it")
+            ("{\"hooks\": {\"SessionStart\": {}}}", "The hooks.SessionStart member of $CODEX is not an array, so notes cannot change its agent hooks. Correct it")
+        ] {
+            put(CODEX, text)?
+            assert run(usual(), "install") == ran(1, "", "$sentence, then run notes hooks install again.\n")
+            assert snapshot("/home/me")? == [(CODEX.clone(), text.clone())]
+        }
+        std.sys.Fs.write(CODEX, [0x7b, 0xff])?
+        assert run(usual(), "install").err == "$CODEX is not UTF-8, so notes cannot change its agent hooks. Save it as UTF-8, then run notes hooks install again.\n"
+        std.sys.Fs.remove(CODEX)?
+        std.sys.Fs.make_dir_all(CODEX)?
+        assert run(usual(), "install").err == "$CODEX is not a file, so notes cannot change its agent hooks. Remove it, then run notes hooks install again.\n"
+        assert text_at(CLAUDE) == "<none>"
+    }
+}
+
+test "no item and no event a Command does not read is judged" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let lead = "{\"big\": 1e999, \"hooks\": {\"SessionStart\": [\"odd\", 1, {\"hooks\": 2}"
+        put(CLAUDE, "$lead], \"Stop\": \"odd\"}}")?
+        assert run(usual(), "install").exit == 0
+        assert text_at(CLAUDE).starts_with("$lead,")
+    }
+}
+
+test "a home that is not absolute is refused before the record is looked for" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        std.sys.Env.Test.set("HOME", "relative")
+        assert run(usual(), "status").err == "notes cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.\n"
+        std.sys.Env.Test.set("CODEX_HOME", "/codex")
+        assert run(usual(), "install --agent codex").err == "notes cannot find its installation record because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.\n"
+    }
+}
+
+test "each write and removal is logged once" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let record = "$RECORDS/agent-hooks.claude.json"
+        assert run(usual(), "install --agent claude -v").err == "› File written. path=$record\n› File written. path=$CLAUDE\n› File written. path=$record\n$SESSION"
+        assert run(usual(), "uninstall -v").err == "› File written. path=$CLAUDE\n› File removed. path=$record\n"
+    }
+}
+
+test "what a line repeats cannot style it or move the cursor" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        home(["claude"])?
+        let v = with([matching(.PreToolUse, "[bold]\u{1b}", ["a\nb"])])
+        assert run(v, "install").out == "Added the PreToolUse ([bold]\\u001b) hook to $CLAUDE for claude.\n"
+        assert run(v, "status --agent claude").out == "PreToolUse ([bold]\\u001b) for claude: current\n  file     $CLAUDE\n  command  $PROGRAM 'a\\u000ab'\n"
+    }
+}

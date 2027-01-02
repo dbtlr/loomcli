@@ -1,0 +1,26 @@
+namespace loom
+
+fn sample() -> Graph {
+    let list = CommandNode { name: "list", aliases: ["ls"], action: true }
+    let vault = CommandNode { name: "vault", children: [move list] }
+    Graph { name: "app", root: CommandNode { name: "", children: [move vault] } }
+}
+
+test "a path finds its Command and a wrong one finds none" {
+    let g = sample()
+    let .Some(found) = g.at(["vault", "list"]) else { assert false; return }
+    assert found.name == "list"
+    assert g.at(["vault", "nope"]).is_none()
+}
+
+test "an alias routes to the Command that declares it" {
+    let g = sample()
+    let .Some(vault) = g.at(["vault"]) else { assert false; return }
+    assert vault.route("ls") == .Some(0)
+    assert vault.route("x") == .None
+}
+
+test "a two-way Boolean answers to both spellings, its aliases last" {
+    let o = OptionNode { name: "color", kind: .Boolean { polarity: .Both }, aliases: ["colour"] }
+    assert o.longs() == ["--color", "--no-color", "--colour", "--no-colour"]
+}

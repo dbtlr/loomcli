@@ -1,0 +1,223 @@
+/// Markdown in roff's own way: man fills a paragraph and wraps it to the reader's width, so the
+/// author's line breaks inside a paragraph are not kept, while code keeps every line.
+namespace loom.markdown.roff
+
+@derive(Copy)
+priv struct Modifiers { bold: bool = false, italic: bool = false }
+
+priv const QUOTE_INDENT: u64 = 4
+
+/// A bullet's marker and its space.
+priv const BULLET_WIDTH: u64 = 2
+
+/// Blocks man reads as one: `from..to` is a run of paragraphs and table rows it fills together, or
+/// any other block alone.
+@derive(Copy)
+priv struct Piece { from: u64, to: u64 }
+
+priv fn is_table(b: loom.markdown.Block) -> bool { b.kind is .Table { .. } }
+priv fn is_filled(b: loom.markdown.Block) -> bool { b.kind is .Table { .. } | .Paragraph { .. } }
+priv fn is_heading(b: loom.markdown.Block) -> bool { b.kind is .Heading { .. } }
+
+/// Table rows join the paragraph they follow directly, and a paragraph joins the rows it follows.
+priv fn pieces_of(blocks: [loom.markdown.Block]) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for i in 0..blocks.len() {
+        let joins = i > 0 && is_filled(blocks[i]) && is_filled(blocks[i - 1]) && !blocks[i].blank_before
+            && (is_table(blocks[i]) || is_table(blocks[i - 1]))
+        if joins { out[out.len() - 1].to = i + 1 } else { out.push(Piece { from: i, to: i + 1 }) }
+    }
+    out
+}
+
+priv fn font_of(m: Modifiers) -> Font {
+    if m.bold { if m.italic { .BoldItalic } else { .Bold } } else if m.italic { .Italic } else { .Regular }
+}
+
+/// The text runs print, without their fonts.
+priv fn plain(runs: [Run]) -> str {
+    let out = ""
+    for run in runs { out.push(run.text) }
+    out
+}
+
+priv fn push_runs(mut out: Vec<Run>, nodes: [loom.markdown.Inline], m: Modifiers) {
+    for node in nodes {
+        match node {
+            .Text(text) | .Address(text) => out.push(Run { text: text.clone(), font: font_of(m) })
+            .Code { content, .. } => out.push(Run { text: content.clone(), font: font_of(Modifiers { bold: true, ..m }) })
+            .Emphasis { children, strong } => push_runs(mut out, children, Modifiers { bold: m.bold || strong, italic: m.italic || !strong })
+            .Link { children, destination } | .Image { children, destination } => push_link(mut out, children, destination, m)
+        }
+    }
+}
+
+/// A link prints its text, a space and its destination in angle brackets, or the text alone when
+/// it prints as the destination. When the text prints nothing but whitespace the destination
+/// stands alone, because roff reads a space at the start of a line as a break.
+priv fn push_link(mut out: Vec<Run>, children: [loom.markdown.Inline], destination: str, m: Modifiers) {
+    let runs: Vec<Run> = []
+    push_runs(mut runs, children, m)
+    let printed = plain(runs)
+    if printed == destination {
+        out.append_move(move runs)
+    } else if trimmed_length(printed) == 0 {
+        out.push(Run { text: destination.clone(), font: font_of(m) })
+    } else {
+        out.append_move(move runs)
+        out.push(Run { text: " <$destination>", font: font_of(m) })
+    }
+}
+
+/// The length of the text without the whitespace at its end, which here is Unicode's own.
+priv fn trimmed_length(text: str) -> u64 {
+    let end = text.len()
+    while end > 0 {
+        let at = text.floor_char_boundary(end - 1)
+        if !std.text.is_whitespace(text.decode_char(at).c) { break }
+        end = at
+    }
+    end
+}
+
+priv fn inline_line(nodes: [loom.markdown.Inline], m: Modifiers) -> str {
+    let runs: Vec<Run> = []
+    push_runs(mut runs, nodes, m)
+    text_line(write_runs(runs))
+}
+
+/// Code in no-fill text, without the blank lines at its ends. An empty line is `\&`, so the page
+/// holds no blank line.
+priv fn push_code(mut out: Vec<str>, lines: [str]) {
+    let waiting: u64 = 0
+    let opened = false
+    for line in lines {
+        let end = trimmed_length(line)
+        if end == 0 {
+            waiting += 1
+            continue
+        }
+        if !opened { out.push(".nf") } else { for _ in 0..waiting { out.push("\\&") } }
+        opened = true
+        waiting = 0
+        out.push(text_line(escape(line[0..end], .NoFill)))
+    }
+    if opened { out.push(".fi") }
+}
+
+/// The lines one container wrote, and whether a block stands before the next one.
+priv struct Container { lines: Vec<str>, preceded: bool, top_level: bool }
+
+/// The `.PP` a block writes when another stands before it.
+priv fn push_break(mut c: Container) { if c.preceded { c.lines.push(".PP") } }
+
+/// Appends lines indented in `.RS` and `.RE`, or nothing when there are none.
+priv fn push_indented(mut out: Vec<str>, width: u64, move lines: Vec<str>) {
+    if lines.is_empty() { return }
+    out.push(".RS $width")
+    out.append_move(move lines)
+    out.push(".RE")
+}
+
+/// Blocks inside an `.RS`, where the first writes no paragraph request.
+priv fn nested(blocks: [loom.markdown.Block]) -> Vec<str> {
+    let c = Container { lines: [], preceded: false, top_level: false }
+    push_blocks(mut c, blocks)
+    c.lines
+}
+
+/// The lines of paragraphs and rows, or of a heading, which prints in bold.
+priv fn push_lead(mut out: Vec<str>, blocks: [loom.markdown.Block]) {
+    for b in blocks {
+        match b.kind {
+            .Paragraph { lines } | .Table { lines } => for line in lines { out.push(inline_line(line, Modifiers {})) }
+            .Heading { text, .. } => out.push(inline_line(text, Modifiers { bold: true }))
+            _ => {}
+        }
+    }
+}
+
+/// An item: `.IP` with its marker and width, then the text it opens with, then its other blocks.
+priv fn push_item(mut out: Vec<str>, item: loom.markdown.Item, marker: str, width: u64) {
+    out.push(".IP $marker $width")
+    if item.blocks.is_empty() { return }
+    if !is_filled(item.blocks[0]) && !is_heading(item.blocks[0]) {
+        push_indented(mut out, width, nested(item.blocks))
+        return
+    }
+    let end = pieces_of(item.blocks)[0].to
+    push_lead(mut out, item.blocks.view_of()[0..end])
+    let later = nested(item.blocks.view_of()[end..])
+    if !later.is_empty() { out.push(".PP") }
+    push_indented(mut out, width, move later)
+}
+
+priv fn push_list(mut out: Vec<str>, marker: loom.markdown.ListMarker, items: [loom.markdown.Item]) {
+    for i in 0..items.len() {
+        match marker {
+            .Bullet { .. } => push_item(mut out, items[i], "\\(bu", BULLET_WIDTH)
+            .Ordered { delimiter, start } => {
+                let label = "${start.to_u64() + i}${if delimiter == ')' { ")" } else { "." }}"
+                push_item(mut out, items[i], label, label.len() + 1)
+            }
+        }
+    }
+}
+
+priv fn push_piece(mut c: Container, blocks: [loom.markdown.Block]) {
+    match blocks[0].kind {
+        .Paragraph { .. } | .Table { .. } => {
+            push_break(mut c)
+            push_lead(mut c.lines, blocks)
+        }
+        .Heading { text, .. } => {
+            if c.top_level {
+                let runs: Vec<Run> = []
+                push_runs(mut runs, text, Modifiers {})
+                c.lines.push(request("SS", [plain(runs)]))
+                // The section opens anew, so no block stands before the next one.
+                c.preceded = false
+                return
+            }
+            push_break(mut c)
+            push_lead(mut c.lines, blocks)
+        }
+        .Break { text } => {
+            push_break(mut c)
+            c.lines.push(text_line(escape(text)))
+        }
+        .List { marker, items } => push_list(mut c.lines, marker, items)
+        .Code { .. } | .Quote { .. } => {
+            let inside: Vec<str> = []
+            match blocks[0].kind {
+                .Code { lines } => push_code(mut inside, lines)
+                .Quote { blocks: quoted } => inside = nested(quoted)
+                _ => {}
+            }
+            if inside.is_empty() { return }
+            push_break(mut c)
+            push_indented(mut c.lines, QUOTE_INDENT, move inside)
+        }
+    }
+    c.preceded = true
+}
+
+priv fn push_blocks(mut c: Container, blocks: [loom.markdown.Block]) {
+    for piece in pieces_of(blocks) { push_piece(mut c, blocks[piece.from..piece.to]) }
+}
+
+/// The roff lines of a Command's details. `preceded` says a paragraph already opens the section,
+/// so the first block writes its `.PP`.
+pub fn details(source: str, preceded: bool) -> Vec<str> {
+    let c = Container { lines: [], preceded, top_level: true }
+    push_blocks(mut c, loom.markdown.parse(source))
+    c.lines
+}
+
+/// The roff lines of a page's epilogs. Each is read on its own, and its blocks follow those of the
+/// one before.
+pub fn notes(sources: [str]) -> Vec<str> {
+    let c = Container { lines: [], preceded: false, top_level: true }
+    for source in sources { push_blocks(mut c, loom.markdown.parse(source)) }
+    c.lines
+}

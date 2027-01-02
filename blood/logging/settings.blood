@@ -1,0 +1,93 @@
+/// What an application chooses about its log, and what an operator may change.
+namespace loom.logging
+
+/// The variable an operator sets to override a choice.
+pub enum Variable {
+    /// Named after the application: `my-tool` reads `MY_TOOL_LOG_LEVEL` and `MY_TOOL_LOG_FILE`.
+    Application
+    Named { name: str }
+    Off
+}
+
+/// A log file, which rotates by size.
+pub struct LogFile {
+    /// A name inside the default folder, an absolute path, or a path under `~/`. Empty for
+    /// `<application>.jsonl`.
+    pub file: str = ""
+    /// The lowest level written. A failure that is a defect is always written.
+    pub level: std.log.Level = .Info
+    /// The size in bytes past which the file rotates.
+    pub max_bytes: u64 = 10_000_000
+    /// How many rotated copies stay. With 0, a rotation deletes the file.
+    pub keep: u64 = 5
+    /// The permission bits of a file this creates, whatever the umask, or `.None` to follow it.
+    pub mode: Option<u32> = .None
+    /// The file and its bits where the application runs as its own system service.
+    pub service: Option<ServiceFile> = .None
+}
+
+/// An empty `file` and an absent `mode` keep what the other settings give.
+pub struct ServiceFile { pub file: str = "", pub mode: Option<u32> = .None }
+
+pub enum Destination {
+    File { file: LogFile }
+    /// The same records on stderr, for a system that keeps what its programs write there.
+    Console { level: std.log.Level }
+}
+
+/// Which failures name the log file under them.
+@derive(Copy, std.Eq, std.Show)
+pub enum FailureHint {
+    /// Every failure but a mistake on the command line.
+    Runtime
+    Always
+    /// Only a mistake of the application's author.
+    Defects
+    Off
+}
+
+pub struct Settings {
+    /// Each one filters and writes on its own, in order.
+    pub destinations: Vec<Destination> = [.File(LogFile {})]
+    pub level_env: Variable = .Application
+    /// It replaces the first file's path.
+    pub file_env: Variable = .Application
+    pub failure_hint: FailureHint = .Runtime
+    /// Fields whose values nobody may read, by name, in the file, on stderr and at `-v`. A name also
+    /// covers the fields under it: `session` covers `session.token`.
+    pub redact: Vec<str> = []
+}
+
+/// The sentence for a name in `redact` that could never match a field.
+pub fn Settings.fault(s: Settings) -> Option<str> {
+    for path in s.redact {
+        for key in path.split(".") {
+            if key.is_empty() { return .Some("The Application redacts ${loom.quoted(path)}, which is not a dotted path of nonempty keys.") }
+        }
+    }
+    .None
+}
+
+priv fn is_redacted(s: Settings, name: str) -> bool {
+    for path in s.redact { if name == path || name.starts_with("$path.") { return true } }
+    false
+}
+
+/// The fact other plugins read on the root Command: each file as its author declared it.
+pub const FILES: str = loom.logging.files.IDENTITY
+
+/// What `loom.logging.files` resolves, for this plugin and for any other that names the files.
+fn Settings.facts(s: Settings) -> loom.logging.files.Facts {
+    let files: Vec<loom.logging.files.Declared> = []
+    for d in s.destinations {
+        if d is .File { file } {
+            let own = file.service.clone() ?? ServiceFile {}
+            files.push(loom.logging.files.Declared { file: file.file.clone(), level: file.level, mode: file.mode, service_file: own.file.clone(), service_mode: own.mode })
+        }
+    }
+    loom.logging.files.Facts { files, level_env: bound(s.level_env), file_env: bound(s.file_env) }
+}
+
+priv fn bound(v: Variable) -> loom.logging.files.Binding {
+    match v { .Application => .Application, .Named { name } => .Named { name: name.clone() }, .Off => .Off }
+}

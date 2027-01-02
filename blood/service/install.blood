@@ -1,0 +1,298 @@
+/// Installs, removes, starts and stops a service.
+///
+/// An install makes every check before its first write, then writes the unit through the installation
+/// record, which finishes an install that stopped partway, and always tells the manager to read and
+/// start the unit, changed or not.
+namespace loom.service
+
+/// What an install writes into the unit.
+priv struct Plan {
+    program: Vec<str>
+    working_directory: str
+    output: Option<str>
+    found: Option<Found>
+    notes: Vec<str>
+}
+
+/// The unit file's mode whatever the umask. A user's holds the service's variables. Every account may
+/// read a system's, whose manager shows them anyway.
+priv fn unit_mode(t: Target) -> u32 { if t.system { 0o644 } else { 0o600 } }
+
+priv fn require_distributed(t: Target, b: loom.version.Build) fails { loom.Failure } {
+    if b is .Distributed { return }
+    let next = if !t.system { "run the built ${loom.shown(t.name)} service install." }
+        else if t.system_words(.Install, t.account) is .Some(words) { "run the built ${loom.shown(words)} with sudo." }
+        else { "use the built program to install the system service through the host." }
+    fail fatal(not_distributed(t.name, b, next))
+}
+
+priv fn program_words(t: Target) -> Vec<str> needs { Machine } fails { loom.Failure } {
+    let words = Machine.program() catch { e => fail loom.installation.read_failure(t.name, e).failure() }
+    loom.installation.required_program(t.name, words)?
+}
+
+/// Root's install in another user's home leaves that user a unit they cannot change.
+priv fn plan_user(t: Target, s: Settings) -> Plan needs { Machine, std.Log, std.sys.Env } fails { loom.Failure } {
+    if !s.allow_root_install && t.runner == ROOT && home_owner(t.name, t.home)? != ROOT {
+        let system: Option<str> = if t.allowed && t.system_words(.Install, .None).is_some() { .Some(t.system_command(.Install)) } else { .None }
+        fail fatal(root_in_another_home(t.name, t.home, system))
+    }
+    Plan { program: program_words(t)?, working_directory: t.home.clone(), output: chosen_output(t, s), found: .None, notes: [] }
+}
+
+priv fn require_absolute(choice: Option<str>, what: str) fails { loom.Failure } {
+    if choice is .Some(path) && !is_absolute(path) { fail loom.Failure.new("internal", not_absolute_choice(what)) }
+}
+
+/// Decides a system install: Loom's choices, the author's in place of them, and then the checks of what
+/// the account will run, where, and with which output.
+priv fn plan_system(mut t: Target, inv: loom.Invocation, s: Settings) -> Plan needs { Author, Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let found = look_up(t, t.account ?? "")?
+    let name = found.account.name.clone()
+    t.account = .Some(name.clone())
+    let working_directory = if can_use(t, name, "-x", found.account.home)? { found.account.home.clone() } else { "/" }
+    let output = chosen_output(t, s)
+    let program = program_words(t)?
+    let changeable = first_changeable(t, program)?
+    let choices = Author.system(inv, Chosen {
+        account: found.account.clone(), program: if program.len() > 0 { program[0].clone() } else { "" }
+        changeable: changeable.clone(), output: output.clone(), working_directory: working_directory.clone()
+    })?
+    require_absolute(choices.program, "program")?
+    require_absolute(choices.working_directory, "working directory")?
+    require_absolute(choices.output, "output")?
+    if choices.program is .Some(own) {
+        program = [own.clone()]
+        changeable = first_changeable(t, program)?
+    }
+    let files = files_of(program)
+    for i in 0..files.len() {
+        if !can_use(t, name, if i == 0 { "-x" } else { "-r" }, files[i])? { fail fatal(account_cannot_run(t.name, name, files[i])) }
+    }
+    if choices.working_directory is .Some(folder) {
+        if !can_use(t, name, "-x", folder)? { fail fatal(account_cannot_open(name, t.label, folder)) }
+        working_directory = folder.clone()
+    }
+    if choices.output is .Some(own) { output = .Some(own.clone()) }
+    if output is .Some(path) { check_output(t, path, found)? }
+    let notes: Vec<str> = []
+    if found.user == ROOT && changeable is .Some(path) { notes.push(root_program_note(t, path)) }
+    Plan { program, working_directory, output, found: .Some(found), notes }
+}
+
+// ── The unit's text ─────────────────────────────────────────────────────────────────────────
+
+/// A text with each line break read as one space.
+priv fn single_line(text: str) -> str {
+    let out = ""
+    for c in text.replace("\r\n", "\n").chars() {
+        let u: u32 = c
+        if (u >= 0x0a && u <= 0x0d) || u == 0x85 || u == 0x2028 || u == 0x2029 { out.push(" ") } else { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+priv fn holds_control(text: str, breaks: bool) -> bool {
+    for c in text.chars() {
+        let u: u32 = c
+        if is_control(u) && !(breaks && (u == 0x09 || u == 0x0a || u == 0x0d)) { return true }
+    }
+    false
+}
+
+/// The variables the unit sets, sorted by name: the login ones launchd leaves to a daemon, the copied
+/// ones, the author's, and the one that tells a system service where it logs, each winning over those
+/// before it.
+priv fn environment_of(t: Target, plan: Plan, inv: loom.Invocation, s: Settings) -> Vec<(str, str)> needs { Author, std.sys.Env } fails { loom.Failure } {
+    let account: Option<Account> = if plan.found is .Some(f) { .Some(f.account.clone()) } else { .None }
+    let own = Author.environment(inv, account)?
+    let out: Vec<(str, str)> = []
+    // systemd sets these from `User=` for every account, and launchd not for root.
+    if t.manager == .Launchd && account is .Some(a) { out = [("HOME", a.home.clone()), ("LOGNAME", a.name.clone()), ("USER", a.name.clone())] }
+    for name in s.copy_env {
+        if value_of(own, name).is_some() { continue }
+        let .Some(bytes) = std.sys.Env.var_bytes(name) else { continue }
+        let value = bytes.to_str() catch { _ => fail fatal(variable_not_text(t.name, name, t.command(.Install))) }
+        out = with_value(out, name, value)
+    }
+    for (name, value) in own { out = with_value(out, name, value) }
+    if plan.found is .Some(f) && service_entry(t, f, loom.logging.files.facts_of(inv.graph)) is .Some((name, value)) { out = with_value(out, name, value) }
+    for (name, value) in out { if holds_control(name, true) || holds_control(value, true) { fail fatal(control_character(t.name, t.command(.Install))) } }
+    out.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    out
+}
+
+/// The unit's text, and the variables it sets. GUARANTEE: a control character in any value but a variable's line break or tab is
+/// refused, so no value starts a line of its own.
+priv fn unit_text(t: Target, plan: Plan, inv: loom.Invocation, s: Settings) -> (str, Vec<(str, str)>) needs { Author, std.sys.Env } fails { loom.Failure } {
+    let described = inv.graph.root.description.clone()
+    let description = if described.is_empty() { t.name.clone() } else { single_line(described) }
+    let words: Vec<str> = joined(plan.program, s.run)
+    for text in joined([description.clone(), plan.working_directory.clone(), plan.output.clone() ?? ""], words) {
+        if holds_control(text, false) { fail fatal(control_character(t.name, t.command(.Install))) }
+    }
+    let environment = environment_of(t, plan, inv, s)?
+    let values = UnitValues {
+        label: t.label.clone(), words, working_directory: plan.working_directory.clone(), description
+        account: if plan.found is .Some(f) { .Some(f.account.name.clone()) } else { .None }
+        environment: environment.clone(), output: plan.output.clone(), stop_timeout: s.stop_timeout
+    }
+    (match t.manager { .Systemd => systemd_unit(values), .Launchd => launchd_plist(values) }, environment)
+}
+
+// ── The record ──────────────────────────────────────────────────────────────────────────────
+
+/// The units the record lists. A record that is damaged, or that names a file the plugin cannot have
+/// written, refuses, because each name becomes a word of a manager's call.
+priv fn recorded_units(t: Target, child: Child) -> Vec<loom.installation.FileDigest> needs { std.sys.Fs } fails { loom.Failure } {
+    match t.record.read() catch { e => fail e.failure() } {
+        .Refused(r) => fail fatal(unreadable_record(t.name, r.path, t.command(child)))
+        .Found(r) => {
+            for f in r.files {
+                let file = file_name(f.path)
+                let label = std.text.strip_suffix(file, t.manager.unit_file("")) ?? ""
+                if !is_label(label) { fail fatal(unreadable_record(t.name, t.record.path(), t.command(child))) }
+            }
+            r.files.clone()
+        }
+    }
+}
+
+priv fn refuse_first(t: Target, refused: Vec<loom.installation.Refusal>) fails { loom.Failure } {
+    if refused.len() == 0 { return }
+    let path = refused[0].path.clone()
+    let again = t.command(.Install)
+    fail fatal(match refused[0].reason {
+        .Unrecorded => unrecorded(t.name, path, again)
+        .Changed => changed(t.name, path, again)
+        .Damaged | .UnknownFormat => unreadable_record(t.name, path, again)
+        .Link | .Directory | .Special => irregular(path, again)
+    })
+}
+
+/// Whether the unit holds the text and the record lists it alone.
+priv fn holds_text(t: Target, text: str, files: Vec<loom.installation.FileDigest>) -> bool needs { std.sys.Fs } fails { loom.Failure } {
+    let digest = loom.installation.digest_of(text)
+    if files.len() != 1 || files[0].path != t.path || files[0].digest != digest { return false }
+    (loom.installation.observe(t.path) catch { e => fail e.failure() }) is .File { digest: now, .. } && now == digest
+}
+
+priv fn write_unit(t: Target, files: Vec<loom.installation.FileDigest>, request: loom.installation.Install)
+    needs { Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    // A run killed while it checked the folder left an empty file, which no pending record names.
+    loom.installation.remove_staging_files(t.path) catch { e => fail e.failure() }
+    for f in files { if f.path != t.path { retire(t, f.path)? } }
+    match t.record.install(request) catch { e => fail e.failure() } {
+        .Refused(refused) => refuse_first(t, refused)?
+        .Installed(done) => {
+            loom.info(wrote(t.path))?
+            for p in done.removed { loom.info(removed(p))? }
+            for p in done.kept { loom.info(kept(t.name, p))? }
+        }
+    }
+}
+
+priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    // A virtual file has no mode.
+    if std.sys.Fs.native_fd(fd).is_some() { std.sys.set_file_mode(fd, mode)? }
+}
+
+/// Gives the unit its mode when it has another, which tightens one an earlier release wrote.
+priv fn give_mode(t: Target) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let .File { mode, .. } = loom.installation.observe(t.path) catch { e => fail e.failure() } else { return }
+    if mode == unit_mode(t) { return }
+    set_mode(t.path, unit_mode(t)) catch {
+        e => {
+            // The system also answers this for a file marked immutable.
+            if e.kind is .NotPermitted && owners_of(t.name, [t.path.clone()])?[0] is .Some(owner) && owner != t.user {
+                fail fatal(owned_by_another(t.path, t.command(.Install)))
+            }
+            fail loom.installation.write_failure(t.path, .Io { error: e.clone() }).failure()
+        }
+    }
+}
+
+// ── The Commands ────────────────────────────────────────────────────────────────────────────
+
+/// Installs the unit and starts it, or on launchd with no login session leaves it for the next login.
+priv fn install(mut t: Target, inv: loom.Invocation, s: Settings) -> Installed
+    needs { Author, Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    require_distributed(t, s.build)?
+    let plan = if t.system { plan_system(mut t, inv, s)? } else { plan_user(t, s)? }
+    let (text, variables) = unit_text(t, plan, inv, s)?
+    let logs = if t.system { system_logs(t, loom.logging.files.facts_of(inv.graph), variables) } else { [] }
+    let files = recorded_units(t, .Install)?
+    refuse_first(t, loom.installation.target_refusals([t.path.clone()], files) catch { e => fail e.failure() })?
+    // A pending record takes the path of a changed unit, so that it is committed and the manager reloads.
+    let pending = t.record.has_pending() catch { e => fail e.failure() }
+    let same = !pending && holds_text(t, text, files)?
+    let request = loom.installation.Install {
+        files: [loom.installation.File { path: t.path.clone(), content: std.bytes.of_str(text), mode: .Some(unit_mode(t)) }]
+        directory_mode: if t.system { .Some(FOLDER_MODE) } else { .None }
+    }
+    if !same { t.record.check_install(request) catch { e => fail e.failure() } }
+    // The log's folders come first, because creating the output is recorded in one of them.
+    let log_notes: Vec<str> = if plan.found is .Some(f) { prepare_logs(t, f, logs, plan.output)? } else { [] }
+    if plan.output is .Some(path) { if plan.found is .Some(f) { create_output(t, path, f)? } else { create_output_folder(t, path)? } }
+    if same { loom.info(unchanged(t.path))? } else { write_unit(t, files, request)? }
+    give_mode(t)?
+    let reading: Option<Reading> = .None
+    let session = SessionReading {}
+    match install_unit(t, !same)? {
+        .AtLogin { session: own } => { session = own.clone() }
+        .Now { method, session: known } => {
+            reading = .Some(confirm_start(t, .Install, method)?)
+            session = if known is .Some(own) { own.clone() } else { read_session(t)? }
+        }
+    }
+    // A host can install a system service that no command line reports on.
+    let hidden = t.system && t.spelled.system_of(.Status).is_none()
+    Installed {
+        label: t.label.clone(), unit: t.path.clone(), account: t.account.clone(), manager: t.manager, written: !same
+        start: if reading.is_some() { .Now } else { .AtLogin }
+        running: reading is .Some(r) && r.running, pid: if reading is .Some(r) { r.pid } else { .None }
+        session: session.session, notes: joined(joined(session.notes, plan.notes), log_notes)
+        output: if plan.output is .Some(path) { .Some(output_at(path)) } else { .None }
+        logs: if t.system { system_logs_of(t, inv, logs, true, plan.output.is_some()) } else { user_logs_of(t, inv, plan.output.is_some()) }
+        status_command: if hidden { report_of(t) } else { t.command(.Status) }
+    }
+}
+
+/// Stops each recorded unit and removes its file. Every check comes before the first is stopped.
+priv fn uninstall(t: Target) needs { Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    let files = recorded_units(t, .Uninstall)?
+    if t.is_installed()? && !files.any({ f => f.path == t.path }) { fail fatal(unrecorded_uninstall(t.name, t.path)) }
+    if files.len() == 0 {
+        t.refuse_system_instead(.Uninstall)?
+        return loom.success(nothing_to_remove(t.label))?
+    }
+    let request = loom.installation.Uninstall {}
+    t.record.check_uninstall(request) catch { e => fail e.failure() }
+    for f in files { retire(t, f.path)? }
+    let done = match t.record.uninstall(request) catch { e => fail e.failure() } {
+        .Refused(_) => fail fatal(unreadable_record(t.name, t.record.path(), t.command(.Uninstall)))
+        .Uninstalled(done) => done.clone()
+    }
+    if t.manager == .Systemd { reload_systemd(t)? }
+    for f in files {
+        loom.info(if done.removed.contains(f.path) { removed(f.path) } else if done.kept.contains(f.path) { kept(t.name, f.path) } else { gone(f.path) })?
+    }
+}
+
+/// Starts, stops or restarts an installed unit.
+priv fn control(t: Target, child: Child) needs { Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    if !t.is_installed()? {
+        t.refuse_system_instead(child)?
+        fail fatal(not_installed(t.label, t.system, t.command(.Install)))
+    }
+    if child == .Stop {
+        stop_unit(t)?
+        return loom.success(stopped(t.label))?
+    }
+    require_output(t)?
+    let again = child == .Restart
+    let last = confirm_start(t, child, start_unit(t, again)?)?
+    loom.success(started(t.label, again, last.pid))?
+}

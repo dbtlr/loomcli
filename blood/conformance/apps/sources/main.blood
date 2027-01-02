@@ -1,0 +1,141 @@
+/// Echoes each content source and the option values the run resolved. It installs no completion yet.
+namespace sources
+
+@derive(loom.Command)
+struct Inputs {
+    /// The files and piped text to read. Use - to place stdin.
+    @loom.Command(positional: true, stdin: true, required: true) files: Vec<loom.Content>
+    /// Show each source byte count, read raw, in the text cell.
+    bytes: bool
+    /// A level each row repeats.
+    @loom.Command(short: "l", default: "low") level: Level
+    /// Show at most this many rows.
+    @loom.Command(short: "m", alias: "max", default: "10", env: "SOURCES_LIMIT") limit: Limit
+    /// Mark every row.
+    @loom.Command(short: "k", env: "SOURCES_MARK") mark: bool
+}
+
+struct Level { name: str }
+
+const LEVELS: [str; 3] = ["low", "medium", "high"]
+
+impl loom.Value for Level {
+    fn read(word: str) -> Level fails { loom.Issues } { Level { name: loom.validators.one_of(word, LEVELS)? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(LEVELS) }
+}
+
+@derive(Copy)
+struct Limit { rows: i64 }
+
+const LIMITS: loom.validators.Bounds<i64> = loom.validators.Bounds { min: .Some(0) }
+
+impl loom.Value for Limit {
+    fn read(word: str) -> Limit fails { loom.Issues } { Limit { rows: loom.validators.integer(word, LIMITS)? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.integer_schema(LIMITS) }
+}
+
+/// What a configuration file may hold. The option's own validator reads `limit`.
+@derive(std.Json)
+struct File { limit: Option<NumberOrText>, mark: Option<bool> }
+
+struct NumberOrText { text: str }
+
+impl std.Json for NumberOrText {
+    fn to_json(x: NumberOrText, mut out: [u8], mut at: u64) { std.Json.to_json(x.text, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> NumberOrText fails { std.json.Bad } { std.Json.from_json_at<NumberOrText>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> NumberOrText fails { std.json.Bad } {
+        let start = at
+        let v = std.Json.from_json_at<std.json.Value>(bytes, mut at, depth)?
+        if !v.is_number() && !v.is_str() { fail std.json.Bad { at: start, field: .None, expected: "number or string", found: .Other } }
+        NumberOrText { text: v.as_str() ?? loom.views.stringify(v) }
+    }
+    fn absent() -> NumberOrText fails { std.json.Bad } { fail std.json.Bad { at: 0, field: .None, expected: "number or string", found: .Missing } }
+}
+
+layer Holds: loom.config.Schema {
+    fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<File>(json) }
+    fn schema() -> Option<std.json.Value> {
+        loom.with_dialect(try std.json.Value.parse(r#"{"type":"object","properties":{"limit":{"type":["number","string"]},"mark":{"type":"boolean"}}}"#))
+    }
+}
+
+/// One source as the action received it, beside the option values the run resolved.
+@derive(std.Json)
+struct Echo { level: str, limit: i64, mark: bool, source: str, text: str }
+
+impl loom.Row for Echo {}
+
+/// The same row as marked text, for the table. A marked row shows every cell in the highlight color.
+@derive(std.Json)
+struct Cells { source: str, text: str, level: str, limit: str, mark: str }
+
+impl loom.Row for Cells {}
+
+fn cells(e: Echo) -> Cells {
+    Cells {
+        source: cell(e.source, e.mark), text: cell(loom.views.stringify(.Str(e.text.clone())), e.mark), level: cell(e.level, e.mark)
+        limit: cell("${e.limit}", e.mark), mark: cell("${e.mark}", e.mark)
+    }
+}
+
+fn cell(text: str, marked: bool) -> str {
+    let escaped = loom.style.escape(text)
+    if marked { loom.style.new().highlight().apply(escaped) } else { escaped }
+}
+
+/// Reads each source in order, so a repeated stdin reads what the first one left.
+fn echo(inv: loom.Invocation, a: Inputs) needs { loom.Out, std.sys.Fs, std.sys.Stdio } fails { loom.Failure } {
+    let all: Vec<Echo> = []
+    for f in a.files {
+        if all.len() >= a.limit.rows.to_u64() { break }
+        let text = if a.bytes { "${f.bytes()?.len()}" } else { f.text()? }
+        all.push(Echo { level: a.level.name.clone(), limit: a.limit.rows, mark: a.mark, source: f.name.clone(), text })
+    }
+    if inv.view == "table" {
+        loom.rows<Cells>(inv) { mut out => for e in all { out.push(cells(e))? } }?
+    } else {
+        loom.rows<Echo>(inv) { mut out => for e in all { out.push(e)? } }?
+    }
+}
+
+fn column(key: str) -> loom.views.Column {
+    loom.views.Column {
+        key: key.clone(), header: .Some(std.text.ascii_upper_str(key)), text: .Marked
+        align: if key == "limit" { .Right } else { .Left }
+    }
+}
+
+layer Live: loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "sources"
+        g.root.description = "Echo each source and the options the run resolved."
+        loom.Command.declare<Inputs>(mut g.root)
+        let _ = loom.config.link_option(mut g.root, "limit", "limit")
+        let _ = loom.config.link_option(mut g.root, "mark", "mark")
+        let table = loom.views.Table { columns: [column(k) for k in ["source", "text", "level", "limit", "mark"]] }
+        g.root.result = .Some(loom.ResultNode {
+            kind: .Rows, default: "table", piped: "table", views: [loom.ViewNode { name: "table", layout: .Table { view: table } }]
+        })
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Inputs>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        echo(inv, loom.read<Inputs>(inv)?)?
+        .Done
+    }
+}
+
+/// The search runs from the working folder to the one below home, with no root marker.
+fn configuration() -> loom.config.Settings {
+    loom.config.Settings { file: ".sources.{toml,json}", formats: [.Toml], short: "c" }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, Holds, loom.config.Live(configuration())
+        loom.logging.Live(loom.logging.Settings {}), loom.logging.Log, loom.completion.Completer.Nothing, Live
+        loom.completion.Plugin, loom.display.Theme(loom.style.Theme.new()), loom.logging.Plugin, loom.config.Plugin
+        loom.format.Plugin(loom.format.Settings { short: "f" }), loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {})
+    } {
+        loom.main_with_args()
+    }
+}

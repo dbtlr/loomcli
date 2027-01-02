@@ -1,0 +1,92 @@
+namespace loom.style
+
+test "helpers write the reference's wire form" {
+    assert new().yellow().bold().apply("Ready") == wire("[\"style\",[[\"foreground\",\"yellow\"],[\"modifier\",\"bold\"]]]", "Ready")
+    assert new().warning().bright_red().apply("x") == wire("[\"style\",[[\"token\",\"warning\"],[\"foreground\",\"brightRed\"]]]", "x")
+    assert new().bg_hex("#123")?.apply("x") == wire("[\"style\",[[\"background\",[\"rgb\",17,34,51]]]]", "x")
+    assert new().reset().reset_foreground().reset_background().apply("x") == wire("[\"style\",[[\"reset\"],[\"resetForeground\"],[\"resetBackground\"]]]", "x")
+    assert new().apply("x") == wire("[\"style\",[]]", "x")
+    assert pad("cat", 8, .Center)? == wire("[\"pad\",8,\"center\"]", "cat")
+    assert nowrap("a b") == wire("[\"nowrap\"]", "a b")
+    assert "${Glyph.Success}" == wire("[\"glyph\",\"success\"]", "")
+}
+
+test "fallbacks are written in the reference's member order" {
+    let both = Fallbacks { ansi256: .Some(108), ansi16: .Some(.Green) }
+    assert new().hex("#7a8F7B", both)?.apply("X") == wire("[\"style\",[[\"foreground\",[\"rgb\",122,143,123,{\"ansi16\":\"green\",\"ansi256\":108}]]]]", "X")
+    assert new().rgb(1, 2, 3, Fallbacks { ansi256: .Some(4) }).apply("X") == wire("[\"style\",[[\"foreground\",[\"rgb\",1,2,3,{\"ansi256\":4}]]]]", "X")
+    assert new().bg_ansi256(108, .Some(.Green)).apply("X") == wire("[\"style\",[[\"background\",[\"ansi256\",108,{\"ansi16\":\"green\"}]]]]", "X")
+}
+
+test "a token name is spelled as JSON, with a delimiter in it escaped" {
+    assert new().token("a\u{e000}\"\u{1}\n").apply("") == wire("[\"style\",[[\"token\",\"a\\ue000\\\"\\u0001\\n\"]]]", "")
+}
+
+test "escape writes each delimiter once and decodes once" {
+    let delimiters = "\u{e000}\u{e001}\u{e002}\u{e003}"
+    assert escape(delimiters) == "\u{e003}E000\u{e003}E001\u{e003}E002\u{e003}E003"
+    assert escape("caf\u{e9} \u{1b}[1m\u{e004}") == "caf\u{e9} \u{1b}[1m\u{e004}"
+    assert piped(escape(delimiters)) == delimiters
+    assert piped(escape(escape(delimiters))) == escape(delimiters)
+    assert piped(escape(red("X"))) == red("X")
+}
+
+test "escape_controls keeps raw text on one line" {
+    assert escape_controls("a\n\u{1b}\u{7f}\u{9f}\u{61c}\u{200e}\u{2028}\u{202e}\u{2066}z") == "a\\u000a\\u001b\\u007f\\u009f\\u061c\\u200e\\u2028\\u202e\\u2066z"
+    assert escape_controls("\u{200d}\u{ad}\u{202f}\u{2065}\u{206a}é") == "\u{200d}\u{ad}\u{202f}\u{2065}\u{206a}é"
+}
+
+test "invalid arguments fail with the sentence an author reads" {
+    for hex in ["#1234", "F00", "#GGG", "#12345", "#1234567", "", "#é1", "é123456"] {
+        let .Err(e) = try new().hex(hex) else { assert false; return }
+        assert "$e" == "Hex colors must use #RGB or #RRGGBB."
+    }
+    assert pad("x", 9_007_199_254_740_991)?.contains("9007199254740991")
+    let .Err(e) = try pad("x", 9_007_199_254_740_992) else { assert false; return }
+    assert "$e" == "Padding width must be a nonnegative safe integer."
+}
+
+test "every glyph resolves to the form its destination draws" {
+    assert GLYPHS.len() == 230
+    let linux = Facts { env: [("TERM", "linux")] }.renderer()
+    let other = Facts {}.renderer()
+    for g in GLYPHS {
+        assert Glyph.from_name(g.name()) == .Some(g)
+        assert other.resolve(g.marked()) == g.main_form()
+        assert linux.resolve(g.marked()) == g.compatibility_form()
+    }
+    assert Glyph.RadioOn.main_form() == "◉"
+    assert Glyph.RadioOn.compatibility_form() == "(*)"
+    assert Glyph.from_name("nope").is_none()
+}
+
+test "a theme entry holds no token" {
+    let .Err(entry) = try Theme.new().with("highlight", new().info().bold()) else { assert false; return }
+    assert "$entry" == "Theme entry \"highlight\" is not an unapplied concrete style chain."
+    let .Err(side) = try Theme.new().with_adaptive("highlight", new().info(), new().red()) else { assert false; return }
+    assert "$side" == "Adaptive styles take an unapplied concrete style chain for dark and for light."
+}
+
+test "an adaptive entry follows the background, and an unknown one is dark" {
+    let theme = Theme.new().with_adaptive("highlight", new().red(), new().blue())?.with("id", new().cyan())?
+    assert theme.adapts()
+    assert theme.names() == ["highlight", "id"]
+    let text = "${new().highlight().apply("a")}${new().token("id").apply("b")}"
+    let caps = Capabilities { color: true }
+    let dark = "\u{1b}[31ma\u{1b}[36mb\u{1b}[39m"
+    assert Renderer { capabilities: caps, palette: theme.palette(.Some(.Light)) }.resolve(text) == "\u{1b}[34ma\u{1b}[36mb\u{1b}[39m"
+    assert Renderer { capabilities: caps, palette: theme.palette(.Some(.Dark)) }.resolve(text) == dark
+    assert Renderer { capabilities: caps, palette: theme.palette(.None) }.resolve(text) == dark
+}
+
+test "setting a name again replaces it in place" {
+    let theme = Theme.new().with("a", new().red())?.with_declared("b").merged(Theme.new().with("a", new().green())?)
+    assert !theme.adapts()
+    assert theme.names() == ["a", "b"]
+    let palette = theme.palette(.None)
+    assert palette.contains("b") && !palette.contains("c")
+    let r = Renderer { capabilities: Capabilities { color: true }, palette: move palette }
+    assert r.resolve(new().token("a").apply("x")) == "\u{1b}[32mx\u{1b}[39m"
+    assert r.resolve(new().token("b").apply("x")) == "x"
+    assert r.resolve(new().token("c").apply("x")) == new().token("c").apply("x")
+}

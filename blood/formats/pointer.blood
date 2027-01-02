@@ -1,0 +1,65 @@
+/// The `$schema` pointer a configuration file may hold: the URL of its hosted JSON Schema, which an
+/// editor reads. The published schema lists it, and it is never a setting.
+namespace loom.formats
+
+pub const POINTER_KEY: str = "$$schema"
+
+/// A published JSON Schema with the pointer among the properties of its top-level object, or of the
+/// definition a top-level `$ref` names. Any other top level, such as a union, stays as it is.
+pub fn with_pointer(schema: std.json.Value) -> std.json.Value {
+    if definition(schema) is .Some(name) {
+        if schema.get_view("$$defs") is .Some(defs) && defs.get_view(name) is .Some(d) {
+            return with_member(schema, "$$defs", with_member(defs, name, listing(d)))
+        }
+    }
+    listing(schema)
+}
+
+priv fn definition(schema: std.json.Value) -> Option<str> {
+    let .Some(to) = schema.get_view("$$ref") else { return .None }
+    let .Some(reference) = to.as_str() else { return .None }
+    let prefix = "#/$$defs/"
+    if !reference.starts_with(prefix) { return .None }
+    let name = reference[prefix.len()..reference.len()].clone()
+    let .Some(defs) = schema.get_view("$$defs") else { return .None }
+    let .Some(found) = defs.get_view(name) else { return .None }
+    if found.is_object() { .Some(name) } else { .None }
+}
+
+/// An object schema with the pointer listed. One the author declared is kept.
+priv fn listing(schema: std.json.Value) -> std.json.Value {
+    let properties = empty_object()
+    let typed = false
+    if schema.get_view("type") is .Some(t) { typed = (t.as_str() ?? "") == "object" }
+    if schema.get_view("properties") is .Some(p) && p.is_object() {
+        typed = true
+        properties = p.to_owned()
+    }
+    if !typed || properties.get_view(POINTER_KEY).is_some() { return schema.clone() }
+    let text = with_member(empty_object(), "type", .Str { value: "string" })
+    with_member(schema, "properties", with_member(properties, POINTER_KEY, text))
+}
+
+priv fn empty_object() -> std.json.Value { .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() } }
+
+/// A copy of an object with one member replaced in its place, or added last.
+priv fn with_member(object: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = object else { return object.clone() }
+    let k = std.buf.new<str>()
+    let v = std.buf.new<std.json.Value>()
+    let held = false
+    for i in 0..keys.len() {
+        k.push(keys[i].clone())
+        if keys[i] == key {
+            held = true
+            v.push(value.clone())
+        } else {
+            v.push(values[i].clone())
+        }
+    }
+    if !held {
+        k.push(key.clone())
+        v.push(move value)
+    }
+    .Object { keys: k, values: v }
+}

@@ -1,0 +1,104 @@
+/// `install --project`: a copy of each skill's folder at the repository's root, replaced whole every
+/// time. Nothing is recorded, so there is nothing to update, uninstall or force there.
+namespace loom.skills
+
+/// The folder `--directory` names. An empty word means the working folder.
+priv struct Directory { text: str }
+
+impl loom.Value for Directory {
+    fn read(word: str) -> Directory fails { loom.Issues } {
+        if word.is_empty() { return Directory { text: "." } }
+        Directory { text: loom.Value.read<loom.validators.Path>(word)?.text() }
+    }
+    fn schema() -> Option<std.json.Value> { .None }
+}
+
+priv fn directory_failure(option: str, message: str, step: str) -> loom.Failure {
+    loom.Failure {
+        code: "invalid-input", exit: 2, usage: true, message: message.clone()
+        issues: [loom.Issue { message: step.clone(), subject: "Option ${loom.quoted(option)}" }]
+    }
+}
+
+priv fn directory_needs_project(r: Run) -> loom.Failure {
+    let d = loom.escape_controls(r.own_directory.text)
+    if !r.own_project.cli { return directory_failure(r.own_directory.text, "Option \"$d\" needs a project install. Leave out $d.", "Leave out $d.") }
+    let p = loom.escape_controls(r.own_project.text)
+    directory_failure(r.own_directory.text, "Option \"$d\" needs $p. Add $p, or leave out $d.", "Add $p, or leave out $d.")
+}
+
+/// The working folder, or the folder the operator named against it.
+priv fn start_of(r: Run, given: Option<Directory>) -> str needs { std.sys.Fs } fails { loom.Failure } {
+    let named = if given is .Some(d) { d.text.clone() } else { "." }
+    let start = named.clone()
+    if !std.path.is_abs_in(std.path.host_flavor(), named) {
+        let here = std.sys.Fs.resolve(".") catch { e => fail loom.installation.read_failure(".", e).failure() }
+        start = std.path.join(here, named)
+    }
+    start = std.path.normalize(start)
+    let found: Option<std.sys.Stat> = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(start))
+    if found is .Some(st) && st.kind is .Dir { return start }
+    let d = loom.escape_controls(r.own_directory.text)
+    fail directory_failure(r.own_directory.text, "Option \"$d\" names ${loom.escape_controls(start)}, which is not a directory. Name a directory that exists.", "Name a directory that exists.")
+}
+
+/// The nearest folder from `start` up that holds an entry named `.git` of any kind, or `start` itself.
+priv fn repository_root(start: str) -> str needs { std.sys.Fs } fails { loom.Failure } {
+    let at = start.clone()
+    loop {
+        let mark = std.path.join(at, ".git")
+        match (try std.sys.Fs.stat(mark)) {
+            .Ok(_) => return at
+            .Err(e) => if !(e.kind is .NotFound | .NotDir) { fail loom.installation.read_failure(mark, e).failure() }
+        }
+        let up = folder_above(at)
+        if up == at { return start.clone() }
+        at = up
+    }
+}
+
+priv fn project_folder(root: str, target: Target, name: str) -> str { std.path.join(root, ".${target.text()}/skills/$name") }
+
+/// Refuses a project folder that is the target's global folder, compared by real paths, so a linked
+/// root, folder or home is seen.
+priv fn guard_global(r: Run, root: str, agent: Option<Target>, names: Vec<str>, reports: bool) needs { std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    for target in selected_targets(agent) {
+        let .Some(home) = skills_folder(target, r.graph.name)? else { continue }
+        for name in names {
+            let folder = std.path.join(home, name)
+            if real_folder(project_folder(root, target, name))? == real_folder(folder)? { fail loom.Failure.fatal(global_folder(r, folder, reports)) }
+        }
+    }
+}
+
+/// The repository's root and the skills, each checked before the next is read.
+priv fn project_skills(r: Run, choice: Choice, agent: Option<Target>, directory: Option<Directory>, reports: bool) -> (str, LoadedSkills)
+    needs { Loader, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let root = repository_root(start_of(r, directory)?)?
+    guard_global(r, root, agent, [s.name.clone() for s in r.settings.listed() if choice.acts(s.name)], reports)?
+    let loaded = r.load(choice)?
+    // Only the folder knows its skills' names, so those meet the guard once they are read.
+    guard_global(r, root, agent, [s.name.clone() for s in loaded.skills], reports)?
+    (root, loaded)
+}
+
+priv fn stop_if_cancelled() fails { loom.Failure } { if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() } }
+
+/// Checks every folder of every target before it replaces any.
+priv fn install_project(r: Run, choice: Choice, agent: Option<Target>, directory: Option<Directory>)
+    needs { Loader, loom.Out, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let (root, loaded) = project_skills(r, choice, agent, directory, false)?
+    stop_if_cancelled()?
+    let folders: Vec<str> = []
+    for target in selected_targets(agent) { for s in loaded.skills { folders.push(project_folder(root, target, s.name)) } }
+    loom.installation.prepare_unrecorded_folders(folders) catch { e => fail e.failure() }
+    for target in selected_targets(agent) {
+        for s in loaded.skills {
+            let folder = project_folder(root, target, s.name)
+            let replacing = is_there(folder)?
+            loom.installation.write_folder(folder, s.files) catch { e => fail e.failure() }
+            loom.success("${placed("Installed", s.name, target, folder)}${if replacing { ", replacing the copy that was there" } else { "" }}.")?
+        }
+    }
+    report_no_default(r, choice, loaded)?
+}

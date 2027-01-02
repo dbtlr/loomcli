@@ -1,0 +1,7 @@
+namespace loom
+
+test "a process that ignores a closed terminal is told by its own status" {
+    assert ignores_hangup("Name:\tapp\nSigBlk:\t0000000000000001\nSigIgn:\t0000000000001001\nSigCgt:\t0\n")
+    assert !ignores_hangup("SigBlk:\t0000000000000001\nSigIgn:\t0000000000001000\n")
+    assert ignores_hangup("SigIgn:\t000000000000000f") && !ignores_hangup("SigIgn:\t000000000000000e") && !ignores_hangup("")
+}

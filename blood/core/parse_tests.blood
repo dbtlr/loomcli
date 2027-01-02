@@ -1,0 +1,141 @@
+namespace loom
+
+fn text(name: str) -> OptionNode { OptionNode { name: name.clone(), kind: .Text { words: 1 } } }
+fn hid(name: str) -> OptionNode { OptionNode { hidden: true, ..text(name) } }
+fn cmd(name: str, move options: Vec<OptionNode>) -> CommandNode { CommandNode { name: name.clone(), options, action: true } }
+
+/// The shared conformance application `group-options`.
+fn groups() -> Grammar {
+    let vault = CommandNode { name: "vault", options: [hid("vault"), hid("root"), hid("key")], children: [
+        cmd("list", [text("limit")]), cmd("status", [text("vault"), text("root")]), cmd("check", [text("root")])
+        CommandNode { hidden: true, ..cmd("repair", [text("vault"), text("key")]) }
+        CommandNode { deprecated: "Use check instead.", ..cmd("fix", [text("vault")]) }
+    ] }
+    let trace = OptionNode { name: "trace", kind: .Boolean { polarity: .Positive }, hidden: true }
+    let note = CommandNode { children: [cmd("add", [text("tag")]), cmd("show", []), cmd("prune", [trace])], ..cmd("note", [text("tag")]) }
+    Grammar.of(Graph { name: "group-options", root: CommandNode { name: "", children: [vault, note] } })
+}
+
+fn words(line: str) -> Vec<Vec<u8>> { [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()] }
+fn said(g: Grammar, line: str) -> str {
+    match parse(g, words(line)).fault { .Some(f) => f.message(), .None => "ok" }
+}
+
+test "an option a group carries names the Commands that take it" {
+    let g = groups()
+    let not_taken = "Command \"vault list\" does not take \"--vault\". Commands that take it: vault status."
+    assert said(g, "vault --vault x list") == not_taken
+    assert said(g, "vault list --vault x") == not_taken
+    assert said(g, "vault --vault=x list") == not_taken
+    assert said(g, "vault --root x list") == "Command \"vault list\" does not take \"--root\". Commands that take it: vault status, vault check."
+    assert said(g, "note --tag x show") == "Command \"note show\" does not take \"--tag\". Commands that take it: note, note add."
+}
+
+test "an option above its Command says where it belongs" {
+    let g = groups()
+    assert said(g, "--vault x") == "Option \"--vault\" belongs to command \"vault status\". Supply it after \"vault status\"."
+    assert said(g, "--root x") == "Option \"--root\" belongs to commands vault status, vault check. Supply it after the command name."
+}
+
+test "an option only a hidden place declares is unknown" {
+    let g = groups()
+    for line in ["vault --key x list", "vault list --key x", "--key x"] {
+        assert said(g, line) == "Unknown option \"--key\". Supply a declared option; prefix a hyphenated path with \"./\"."
+    }
+    assert said(g, "--trace") == "Unknown option \"--trace\". Supply a declared option; prefix a hyphenated path with \"./\"."
+}
+
+test "a group's option binds to the Command it reaches" {
+    let g = groups()
+    let p = parse(g, words("vault --vault x status"))
+    assert p.fault.is_none()
+    assert g.commands[p.command].path == ["vault", "status"]
+    assert p.options.len() == 1 && p.options[0].name == "vault"
+}
+
+fn forms() -> Grammar {
+    let options: Vec<OptionNode> = [
+        OptionNode { short: "v", ..OptionNode { name: "verbose", kind: .Count } }
+        OptionNode { short: "q", ..OptionNode { name: "quick", kind: .Boolean { polarity: .Both } } }
+        OptionNode { short: "o", multiple: true, ..text("out") }
+        OptionNode { name: "size", kind: .Text { words: 2 } }
+        OptionNode { implied: .Some("auto"), ..text("when") }
+    ]
+    let args: Vec<ArgumentNode> = [ArgumentNode { name: "from" }, ArgumentNode { name: "files", variadic: true }, ArgumentNode { name: "to" }]
+    Grammar.of(Graph { name: "app", root: CommandNode { name: "", options, arguments: args, action: true } })
+}
+
+test "short groups, attached values and counts" {
+    let p = parse(forms(), words("-vqvofile -o=two --when --size 1 -5"))
+    assert p.fault.is_none()
+    assert p.options[0].values.len() == 2
+    assert p.options[2].values.len() == 2 && p.options[2].values[1] is .Word { bytes: _ }
+    assert p.options[3].name == "when" && p.options[3].implied == [0]
+    assert p.options[4].values[0] is .Words { all: _ }
+}
+
+test "a variadic argument leaves the last word to the argument after it" {
+    let p = parse(forms(), words("a b c d"))
+    let sizes = [b.words.len() for b in p.arguments]
+    assert p.arguments[0].name == "to" && p.arguments[2].name == "files"
+    assert sizes == [1, 1, 2]
+}
+
+test "each malformed value says how to supply it" {
+    let g = forms()
+    assert said(g, "--out") == "Option \"--out\" requires a value. Supply a value after \"--out\"."
+    assert said(g, "--out --when") == "Option \"--out\" requires a value. Supply a value after \"--out\", or attach one that starts with a hyphen as \"--out=<value>\"."
+    assert said(g, "--size 1 --when") == "Option \"--size\" requires 2 values, and \"--when\" reads as an option. Supply 2 values after \"--size\"; a value that reads as an option cannot be one of them."
+    assert said(g, "--quick=1") == "Boolean option \"--quick\" does not accept a value. Supply the flag alone."
+    assert said(g, "-v=1") == "Counted option \"-v\" does not accept a value. Repeat \"-v\" to raise its count."
+    assert said(g, "--quick --no-quick") == "Option \"--no-quick\" can be supplied only once. Remove the repeated option."
+}
+
+test "the earliest fault is kept and later options are still read" {
+    let p = parse(forms(), words("--nope -v --quick=1"))
+    assert p.fault.is_some() && p.options.len() == 1
+    let .Some(f) = p.fault else { return }
+    assert f.message() == "Unknown option \"--nope\". Supply a declared option, or pass it as an argument after \"--\"."
+}
+
+test "an unknown command keeps the words after it" {
+    let p = parse(groups(), words("vault nope --vault x"))
+    let .Some(rest) = p.unknown else { assert false; return }
+    assert rest.len() == 2
+    let .Some(f) = p.fault else { return }
+    assert f.message() == "Unknown command \"nope\". Use one of: list, status, check."
+}
+
+test "an unknown command knows how many words came before it" {
+    assert parse(groups(), words("nope --vault x")).unknown_at == 0
+    assert parse(groups(), words("vault nope")).unknown_at == 1
+    assert parse(groups(), words("vault --vault x nope")).unknown_at == 3
+}
+
+test "a word that is not text is shown by its bytes" {
+    assert display_word([97, 0xff, 0xc3, 0xa9]) == "a\\xFF\u{e9}"
+    assert escape_controls("a\nb") == "a\\u000ab"
+}
+
+test "no command line traps" (seed: u64, mut t: std.Tape) {
+    let pool: [str; 16] = ["vault", "list", "note", "--", "-", "-v", "-vq", "--out", "--out=", "-o", "--size", "--size=", "--no-quick", "--when=x", "\u{e9}", "-\u{e9}x"]
+    let line: Vec<Vec<u8>> = []
+    for _ in 0..t.pick(8) {
+        let w = std.bytes.of_str(pool[t.pick(16)])
+        if t.pick(6) == 0 { w.push(0xff) }
+        line.push(w)
+    }
+    let a = parse(groups(), line)
+    let b = parse(forms(), line)
+    assert a.command < 9 && b.command == 0
+}
+
+test "a passthrough word that is not text is a fault unless its Command reads bytes" {
+    for native in [false, true] {
+        let c = CommandNode { passthrough: true, native, ..cmd("run", []) }
+        let g = Grammar.of(Graph { name: "app", root: CommandNode { name: "", children: [c] } })
+        let p = parse(g, [std.bytes.of_str("run"), std.bytes.of_str("--"), std.bytes.of_str("a"), [0xff]])
+        assert p.fault.is_none() == native
+        assert p.passthrough.len() == if native { 2 } else { 0 }
+    }
+}

@@ -1,0 +1,83 @@
+/// The application the tests complete, and how they run it.
+namespace loom.completion
+
+layer Live(g: loom.Graph): loom.App {
+    fn declare(mut out: loom.Graph) -> () { out = g.clone() }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+/// A run in memory, and one on the real disk. Neither starts a program.
+layer Memory = { loom.testing.World, std.sys.Clock.Test, std.sys.Process.Test, Completer.Nothing }
+layer Disk = {
+    std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.SystemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines
+    std.sys.Clock.Test, std.sys.SystemProcess, Completer.Nothing
+}
+
+priv fn leaf(name: str, about: str) -> loom.CommandNode { loom.CommandNode { name: name.clone(), description: about.clone(), action: true } }
+priv fn group(name: str, about: str, children: Vec<loom.CommandNode>) -> loom.CommandNode {
+    loom.CommandNode { name: name.clone(), description: about.clone(), children: children.clone() }
+}
+priv fn option(name: str, about: str) -> loom.OptionNode { loom.OptionNode { name: name.clone(), kind: .Text { words: 1 }, description: about.clone() } }
+priv fn switch(name: str, about: str) -> loom.OptionNode { loom.OptionNode { kind: .Boolean { polarity: .Positive }, ..option(name, about) } }
+priv fn argument(name: str) -> loom.ArgumentNode { loom.ArgumentNode { name: name.clone(), need: .Optional } }
+
+/// The schema of a closed set.
+priv fn one_of(values: Vec<str>) -> Option<std.json.Value> {
+    let out = std.json.object()
+    out.push("enum", .List { items: [std.json.Value.Str { value: v.clone() } for v in values].items })
+    .Some(out.finish())
+}
+
+/// The reference's fixture `kit`.
+priv fn kit() -> loom.Graph {
+    let modes = one_of(["plain", "$$(touch sentinel)", "`touch sentinel`", ";touch sentinel", "a\nb", "c\td", "_activeHelp_ x", "f\u{9b}", "g\u{2028}", "", "plain"])
+    let paths = loom.CommandNode {
+        passthrough: true
+        options: [
+            loom.OptionNode { short: "f", schema: one_of(["json", "jsonl", "table"]), ..option("format", "The view.") }
+            loom.OptionNode { multiple: true, ..option("field", "A field.") }
+            loom.OptionNode { short: "q", ..switch("quiet", "Say less.") }
+            loom.OptionNode { hidden: true, ..switch("secret", "Secret.") }
+            loom.OptionNode { deprecated: "Use --format.", ..switch("legacy", "Legacy.") }
+        ]
+        ..leaf("paths", "Walk\tall paths.")
+    }
+    let keys = loom.CommandNode { aliases: ["ls"], arguments: [loom.ArgumentNode { schema: modes, ..argument("mode") }], ..leaf("keys", "List keys.") }
+    let backups = loom.CommandNode {
+        hidden: true, arguments: [loom.ArgumentNode { schema: one_of(["disk", "tape"]), ..argument("target") }]
+        options: [
+            loom.OptionNode { implied: .Some("simple"), short: "b", schema: one_of(["none", "simple", "numbered"]), ..option("backup", "How.") }
+            loom.OptionNode { kind: .Count, short: "v", ..option("verbose", "Say more.") }
+        ]
+        ..leaf("backups", "Backups.")
+    }
+    loom.Graph {
+        name: "kit"
+        globals: [
+            option("file", "The document.")
+            loom.OptionNode { hidden: true, ..option("old", "") }
+            loom.OptionNode { kind: .Boolean { polarity: .Both }, ..option("color", "Color output.") }
+            loom.OptionNode { short: "h", ..switch("help", "Show this help.") }
+        ]
+        root: group("", "", [
+            paths, keys, loom.CommandNode { deprecated: "Use keys.", options: [switch("deep", "Deep.")], ..leaf("fetch", "Fetch.") }
+            loom.CommandNode { hidden: true, options: [switch("dump", "Dump.")], ..leaf("debug", "Debug.") }
+            backups, group("cache", "\u{1}", [leaf("clear", "Clear."), leaf("list", "List entries.")])
+        ])
+    }
+}
+
+priv fn words_of(all: Vec<str>) -> Vec<Vec<u8>> { [std.bytes.of_str(w) for w in all] }
+
+/// The answer for the words, each line a word and its description.
+priv fn answered(g: loom.Graph, words: Vec<str>) -> str needs { Completer } {
+    provide { std.Log.Null } { answer(g, words_of(words)) catch { f => "failed: ${f.message}" } }
+}
+
+priv fn app_of(c: loom.CommandNode) -> loom.Graph { loom.Graph { name: "app", root: group("", "", [c.clone()]) } }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(none)" }

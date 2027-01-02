@@ -1,0 +1,246 @@
+/// The two cells of a row, and the rule that lays a set of rows out in columns.
+namespace loom.help
+
+priv struct Row { left: str, right: str }
+
+/// The spaces between two columns, and between a description and its facts.
+priv const GUTTER: str = "  "
+priv const ROW_INDENT: str = "  "
+/// How far a stacked right cell sits past the left cell it belongs to.
+priv const STACKED_INDENT: str = "    "
+
+/// An option a page shows, with what its author and the configuration plugin say about it.
+priv struct ReadOption { node: loom.OptionNode, facts: InputFacts, config: str }
+
+priv fn is_visible(o: loom.OptionNode) -> bool { o.cli && !o.hidden }
+
+priv fn read_options(all: [loom.OptionNode]) -> Vec<ReadOption> fails { loom.Failure } {
+    let out: Vec<ReadOption> = []
+    for o in all {
+        if is_visible(o) { out.push(ReadOption { node: o.clone(), facts: input_facts(o)?, config: config_key(o) }) }
+    }
+    out
+}
+
+/// The configuration plugin's own identity for the key that fills an option.
+priv const CONFIG_INPUT: str = "@loomcli/plugins/config/input"
+
+priv fn config_key(o: loom.OptionNode) -> str {
+    let .Some(value) = extension_value(o.extensions, CONFIG_INPUT) else { return "" }
+    let .Some(path) = value.get_view("path") else { return "" }
+    path.as_str() ?? ""
+}
+
+// ── The left cell ───────────────────────────────────────────────────────────────────────────
+
+/// The long spelling a page shows, or `.None` for an option that has only a letter.
+priv fn long_spelling(o: loom.OptionNode) -> Option<str> {
+    if o.short_only { return .None }
+    let lead = match o.kind {
+        .Boolean { polarity: .Both } => "--[no-]"
+        .Boolean { polarity: .Negative } => "--no-"
+        _ => "--"
+    }
+    .Some("$lead${o.name}")
+}
+
+priv fn takes_value(o: loom.OptionNode) -> bool { o.kind is .Text { .. } | .Content { .. } }
+
+/// How many words one occurrence takes, above one only for a group.
+priv fn words_of(o: loom.OptionNode) -> u64 { match o.kind { .Text { words } => std.num.max(words, 1), _ => 1 } }
+
+/// The word a value prints as, without its brackets.
+priv fn placeholder_of(o: ReadOption) -> str { if o.facts.placeholder.is_empty() { o.node.name.clone() } else { o.facts.placeholder.clone() } }
+
+/// What stands around a placeholder: `<` and `>`, or more for a value that may be left out.
+priv fn brackets(o: loom.OptionNode) -> (str, str) {
+    if o.implied.is_none() { ("<", ">") } else if o.short_only { ("[<", ">]") } else { ("[=<", ">]") }
+}
+
+/// What follows a spelling: a space and `<path>`, or `[=<path>]` for a value that may be left out.
+priv fn value_part(o: ReadOption) -> (str, str) {
+    let (before, after) = brackets(o.node)
+    let one = "$before${placeholder_of(o)}$after"
+    (if o.node.implied.is_some() { "" } else { " " }, std.text.join([one.clone() for _ in 0..words_of(o.node)], " "))
+}
+
+priv fn option_cell(o: ReadOption) -> str {
+    let short = if o.node.short.is_empty() { "" } else { highlight("-${o.node.short}") }
+    let cell = match long_spelling(o.node) {
+        .None => short
+        // The long spellings align, whether or not a letter stands before them.
+        .Some(long) => if short.is_empty() { "    ${highlight(long)}" } else { "$short${dim(",")} ${highlight(long)}" }
+    }
+    // A second `--quiet` adds nothing, so only the other counts show that they repeat.
+    if o.node.kind is .Count { return if o.node.mark is .Quiet { cell } else { "$cell${word("...")}" } }
+    if !takes_value(o.node) { return cell }
+    let (gap, value) = value_part(o)
+    "$cell$gap${word(value)}"
+}
+
+// ── The usage line ──────────────────────────────────────────────────────────────────────────
+
+/// A required option stands in the usage line, unless piped stdin can fill it.
+priv fn named_in_usage(o: loom.OptionNode) -> bool {
+    takes_value(o) && o.need is .Required && !(o.kind is .Content { stdin: true })
+}
+
+priv fn option_form(o: ReadOption) -> str {
+    let spelling = highlight(long_spelling(o.node) ?? "-${o.node.short}")
+    let (gap, value) = value_part(o)
+    if !o.node.multiple { return "$spelling$gap${word(value)}" }
+    if words_of(o.node) > 1 { return "${word("(")}$spelling$gap${word(value)}${word(")...")}" }
+    "$spelling$gap${word("$value...")}"
+}
+
+priv fn argument_form(a: loom.ArgumentNode) -> str {
+    let name = if a.variadic { "${a.name}..." } else { a.name.clone() }
+    word(if !(a.need is .Optional) && !(a.content && a.stdin) { "<$name>" } else { "[$name]" })
+}
+
+// ── The right cell ──────────────────────────────────────────────────────────────────────────
+
+/// One fact of a row's parenthesis: a label, then names that wrapping keeps whole, then the words
+/// and the delimiter of a variable that splits into several values.
+priv struct Fact { label: str, names: Vec<str> = [], between: str = "", delimiter: str = "", warning: bool = false }
+
+priv fn alias_fact(names: Vec<str>, b: loom.Phrasebook) -> Option<Fact> {
+    if names.len() == 0 { return .None }
+    .Some(Fact { label: "${b.say(if names.len() == 1 { ALIAS_FACT.say() } else { ALIASES_FACT.say() })}${std.text.join(names, ", ")}" })
+}
+
+priv fn push_deprecated(mut out: Vec<Fact>, message: str, b: loom.Phrasebook) {
+    if !message.is_empty() { out.push(Fact { label: b.say(DEPRECATED_FACT.say().with("message", single_line(message))), warning: true }) }
+}
+
+priv fn command_row_facts(c: loom.CommandNode, b: loom.Phrasebook) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    if alias_fact(c.visible_aliases, b) is .Some(f) { out.push(f.clone()) }
+    push_deprecated(mut out, c.deprecated, b)
+    out
+}
+
+/// A default as an operator would type it: text as it is, a list of texts with spaces between, and
+/// any other value as JSON.
+priv fn default_text(v: std.json.Value) -> str {
+    if v.as_str() is .Some(text) { return one_line(text) }
+    if v is .List { items } {
+        let texts: Vec<str> = []
+        for item in items.view_of() { if item.as_str() is .Some(text) { texts.push(text.clone()) } }
+        if texts.len() == items.len() { return one_line(std.text.join(texts, " ")) }
+    }
+    one_line(loom.views.stringify(v))
+}
+
+priv fn push_source_facts(mut out: Vec<Fact>, stdin: bool, several: bool, min: Option<u64>, max: Option<u64>, b: loom.Phrasebook) {
+    out.push(Fact { label: b.say(if !stdin {
+        FILE_PATH_FACT.say()
+    } else if several {
+        FILES_AND_STDIN_FACT.say()
+    } else {
+        FILE_OR_STDIN_FACT.say()
+    }) })
+    if min is .Some(n) && n > 0 { out.push(Fact { label: b.say(source_count(MIN_SOURCE_FACT, MIN_SOURCES_FACT, n)) }) }
+    if max is .Some(n) { out.push(Fact { label: b.say(source_count(MAX_SOURCE_FACT, MAX_SOURCES_FACT, n)) }) }
+}
+
+/// What one variable of the option holds when it splits into several values; empty when it does not.
+priv fn split_noun(n: loom.OptionNode, b: loom.Phrasebook) -> str {
+    if !takes_value(n) || n.env_delimiter.is_empty() { "" } else if words_of(n) > 1 { b.say(VALUES_NOUN.say().with("arity", "${words_of(n)}")) } else { b.say(LIST_NOUN.say()) }
+}
+
+priv fn delimiter_literal(n: loom.OptionNode) -> str { loom.views.stringify(std.json.Value.Str { value: n.env_delimiter.clone() }) }
+
+priv fn option_row_facts(o: ReadOption, b: loom.Phrasebook) -> Vec<Fact> {
+    let n = o.node
+    let out: Vec<Fact> = []
+    let lead = if n.kind is .Boolean { polarity: .Negative } { "--no-" } else { "--" }
+    if alias_fact(["$lead$a" for a in n.visible_aliases], b) is .Some(f) { out.push(f.clone()) }
+    if takes_value(n) {
+        if n.kind is .Content { stdin } { push_source_facts(mut out, stdin, n.multiple, n.min, n.max, b) }
+        match n.need {
+            .Required => out.push(Fact { label: b.say(REQUIRED_FACT.say()) })
+            .RequiredWhenNonInteractive => out.push(Fact { label: b.say(REQUIRED_WHEN_FACT.say()) })
+            .Optional => ()
+        }
+        if n.multiple { out.push(Fact { label: b.say(REPEATABLE_FACT.say()) }) }
+        if n.default is .Some(v) { out.push(Fact { label: b.say(DEFAULT_FACT.say().with("value", default_text(v))) }) }
+        if n.implied is .Some(text) { out.push(Fact { label: b.say(IMPLIED_FACT.say().with("value", one_line(text))) }) }
+    }
+    if !o.facts.hide_bindings {
+        if n.env.len() > 0 {
+            let noun = split_noun(n, b)
+            let fact = Fact { label: b.say(ENV_FACT.say()), names: n.env.clone() }
+            if !noun.is_empty() {
+                fact.between = b.say(SEPARATED_BY.say().with("noun", noun))
+                fact.delimiter = delimiter_literal(n)
+            }
+            out.push(fact)
+        }
+        if !o.config.is_empty() { out.push(Fact { label: b.say(CONFIG_FACT.say()), names: [o.config.clone()] }) }
+    }
+    push_deprecated(mut out, n.deprecated, b)
+    out
+}
+
+/// An argument's facts. The usage line already shows whether it is required and repeats.
+priv fn argument_row_facts(a: loom.ArgumentNode, b: loom.Phrasebook) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    if a.content { push_source_facts(mut out, a.stdin, a.variadic, a.min, a.max, b) }
+    if a.need is .RequiredWhenNonInteractive { out.push(Fact { label: b.say(REQUIRED_WHEN_FACT.say()) }) }
+    if a.default is .Some(v) { out.push(Fact { label: b.say(DEFAULT_FACT.say().with("value", default_text(v))) }) }
+    out
+}
+
+priv fn fact_text(f: Fact, c: loom.views.Context) -> str {
+    let tone = if f.warning { loom.style.new().warning() } else { loom.style.new().dim() }
+    if f.names.len() == 0 { return tone.apply(loom.style.escape(f.label)) }
+    let whole: Vec<str> = []
+    for name in f.names {
+        let shown = tone.apply(loom.style.escape(name))
+        whole.push(if c.columns.is_some() { loom.style.nowrap(shown) } else { shown })
+    }
+    let out = "${tone.apply(loom.style.escape("${f.label} "))}${std.text.join(whole, tone.apply(" "))}"
+    if f.delimiter.is_empty() { return out }
+    let delimiter = tone.apply(loom.style.escape(f.delimiter))
+    out.push(tone.apply(loom.style.escape(f.between)))
+    out.push(if c.columns.is_some() { loom.style.nowrap(delimiter) } else { delimiter })
+    out
+}
+
+/// The description, the accepted values and the facts, each left out when there is nothing to say.
+priv fn right_cell(description: str, accepts: str, facts: Vec<Fact>, c: loom.views.Context) -> str {
+    let parts: Vec<str> = []
+    if !description.is_empty() { parts.push(primary(single_line(description))) }
+    if !accepts.is_empty() { parts.push(primary(accepts)) }
+    let text = std.text.join(parts, " ")
+    if facts.len() == 0 { return text }
+    let listed = std.text.join([fact_text(f, c) for f in facts], "${dim(";")} ")
+    let all = "${dim("(")}$listed${dim(")")}"
+    if text.is_empty() { all } else { "$text$GUTTER$all" }
+}
+
+// ── Columns ─────────────────────────────────────────────────────────────────────────────────
+
+/// A set's lines at `indent`. The right cells start in one column and wrap there. When the widest
+/// word of one cannot fit beside the left cells, every right cell of the set goes below its own.
+priv fn column_lines(rows: Vec<Row>, indent: str, c: loom.views.Context) -> Vec<str> {
+    let widest: i64 = 0
+    let floor: i64 = 0
+    let furthest: u64 = 0
+    for r in rows {
+        widest = std.num.max(widest, width_of(c, r.left))
+        furthest = std.num.max(furthest, leading_spaces(c.renderer.plain(r.left)))
+        if c.columns.is_some() { floor = std.num.max(floor, unit_width(c.renderer.expand_tabs(r.right), c)) }
+    }
+    let column = widest + width_of(c, GUTTER)
+    let stacks = if columns_of(c) is .Some(n) { width_of(c, indent) + column + floor > n } else { false }
+    let out: Vec<str> = []
+    for r in rows {
+        if r.right.is_empty() || stacks { out.push("$indent${r.left}") }
+        if r.right.is_empty() { continue }
+        let lead = if stacks { "$indent${spaces(furthest.to_i64())}$STACKED_INDENT" } else { "$indent${padded(r.left, column)}" }
+        out.append_move(prose(r.right, .None, lead, c))
+    }
+    out
+}

@@ -1,0 +1,13 @@
+/// Lists with many items.
+namespace loom.config.lib_tests
+
+test "each wrong item of a long list goes, and the good ones stay in order" {
+    provide { loom.testing.World, Installed, loom.config.Live(all()) } {
+        let text = "{\"size\":["
+        for i in 0..200 { text.push(if i % 2 == 0 { "$i," } else { "\"x\"," }) }
+        text.push("200]}")
+        let r = with_file(text, "rest -v")
+        assert r.exit == 0 && r.out.contains("\"size\":[0,2,4,6,") && r.out.contains(",196,198,200]")
+        assert r.err.split("Ignored size[").len() == 101
+    }
+}

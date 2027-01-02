@@ -1,0 +1,170 @@
+/// Layout: the lines output units fall into, their columns, and the padding frames among them
+/// resolved inside outward.
+namespace loom.style
+
+/// The most columns one padding frame adds to a line. A frame can come from an operator's own
+/// text, and one asking for 2^53 columns has to cost a wide line and not the process.
+priv const MOST_PADDING: u64 = 1_048_576
+
+/// One line of units `from..to`, without its line ending.
+@derive(Copy)
+priv struct Line { from: u64, to: u64, width: u64, text: bool, ended: bool }
+
+priv struct Measured {
+    lines: Vec<Line> = []
+    /// The columns each tab advances, in order.
+    tabs: Vec<u64> = []
+}
+
+/// The lines of laid-out units, measured as grapheme clusters across attribute changes and the
+/// commands between them.
+priv fn measure(text: [u32], units: [Unit]) -> Measured {
+    let visible: Vec<u32> = []
+    for u in units {
+        match u.what {
+            .Text { from, to } => visible.append_copy(text[from..to].to_vec())
+            .Tab => visible.push('\t')
+            .Feed { .. } => visible.push('\n')
+            .Spaces { count } => for _ in 0..count { visible.push(' ') }
+            _ => {}
+        }
+    }
+    let columns = columns_of(visible)
+    let out = Measured {}
+    let line = Line { from: 0, to: 0, width: 0, text: false, ended: false }
+    let at: u64 = 0
+    for i in 0..units.len() {
+        let length: u64 = match units[i].what {
+            .Text { from, to } => to - from
+            .Spaces { count } => count
+            .Tab | .Feed { .. } => 1
+            _ => 0
+        }
+        if units[i].what is .Feed { .. } {
+            out.lines.push(Line { to: i, ended: true, ..line })
+            line = Line { from: i + 1, to: i + 1, width: 0, text: false, ended: false }
+        } else if units[i].what is .Tab {
+            let advance = 8 - line.width % 8
+            out.tabs.push(advance)
+            line.width += advance
+            line.text = true
+        } else if length > 0 {
+            line.width += columns.before[at + length] - columns.before[at]
+            line.text = true
+        }
+        at += length
+    }
+    out.lines.push(Line { to: units.len(), ..line })
+    out
+}
+
+/// Whether a line is the one after a final line ending, with no text, which padding leaves alone.
+priv fn is_trailing(lines: [Line], i: u64) -> bool { i > 0 && i + 1 == lines.len() && !lines[i].text }
+
+/// The narrowest line padding applies to.
+priv fn narrowest(lines: [Line]) -> u64 {
+    let out = std.u64.MAX
+    for i in 0..lines.len() { if !is_trailing(lines, i) { out = std.num.min(out, lines[i].width) } }
+    out
+}
+
+/// Units with every padding frame resolved.
+priv struct Laid {
+    units: Vec<Unit> = []
+    /// The lines of the units when one padding frame holds them all. They keep the widths that
+    /// frame measured, as the reference does: once a tab is spaces, a mark that joins the
+    /// character after it would absorb one and measure a column less.
+    measured: Option<Measured> = .None
+}
+
+/// The lines of laid-out units.
+priv fn lines_of(text: [u32], laid: Laid) -> Vec<Line> {
+    if laid.measured is .Some(m) { m.lines.clone() } else { measure(text, laid.units).lines }
+}
+
+/// One frame's units with its tabs expanded and each line padded to the frame's width.
+priv fn padded(text: [u32], units: [Unit], measured: Measured, padding: Padding, attributes: Attributes) -> Laid {
+    let out: Vec<Unit> = []
+    let lines: Vec<Line> = []
+    let tab: u64 = 0
+    for i in 0..measured.lines.len() {
+        let line = measured.lines[i]
+        let wanted = std.num.min(padding.width, line.width + MOST_PADDING)
+        let missing = if is_trailing(measured.lines, i) || wanted <= line.width { 0 } else { wanted - line.width }
+        let before = match padding.align { .Left => 0, .Right => missing, .Center => missing / 2 }
+        let row: Vec<Unit> = []
+        if missing > 0 { row.push(Unit { what: .Spaces { count: before }, attributes }) }
+        for u in units[line.from..line.to] {
+            if u.what is .Tab {
+                row.push(Unit { what: .Spaces { count: measured.tabs[tab] }, attributes: u.attributes })
+                tab += 1
+            } else {
+                row.push(u)
+            }
+        }
+        let width = line.width
+        if missing > 0 {
+            row.push(Unit { what: .Spaces { count: missing - before }, attributes })
+            // A mark that joins the character after it can absorb a space, so the row is measured again.
+            width = measure(text, row).lines[0].width
+            if width < wanted {
+                row.push(Unit { what: .Spaces { count: wanted - width }, attributes })
+                width = measure(text, row).lines[0].width
+            }
+        }
+        let from = out.len()
+        out.append_copy(row)
+        lines.push(Line { from, to: out.len(), width, text: line.text || missing > 0, ended: line.ended })
+        if line.ended { out.push(units[line.to]) }
+    }
+    Laid { units: move out, measured: .Some(Measured { lines: move lines }) }
+}
+
+/// A padding frame still open, and how many units and frames it holds so far.
+@derive(Copy)
+priv struct OpenPad { from: u64, padding: Padding, attributes: Attributes, parts: u64 = 0 }
+
+/// Resolves every padding frame, the innermost first. A frame that holds nothing but another reads
+/// that one's measurement, so wrapping the same content again costs nothing.
+priv fn lay_out(text: [u32], units: [Unit]) -> Laid {
+    let out: Vec<Unit> = Vec.with_capacity(units.len())
+    let open: Vec<OpenPad> = []
+    let parts: u64 = 0
+    // The lines of the last part, when it was a frame.
+    let known: Option<Measured> = .None
+    for u in units {
+        if u.what is .Open { padding } {
+            open.push(OpenPad { from: out.len(), padding, attributes: u.attributes, parts })
+            parts = 0
+            known = .None
+            continue
+        }
+        if !(u.what is .Close) {
+            out.push(u)
+            parts += 1
+            known = .None
+            continue
+        }
+        let .Ok(frame) = try open.pop() else { continue }
+        if parts != 1 || known.is_none() {
+            known = .Some(measure(text, out[frame.from..out.len()]))
+        }
+        parts = frame.parts + 1
+        let replacement: Option<Laid> = if known is .Some(m) && !(m.tabs.is_empty() && narrowest(m.lines) >= frame.padding.width) {
+            .Some(padded(text, out[frame.from..out.len()], m, frame.padding, frame.attributes))
+        } else { .None }
+        if replacement is .Some(laid) {
+            out.truncate(frame.from)
+            out.append_copy(laid.units)
+            known = laid.measured.clone()
+        }
+    }
+    Laid { units: move out, measured: if parts == 1 { move known } else { .None } }
+}
+
+/// The columns of the widest line.
+priv fn widest(lines: [Line]) -> u64 {
+    let out: u64 = 0
+    for line in lines { out = std.num.max(out, line.width) }
+    out
+}

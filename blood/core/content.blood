@@ -1,0 +1,133 @@
+/// Files and piped input an action reads.
+///
+/// Reading a value is pure, so the run prepares every source before any input is read: it decides
+/// whether stdin is one, and asks the file system whether each file can be read. Nothing is read
+/// until the action asks, so a run that fails early consumes no input.
+namespace loom
+
+/// A source an action may read. `name` is what an operator called it, or `stdin`.
+@derive(std.Eq, std.Show)
+pub struct Content { pub name: str, pub path: Option<std.path.OsPath> = .None }
+
+pub fn Content.is_stdin(c: Content) -> bool { c.path.is_none() }
+
+/// The whole source. A file opens afresh at each call; stdin reads on from where it stands.
+pub fn Content.bytes(c: Content) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if c.path is .Some(path) {
+        return std.sys.Fs.read_os(path) catch {
+            std.sys.IoError { .. } => fail Failure.saying("fatal", SOURCE_GONE.say().with("name", shown(c.name)))
+        }
+    }
+    let piped = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch {
+        std.sys.IoError { .. } => fail Failure.saying("fatal", STDIN_GONE.say())
+    }
+    piped.view_of().to_vec()
+}
+
+/// The source as text. Bytes that are not UTF-8 read as U+FFFD.
+pub fn Content.text(c: Content) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    std.text.from_utf8_lossy(c.bytes()?)
+}
+
+/// What one content input takes, whether it is an argument or an option.
+@derive(Copy)
+priv struct Wanted { stdin: bool, piped: bool, named: bool, several: bool, min: u64, max: Option<u64> }
+
+/// Prepares every content input of the routed Command. What is wrong with one is kept beside its
+/// words, to be reported with the other inputs in their declared order.
+priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs } {
+    let .Some(c) = inv.graph.at(inv.path) else { return }
+    let node = c.clone()
+    // A call by name has an empty stdin, because the host's own may carry what made the call.
+    let piped = inv.piped
+    for a in node.arguments {
+        if !a.content { continue }
+        let words: Vec<Vec<u8>> = []
+        for b in inv.parsed.arguments { if b.name == a.name { words = b.words.clone() } }
+        let least = if a.need == .Required { std.num.max(a.min ?? 0, 1) } else { a.min ?? 0 }
+        let problems = sources(mut words, Wanted { stdin: a.stdin, piped, named: inv.by_name, several: a.variadic, min: least, max: a.max })
+        let bound = Bound { name: a.name.clone(), words, problems }
+        let kept: Vec<Bound> = [b.clone() for b in inv.parsed.arguments if b.name != a.name]
+        if bound.words.len() > 0 || bound.problems.len() > 0 { kept.push(bound) }
+        inv.parsed.arguments = kept
+    }
+    for o in node.options {
+        let .Content { stdin } = o.kind else { continue }
+        if inv.parsed.faulted.contains(o.name) { continue }
+        let words: Vec<Vec<u8>> = []
+        let at: Option<u64> = .None
+        let from = ""
+        for i in 0..inv.parsed.options.len() {
+            let h = inv.parsed.options[i]
+            if h.name != o.name || h.global { continue }
+            at = .Some(i)
+            from = h.directory.clone()
+            for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
+        }
+        let least = if o.need == .Required { std.num.max(o.min ?? 0, 1) } else { o.min ?? 0 }
+        let problems = sources(mut words, Wanted { stdin: stdin && o.cli, piped, named: inv.by_name, several: o.multiple, min: least, max: o.max }, from)
+        if words.len() == 0 && problems.len() == 0 { continue }
+        let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]
+        if at is .Some(i) {
+            inv.parsed.options[i].values = values
+            inv.parsed.options[i].problems = problems
+        } else {
+            inv.parsed.options.push(Held { name: o.name.clone(), global: false, spelling: inv.name_of(o), values, implied: [], problems })
+        }
+    }
+}
+
+/// Adds stdin where the input takes it and nobody named it, then says what is wrong with the sources.
+/// A relative path starts from `from`, or from the working folder when it is empty.
+priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted, from: str = "") -> Vec<Problem> needs { std.sys.Fs } {
+    let named = words.any({ x => is_stdin_word(x) })
+    if w.stdin && w.piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
+    let out: Vec<Problem> = []
+    let n = words.len()
+    if n < w.min { out.push(Problem { phrase: too_few_sources(w.min) }) }
+    if w.max is .Some(most) && n > most { out.push(Problem { phrase: if most == 1 { TOO_MANY_SOURCES_ONE.say() } else { TOO_MANY_SOURCES.say().with("maximum", "$most") } }) }
+    // An omission is the input's own sentence, not a count.
+    if n == 0 { return [] }
+    for i in 0..n {
+        let at: Option<u64> = if w.several { .Some(i) } else { .None }
+        if is_stdin_word(words[i]) {
+            if !w.stdin { out.push(Problem { at, phrase: FILE_PATHS_ONLY.say() }) }
+                else if !w.piped { out.push(Problem { at, phrase: PIPED_STDIN.say() }) }
+        } else if !readable(path_from(from, words[i])) || w.named && is_own_stdin(path_from(from, words[i])) {
+            out.push(Problem { at, phrase: UNREADABLE_FILE.say() })
+        }
+    }
+    out
+}
+
+/// What is wrong with an input that has fewer sources than it takes.
+pub fn too_few_sources(least: u64) -> Phrase { if least == 1 { TOO_FEW_SOURCES_ONE.say() } else { TOO_FEW_SOURCES.say().with("minimum", "$least") } }
+
+/// Whether a path, such as `/dev/stdin`, leads to the process's own stdin. A call by name may not read
+/// that, because it can be what carries the calls.
+priv fn is_own_stdin(word: [u8]) -> bool needs { std.sys.Fs } {
+    let named = std.sys.Fs.stat_follow_os(std.path.OsPath.from_bytes(word)) catch { std.sys.IoError { .. } => return false }
+    let own = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/dev/stdin")) catch { std.sys.IoError { .. } => return false }
+    // A file opens afresh, so reading it takes nothing from stdin.
+    named.kind is .Other && named.file_id() is .Some(a) && own.file_id() is .Some(b) && a == b
+}
+
+priv fn is_stdin_word(word: [u8]) -> bool { word.len == 1 && word[0] == DASH }
+
+/// Whether a path names something an action can read. A pipe or a device is taken at its word,
+/// because opening one could wait for a writer or consume what it holds.
+priv fn readable(word: [u8]) -> bool needs { std.sys.Fs } {
+    if !is_path(word) { return false }
+    allows(.Readable { kind: .File }, std.path.OsPath.from_bytes(word))
+}
+
+priv fn path_from(from: str, word: [u8]) -> Vec<u8> {
+    if from.is_empty() || word.len == 0 { return word.to_vec() }
+    std.path.OsPath.from_str(from).join(word).view_of().to_vec()
+}
+
+/// The source a prepared word names, whose relative path starts from `from` when that is not empty.
+pub fn Content.of_word(word: [u8], from: str = "") -> Content {
+    if is_stdin_word(word) { return Content { name: "stdin" } }
+    Content { path: .Some(std.path.OsPath.from_bytes(path_from(from, word))), name: display_word(word) }
+}

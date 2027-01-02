@@ -1,0 +1,107 @@
+/// `@derive(loom.Command)`: an author's types, read as Commands.
+///
+/// A struct is one Command's inputs, and a Command that runs. A field whose type is another such
+/// struct adds that struct's options and rules, so Commands can share a set. An enum is a set of Commands, one per
+/// variant, each holding the type of its inputs. A variant marked `root: true` is what the Command
+/// above does when no child is named. A struct with a field of such an enum is a group that
+/// declares options of its own; routing reads them for the Command below, so each is optional.
+///
+/// Generated code only calls the typed helpers in `loom.internal`, so a hand-written
+/// implementation builds the same graph.
+namespace loom
+
+/// What `@loom.Command(..)` accepts on a field, a variant or a type.
+pub struct CommandAttrs {
+    /// Replaces the name made from the field or variant.
+    pub name: str = ""
+    pub short: str = ""
+    /// More names, separated by spaces. Help shows the ones in `visible_alias`.
+    pub alias: str = ""
+    pub visible_alias: str = ""
+    pub positional: bool = false
+    /// On a variant: what the Command above does when no child is named.
+    pub root: bool = false
+    pub hidden: bool = false
+    /// On a `Vec` field: at least one value.
+    pub required: bool = false
+    pub deprecated: str = ""
+    /// Environment variables, separated by spaces, the first one set winning.
+    pub env: str = ""
+    /// The words an option reads when nothing supplies it.
+    pub default: str = ""
+    /// On a `loom.Content` field: whether piped input is a source, and how many sources it takes.
+    /// A negative number states no limit.
+    pub stdin: bool = false
+    pub min: i64 = -1
+    pub max: i64 = -1
+    /// On a `u64` field: how many times the option was given.
+    pub count: bool = false
+    /// On a `bool` field: `both` adds `--no-name`, and `negative` takes that spelling alone.
+    pub polarity: str = ""
+    /// What the spelling alone supplies, so a value is then attached: `--backup=numbered`.
+    pub implied: str = ""
+    /// The last value given replaces the ones before it, rather than being a repeat.
+    pub last_wins: bool = false
+    /// The text between the values of one variable, for a field that takes several.
+    pub delimiter: str = ""
+    /// An empty variable supplies an empty value, rather than none.
+    pub allow_empty: bool = false
+    /// The option answers to its letter alone.
+    pub short_only: bool = false
+    /// No command line can spell the option. Its variables and a configuration file supply it.
+    pub host_only: bool = false
+    /// On an `Option` field the action asks for when it is missing: a run that may not ask needs it.
+    pub asked: bool = false
+    /// On a `Vec` field: the words after a bare `--`, as they are.
+    pub passthrough: bool = false
+    /// On a `loom.Content` field: piped input alone, which no word names.
+    pub piped: bool = false
+    /// On a type or a variant: the action runs only at a terminal.
+    pub needs_terminal: bool = false
+    /// On a struct, rules over its options by field name. `;` separates several rules of one kind.
+    pub exclusive: str = ""
+    pub one_required: str = ""
+    pub together: str = ""
+    /// The first option needs the others.
+    pub require: str = ""
+}
+
+@deriver(
+    loom.internal.derive_command,
+    attrs: loom.CommandAttrs,
+    uses: [
+        loom.internal.flag, loom.internal.required, loom.internal.optional, loom.internal.many
+        loom.internal.child, loom.internal.runs, loom.internal.holds, loom.internal.adopt
+        loom.internal.count, loom.internal.read_count, loom.internal.content
+        loom.internal.read_content, loom.internal.read_contents, loom.internal.need_content, loom.internal.rule
+        loom.internal.group, loom.internal.read_group, loom.internal.need_group, loom.internal.read_groups
+        loom.internal.tail, loom.internal.read_tail, loom.internal.stdin, loom.internal.read_stdin, loom.internal.need_stdin
+        loom.internal.at_terminal, loom.internal.nested
+        loom.internal.read_flag, loom.internal.read_required, loom.internal.read_optional, loom.internal.read_many
+        loom.internal.settle, loom.internal.take, loom.internal.routes, loom.internal.lost, loom.internal.next
+        loom.Issues, loom.CommandNode, std.Option
+    ],
+)
+pub trait Command {
+    /// Adds the inputs and the Commands below to `c`.
+    fn declare(mut c: CommandNode) -> ()
+    /// Reads what was supplied. `depth` is how much of the routed path is already read.
+    fn read(inv: Invocation, depth: u64) -> Self from {} fails { Issues }
+}
+
+/// What one application's `check` layer operation does for its root type. A Command a plugin added is
+/// that plugin's to check, because the application's types do not know it.
+pub fn check<T: Command>(inv: Invocation, mut issues: Vec<Issue>) {
+    if inv.graph.at(inv.path) is .Some(c) { if !c.plugin.is_empty() { return } }
+    if (try Command.read<T>(inv, 0)) is .Err(found) {
+        for i in found.all { issues.push(i.clone()) }
+    }
+}
+
+/// The inputs of the routed Command, typed.
+pub fn read<T: Command>(inv: Invocation) -> T fails { Failure } {
+    Command.read<T>(inv, 0) catch {
+        // `check` reports what does not read before an action runs, so an empty list means it did not.
+        Issues { all } => fail if all.len() > 0 { Failure.invalid(all) } else { Failure.new("internal", "An input did not read. Call \"loom.check\" from the application's own \"check\".") }
+    }
+}

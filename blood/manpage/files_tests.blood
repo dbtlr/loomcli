@@ -1,0 +1,121 @@
+/// What the Commands write, refuse and say, in memory and, for links and a real `man` reader, in a
+/// temporary folder. No test reads or writes the real home.
+namespace loom.manpage
+
+layer Live(g: loom.Graph): loom.App {
+    fn declare(mut out: loom.Graph) -> () { out = g.clone() }
+    fn dispatch(_: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+layer Memory = { loom.testing.World, std.sys.Clock.Test }
+layer Disk = {
+    std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.SystemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, std.sys.Clock.Test
+}
+
+priv fn notes(names: Vec<str>) -> loom.Graph {
+    loom.Graph { name: "notes", root: loom.CommandNode { name: "", children: [leaf(n, "Do $n.") for n in names] } }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(none)" }
+
+/// What a run said, or its exit code first when it failed.
+priv fn said(line: str) -> str needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    let ran = loom.testing.run(line)
+    if ran.exit == 0 { ran.err } else { "${ran.exit} ${ran.err}" }
+}
+
+priv const MAN1: str = "/home/me/.local/share/man/man1"
+priv const RECORD_FILE: str = "/home/me/.local/state/notes/installation/manpage.json"
+priv const READ: str = "\u{2139} Read them with man notes.\n"
+
+priv fn at_home() needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("HOME", "/home/me")
+    std.sys.Env.Test.set("PATH", "/home/me/.local/bin:/usr/bin")
+}
+
+test "install writes and records the pages, and a second install writes nothing" {
+    provide { Memory, Live(notes(["ping", "sync"])), Plugin } {
+        at_home()
+        assert said("manpage install") == "\u{2714} Installed 8 man pages in $MAN1.\n$READ"
+        assert text_at("$MAN1/notes-ping.1").starts_with(".TH \"NOTES\\-PING\"")
+        let record = text_at(RECORD_FILE)
+        assert said("manpage install") == "\u{2139} The 8 man pages in $MAN1 are unchanged.\n$READ" && text_at(RECORD_FILE) == record
+        std.sys.Fs.remove("$MAN1/notes-ping.1")?
+        assert said("manpage install") == "\u{2714} Installed 8 man pages in $MAN1.\n$READ"
+        std.sys.Env.Test.set("PATH", "/usr/bin")
+        let ran = loom.testing.run("manpage install")
+        assert ran.out == "export MANPATH=\"/home/me/.local/share/man:$${MANPATH-}\"\n"
+        assert ran.err.ends_with("\u{26a0} man will not find these pages until MANPATH lists /home/me/.local/share/man. Add this line to your shell's startup file:\n")
+    }
+}
+
+test "update follows the Commands where the pages are, and uninstall takes them away" {
+    provide { Memory } {
+        at_home()
+        provide { Live(notes(["ping", "sync", "tidy"])), Plugin } {
+            assert said("manpage update") == "\u{2714} notes has no man pages installed, so there is nothing to update. Run notes manpage install to install them.\n"
+            let _ = said("manpage install")
+        }
+        put("$MAN1/notes-tidy.1", "mine\n")?
+        std.sys.Env.Test.set("HOME", "/elsewhere")
+        std.sys.Env.Test.set("XDG_STATE_HOME", "/home/me/.local/state")
+        provide { Live(notes(["ping"])), Plugin } {
+            assert said("manpage update") == "\u{2714} Updated 7 man pages in $MAN1.\n\u{2139} Removed $MAN1/notes-sync.1.\n\u{26a0} $MAN1/notes-tidy.1 changed since notes manpage install wrote it, so it was left in place.\n"
+            put("$MAN1/notes-ping.1", "mine\n")?
+            assert said("manpage uninstall") == "\u{2714} Removed 6 man pages from $MAN1.\n\u{26a0} $MAN1/notes-ping.1 changed since notes manpage install wrote it, so it was left in place.\n"
+            assert said("manpage uninstall") == "\u{2714} notes has no man pages installed, so there is nothing to remove.\n"
+        }
+        assert text_at("$MAN1/notes-tidy.1") == "mine\n"
+    }
+}
+
+test "a page that is not the plugin's, or was edited, and a broken record stop a run before it writes" {
+    provide { Memory, Live(notes(["ping"])), Plugin } {
+        at_home()
+        put("$MAN1/notes-ping.1", "mine\n")?
+        assert said("manpage install") == "1 \u{26a0} $MAN1/notes-ping.1 was not installed by notes manpage install.\nnotes manpage install changed nothing, because files it did not install are in the way. Remove them, then run notes manpage install again.\n"
+        assert std.sys.Fs.list(MAN1)?.len() == 1
+        std.sys.Fs.remove("$MAN1/notes-ping.1")?
+        let _ = said("manpage install")
+        put("$MAN1/notes.1", "edited\n")?
+        assert said("manpage update") == "1 \u{26a0} $MAN1/notes.1 changed since notes manpage install wrote it.\nnotes manpage update changed nothing, because files it did not install are in the way. Remove them, then run notes manpage install again.\n"
+        put(RECORD_FILE, text_at(RECORD_FILE).replace("$MAN1/notes.1", "/other/notes.1"))?
+        assert said("manpage update") == "1 $RECORD_FILE lists man pages in more than one folder, so notes manpage update cannot tell where they belong. Run notes manpage install to put them in one folder.\n"
+        put(RECORD_FILE, "not json")?
+        for (verb, again) in [("install", "install"), ("update", "install"), ("uninstall", "uninstall")] {
+            assert said("manpage $verb") == "1 $RECORD_FILE cannot be read, so notes will not change the man pages it lists. Remove it and the pages it lists, then run notes manpage $again again.\n"
+        }
+    }
+}
+
+test "generate replaces a page or a link, leaves the rest, and refuses what is no folder" {
+    provide { Disk, Live(notes(["ping"])), Plugin } {
+        let dir = provide { std.sys.SystemEnv } { std.r#test.TempDir.with_prefix("loom-man")? }
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/target", "kept\n")?
+        put("$root/out/README", "mine\n")?
+        std.sys.Fs.symlink("$root/target", "$root/out/notes-ping.1")?
+        assert said("manpage generate --out $root/x/../out/") == "\u{2714} Wrote 7 man pages to $root/out.\n"
+        assert text_at("$root/target") == "kept\n" && text_at("$root/out/README") == "mine\n" && text_at("$root/out/notes-ping.1").starts_with(".TH")
+        assert std.sys.Fs.list("$root/out")?.len() == 8
+        std.sys.Fs.symlink("$root/missing", "$root/gone")?
+        for out in ["target", "target/sub/deeper", "gone/sub"] {
+            assert said("manpage generate --out $root/$out") == "1 $root/$out is not a folder. Name a folder, or a path where notes can create one.\n"
+        }
+        // A real formatter reads every page without a warning, where there is one.
+        provide { std.sys.SystemProcess } {
+            if std.sys.Fs.exists("/usr/bin/groff")? {
+                for p in std.sys.Fs.list("$root/out")? {
+                    if !p.name.ends_with(".1") { continue }
+                    let read = std.sys.Process.run_status(std.sys.Command { args: ["-man", "-ww", "-Tutf8", "$root/out/${p.name}"], ..std.sys.command("/usr/bin/groff") })?
+                    assert read.status is .Code { code: 0 } && read.stderr == "" && read.stdout.contains("SYNOPSIS")
+                }
+            }
+        }
+    }
+}

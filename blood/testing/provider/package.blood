@@ -1,0 +1,9 @@
+/// `loom.provider_tests`: an application whose Command opens a provider. It states no `caps`, as an
+/// application does not, because providing a layer that reads files is an application's own choice.
+Package {
+    name: "loom.provider_tests"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.testing", caps: [] }
+    ]
+}

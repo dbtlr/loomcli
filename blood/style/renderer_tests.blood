@@ -1,0 +1,168 @@
+namespace loom.style
+
+test "nesting restores the enclosing style" {
+    assert styled().resolve(red("A${new().blue().apply("B")}C")) == "\u{1b}[31mA\u{1b}[34mB\u{1b}[31mC\u{1b}[39m"
+    assert styled().resolve(new().bold().apply("a${new().reset().red().apply("X")}b")) == "\u{1b}[1ma\u{1b}[31;22mX\u{1b}[39;1mb\u{1b}[22m"
+    assert styled().resolve(new().bold().apply("a${new().faint().apply("b")}c")) == "\u{1b}[1ma\u{1b}[2mb\u{1b}[22;1mc\u{1b}[22m"
+}
+
+test "scoped resets clear only what they name" {
+    let around = new().red().bg_blue().bold()
+    assert styled().resolve(around.apply("A${new().reset().apply("B")}C")) == "\u{1b}[31;44;1mA\u{1b}[39;49;22mB\u{1b}[31;44;1mC\u{1b}[39;49;22m"
+    assert styled().resolve(around.apply("A${new().reset_background().apply("B")}C")) == "\u{1b}[31;44;1mA\u{1b}[49mB\u{1b}[44mC\u{1b}[39;49;22m"
+}
+
+test "tokens compose in chain order" {
+    let f = Facts { theme: Theme.new().with("warning", new().yellow().bold())?, ..styled() }
+    assert f.resolve(new().warning().red().apply("x")) == "\u{1b}[31;1mx\u{1b}[39;22m"
+    assert f.resolve(new().red().warning().apply("x")) == "\u{1b}[33;1mx\u{1b}[39;22m"
+    assert styled().resolve(red(new().success().apply("x"))) == "\u{1b}[31mx\u{1b}[39m"
+}
+
+test "every named color and modifier writes its own code" {
+    for i in 0..16 {
+        let code = if i < 8 { 30 + i } else { 82 + i }
+        assert colored().resolve(new().foreground(.Named(ANSI16[i])).apply("X")) == "\u{1b}[${code}mX\u{1b}[39m"
+        assert colored().resolve(new().background(.Named(ANSI16[i])).apply("X")) == "\u{1b}[${code + 10}mX\u{1b}[49m"
+        assert Ansi16.from_name(ANSI16[i].name()) == .Some(ANSI16[i])
+    }
+    let codes: [(u64, u64); 8] = [(1, 22), (2, 22), (3, 23), (4, 24), (7, 27), (8, 28), (9, 29), (53, 55)]
+    for i in 0..8 {
+        assert styled().resolve(new().modifier(MODIFIERS[i]).apply("X")) == "\u{1b}[${codes[i].0}mX\u{1b}[${codes[i].1}m"
+    }
+}
+
+test "a color takes the destination's depth, and only that depth's fallback" {
+    let sage = Fallbacks { ansi256: .Some(108), ansi16: .Some(.Green) }
+    let hex = "#7A8F7B"
+    let chains: Vec<Style> = [
+        new().hex(hex)?, new().hex(hex, sage)?, new().hex(hex, Fallbacks { ansi256: .Some(108) })?,
+        new().hex(hex, Fallbacks { ansi16: .Some(.Green) })?, new().ansi256(108), new().ansi256(108, .Some(.Green)),
+        new().rgb(255, 0, 0), new().ansi256(196),
+    ]
+    let basic: [str; 8] = ["90", "32", "90", "32", "90", "32", "91", "91"]
+    let indexed: [str; 8] = ["90", "38;5;108", "38;5;108", "90", "38;5;108", "38;5;108", "91", "38;5;196"]
+    let exact = "38;2;122;143;123"
+    let full: [str; 8] = [exact.clone(), exact.clone(), exact.clone(), exact.clone(), "38;5;108", "38;5;108", "38;2;255;0;0", "38;5;196"]
+    for i in 0..8 {
+        let text = chains[i].apply("X")
+        assert colored().resolve(text) == "\u{1b}[${basic[i]}mX\u{1b}[39m"
+        assert Facts { env: [("TERM", "xterm-256color")], ..colored() }.resolve(text) == "\u{1b}[${indexed[i]}mX\u{1b}[39m"
+        assert Facts { env: [("COLORTERM", "truecolor")], ..colored() }.resolve(text) == "\u{1b}[${full[i]}mX\u{1b}[39m"
+    }
+    assert colored().resolve(new().hex(hex, sage)?.blue().apply("X")) == "\u{1b}[34mX\u{1b}[39m"
+}
+
+test "a malformed frame stays literal and measurable" {
+    let inputs: Vec<str> = [
+        wire("[\"glyph\",\"tick\"]", "KEEP"), wire("[\"glyph\",\"missing\"]", ""),
+        wire("[\"style\",[[\"token\",\"missing\"]]]", "X"), wire("{bad\u{e000}json", "X"), "\u{e000}truncated",
+        "\u{e003}E004", "\u{e003}E0", "\u{e001}\u{e002}", wire("[\"nowrap\",1]", "X"), wire("[\"pad\",-1,\"left\"]", "X"),
+        wire("[\"pad\",1.5,\"left\"]", "X"), wire("[\"pad\",9007199254740992,\"left\"]", "X"), wire("[\"pad\",1,\"middle\"]", "X"),
+        wire("[\"style\",[[\"modifier\",\"blink\"]]]", "X"), wire("[\"style\",[[\"reset\",1]]]", "X"), wire("[\"style\",[[]]]", "X"),
+        wire("[\"style\"]", "X"), wire("[]", "X"), wire("", "X"), wire("[".repeat(5000), "X"),
+    ]
+    for text in inputs {
+        assert piped(text) == text
+        assert measured(text) == characters(text).len()
+    }
+}
+
+test "a wire color accepts only its own members" {
+    for color in [
+        "[\"rgb\",122,143,123,{\"ansi16\":null}]", "[\"rgb\",122,143,123,{\"ansi256\":256}]",
+        "[\"rgb\",122,143,123,{\"ansi16\":\"bgGreen\"}]", "[\"rgb\",122,143,123,{\"unknown\":1}]",
+        "[\"rgb\",122,143,123,null]", "[\"rgb\",122,143,123,{},{}]", "[\"rgb\",1,2]", "[\"rgb\",1,2,256]",
+        "[\"ansi256\",108,{\"ansi256\":108}]", "[\"ansi256\",108,null]", "[\"ansi256\",1.5]", "\"purple\"",
+    ] {
+        let text = wire("[\"style\",[[\"foreground\",$color]]]", "X")
+        assert piped(text) == text
+    }
+    for color in ["[\"rgb\",122,143,123,{}]", "[ \"ansi256\", 1.08e2 ]"] {
+        assert colored().resolve(wire("[\"style\",[[\"foreground\",$color]]]", "X")) == "\u{1b}[90mX\u{1b}[39m"
+    }
+}
+
+test "an open frame closes at the end of its string" {
+    assert colored().resolve("\u{e000}[\"style\",[[\"foreground\",\"red\"]]]\u{e001}X") == "\u{1b}[31mX\u{1b}[39m"
+    assert piped("\u{e000}[\"pad\",3,\"right\"]\u{e001}X") == "  X"
+}
+
+test "an embedded ANSI reset restores the enclosing style" {
+    assert colored().resolve(red("A\u{1b}[34mB\u{1b}[39mC")) == "\u{1b}[31mA\u{1b}[34mB\u{1b}[31mC\u{1b}[39m"
+    assert colored().resolve("\u{1b}[34mA${red("B")}C") == "\u{1b}[34mA\u{1b}[31mB\u{1b}[34mC\u{1b}[39m"
+    assert styled().resolve(red("A${new().bold().apply("\u{1b}[34mB")}C")) == "\u{1b}[31mA\u{1b}[34;1mB\u{1b}[31;22mC\u{1b}[39m"
+}
+
+test "SGR Loom does not model follows the control policy whole" {
+    let keep = Facts { policy: Policy { terminal_controls: .Some(.Preserve), ..styled().policy } }
+    assert styled().resolve("\u{1b}[1;58;5;3;4mX") == "\u{1b}[1;4mX\u{1b}[22;24m"
+    assert keep.resolve("\u{1b}[1;58;5;3;4mX") == "\u{1b}[1;4m\u{1b}[58;5;3mX\u{1b}[22;24m\u{1b}[0m"
+    assert keep.resolve("\u{9b}5mX") == "\u{1b}[5mX\u{1b}[0m"
+    assert styled().resolve("\u{1b}[4mA\u{1b}[4:0mB") == "\u{1b}[4mA\u{1b}[24mB"
+    assert keep.resolve("\u{1b}[99999999999999999999999mX") == "\u{1b}[99999999999999999999999mX\u{1b}[0m"
+}
+
+test "a command is recognized across frames before policy applies" {
+    let off = Facts { policy: Policy { color: .Some(.Never), modifiers: .Some(.Never), terminal_controls: .Some(.Preserve) } }
+    assert off.resolve("\u{1b}[3${red("1mX")}") == "X"
+    assert colored().resolve("${red("\u{1b}]0;hidden")}\u{7}X") == "X"
+    assert off.resolve("\u{1b}\u{1b}[31m[31mX") == "[31mX"
+}
+
+test "incomplete commands and control payloads never reach the output" {
+    for raw in ["\u{1b}[3", "\u{1b}", "\u{1b}]0;hidden", "\u{1b}Ppayload", "\u{9d}0;hidden"] {
+        assert preserving().resolve(raw) == ""
+    }
+    for raw in ["\u{1b}]0;a\u{1b}[31mb\u{7}", "\u{1b}Ppayload\u{1b}\\", "\u{9d}0;hidden\u{9c}"] {
+        assert piped("${raw}X") == "X"
+        assert width("${raw}X") == 1
+    }
+}
+
+test "hyperlinks and controls have policies of their own" {
+    let text = "${LINK}label$LINK_END\u{1b}[2J\u{7}"
+    assert piped(text) == "label"
+    assert linked().resolve(text) == "${LINK}label$LINK_END"
+    assert preserving().resolve(text) == "label\u{1b}[2J\u{7}"
+    assert linked().resolve("${LINK}X") == "${LINK}X$LINK_END"
+}
+
+test "padding aligns each line and leaves the one after a final newline" {
+    assert piped(pad("cat", 8)?) == "cat     "
+    assert piped(pad("cat", 8, .Right)?) == "     cat"
+    assert piped(pad("cat", 8, .Center)?) == "  cat   "
+    assert piped(pad("cat\ndog\n", 5)?) == "cat  \ndog  \n"
+    assert piped(pad("", 3)?) == "   "
+    assert piped(pad("a\tb\r\n古\n\n", 11, .Right)?) == "  a       b\r\n         古\n           \n"
+    assert Facts { env: [("TERM", "linux")] }.resolve(pad(pad("${Glyph.RadioOn}", 5)?, 8, .Center)?) == " (*)    "
+}
+
+test "padding measures across frames and commands" {
+    assert piped(pad("\u{1f469}${pad("\u{200d}\u{1f4bb}", 0)?}", 3)?) == "\u{1f469}\u{200d}\u{1f4bb} "
+    assert piped("\r${pad("\n", 1)?}") == " \r\n"
+    assert piped(pad("\u{600}", 2)?) == "\u{600}  "
+    assert linked().resolve(pad("${LINK}cat\n$LINK_END", 5)?) == "${LINK}cat  \n$LINK_END"
+    assert colored().resolve("\u{1b}[34m${pad("X", 3)?}") == "\u{1b}[34mX  \u{1b}[39m"
+    assert colored().resolve("${red(pad("", 3)?)}X") == "\u{1b}[31m   \u{1b}[39mX"
+}
+
+test "an enormous padding width degrades instead of exhausting memory" {
+    assert piped(pad("x", MAX_SAFE)?).len() == MOST_PADDING + 1
+}
+
+test "a padded line keeps the width its tabs had" {
+    assert measured(pad("\u{600}\tb", 1)?) == 9
+    assert measured("x${pad("\u{600}\tb", 1)?}") == 9
+}
+
+test "a no-wrap frame resolves and measures as its body" {
+    assert colored().resolve(nowrap(red("a\tb"))) == "\u{1b}[31ma\tb\u{1b}[39m"
+    assert measured(nowrap("a\tb")) == 9
+    assert piped(pad(nowrap("ab"), 4)?) == "ab  "
+}
+
+test "deep nesting needs no stack" {
+    let open = "\u{e000}[\"pad\",3,\"left\"]\u{e001}\u{e000}[\"style\",[[\"foreground\",\"red\"]]]\u{e001}"
+    assert colored().resolve("${open.repeat(5000)}x") == "\u{1b}[31mx  \u{1b}[39m"
+}

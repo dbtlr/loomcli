@@ -1,0 +1,131 @@
+/// What can be wrong with a command line, as data, and the one sentence each reports.
+namespace loom
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Refusal { Flag, Count, Group }
+
+@derive(std.Eq, std.Show)
+pub enum Fault {
+    UnknownCommand { word: str, candidates: Vec<str> }
+    /// `escapable` is the word that named the Command, when the one above it also takes arguments.
+    MissingSubcommand { path: Vec<str>, candidates: Vec<str>, escapable: Option<str> }
+    /// `before_arguments` when the Command takes arguments the word could have been.
+    UnknownOption { spelling: str, before_arguments: bool }
+    /// The option belongs to Commands further down.
+    Misplaced { spelling: str, commands: Vec<Vec<str>> }
+    /// A Command above declares it, and this one does not take it.
+    NotTaken { spelling: str, path: Vec<str>, commands: Vec<Vec<str>> }
+    /// `stopped` when another word stood where the value belongs.
+    MissingValue { spelling: str, stopped: bool }
+    MissingGroup { spelling: str, words: u64, received: u64, refused: Option<str> }
+    UnexpectedValue { spelling: str, refusal: Refusal }
+    Repeated { spelling: str }
+    ExtraArguments { path: Vec<str>, accepted: u64 }
+    NotText
+    /// A call by name gave an option, an argument or a passthrough that is not declared.
+    UnknownName { name: str }
+    UndeclaredArgument { path: Vec<str>, name: str }
+    NoPassthrough { path: Vec<str> }
+}
+
+/// The text with each control character, line separator and bidirectional mark written as `\uXXXX`,
+/// so a repeated name cannot break or reorder the line.
+pub fn escape_controls(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if is_control(u) {
+            out.push("\\u")
+            for shift in [12u32, 8u32, 4u32, 0u32] {
+                let digit = ((u >> shift) & 15).to_u64()
+                out.push(HEX[digit..digit + 1])
+            }
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+priv const HEX: str = "0123456789abcdef"
+
+priv fn is_control(u: u32) -> bool {
+    u <= 0x1f || (u >= 0x7f && u <= 0x9f) || u == 0x2028 || u == 0x2029
+        || (u >= 0x202a && u <= 0x202e) || (u >= 0x2066 && u <= 0x2069)
+        || u == 0x200e || u == 0x200f || u == 0x61c
+}
+
+/// A name repeated inside marked text, such as a warning or a hint: it can neither move the cursor nor
+/// be read as Loom's own styling.
+pub fn shown(text: str) -> str { loom.style.escape(escape_controls(text)) }
+
+/// A path in marked text, which no line break divides.
+pub fn shown_whole(text: str) -> str { loom.style.nowrap(shown(text)) }
+
+/// A name in a plain sentence, which the run escapes as a whole when it reports it.
+pub fn quoted(text: str) -> str { "\"${escape_controls(text)}\"" }
+
+/// The Command a sentence opens with. An empty path is the root, which has no name.
+pub fn subject(path: [str]) -> str { subject_phrase(path).text() }
+
+/// The same subject, to be said in the run's language.
+pub fn subject_phrase(path: [str]) -> Phrase { if path.len == 0 { ROOT_SENTENCE.say() } else { command_phrase(path[path.len - 1]) } }
+
+priv fn command_phrase(name: str) -> Phrase { COMMAND_SUBJECT.say().with("name", escape_controls(name)) }
+
+priv fn listed(names: [str]) -> str {
+    std.text.join([escape_controls(n) for n in names], ", ")
+}
+
+/// A sentence that offers names, or the one to say when there are none.
+priv fn offering(some: Sentence, none: Sentence, candidates: [str]) -> Phrase {
+    if candidates.len == 0 { none.say() } else { some.say().with("candidates", listed(candidates)) }
+}
+
+/// Commands by their paths, where the root goes by what it is.
+priv fn takers(commands: Vec<Vec<str>>) -> Phrase {
+    joined_phrases([if c.len() == 0 { ROOT_SUBJECT.say() } else { verbatim(escape_controls(std.text.join(c, " "))) } for c in commands], ", ")
+}
+
+pub fn Fault.message(f: Fault) -> str { f.phrase().text() }
+
+/// The sentence, to be said in the run's language.
+pub fn Fault.phrase(f: Fault) -> Phrase {
+    match f {
+        .UnknownCommand { word, candidates } => offering(UNKNOWN_COMMAND, UNKNOWN_COMMAND_NONE, candidates).with("token", escape_controls(word))
+        .MissingSubcommand { path, candidates, escapable } => if path.len() == 0 {
+            offering(MISSING_COMMAND, MISSING_COMMAND_NONE, candidates)
+        } else {
+            let sentence = offering(MISSING_SUBCOMMAND, MISSING_SUBCOMMAND_NONE, candidates).holding("command", subject_phrase(path))
+            if escapable is .Some(word) { PASS_AS_ARGUMENT.say().holding("sentence", sentence).with("argument", escape_controls(word)) } else { sentence }
+        }
+        .UnknownOption { spelling, before_arguments } => about_option(if before_arguments { UNKNOWN_OPTION_BEFORE_ARGUMENTS } else { UNKNOWN_OPTION }, spelling)
+        .Misplaced { spelling, commands } => if commands.len() == 1 {
+            about_option(MISPLACED_OPTION, spelling).holding("command", takers(commands))
+        } else {
+            about_option(MISPLACED_OPTION_SEVERAL, spelling).holding("commands", takers(commands))
+        }
+        .NotTaken { spelling, path, commands } => {
+            let whole = if path.len() == 0 { ROOT_SENTENCE.say() } else { command_phrase(std.text.join(path, " ")) }
+            about_option(OPTION_NOT_TAKEN, spelling).holding("command", whole).holding("commands", takers(commands))
+        }
+        .MissingValue { spelling, stopped } => about_option(if stopped { MISSING_ATTACHED_VALUE } else { MISSING_VALUE }, spelling)
+        .MissingGroup { spelling, words, received, refused } => match refused {
+            .Some(r) => about_option(MISSING_ARITY_REFUSED, spelling).with("arity", "$words").with("refused", escape_controls(r))
+            .None => about_option(MISSING_ARITY_VALUES, spelling).with("arity", "$words").with("received", "$received")
+        }
+        .UnexpectedValue { spelling, refusal } => about_option(match refusal { .Flag => BOOLEAN_VALUE, .Count => COUNTED_VALUE, .Group => SEPARATE_VALUES }, spelling)
+        .Repeated { spelling } => about_option(REPEATED_OPTION, spelling)
+        .ExtraArguments { path, accepted } => match accepted {
+            0 => NO_ARGUMENTS.say()
+            1 => ONE_ARGUMENT.say()
+            _ => UNEXPECTED_ARGUMENTS.say().with("accepted", "$accepted")
+        }.holding("command", subject_phrase(path))
+        .NotText => UTF8_TEXT.say()
+        .UnknownName { name } => UNKNOWN_OPTION_NAME.say().with("name", escape_controls(name))
+        .UndeclaredArgument { path, name } => UNDECLARED_ARGUMENT.say().holding("command", subject_phrase(path)).with("name", escape_controls(name))
+        .NoPassthrough { path } => NO_PASSTHROUGH.say().holding("command", subject_phrase(path))
+    }
+}
+
+priv fn about_option(s: Sentence, spelling: str) -> Phrase { s.say().with("spelling", escape_controls(spelling)) }

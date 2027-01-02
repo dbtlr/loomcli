@@ -1,0 +1,208 @@
+/// What an application got wrong about its tools, found in the finished graph on every run, so a mistake
+/// shows before a client connects.
+namespace loom.mcp
+
+/// The first thing wrong with the tools, or `.None`.
+priv fn tool_fault(g: loom.Graph) -> Option<str> {
+    let seen: Vec<(str, Vec<str>)> = []
+    for e in entries(g) {
+        let name = tool_name(g, e.path)
+        let who = opening(e.path)
+        let found = extension_fault(g, e, who) ?? action_fault(e, who) ?? view_fault(e, who) ?? name_fault(seen, e.path, name) ?? exposure_fault(g, e.node, who)
+            ?? shared_name_fault(g, e.node, who) ?? required_fault(g, e.node, who) ?? group_fault(g, e.node, who) ?? ""
+        if !found.is_empty() { return .Some(found) }
+        seen.push((name, e.path.clone()))
+    }
+    .None
+}
+
+/// A Command as a sentence opens with it.
+priv fn opening(path: Vec<str>) -> str {
+    if path.len() == 0 { "The root Command" } else { "Command ${loom.quoted(std.text.join(path, " "))}" }
+}
+
+priv fn quoted_names(names: Vec<str>) -> str { loom.joined_names([loom.quoted(n) for n in names]) }
+
+priv const PROSE: str = "Supply prose whose every line holds a character other than whitespace."
+priv const FACTS: str = "Supply a description, an exposure, or both, or exclude: true alone, because an excluded option has no property."
+
+/// A value an author gave that does not say one thing.
+priv fn extension_fault(g: loom.Graph, e: ToolEntry, who: str) -> Option<str> {
+    if value_of(e.node.extensions, COMMAND) is .Some(v) && read_facts(v).is_none() { return .Some("The value of ${loom.quoted(COMMAND)} on $who is not tool facts. Build it with loom.mcp.CommandFacts.") }
+    if !e.facts.description.is_empty() && !is_prose(e.facts.description) { return .Some("The value of ${loom.quoted(COMMAND)} on $who cannot be used. $PROSE") }
+    let options = e.node.options.clone()
+    for o in g.globals { options.push(o.clone()) }
+    for o in options {
+        for x in o.extensions {
+            if x.identity != INPUT { continue }
+            let states = x.value.get_view("description").is_some() || x.value.get_view("exposure").is_some()
+            if states == x.value.get_view("exclude").is_some() { return .Some("The value of ${loom.quoted(INPUT)} on option ${loom.quoted(o.name)} cannot be used. $FACTS") }
+        }
+    }
+    .None
+}
+
+priv fn action_fault(e: ToolEntry, who: str) -> Option<str> {
+    if !e.node.action { return .Some("$who carries mcpCommand and registers no action. Remove mcpCommand, or opt in the Commands under it.") }
+    if e.node.needs_terminal {
+        return .Some("$who carries mcpCommand and needs a terminal, which no tool call has. Remove mcpCommand, or remove needsTerminal from the Command.")
+    }
+    .None
+}
+
+priv fn view_fault(e: ToolEntry, who: str) -> Option<str> {
+    if e.facts.view.is_empty() { return .None }
+    let view = loom.quoted(e.facts.view)
+    let .Some(r) = e.node.result else {
+        return .Some("$who names view $view for its MCP tool and declares no result. Remove view from mcpCommand, or declare a result with that view.")
+    }
+    if r.views.any({ v => v.name == e.facts.view }) { return .None }
+    let lead = "$who names view $view for its MCP tool, which its result does not declare."
+    if r.views.len() == 0 { return .Some("$lead Remove view from mcpCommand, or declare a result with that view.") }
+    .Some("$lead Name a view from ${std.text.join([loom.escape_controls(v.name) for v in r.views], ", ")}, or remove view from mcpCommand.")
+}
+
+priv fn name_fault(seen: Vec<(str, Vec<str>)>, path: Vec<str>, name: str) -> Option<str> {
+    for (taken, earlier) in seen {
+        if taken != name { continue }
+        let later = loom.quoted(std.text.join(path, " "))
+        let pair = if earlier.len() == 0 { "The root Command and Command $later" } else { "Commands ${loom.quoted(std.text.join(earlier, " "))} and $later" }
+        return .Some("$pair both serve the MCP tool ${loom.quoted(name)}. Rename one Command, or remove mcpCommand from one of them.")
+    }
+    .None
+}
+
+priv fn exposure_fault(g: loom.Graph, c: loom.CommandNode, who: str) -> Option<str> {
+    for (options, kind) in [(c.options.clone(), "option"), (g.globals.clone(), "global option")] {
+        for o in options {
+            let p = policy_of(o)
+            if p.exposure != .Allow || p.listed { continue }
+            let subject = "$kind ${loom.quoted(o.name)}"
+            let allows = "$who allows $subject to callers of its MCP tool"
+            return .Some(if p.excluded {
+                "$who excludes $subject from its MCP tool and then allows it to callers of the tool. Remove exclude from its mcpInput value, or remove the exposure stated after it."
+            } else if o.hidden {
+                "$allows and hides it. Remove hidden from the option, or remove the exposure from its mcpInput value."
+            } else {
+                "$allows and makes it a control option. Remove control from the option, or remove the exposure from its mcpInput value."
+            })
+        }
+    }
+    .None
+}
+
+priv fn shared_name_fault(g: loom.Graph, c: loom.CommandNode, who: str) -> Option<str> {
+    let all = properties_of(g, c)
+    for a in c.arguments {
+        for p in all {
+            let .Option { node, global } = p else { continue }
+            if node.name != a.name { continue }
+            let kind = if global { "global option" } else { "option" }
+            return .Some("$who declares argument ${loom.quoted(a.name)} and $kind ${loom.quoted(node.name)}, which one MCP tool lists under one name. Rename one of them, or remove mcpCommand.")
+        }
+    }
+    .None
+}
+
+/// Why no call of a tool receives a value for an option.
+@derive(Copy, std.Eq)
+priv enum Closed {
+    Excluded
+    /// The caller is denied it, and nothing of the host's fills it.
+    Denied
+    /// No command line spells it, and nothing of the host's fills it.
+    WithoutCli
+}
+
+priv fn closed(g: loom.Graph, o: loom.OptionNode) -> Option<Closed> {
+    let p = policy_of(o)
+    if p.excluded { return .Some(.Excluded) }
+    if p.listed || o.hidden || o.control || !has_no_source(g, o) { return .None }
+    .Some(if p.exposure == .Deny { .Denied } else { .WithoutCli })
+}
+
+priv fn Closed.closes(w: Closed, options: str) -> str {
+    match w {
+        .Excluded => "excludes $options from its MCP tool"
+        .Denied => "denies $options to callers of its MCP tool"
+        .WithoutCli => "gives $options no CLI input"
+    }
+}
+
+priv fn Closed.clause(w: Closed, option: str) -> str { if w == .Excluded { w.closes(option) } else { "${w.closes(option)}, and no source supplies it" } }
+
+priv fn unsupplied(who: str, o: loom.OptionNode, w: Closed) -> str {
+    let fix = if w == .Excluded { "Make the option optional, or remove exclude from its mcpInput value." } else { "Make the option optional, bind a source, or let the tool's caller supply it." }
+    "$who requires option ${loom.quoted(o.name)} and ${w.clause("it")}, which leaves every call without a value. $fix"
+}
+
+priv fn required_fault(g: loom.Graph, c: loom.CommandNode, who: str) -> Option<str> {
+    for o in c.options { if required_in_call(o) && closed(g, o) is .Some(w) { return .Some(unsupplied(who, o, w)) } }
+    .None
+}
+
+/// The first rule that the options no call receives make impossible to keep.
+priv fn group_fault(g: loom.Graph, c: loom.CommandNode, who: str) -> Option<str> {
+    for r in c.groups {
+        let all: Vec<(loom.OptionNode, Option<Closed>)> = [(o.clone(), closed(g, o)) for o in members(c, r)]
+        if all.len() == 0 { continue }
+        let found: Option<str> = match r.kind {
+            .Requires => requirement_fault(who, all)
+            .OneRequired => one_required_fault(who, all)
+            .RequiredTogether => together_fault(who, all)
+            .Exclusive => .None
+        }
+        if found.is_some() { return found }
+    }
+    .None
+}
+
+priv fn reopen(name: str) -> str { "Bind a source for ${loom.quoted(name)}, or let the tool's caller supply it." }
+
+priv fn requirement_fault(who: str, all: Vec<(loom.OptionNode, Option<Closed>)>) -> Option<str> {
+    let (first, gone) = all[0].clone()
+    if gone.is_some() { return .None }
+    let needed = [all[i].clone() for i in 1..all.len()]
+    for (o, why) in needed {
+        let .Some(w) = why else { continue }
+        let lead = loom.quoted(first.name)
+        let name = loom.quoted(o.name)
+        let fix = if w == .Excluded { "Exclude $lead from the tool as well, or remove exclude from the mcpInput value of $name." } else { reopen(o.name) }
+        let noun = if needed.len() == 1 { "option" } else { "options" }
+        return .Some("$who makes option $lead require $noun ${quoted_names([n.name.clone() for (n, _) in needed])} and ${w.clause(name)}, so a call that supplies $lead always fails. $fix")
+    }
+    .None
+}
+
+priv fn one_required_fault(who: str, all: Vec<(loom.OptionNode, Option<Closed>)>) -> Option<str> {
+    if all.len() == 1 {
+        let (only, why) = all[0].clone()
+        return if why is .Some(w) { .Some(unsupplied(who, only, w)) } else { .None }
+    }
+    let names: Vec<str> = []
+    let ways: Vec<(Closed, Vec<str>)> = []
+    for (o, why) in all {
+        let .Some(w) = why else { return .None }
+        names.push(o.name.clone())
+        let placed = false
+        for i in 0..ways.len() { if ways[i].0 == w { ways[i].1.push(o.name.clone()); placed = true } }
+        if !placed { ways.push((w, [o.name.clone()])) }
+    }
+    let lead = "$who requires one of options ${quoted_names(names)}"
+    if ways.len() == 1 && ways[0].0 == .Excluded {
+        return .Some("$lead and excludes every one from its MCP tool, which leaves every call without a value. Remove exclude from the mcpInput value of one of them.")
+    }
+    let how = std.text.join([w.closes(quoted_names(held)) for (w, held) in ways], ", ")
+    .Some("$lead, $how, and no source supplies them, which leaves every call without a value. Bind a source for one of them, or let the tool's caller supply it.")
+}
+
+priv fn together_fault(who: str, all: Vec<(loom.OptionNode, Option<Closed>)>) -> Option<str> {
+    let open = all.any({ m => m.1.is_none() })
+    if !open { return .None }
+    for (o, why) in all {
+        let .Some(w) = why else { continue }
+        let fix = if w == .Excluded { "Exclude every option of the group from the tool, or none." } else { reopen(o.name) }
+        return .Some("$who requires options ${quoted_names([n.name.clone() for (n, _) in all])} together and ${w.clause(loom.quoted(o.name))}, so a call that supplies the rest always fails. $fix")
+    }
+    .None
+}

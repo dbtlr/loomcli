@@ -1,0 +1,79 @@
+/// Character rules the block and inline readers share, which are JavaScript's rather than
+/// Unicode's, so every port reads the same text.
+namespace loom.markdown
+
+/// How deep quotes and list items nest, and how deep inline constructs do. A marker past it is
+/// text. Real text stays far below, and a limit keeps reading linear and the stack bounded.
+priv const MAX_DEPTH: u64 = 64
+
+/// No position.
+priv const NONE: u64 = std.u64.MAX
+
+/// Whether JavaScript's `\s` matches the character: Unicode's White_Space without U+0085, which
+/// ends a line here, and with U+FEFF.
+priv fn is_space(c: u32) -> bool {
+    if c < 0x80 { return c == ' ' || c >= 0x09 && c <= 0x0d }
+    c == 0xa0 || c == 0x1680 || c >= 0x2000 && c <= 0x200a || c == 0x2028 || c == 0x2029
+        || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+/// Whether the character is a letter or a number, as the Rust port's `[\p{L}\p{N}]` reads it.
+// `std.text.is_alphanumeric` also takes combining marks, and follows another Unicode version.
+priv fn is_letter(c: u32) -> bool {
+    std.slice.partition_point(LETTER_EDGES, { edge => edge <= c }) % 2 == 1
+}
+
+/// The character at byte `at`, or `.None` at the end.
+priv fn char_at(text: str, at: u64) -> Option<u32> {
+    if at >= text.len() { return .None }
+    let c: u32 = text.decode_char(at).c
+    .Some(c)
+}
+
+/// The character that ends at byte `at`, or `.None` at the start.
+priv fn char_before(text: str, at: u64) -> Option<u32> {
+    if at == 0 { return .None }
+    char_at(text, text.floor_char_boundary(at - 1))
+}
+
+/// The first byte from `from` to `to` that starts a character other than whitespace, or `to`.
+priv fn skip_space(text: str, from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to {
+        let d = text.decode_char(at)
+        if !is_space(d.c) { return at }
+        at += d.len
+    }
+    to
+}
+
+/// The end of `from..to` without the whitespace before it.
+priv fn trim_end(text: str, from: u64, to: u64) -> u64 {
+    let at = to
+    while at > from {
+        let start = text.floor_char_boundary(at - 1)
+        if !is_space(text.decode_char(start).c) { return at }
+        at = start
+    }
+    from
+}
+
+/// The end of the run of the byte `b` that starts at `from`.
+priv fn run_end(text: str, b: u8, from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to && text.byte(at) == b { at += 1 }
+    at
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The bytes of the line terminator at `at`, or 0: CRLF, LF, VT, FF, CR, NEL, LS or PS.
+priv fn terminator(text: str, at: u64) -> u64 {
+    let b = text.byte(at)
+    if b == '\r' { return if at + 1 < text.len() && text.byte(at + 1) == '\n' { 2 } else { 1 } }
+    if b >= 0x0a && b <= 0x0c { return 1 }
+    if b != 0xc2 && b != 0xe2 { return 0 }
+    let d = text.decode_char(at)
+    let c: u32 = d.c
+    if c == 0x85 || c == 0x2028 || c == 0x2029 { d.len } else { 0 }
+}

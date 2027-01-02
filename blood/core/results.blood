@@ -1,0 +1,203 @@
+/// A Command's result: one value or a sequence of rows, shown in the view the run selected.
+///
+/// A row is data first, so any view can encode it. Rows go out as they arrive when the view allows
+/// it. When the source fails partway, the run says how much was written before it reports why.
+namespace loom
+
+/// A value a Command produces. `text` shows it in the views its author named; the encodings need
+/// nothing from it. An empty implementation, `impl loom.Row for T {}`, is a value with no text view.
+pub trait Row {
+    fn text(row: Self, view: str, c: loom.views.Context) -> str { "" }
+}
+
+/// A row whose producer wrote its text, for a view that needs more than the data, such as the row's
+/// place in the list. The encodings show `data` alone.
+pub struct Written<T> { pub data: T, pub text: str }
+
+impl<T> Row for Written<T> { fn text(row: Written<T>, view: str, c: loom.views.Context) -> str { row.text.clone() } }
+
+impl<T: std.Json> std.Json for Written<T> {
+    fn to_json(x: Written<T>, mut out: [u8], mut at: u64) { std.Json.to_json(x.data, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Written<T> fails { std.json.Bad } { Written { data: std.Json.from_json<T>(bytes, mut at)?, text: "" } }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Written<T> fails { std.json.Bad } {
+        Written { data: std.Json.from_json_at<T>(bytes, mut at, depth)?, text: "" }
+    }
+    fn absent() -> Written<T> fails { std.json.Bad } { Written { data: std.Json.absent<T>()?, text: "" } }
+}
+
+/// The fields an operator asked to keep, and the spelling that asked.
+pub struct Selection { pub fields: Vec<str>, pub spelling: str }
+
+/// A sequence under way. Every `push` may already have reached the reader.
+pub struct Rows<T> {
+    priv view: str
+    priv layout: Layout
+    priv selection: Option<Selection>
+    priv context: loom.views.Context
+    /// What a layout that needs every row has collected.
+    priv held: Vec<std.json.Value>
+    priv yielded: u64
+    priv written: u64
+    priv warned: bool
+    priv book: Phrasebook
+}
+
+/// Refuses a view the Command does not declare, which would show nothing and read as success.
+priv fn known_view(inv: Invocation) -> () fails { Failure } {
+    let .Some(c) = inv.graph.at(inv.path) else { return }
+    let .Some(r) = c.result else { return }
+    if r.views.any({ v => v.name == inv.view }) { return }
+    fail Failure.new("internal", "${subject(inv.path)} declares no view named ${quoted(inv.view)}. Select one of: ${listed([v.name.clone() for v in r.views])}.")
+}
+
+/// Writes one value as the Command's result.
+pub fn result<T: std.Json + Row>(inv: Invocation, value: T) -> () needs { Out } fails { Failure } {
+    let c = Out.screens().out
+    known_view(inv)?
+    let layout = inv.layout()
+    if layout is .Text {
+        Out.write(.Out, Row.text(value, inv.view, c))?
+        return
+    }
+    let data = to_json(value)
+    let warned = false
+    if inv.selection is .Some(s) { data = select_value(s, data, mut warned, inv.graph.book)? }
+    Out.write(.Out, match layout {
+        .Json => loom.views.json(data)
+        .JsonLines => loom.views.jsonl(data)
+        _ => laid_out(layout, [data], c, inv.graph.book)
+    })?
+}
+
+/// Writes the rows `body` pushes as the Command's result.
+pub fn rows<T: std.Json + Row>(inv: Invocation, body: (mut Rows<T>) -> () fails E) -> () needs { Out } fails { Failure, E } {
+    known_view(inv)?
+    let r: Rows<T> = Rows {
+        view: inv.view.clone(), layout: inv.layout(), selection: inv.selection.clone()
+        context: Out.screens().out, held: [], yielded: 0, written: 0, warned: false, book: inv.graph.book.clone()
+    }
+    errdefer stopped(inv, r.yielded, r.written)
+    if r.layout is .Records { view } { Out.write(.Out, view.head(r.context))? }
+    body(mut r)?
+    match r.layout {
+        .Records { view } => Out.write(.Out, view.tail(r.written, r.context, record_count(r.written, r.book)))?
+        .Text | .JsonLines => ()
+        .Json => Out.write(.Out, loom.views.json(list_of(r.held)))?
+        _ => Out.write(.Out, laid_out(r.layout, r.held, r.context, r.book))?
+    }
+}
+
+/// Adds one row. A layout that streams has written it when this returns.
+pub fn Rows.push<T: std.Json + Row>(mut r: Rows<T>, row: T) -> () needs { Out } fails { Failure } {
+    r.yielded += 1
+    if r.layout is .Text {
+        Out.write(.Out, Row.text(row, r.view, r.context))?
+        r.written += 1
+        return
+    }
+    let data = to_json(row)
+    if r.selection is .Some(s) {
+        if r.yielded == 1 && data is .Object { .. } { judge(s, keys_of(data), true, r.book)? }
+        data = pick(s, data, mut r.warned, r.book)?
+    }
+    if !r.layout.streams() {
+        r.held.push(data)
+        return
+    }
+    let text = match r.layout { .Records { view } => view.row(data, r.written, r.context), _ => loom.views.jsonl_row(data) }
+    Out.write(.Out, text)?
+    r.written += 1
+}
+
+/// The layouts that need every row before they can write the first.
+priv fn laid_out(layout: Layout, data: [std.json.Value], c: loom.views.Context, book: Phrasebook) -> str {
+    match layout {
+        .Table { view } => view.render(data, c)
+        .Records { view } => view.render(data, c, record_count(data.len, book))
+        .List { view } => view.render(data, c)
+        .Boxed { view } => view.render(data, c)
+        .Text | .Json | .JsonLines => ""
+    }
+}
+
+/// Held until the run reports the failure, because a failure written as JSON stands alone.
+priv fn stopped(inv: Invocation, yielded: u64, written: u64) -> () needs { Out } {
+    let who = if inv.path.len() == 0 { ROOT_SUBJECT.say() } else { subject_phrase(inv.path) }
+    Out.hold("${inv.say(INCOMPLETE_OUTPUT.say().holding("command", who).with("yielded", "$yielded").with("written", "$written"))}\n")
+}
+
+/// How many records a view wrote, as its last line says it.
+priv fn record_count(count: u64, book: Phrasebook) -> str { book.say(if count == 1 { ONE_RECORD.say() } else { RECORD_COUNT.say().with("count", "$count") }) }
+
+priv fn to_json<T: std.Json>(value: T) -> std.json.Value { std.json.Value.parse(std.json.encode<T>(value)) ?? .Null }
+
+// ── Selecting fields ────────────────────────────────────────────────────────────────────────
+
+priv fn keys_of(data: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if data is .Object { keys, .. } {
+        for i in 0..std.buf.len(keys) {
+            let k = std.buf.get(keys, i).clone()
+            if !out.contains(k) { out.push(k) }
+        }
+    }
+    out
+}
+
+/// Warns once about the fields nothing holds. The action has already run, so this never fails it.
+priv fn judge(s: Selection, held: Vec<str>, rows: bool, book: Phrasebook) -> () needs { Out } fails { Failure } {
+    let unknown = [f.clone() for f in s.fields if !held.contains(f)]
+    if unknown.len() == 0 { return }
+    let sentence = if held.len() == 0 {
+        if rows { NO_ROW_FIELDS_HELD.say() } else { NO_FIELDS_HELD.say() }
+    } else {
+        (if rows { UNKNOWN_ROW_FIELDS.say() } else { UNKNOWN_FIELDS.say() }).with("available", std.text.join([shown(k) for k in held], ", "))
+    }
+    let names = joined_phrases([QUOTED.say().with("name", shown(f)) for f in unknown], ", ")
+    warn(book.say(sentence.with("spelling", shown(s.spelling)).holding("unknown", names)))?
+}
+
+/// The selected fields of an object in the order they were named, and any other value unchanged.
+priv fn pick(s: Selection, data: std.json.Value, mut warned: bool, book: Phrasebook) -> std.json.Value needs { Out } fails { Failure } {
+    let kind = match data {
+        .Object { .. } => {
+            let out = std.json.object()
+            for f in s.fields { if (try data.get(f)) is .Ok(v) { out.push(f, v) } }
+            return std.json.ObjectBuilder.finish(move out)
+        }
+        .List(_) => FIELDS_NEED_OBJECTS_ARRAY
+        .Bool { .. } => FIELDS_NEED_OBJECTS_BOOLEAN
+        .Null => FIELDS_NEED_OBJECTS_NULL
+        .Number { .. } => FIELDS_NEED_OBJECTS_NUMBER
+        .Str { .. } => FIELDS_NEED_OBJECTS_STRING
+    }
+    if !warned {
+        warned = true
+        warn(book.say(kind.say().with("spelling", shown(s.spelling))))?
+    }
+    data.clone()
+}
+
+priv fn select_value(s: Selection, data: std.json.Value, mut warned: bool, book: Phrasebook) -> std.json.Value needs { Out } fails { Failure } {
+    let held: Vec<str> = []
+    let objects = false
+    let array = data is .List(_)
+    let items: Vec<std.json.Value> = []
+    if data is .List(all) { for i in 0..std.buf.len(all) { items.push(std.buf.get(all, i).clone()) } } else { items.push(data.clone()) }
+    for item in items {
+        if !(item is .Object { .. }) { continue }
+        objects = true
+        for k in keys_of(item) { if !held.contains(k) { held.push(k.clone()) } }
+    }
+    if objects { judge(s, held, false, book)? }
+    if !array { return pick(s, data, mut warned, book)? }
+    let out: Vec<std.json.Value> = []
+    for item in items { out.push(pick(s, item, mut warned, book)?) }
+    list_of(out)
+}
+
+priv fn list_of(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for v in items { std.buf.push(mut out, v.clone()) }
+    .List(out)
+}

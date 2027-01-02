@@ -1,0 +1,136 @@
+namespace loom.mcp
+
+priv fn leaf(name: str, options: Vec<loom.OptionNode>) -> loom.CommandNode {
+    loom.CommandNode { name: name.clone(), action: true, options: options.clone(), extensions: [CommandFacts {}.extension()] }
+}
+
+priv fn plain(name: str, kind: loom.OptionKind = .Text { words: 1 }) -> loom.OptionNode { loom.OptionNode { name: name.clone(), declared: name.clone(), kind } }
+
+priv fn stating(o: loom.OptionNode, f: InputFacts) -> loom.OptionNode { loom.OptionNode { extensions: [f.extension()], ..o.clone() } }
+
+priv fn graph(children: Vec<loom.CommandNode>, globals: Vec<loom.OptionNode> = []) -> loom.Graph {
+    loom.Graph { name: "desk.top-app", version: "1.0.0", root: loom.CommandNode { name: "", children: children.clone() }, globals: globals.clone() }
+}
+
+priv fn schema_of(c: loom.CommandNode) -> str { loom.views.stringify(tools_of(graph([c.clone()]))[0].listing.get_view("inputSchema") ?? .Null) }
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+test "a tool is named by its path, and describes itself for an agent" {
+    let c = loom.CommandNode {
+        description: "Clear\r\nall.", deprecated: "Use wipe\ninstead.", extensions: [CommandFacts { annotations: Annotations { idempotent: .Some(true) } }.extension()], ..leaf("clear-all", [])
+    }
+    let g = graph([loom.CommandNode { name: "cache", children: [c] }])
+    g.root.extensions = [CommandFacts { description: "For agents.\nOnly." }.extension()]
+    g.root.description = "For people."
+    let all = tools_of(g)
+    assert [t.name.clone() for t in all] == ["desk.top_app", "cache_clear_all"]
+    assert loom.views.stringify(all[0].listing) == "{\"name\":\"desk.top_app\",\"description\":\"For agents.\\nOnly.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}}"
+    assert member_text(all[1].listing, "description") == "Deprecated: Use wipe instead.\nClear all."
+    assert all[1].listing.get_view("annotations") is .Some(a) && loom.views.stringify(a) == "{\"idempotentHint\":true}"
+}
+
+test "each kind of input has its schema, and a default takes the type it advertises" {
+    let number = json("{\"$$schema\":\"x\",\"type\":\"integer\",\"default\":0}")
+    let c = leaf("a", [
+        loom.OptionNode { schema: .Some(number.clone()), default: .Some(.Str("2")), ..plain("n") }
+        loom.OptionNode { schema: .Some(number), default: .Some(.Str("+2")), ..plain("odd") }
+        loom.OptionNode { multiple: true, default: .Some(.Str("x")), ..plain("many") }
+        loom.OptionNode { multiple: true, need: .Required, ..plain("pair", .Text { words: 2 }) }
+        loom.OptionNode { multiple: true, min: .Some(2), max: .Some(3), ..plain("file", .Content { stdin: false }) }
+        plain("count", .Count)
+        loom.OptionNode { hidden: true, ..plain("hidden") }
+        loom.OptionNode { control: true, ..plain("control") }
+    ])
+    let expected: Vec<str> = [
+        "\"n\":{\"type\":\"integer\",\"default\":2}", "\"odd\":{\"type\":\"integer\"}"
+        "\"many\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[\"x\"]}"
+        "\"pair\":{\"type\":\"array\",\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":2,\"maxItems\":2},\"minItems\":1}"
+        "\"file\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":2,\"maxItems\":3}"
+        "\"count\":{\"type\":\"integer\",\"minimum\":0}"
+    ]
+    assert schema_of(c) == "{\"type\":\"object\",\"properties\":{${std.text.join(expected, ",")}},\"required\":[\"pair\",\"file\"],\"additionalProperties\":false}"
+}
+
+priv fn rule(kind: loom.GroupKind, options: Vec<loom.OptionNode>) -> str {
+    let schema = tools_of(graph([grouped(kind, options)]))[0].listing.get_view("inputSchema") ?? .Null
+    if schema.get_view("allOf") is .Some(r) { loom.views.stringify(r) } else { "" }
+}
+
+test "a rule is stated when the caller can keep it, and else left to the run" {
+    let flag: loom.OptionKind = .Boolean { polarity: .Positive }
+    assert rule(.OneRequired, [plain("a"), plain("b", .Count)]) == "[{\"anyOf\":[{\"required\":[\"a\"]},{\"required\":[\"b\"],\"properties\":{\"b\":{\"minimum\":1}}}]}]"
+    assert rule(.RequiredTogether, [plain("a"), plain("b")]) == "[{\"anyOf\":[{\"not\":{\"anyOf\":[{\"required\":[\"a\"]},{\"required\":[\"b\"]}]}},{\"allOf\":[{\"required\":[\"a\"]},{\"required\":[\"b\"]}]}]}]"
+    assert rule(.Requires, [plain("a"), plain("b")]) == "[{\"dependentRequired\":{\"a\":[\"b\"]}}]"
+    assert rule(.Requires, [plain("a", flag), plain("b")]) == "[{\"anyOf\":[{\"not\":{\"properties\":{\"a\":{\"const\":true}},\"required\":[\"a\"]}},{\"allOf\":[{\"required\":[\"b\"]}]}]}]"
+    // A variable may supply one, and a denied or a hidden one cannot be named.
+    for o in [loom.OptionNode { env: ["B"], ..plain("b") }, stating(plain("b"), InputFacts { exposure: .Some(.Deny) }), loom.OptionNode { hidden: true, ..plain("b") }] {
+        assert rule(.OneRequired, [plain("a"), o.clone()]) == ""
+    }
+    assert rule(.OneRequired, [plain("a"), stating(plain("b"), InputFacts { exclude: true })]) == "[{\"anyOf\":[{\"required\":[\"a\"]}]}]"
+}
+
+test "the last exposure and description win, and an exclusion sets aside what came before it" {
+    let o = plain("a")
+    for f in [InputFacts { description: "one" }, InputFacts { exposure: .Some(.Deny) }, InputFacts { description: "two" }] { o.extensions.push(f.extension()) }
+    assert policy_of(o).description == "two" && policy_of(o).exposure == .Deny && !policy_of(o).listed
+    o.extensions.push(InputFacts { exposure: .Some(.Inherit) }.extension())
+    assert policy_of(o).listed && policy_of(o).description == "two"
+    o.extensions.push(InputFacts { exclude: true }.extension())
+    assert policy_of(o).excluded && policy_of(o).description == "" && !policy_of(o).listed
+}
+
+priv fn fault(c: loom.CommandNode, globals: Vec<loom.OptionNode> = []) -> str { tool_fault(graph([c.clone()], globals)) ?? "" }
+
+priv fn grouped(kind: loom.GroupKind, options: Vec<loom.OptionNode>) -> loom.CommandNode {
+    loom.CommandNode { groups: [loom.OptionGroup { kind, members: [o.name.clone() for o in options] }], ..leaf("go", options) }
+}
+
+priv fn denied(o: loom.OptionNode) -> loom.OptionNode { stating(o, InputFacts { exposure: .Some(.Deny) }) }
+priv fn gone(o: loom.OptionNode) -> loom.OptionNode { stating(o, InputFacts { exclude: true }) }
+
+test "a tool that could not be served is a fault, in the reference's words" {
+    let needed = loom.OptionNode { need: .Required, ..plain("user") }
+    let viewed = loom.CommandNode { extensions: [CommandFacts { view: "x" }.extension()], ..leaf("go", []) }
+    let shown = loom.CommandNode { result: .Some(loom.ResultNode { kind: .Value, default: "a", piped: "a", views: [loom.ViewNode { name: "a" }, loom.ViewNode { name: "b" }] }), ..viewed.clone() }
+    let cases: Vec<(loom.CommandNode, str)> = [
+        (leaf("go", [needed.clone()]), "")
+        (loom.CommandNode { action: false, ..leaf("go", []) }, "Command \"go\" carries mcpCommand and registers no action. Remove mcpCommand, or opt in the Commands under it.")
+        (loom.CommandNode { needs_terminal: true, ..leaf("go", []) }, "Command \"go\" carries mcpCommand and needs a terminal, which no tool call has. Remove mcpCommand, or remove needsTerminal from the Command.")
+        (viewed, "Command \"go\" names view \"x\" for its MCP tool and declares no result. Remove view from mcpCommand, or declare a result with that view.")
+        (shown, "Command \"go\" names view \"x\" for its MCP tool, which its result does not declare. Name a view from a, b, or remove view from mcpCommand.")
+        (loom.CommandNode { arguments: [loom.ArgumentNode { name: "a" }], ..leaf("go", [plain("a")]) }, "Command \"go\" declares argument \"a\" and option \"a\", which one MCP tool lists under one name. Rename one of them, or remove mcpCommand.")
+        (leaf("go", [gone(needed)]), "Command \"go\" requires option \"user\" and excludes it from its MCP tool, which leaves every call without a value. Make the option optional, or remove exclude from its mcpInput value.")
+        (leaf("go", [denied(needed)]), "Command \"go\" requires option \"user\" and denies it to callers of its MCP tool, and no source supplies it, which leaves every call without a value. Make the option optional, bind a source, or let the tool's caller supply it.")
+        (leaf("go", [denied(loom.OptionNode { env: ["U"], ..needed.clone() })]), "")
+        (leaf("go", [stating(loom.OptionNode { hidden: true, ..plain("a") }, InputFacts { exposure: .Some(.Allow) })]), "Command \"go\" allows option \"a\" to callers of its MCP tool and hides it. Remove hidden from the option, or remove the exposure from its mcpInput value.")
+        (grouped(.Requires, [plain("password"), gone(plain("user"))]), "Command \"go\" makes option \"password\" require option \"user\" and excludes \"user\" from its MCP tool, so a call that supplies \"password\" always fails. Exclude \"password\" from the tool as well, or remove exclude from the mcpInput value of \"user\".")
+        (grouped(.Requires, [gone(plain("password")), plain("user")]), "")
+        (grouped(.OneRequired, [gone(plain("a")), denied(plain("b"))]), "Command \"go\" requires one of options \"a\" and \"b\", excludes \"a\" from its MCP tool, denies \"b\" to callers of its MCP tool, and no source supplies them, which leaves every call without a value. Bind a source for one of them, or let the tool's caller supply it.")
+        (grouped(.RequiredTogether, [plain("a"), gone(plain("b"))]), "Command \"go\" requires options \"a\" and \"b\" together and excludes \"b\" from its MCP tool, so a call that supplies the rest always fails. Exclude every option of the group from the tool, or none.")
+        (loom.CommandNode { extensions: [loom.Extension { identity: COMMAND.clone(), value: .Str("x") }], ..leaf("go", []) }, "The value of \"@loomcli/plugins/mcp/command\" on Command \"go\" is not tool facts. Build it with loom.mcp.CommandFacts.")
+        (leaf("go", [stating(plain("a"), InputFacts {})]), "The value of \"@loomcli/plugins/mcp/input\" on option \"a\" cannot be used. $FACTS")
+    ]
+    for (c, sentence) in cases { assert fault(c) == sentence }
+    let twice = graph([leaf("a_b", []), loom.CommandNode { name: "a", children: [leaf("b", [])] }])
+    assert tool_fault(twice) == .Some("Commands \"a_b\" and \"a b\" both serve the MCP tool \"a_b\". Rename one Command, or remove mcpCommand from one of them.")
+}
+
+layer App: loom.App {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "desk"
+        g.root.children = [leaf("go", [])]
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+layer Outside = { App, Authorize.Anyone, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Net }
+
+test "MCP composes with both an outer plugin and an edit" {
+    provide { Outside, Serial, loom.format.Plugin(loom.format.Settings {}), Plugin(Settings {}), loom.Edits([loom.edit(IDENTITY, "http").on(["mcp"]).renamed("mcp-http")]) } {
+        assert loom.graph().faults.len() == 0
+    }
+    provide { Outside, Serial, Plugin(Settings {}), loom.display.Color } {
+        assert loom.graph().faults == []
+    }
+}

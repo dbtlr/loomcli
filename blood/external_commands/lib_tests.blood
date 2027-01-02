@@ -1,0 +1,278 @@
+/// When a word runs a program, which one, and what the operator reads when it does not start.
+namespace loom.external_commands_tests
+
+fn ran(exit: u8) -> loom.testing.Ran { loom.testing.Ran { exit, out: "", err: "" } }
+
+fn refused(err: str) -> loom.testing.Ran { loom.testing.Ran { exit: 2, out: "", err: err.clone() } }
+
+test "an unknown first word runs its program with the words after it, and the exit code is the run's" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            Script.set("linux", [("$bin/notes-foo", .Exited { code: 3 })])
+            // `--help` belongs to the program too.
+            assert play("foo a --help -- c", bin) == ran(3)
+            let played = Script.played()
+            assert played.calls == [loom.external_commands.Call {
+                program: "$bin/notes-foo", args: ["a", "--help", "--", "c"], env: .Some(["PATH=$bin"]), watches: true
+            }]
+        }
+    }
+}
+
+test "without a program the report is the one an application without the plugin gives" {
+    provide { std.sys.MemFs, Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+        assert play_words(words("nope")) == refused(unknown("nope"))
+        assert play("nope", "") == refused(unknown("nope"))
+        for line in ["nope", "nope --bad", "--help nope", "nope a --b", "nope --help"] { assert play(line, "/bin") == refused(unknown("nope")) }
+        assert play("lsit", "/bin") == refused("notes: Unknown command \"lsit\". Did you mean \"list\"?\nRun \"notes --help\" to see the usage.\n")
+        assert Script.played().calls.len() == 0
+    }
+}
+
+test "a declared, hidden or aliased Command wins over a program" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        for c in [command("foo"), loom.CommandNode { hidden: true, ..command("foo") }, loom.CommandNode { aliases: ["foo"], ..command("sync") }] {
+            let g = notes()
+            g.root.children.push(c.clone())
+            provide { Bench, Notes(g), loom.external_commands.Search } {
+                assert play("foo", bin).out == "declared ${c.name}\n"
+                assert Script.played().calls.len() == 0
+            }
+        }
+    }
+}
+
+test "only the very first word, spelled as a name, runs a program" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        let _ = program(dir.path(), "bin/notes-a", "b")?
+        for name in ["notes-.hidden", "notes-cache", "notes-"] { let _ = program(dir.path(), "bin", name)? }
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            for (line, word) in [("--help foo", "foo"), ("--dry-run foo", "foo"), ("a/b", "a/b"), (".hidden", ".hidden")] { assert play(line, bin) == refused(unknown(word)) }
+            assert play_words([[]]).exit == 2
+            // The same spelling can come first and again beneath a group.
+            assert play("cache cache --all", bin).err.starts_with("notes: Unknown command \"cache\". Use one of: clear.\n")
+            assert Script.played().calls.len() == 0
+        }
+    }
+}
+
+/// Calls `foo` by name in place of running the words.
+layer ByName: loom.App needs { loom.App, loom.System } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.by_name { return loom.App.dispatch(inv, invoke)? }
+        let reply = invoke(loom.Call { path: ["foo"] })
+        loom.print("${reply.exit} ${reply.err}")?
+        .Done
+    }
+    ..
+}
+
+test "a call by name never starts a program" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, ByName } {
+            assert play("list", bin).out == "2 notes: Unknown command \"foo\". Use one of: add, list.\n"
+            assert Script.played().calls.len() == 0
+        }
+    }
+}
+
+test "the search passes over what cannot run and never looks in the working folder" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let plain = program(root, "plain", "notes-foo", 0o644)?
+        std.sys.Fs.make_dir_all("$root/directory/notes-foo")?
+        std.sys.Fs.make_dir_all("$root/links")?
+        std.sys.Fs.symlink("$root/missing", "$root/links/notes-foo")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            let passed = "$plain:$root/directory:$root/links:$root/absent::.:relative"
+            assert play("foo", passed) == refused(unknown("foo"))
+            assert Script.played().calls.len() == 0
+            let bin = program(root, "bin")?
+            let later = program(root, "later")?
+            // `..` is resolved by its spelling, so the folder before it need not exist.
+            assert play("foo", "$passed:$root/absent/../bin/:$later") == ran(0)
+            assert [c.program.clone() for c in Script.played().calls] == ["$bin/notes-foo"]
+            std.sys.Fs.symlink("$bin/notes-foo", "$root/links/notes-bar")?
+            assert play("bar", "$root/links") == ran(0)
+        }
+    }
+}
+
+test "a file only others may run is passed over, and one everyone may run is reported" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let theirs = program(dir.path(), "theirs", "notes-foo", 0o710)?
+        let bin = program(dir.path(), "bin")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            let denied: loom.external_commands.Ended = .Unstarted { error: .Denied }
+            Script.set("linux", [("$theirs/notes-foo", denied), ("$bin/notes-foo", .Exited { code: 4 })])
+            assert play("foo", "$theirs:$bin") == ran(4)
+            assert play("foo", theirs) == refused(unknown("foo"))
+            Script.set("linux", [("$bin/notes-foo", denied)])
+            assert play("foo", bin).exit == 1
+        }
+    }
+}
+
+test "a program that does not start is named with its cause and a step" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin\t")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            let shown = "${dir.path()}/bin\\u0009/notes-foo"
+            let kinds: Vec<(str, std.sys.IoKind, str)> = [
+                ("linux", .Denied, "the system does not allow it to run. Check its permissions and the file system it is on, or remove it from PATH.")
+                ("linux", .NotFound, "the interpreter its first line names, or the file itself, is missing. Install the interpreter, or remove the file from PATH.")
+                ("darwin", .Other { code: 8 }, "this system cannot run it as a program. Replace it with a program for this system, or remove it from PATH.")
+                ("linux", .Other { code: 7 }, "the system refused to start it (E2BIG). Check that it is a program this system can run, or remove it from PATH.")
+                ("linux", .Other { code: 9999 }, "the system refused to start it (Unknown system error -9999). Check that it is a program this system can run, or remove it from PATH.")
+                ("linux", .UnexpectedEof, "the system refused to start it. Check that it is a program this system can run, or remove it from PATH.")
+            ]
+            for (platform, error, reason) in kinds {
+                Script.set(platform, [("$bin/notes-foo", .Unstarted { error })])
+                assert play("foo", bin) == loom.testing.Ran { exit: 1, out: "", err: "notes cannot run $shown, because $reason\n" }
+                assert Script.played().calls.len() == 1
+            }
+        }
+    }
+}
+
+test "on Linux a script without a first line goes to the shell as a file" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            let file = "$bin/notes-foo"
+            let not_a_program: loom.external_commands.Ended = .Unstarted { error: .Other { code: 8 } }
+            std.sys.Env.Test.set("PATH", bin)
+            Script.set("linux", [(file.clone(), not_a_program), ("/bin/sh", .Exited { code: 7 })])
+            assert play_words([std.bytes.of_str("foo"), std.bytes.of_str("--"), std.bytes.of_str("x y")]) == ran(7)
+            let calls = Script.played().calls
+            assert calls.len() == 2 && calls[0].args == ["--", "x y"]
+            assert calls[1] == loom.external_commands.Call { program: "/bin/sh", args: [file.clone(), "--", "x y"], ..calls[0].clone() }
+            // A shell that does not start leaves the first cause.
+            Script.set("linux", [(file, not_a_program), ("/bin/sh", .Unstarted { error: .NotFound })])
+            assert play("foo", bin).err.contains("because this system cannot run it as a program.")
+        }
+    }
+}
+
+test "a word that is not UTF-8 is refused and never respelled" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        let bad = std.bytes.of_str("bad")
+        bad.push(0xff)
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            std.sys.Env.Test.set("PATH", bin)
+            assert play_words([std.bytes.of_str("foo"), bad.clone()]) == refused("notes: Supply valid UTF-8 arguments to the external command.\nRun \"notes --help\" to see the usage.\n")
+            assert play_words([bad]).exit == 2
+            assert Script.played().calls.len() == 0
+        }
+    }
+}
+
+test "a folder that is not UTF-8 is searched by its bytes, and a program there is refused" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let bin = program(root, "bin")?
+        // The folder the text of `odd\xFF` spells has a program, and is on no PATH.
+        let _ = program(root, "odd\u{fffd}")?
+        let odd = std.bytes.Bytes.from_vec(std.bytes.of_str("$root/odd"))
+        odd.push_byte(0xff)
+        let path = std.bytes.Bytes.from_vec(odd.view_of().to_vec())
+        path.push_str(":$bin")
+        let env = std.sys.EnvMap.empty().set_bytes(std.bytes.Bytes.from_vec(std.bytes.of_str("PATH")), path)?
+        provide {
+            std.sys.Stdio.Capture, std.sys.Env.Fixed(env), loom.NoTerminal, loom.Out.Live, std.Log.Null, loom.LogLines, Script.Live, Scripted
+            Notes(notes()), loom.external_commands.Search
+        } {
+            assert play_words(words("foo")) == ran(0)
+            let calls = Script.played().calls
+            assert calls.len() == 1 && calls[0].program == "$bin/notes-foo"
+            // A variable that is not text reaches the program by inheritance.
+            assert calls[0].env.is_none()
+            // `std` makes a folder whose name is not text only by renaming one.
+            std.sys.Fs.rename_os(std.path.OsPath.from_str(program(root, "odd")?), std.path.OsPath.from_bytes(odd.view_of()))?
+            assert play_words(words("foo")) == loom.testing.Ran {
+                exit: 1, out: ""
+                err: "notes cannot run $root/odd\\xFF/notes-foo, because that path is not UTF-8. Move the program to a folder whose path is UTF-8, or remove its folder from PATH.\n"
+            }
+            assert Script.played().calls.len() == 1
+        }
+    }
+}
+
+test "a signal ends the run with its code, and a cancelled run says nothing" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin")?
+        provide { Bench, Notes(notes()), loom.external_commands.Search, loom.suggestions.Plugin, loom.help.Plugin(loom.help.Settings {}) } {
+            Script.set("linux", [("$bin/notes-foo", .Signalled { number: 2 })])
+            assert play("foo", bin) == ran(130) && Script.played().ended_by == [2]
+            Script.set("linux", [("$bin/notes-foo", .Cancelled)])
+            assert play("foo", bin) == ran(130) && Script.played().ended_by == []
+        }
+    }
+}
+
+/// Adds a variable, as the dotenv plugin does.
+layer Adds: loom.App needs { loom.App } {
+    fn environment(mut env: loom.Environment) -> () fails { loom.Failure } {
+        loom.App.environment(mut env)?
+        let _ = env.add("ADDED", std.bytes.of_str("yes"))
+    }
+    ..
+}
+
+/// Keeps each event in the script.
+layer Heard: std.Log needs { std.Log, Script } {
+    fn enabled(_: std.log.Level, _: str) -> bool { true }
+    fn emit(level: std.log.Level, target: str, _: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let line = "${level.as_str()} $target $msg"
+        for f in std.log.own_fields(fields) { if f.value is .Str(s) { line.push(" ${f.key}=$s") } }
+        Script.hear(line)
+    }
+    ..
+}
+
+test "the log names each folder passed over and the program, and a prepared variable reaches it" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-external")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bin = program(dir.path(), "bin\t")?
+        provide {
+            std.sys.Stdio.Capture, std.sys.Env.Test, loom.NoTerminal, loom.Out.Live, std.Log.Null, Heard, loom.LogLines, Script.Live, Scripted
+            Notes(notes()), loom.external_commands.Search, Adds
+        } {
+            assert play("foo", "${dir.path()}/none:$bin") == ran(0)
+            let from = "@loomcli/plugins/external-commands"
+            assert Script.played().heard == [
+                "trace $from No {program} in {folder}. folder=${dir.path()}/none program=notes-foo"
+                "debug $from Running {program}. program=${dir.path()}/bin\\u0009/notes-foo"
+            ]
+            assert (Script.played().calls[0].env ?? []).contains("ADDED=yes")
+        }
+    }
+}

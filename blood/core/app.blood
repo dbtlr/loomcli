@@ -1,0 +1,499 @@
+/// The one contract an application and every plugin implement, and the run that drives it.
+///
+/// An application is the innermost layer of [[App]]. A plugin is a layer that needs `App`, changes
+/// what it cares about, and forwards the rest with `..`. Layers listed later wrap earlier ones.
+namespace loom
+
+/// Where a run stands: what was typed, where it routed, and the graph it was read against.
+pub struct Invocation {
+    pub graph: Graph
+    /// The routed Command, from the root. It is what routing reached when a word named nothing.
+    pub path: Vec<str>
+    pub parsed: Parsed
+    /// The view the result shows in; empty when the Command declares no result.
+    pub view: str = ""
+    pub selection: Option<Selection> = .None
+    /// The encoding a failure is written in, which the view decides unless a plugin sets it.
+    pub encoding: str = ""
+    pub env: Environment = Environment.new()
+    /// The plugin whose own names inputs are read under; empty for the application.
+    pub reader: str = ""
+    /// Whether a host called the Command by name, so a hint about typing one does not apply.
+    pub by_name: bool = false
+    /// Which missing inputs a caller can supply, for this invocation's diagnostics alone.
+    pub caller_input: Vec<(str, bool)> = []
+    /// Whether stdin and stderr are a terminal and the run is not under CI.
+    pub at_terminal: bool = false
+    /// Whether the run may ask its operator for what is missing: it is at a terminal, and no option with
+    /// the mark `Interaction` turned questions off.
+    pub interactive: bool = false
+    /// Whether stdin is piped or redirected. It never is for a call by name.
+    pub piped: bool = false
+    /// The paths that do not allow what their inputs need.
+    pub refused_paths: Vec<RefusedPath> = []
+    /// Why a plugin refused an unknown option, held like any other fault.
+    pub unclaimed: Option<Failure> = .None
+    /// Why the configuration could not be read, held like any other fault.
+    pub unconfigured: Option<Failure> = .None
+    /// Whether a signal cancels this run's scope, rather than ending the process where it stands.
+    pub unwinds: bool = false
+}
+
+/// How the selected view lays the result out.
+pub fn Invocation.layout(inv: Invocation) -> Layout {
+    let .Some(c) = inv.graph.at(inv.path) else { return .Text }
+    let .Some(r) = c.result else { return .Text }
+    for v in r.views { if v.name == inv.view { return v.layout.clone() } }
+    .Text
+}
+
+/// The encoding the selected view promises; empty for text.
+pub fn Invocation.media_type(inv: Invocation) -> str { inv.layout().media_type() }
+
+/// What the words supplied for an option, named as `plugin` declared it. An application's own
+/// options have an empty `plugin`.
+pub fn Invocation.held(inv: Invocation, plugin: str, declared: str) -> Option<Held> {
+    let .Some(o) = inv.option(plugin, declared) else { return .None }
+    for h in inv.parsed.options { if h.name == o.name { return .Some(h.clone()) } }
+    .None
+}
+
+/// The option as the routed Command accepts it, so a plugin finds its own after a rename.
+pub fn Invocation.option(inv: Invocation, plugin: str, declared: str) -> Option<OptionNode> { inv.graph.option(inv.path, plugin, declared) }
+
+/// The option `plugin` declared as `declared`, as the Command at `path` accepts it, for a sentence that
+/// suggests typing another Command.
+pub fn Graph.option(g: Graph, path: [str], plugin: str, declared: str) -> Option<OptionNode> {
+    if g.at(path) is .Some(c) {
+        for o in c.options { if o.plugin == plugin && o.declared == declared { return .Some(o.clone()) } }
+    }
+    for o in g.globals { if o.plugin == plugin && o.declared == declared { return .Some(o.clone()) } }
+    .None
+}
+
+/// How a sentence of this run names an option: by its spelling, or by its name when a host called the
+/// Command by name or no command line can spell it.
+pub fn Invocation.name_of(inv: Invocation, o: OptionNode) -> str {
+    if inv.by_name || !o.cli { o.name.clone() } else { o.spelling() }
+}
+
+/// Whether a missing option should prompt the caller or point to a host source.
+pub fn Invocation.caller_can_supply(inv: Invocation, o: OptionNode) -> bool {
+    for (name, allowed) in inv.caller_input { if name == o.name { return allowed } }
+    o.cli
+}
+
+/// The last word of text an option holds.
+pub fn Held.text(h: Held) -> Option<str> {
+    if h.values.len() == 0 { return .None }
+    match h.values[h.values.len() - 1] { .Word { bytes } => try std.text.from_utf8_slice(bytes), _ => .None }
+}
+
+@derive(Copy)
+pub enum Outcome {
+    Done
+    /// A plugin answered in place of the action and states the exit code.
+    Answered { exit: u8 }
+}
+
+/// Why a run ended early. Core's own faults carry their [[Fault]]; an author's carries a code.
+pub struct Failure {
+    pub code: str
+    pub message: str
+    pub exit: u8 = 1
+    /// Whether the application's name opens each line, as it does for what an operator typed.
+    pub usage: bool = false
+    pub fault: Option<Fault> = .None
+    /// Each input that did not read, in the order they print.
+    pub issues: Vec<Issue> = []
+    /// The lines of `message` as Loom's own sentences; empty for an author's. A failure whose
+    /// `message` was reworded since reads as written.
+    pub lines: Vec<Phrase> = []
+}
+
+/// A failure of one of Loom's own sentences. As in any failure but a usage one, the sentence is marked
+/// text, so its values are escaped with [[shown]].
+pub fn Failure.saying(code: str, line: Phrase) -> Failure { Failure { code: code.clone(), message: line.text(), lines: [line.clone()] } }
+
+/// What an operator reads, in the language of `book`.
+pub fn Failure.said(f: Failure, book: Phrasebook) -> str {
+    if f.lines.len() == 0 || english(f.lines) != f.message { return f.message.clone() }
+    std.text.join([book.say(l) for l in f.lines], "\n")
+}
+
+priv fn english(lines: Vec<Phrase>) -> str { std.text.join([l.text() for l in lines], "\n") }
+
+/// A phrase in the language of the run, for text an operator reads.
+pub fn Invocation.say(inv: Invocation, p: Phrase) -> str { inv.graph.book.say(p) }
+
+/// The failure of inputs that did not read.
+pub fn Failure.invalid(issues: Vec<Issue>) -> Failure {
+    let lines = [i.said() for i in issues]
+    Failure { code: "invalid-input", exit: 2, usage: true, message: english(lines), issues: issues.clone(), lines }
+}
+
+/// A failure an action raises. `message` is a whole sentence that says what to do next.
+pub fn Failure.new(move code: str, move message: str) -> Failure { Failure { code, message } }
+
+/// A failure with no code of its own, which reads `fatal`.
+pub fn Failure.fatal(move message: str) -> Failure { Failure { code: "fatal", message } }
+
+pub fn Failure.usage(move f: Fault) -> Failure {
+    Failure { exit: 2, usage: true, fault: .Some(f.clone()), ..Failure.saying(f.code(), f.phrase()) }
+}
+
+pub fn Fault.code(f: Fault) -> str {
+    match f {
+        .UnknownCommand { .. } => "unknown-command"
+        .MissingSubcommand { .. } => "missing-subcommand"
+        .UnknownOption { .. } => "unknown-option"
+        .Misplaced { .. } | .NotTaken { .. } => "misplaced-option"
+        .MissingValue { .. } | .MissingGroup { .. } => "missing-value"
+        .UnexpectedValue { .. } => "unexpected-value"
+        .Repeated { .. } => "repeated-option"
+        .ExtraArguments { .. } => "unexpected-argument"
+        .NotText => "invalid-input"
+        .UnknownName { .. } => "unknown-option"
+        .UndeclaredArgument { .. } | .NoPassthrough { .. } => "unexpected-argument"
+    }
+}
+
+pub service App {
+    /// Adds what this layer contributes to the graph. A plugin calls the layers inside it first.
+    fn declare(mut g: Graph) -> ()
+    /// Contributes options and views to the complete tree, then forwards to the next layer.
+    fn attach(mut g: Graph) -> () { () }
+    /// Changes the assembled declarations. The outermost layer has the final say.
+    fn edit(mut g: Graph) -> () { () }
+    /// Appends findings without changing what the other layers inspect, then forwards.
+    fn judge(g: Graph, mut faults: Vec<str>) -> () { () }
+    /// Save per-run state before preparation. Enter outer layers first.
+    fn begin_call() -> () { () }
+    /// Restore the enclosing run after reporting, including early answers and cancellation.
+    fn end_call() -> () { () }
+    /// Claims a long option nothing declares, on the Command at `path`. `value` is what is attached to
+    /// it, or else the next word. The first layer that answers decides, so a plugin that declines asks
+    /// the layers inside it. A failure is held like any fault of the command line.
+    fn claim(path: [str], spelling: str, value: Option<Vec<u8>>, attached: bool) -> Option<Claim> fails { Failure } { .None }
+    /// Adds variables before any input is read from them. It runs for every command line.
+    fn environment(mut env: Environment) -> () fails { Failure } { () }
+    /// Answers for options no word and no variable supplied, from a configuration file.
+    fn configure(inv: Invocation, wanted: Vec<OptionNode>) -> Vec<Answer> fails { Failure } { [] }
+    /// Settles what the run shows before anything prints, such as the view `--format` selects. It runs
+    /// even when the command line has a fault.
+    fn prepare(mut inv: Invocation) -> () { () }
+    /// Reports every input that does not read, before any plugin or action runs.
+    fn check(inv: Invocation, mut issues: Vec<Issue>) -> () { () }
+    /// Runs the routed Command, or answers in its place. Core calls it only when nothing is wrong.
+    /// Pass `invoke` through when forwarding. Calling it starts a child at the full stack.
+    fn dispatch(inv: Invocation, invoke: Call -> Reply) -> Outcome fails { Failure }
+    /// Answers before dispatch even when the command line has a fault, as help does. A plugin that can
+    /// answer does so before it asks the layers inside it, so the outermost one wins.
+    fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
+    /// A better sentence for a failure, in place of its own, in the run's language.
+    fn explain(f: Failure, inv: Invocation) -> Option<str> { .None }
+    /// Lines to print under a failure, in the language of `inv.graph.book`, which core leaves empty
+    /// when it asks for a program's sake. A plugin puts its own ahead of those of the layers inside it.
+    fn hints(f: Failure, inv: Invocation) -> Vec<str> { [] }
+    /// A failure in the encoding the run selected, as one line for stderr.
+    fn encode(media_type: str, form: FailureForm) -> Option<str> { .None }
+}
+
+/// A failure as plain data, for a reader that cannot parse prose.
+pub struct FailureForm { pub code: str, pub exit: u8, pub message: str, pub hints: Vec<str> }
+
+/// Builds the graph every layer contributes to.
+pub fn graph() -> Graph needs { App } {
+    let g = Graph { name: "", root: CommandNode { name: "" } }
+    App.declare(mut g)
+    App.attach(mut g)
+    App.edit(mut g)
+    judge_graph(mut g)
+    if g.faults.len() == 0 {
+        let faults: Vec<str> = []
+        App.judge(g, mut faults)
+        g.faults = faults
+    }
+    g
+}
+
+/// What every run uses of the system.
+pub layer System = { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Tty.Live, std.Log.Null, Out.Live, LogLines }
+
+/// The system for an application's `main`: what every run uses, and what plugins and actions may ask
+/// for on top. A service nothing asks for adds nothing to the program, and the `caps` of its package
+/// see only those something does.
+pub layer Host = {
+    System
+    std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Poll.Live, std.tasks.PoolTasks
+    std.sys.Net.Live, std.sys.Dns.Live
+}
+
+/// A process with no terminal, for a run in memory.
+pub layer NoTerminal: std.sys.Tty {
+    fn winsize(fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { fail no_terminal() }
+    fn raw_mode(fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { fail no_terminal() }
+    fn restore(fd: std.os.Fd, mode: std.sys.TtyMode) fails { std.sys.IoError } { fail no_terminal() }
+}
+
+priv fn no_terminal() -> std.sys.IoError { std.sys.IoError { path: "/dev/tty", kind: .NotFound } }
+
+/// Runs the program's own arguments and answers its exit code.
+pub fn main_with_args() -> u8 needs { App, System } {
+    run([std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()])
+}
+
+/// Runs one command line and answers its exit code.
+pub fn run(words: [Vec<u8>]) -> u8 needs { App, System } { run_as(words, false) }
+
+priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, System } {
+    let g = graph()
+    if g.faults.len() > 0 {
+        for f in g.faults { Out.write(.Err, loom.style.escape("${escape_controls(g.name)}: $f\n")) catch { Failure { .. } => return 1 } }
+        return 1
+    }
+    App.begin_call()
+    defer App.end_call()
+    let grammar = Grammar.of(g)
+    let env = read_environment()
+    Out.settle(screens(g, words, env))
+    let reading = try parse_claiming(g, grammar, words)
+    let unclaimed: Option<Failure> = if reading is .Err(f) { .Some(f.clone()) } else { .None }
+    let parsed = reading.ok() ?? parse(grammar, words)
+    let path = grammar.commands[parsed.command].path.clone()
+    let inv = Invocation { graph: g, path, parsed, unwinds, unclaimed }
+    let prepared = try App.environment(mut env)
+    inv.env = env
+    if move prepared is .Err(f) { return report(inv, f) }
+    let withdrawn = settle(mut inv, Out.screens().terminal)
+    settled_exit(inv, try execute(grammar, mut inv, withdrawn))
+}
+
+/// The exit code of a run that is over, once what it held back or failed with is written.
+priv fn settled_exit(inv: Invocation, done: Result<Outcome, Failure>) -> u8 needs { App, Out } {
+    let exit: u8 = match done { .Ok(.Done) => 0, .Ok(.Answered { exit: own }) => own, .Err(f) => return report(inv, f) }
+    let held = Out.take_held()
+    if held.is_empty() { return exit }
+    match (try Out.write(.Err, held)) { .Ok(_) => exit, .Err(f) => f.exit }
+}
+
+/// Fills the inputs from every source and settles the view. Answers the options a higher source beat.
+/// A configuration file that fails is kept, so help can still answer before it is reported.
+priv fn settle(mut inv: Invocation, terminal: bool, view: str = "") -> Vec<str> needs { App, System } {
+    if inv.graph.at(inv.path) is .Some(c) {
+        if c.result is .Some(r) { inv.view = if terminal { r.default.clone() } else { r.piped.clone() } }
+    }
+    if !view.is_empty() { inv.view = view.clone() }
+    let first = inv.view.clone()
+    fill_from_environment(mut inv, inv.env.clone())
+    let configured = try fill_from_configuration(mut inv)
+    if configured is .Err(f) { inv.unconfigured = .Some(f.clone()) }
+    let withdrawn = withdraw(mut inv)
+    settle_terminal(mut inv)
+    prepare_contents(mut inv)
+    check_paths(mut inv)
+    App.prepare(mut inv)
+    // A failure keeps the encoding an operator asked for, and not one a pipe merely implied.
+    if inv.encoding.is_empty() && inv.view != first { inv.encoding = inv.media_type() }
+    withdrawn
+}
+
+/// Whether this run has an operator at a terminal, and whether it may ask them anything.
+priv fn settle_terminal(mut inv: Invocation) needs { std.sys.Stdio } {
+    let ci = inv.env.text("CI") ?? ""
+    inv.piped = !inv.by_name && !std.sys.Stdio.is_tty(0)
+    inv.at_terminal = !inv.by_name && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) && (ci.is_empty() || ci == "false")
+    inv.interactive = inv.at_terminal && inv.marked(.Interaction) != .Some(false)
+}
+
+/// What a run-wide flag with this mark ended up as, and `.None` where nothing declares one.
+pub fn Invocation.marked(inv: Invocation, mark: Mark) -> Option<bool> {
+    for o in inv.graph.globals {
+        if o.mark != mark { continue }
+        for h in inv.parsed.options {
+            if h.name != o.name || !h.global || !h.refused.is_empty() { continue }
+            for v in h.values { if v is .Flag { value } { return .Some(value) } }
+        }
+        return .Some(o.kind == .Boolean { polarity: .Negative })
+    }
+    .None
+}
+
+priv fn needs_terminal(inv: Invocation) -> bool { if inv.graph.at(inv.path) is .Some(c) { c.needs_terminal } else { false } }
+
+/// The failure of a Command that only works at a terminal and was run without one.
+priv fn Failure.no_terminal(inv: Invocation) -> Failure {
+    let words: Vec<str> = [inv.graph.name.clone()]
+    for w in inv.path { words.push(w.clone()) }
+    Failure.saying("terminal-unavailable", TERMINAL_UNAVAILABLE.say().holding("command", subject_phrase(inv.path)).holding("words", quoted_phrase(std.text.join(words, " "))))
+}
+
+/// How both destinations show text: the application's policy, what the terminal can do, and the
+/// choices `words` make. It reads the words directly, so a report of a bad command line honors them.
+priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs { std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
+    let env: Map<str, str> = Map.new()
+    for name in given.names { if given.text(name) is .Some(v) { env.insert(name.clone(), v.clone()) } }
+    let (color, level) = choices(g, words)
+    let policy = g.rendering.chosen(color)
+    let out_tty = std.sys.Stdio.is_tty(1)
+    let err_tty = std.sys.Stdio.is_tty(2)
+    let out_can = loom.style.capabilities(env, out_tty, policy)
+    let err_can = loom.style.capabilities(env, err_tty, policy)
+    let behind = background(env, loom.style.BackgroundSources {
+        choice: background_choice(g, words), policy: policy.background
+        detects: g.theme.adapts() || g.globals.any({ o => o.mark == .Background })
+        terminals: std.sys.Stdio.is_tty(0) && out_tty && err_tty, colored: out_can.color || err_can.color
+    })
+    let palette = g.theme.palette(behind)
+    let wide: Option<u64> = if out_tty || err_tty { terminal_columns() } else { .None }
+    Screens {
+        out: loom.views.Context {
+            renderer: loom.style.Renderer { capabilities: out_can, palette: palette.clone() }
+            columns: loom.style.columns(env, out_tty, wide)
+        }
+        err: loom.views.Context {
+            renderer: loom.style.Renderer { capabilities: err_can, palette }
+            columns: loom.style.columns(env, err_tty, wide)
+        }
+        terminal: out_tty, verbosity: level, background: behind, book: g.book.clone()
+    }
+}
+
+/// The terminal's background, as far as it is known. The terminal itself is never asked: its answer
+/// arrives on stdin in raw mode, and entering that mode drops what an operator already typed ahead.
+priv fn background(env: Map<str, str>, sources: loom.style.BackgroundSources) -> Option<loom.style.Background> {
+    match loom.style.background_before_query(sources, env) {
+        .Settled { background: known } => known
+        .Query => loom.style.background_after_query(.None, env)
+    }
+}
+
+/// The background the words choose: the last `dark` or `light` a marked option is given, attached or as
+/// the next word.
+priv fn background_choice(g: Graph, words: [Vec<u8>]) -> Option<loom.style.Background> {
+    let out: Option<loom.style.Background> = .None
+    for o in g.globals {
+        if o.mark != .Background { continue }
+        let longs = o.longs()
+        for i in 0..words.len {
+            if is_delimiter(words[i]) { break }
+            let word = display_word(words[i])
+            for long in longs {
+                let value = if word == long && i + 1 < words.len { display_word(words[i + 1]) } else { std.text.strip_prefix(word, "$long=") ?? "" }
+                let named = loom.style.Background.from_name(value)
+                if named.is_some() { out = named }
+            }
+        }
+    }
+    out
+}
+
+/// The width of the terminal this process belongs to. `std` asks a descriptor it opened itself, and a
+/// process knows its terminal as `/dev/tty`.
+priv fn terminal_columns() -> Option<u64> needs { std.sys.Fs, std.sys.Tty } {
+    let fd = std.sys.Fs.open("/dev/tty", .Read) catch { std.sys.IoError { .. } => return .None }
+    let size: Option<std.sys.Winsize> = try std.sys.Tty.winsize(fd)
+    std.sys.Fs.close_quiet(move fd)
+    if size is .Some(s) && s.cols > 0 { .Some(s.cols.to_u64()) } else { .None }
+}
+
+priv fn choices(g: Graph, words: [Vec<u8>]) -> (Option<loom.style.ColorChoice>, i64) {
+    let color: Option<loom.style.ColorChoice> = .None
+    for o in g.globals {
+        if o.mark != .Color { continue }
+        let longs = o.long_forms()
+        for w in words {
+            if is_delimiter(w) { break }
+            let word = display_word(w)
+            for l in longs { if l.word == word { color = .Some(if l.on { .Always } else { .Never }) } }
+        }
+    }
+    let p = parse(Grammar.of(g), words)
+    if p.unknown.is_some() { return (color, 0) }
+    (color, marked_count(g, p, .Verbose, 2) - marked_count(g, p, .Quiet, 1))
+}
+
+priv fn marked_count(g: Graph, p: Parsed, mark: Mark, most: i64) -> i64 {
+    for o in g.globals {
+        if o.mark != mark { continue }
+        for h in p.options {
+            if h.name != o.name || !h.global { continue }
+            let times: u64 = 0
+            for v in h.values { times = times.saturating_add(if v is .Count { times: n } { n } else { 1 }) }
+            return std.num.min(times, most.to_u64()).to_i64()
+        }
+    }
+    0
+}
+
+priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, System } fails { Failure } {
+    if App.answer(inv)? is .Some(out) { return out }
+    if inv.unclaimed is .Some(f) { fail f.clone() }
+    if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
+    let c = grammar.commands[inv.parsed.command]
+    if !c.action {
+        fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command), escapable: inv.parsed.escapable.clone() })
+    }
+    if inv.unconfigured is .Some(f) { fail f.clone() }
+    if needs_terminal(inv) && !inv.at_terminal { fail Failure.no_terminal(inv) }
+    let issues = input_issues(inv)
+    // An option that lost a value is read again, because it may be required.
+    while fall_back(mut inv, issues) {
+        inv.refused_paths = []
+        // Piped input stands in for a file nobody named after all.
+        prepare_contents(mut inv)
+        check_paths(mut inv)
+        issues = input_issues(inv)
+    }
+    check_groups(inv, withdrawn, mut issues)
+    if issues.len() > 0 { fail Failure.invalid(issues) }
+    // Nothing new starts once the run is over.
+    if std.tasks.scope_cancelled() { fail Failure.cancelled() }
+    dispatch(inv)?
+}
+
+/// Capture the completed invocation by borrow, outside any one layer's forwarding chain.
+priv fn dispatch(inv: Invocation) -> Outcome needs { App, System } fails { Failure } {
+    App.dispatch(inv, { c => call_in(inv.graph, inv.env, c, true) })?
+}
+
+/// Every input that does not read, in the order they print.
+priv fn input_issues(inv: Invocation) -> Vec<Issue> needs { App } {
+    let issues: Vec<Issue> = [i.clone() for i in inv.parsed.unread]
+    refused_values(inv, mut issues)
+    App.check(inv, mut issues)
+    issues
+}
+
+/// A failure as data. Its message and hints are plain text, whatever style an author gave them, and
+/// English, whatever language the run speaks.
+priv fn form_of(inv: Invocation, f: Failure) -> FailureForm needs { App, Out } {
+    let plain = Out.screens().err.renderer
+    let hints = App.hints(f, if inv.graph.book.wordings.len() == 0 { inv.clone() } else {
+        Invocation { graph: Graph { book: Phrasebook {}, ..inv.graph.clone() }, ..inv.clone() }
+    })
+    FailureForm {
+        code: f.code.clone(), exit: f.exit, hints: [plain.plain(h) for h in hints]
+        message: if f.usage { f.message.clone() } else { plain.plain(f.message) }
+    }
+}
+
+/// Writes a failure the way its reader takes it. Nothing more can be said once stderr is gone.
+priv fn report(inv: Invocation, f: Failure) -> u8 needs { App, Out } {
+    let message = App.explain(f, inv) ?? f.said(inv.graph.book)
+    let hints = App.hints(f, inv)
+    let held = Out.take_held()
+    // A closed pipe and an operator's own Ctrl-C have nobody left to tell.
+    if f.message.is_empty() { return f.exit }
+    let text = if App.encode(if inv.by_name { "" } else { inv.encoding }, form_of(inv, f)) is .Some(line) { line.clone() } else {
+        let out = held
+        // What an operator typed is data. An author's sentence may carry style.
+        for line in message.lines() {
+            out.push(if f.usage { loom.style.escape("${escape_controls(inv.graph.name)}: $line\n") } else { "$line\n" })
+        }
+        for hint in hints { out.push("$hint\n") }
+        out
+    }
+    Out.write(.Err, text) catch { Failure { .. } => return f.exit }
+    f.exit
+}

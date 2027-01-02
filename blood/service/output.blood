@@ -1,0 +1,84 @@
+/// Where the service's stdout and stderr go. A user's manager creates the file, so `install` makes its
+/// folder alone. For a system service root creates the file for the account before the manager opens it,
+/// in folders only root can change, so nobody can point root's file elsewhere.
+namespace loom.service
+
+/// The modes of each folder root creates and of the output file, whatever the umask.
+priv const FOLDER_MODE: u32 = 0o755
+priv const OUTPUT_MODE: u32 = 0o600
+
+/// The file the settings name for this service, or `.None`.
+priv fn chosen_output(t: Target, s: Settings) -> Option<str> {
+    if s.output.is_empty() { return .None }
+    if !t.system { return .Some(std.path.normalize(std.path.join(t.home, s.output))) }
+    if is_absolute(s.output) { return .Some(s.output.clone()) }
+    .Some(std.path.join(std.path.join(t.places.logs, t.name), std.path.file_name_in(.Posix, s.output) ?? s.output.clone()))
+}
+
+/// The failure to create the output's folder, which names the folder and a step.
+priv fn folder_failure(t: Target, folder: str, e: loom.installation.Error) -> loom.Failure {
+    let kind = match e { .Io { error } => error.kind, .Told { kind, .. } => kind, _ => return e.failure() }
+    match kind {
+        .NotDir | .Exists => fatal(output_folder_blocked(folder, t.command(.Install)))
+        .Denied | .NotPermitted => fatal(output_folder_unwritable(folder, t.command(.Install)))
+        .Other { code } if code == std.os.EROFS => fatal(output_folder_read_only(folder, t.command(.Install)))
+        _ => e.failure()
+    }
+}
+
+priv fn create_output_folder(t: Target, output: str) needs { std.sys.Fs } fails { loom.Failure } {
+    let folder = folder_of(output)
+    std.sys.Fs.make_dir_all(folder) catch { e => fail folder_failure(t, folder, .Io { error: e.clone() }) }
+}
+
+priv fn real_of(path: str) -> str needs { std.sys.Fs } { loom.installation.real_path(path) ?? path.clone() }
+
+/// The first folder on the way to `folder` that an account other than root can change. The platform's
+/// log folder passes above it, because the system decides its mode.
+priv fn changeable_folder(t: Target, folder: str, steps: Vec<Step>) -> Option<str> needs { std.sys.Fs } {
+    let logs = real_of(t.places.logs)
+    let in_logs = real_of(folder) == logs
+    for s in steps { if s.folder && s.open && (in_logs || s.path != logs) { return .Some(s.path.clone()) } }
+    .None
+}
+
+/// Judges where a system service's output goes, changing nothing: its folders, which only root may
+/// change, and then what is at its path, which is a file the account owns or nothing.
+priv fn check_output(t: Target, output: str, found: Found) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let folder = folder_of(output)
+    let steps = walk(t, folder)?
+    if changeable_folder(t, folder, steps) is .Some(path) { fail fatal(output_folder_changeable(t.name, path)) }
+    if steps.len() == 0 || !steps[steps.len() - 1].folder { fail fatal(output_folder_blocked(folder, t.command(.Install))) }
+    if !there(output)? { return }
+    let .Some(st) = lstat(output)? else { return }
+    if !(st.kind is .File) || owners_of(t.name, [output.clone()])?[0] != .Some(found.user) { fail fatal(output_not_owned(found.account.name, output)) }
+}
+
+/// Creates a system service's output file for the account when it is missing, and each missing folder
+/// above it. GUARANTEE: the file is created exclusively, so never through a link, and one that cannot be
+/// given to the account is removed.
+priv fn create_output(t: Target, output: str, found: Found) needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let missing = loom.installation.missing_parents(output) catch { e => fail e.failure() }
+    for folder in missing {
+        loom.installation.create_directory(folder, .Some(FOLDER_MODE)) catch { e => fail folder_failure(t, folder_of(output), e) }
+    }
+    if lstat(output)?.is_some() { return }
+    let made = loom.installation.create_new(output, [], OUTPUT_MODE) catch { e => fail loom.installation.write_failure(output, e).failure() }
+    if !made { return }
+    give(t, found, output) catch {
+        e => {
+            // The first failure is the one to report.
+            std.sys.Fs.remove(output) ?? ()
+            fail e.clone()
+        }
+    }
+    std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", output)])
+}
+
+/// Fails a start whose output file is gone, because the manager would create one others can read.
+priv fn require_output(t: Target) needs { std.sys.Fs } fails { loom.Failure } {
+    let .Some(names) = t.installed_names() else { return }
+    let .Some(output) = names.output else { return }
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(output))).is_ok() { return }
+    fail fatal(output_missing(output, t.system_command(.Install, names.account)))
+}

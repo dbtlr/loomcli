@@ -1,0 +1,137 @@
+/// What an application chooses about its configuration file, and what is wrong with a choice.
+namespace loom.config
+
+/// Where the search looks.
+pub enum Scope {
+    /// The start folder and each one above it, as far as the folder below home, or the root of the
+    /// file system when the start is outside home. It ends after a folder that holds an entry named in
+    /// `root`, such as `.git`, so name one where a project has one.
+    Project { root: Vec<str> }
+    /// The home folder, and then the application's own folder among the user's configuration files.
+    User
+}
+
+/// An option that names the folder the search starts in.
+pub struct Directory {
+    pub name: str
+    pub short: str = ""
+    pub description: str = "Look for the configuration file from this directory."
+}
+
+pub struct Settings {
+    /// The file's name or relative path; empty for `.<application>.json`. Its extension may be `*`
+    /// for every format the application reads, or a list such as `{toml,json}`, tried in order.
+    pub file: str = ""
+    /// The formats the application reads beyond JSON.
+    pub formats: Vec<loom.formats.Format> = []
+    /// A letter for `--config`, without its dash.
+    pub short: str = ""
+    /// A variable that names the file; empty for none.
+    pub env: str = ""
+    pub directory: Option<Directory> = .None
+    /// The project is searched before the user's folders, whatever the order here.
+    pub scopes: Vec<Scope> = [.Project { root: [] }, .User]
+    /// Says so when the search finds no file.
+    pub notice: bool = false
+    /// What fails the run rather than being dropped. Any choice but `.Off` also fails it for a file
+    /// that is found and cannot be used.
+    pub strict: loom.formats.Strict = .Off
+}
+
+priv const READABLE: [str; 5] = ["toml", "yaml", "yml", "json", "jsonc"]
+
+priv fn is_glob(b: u8) -> bool { b == '*' || b == '?' || b == '[' || b == ']' || b == '{' || b == '}' }
+
+priv fn has_glob(text: str) -> bool {
+    for i in 0..text.len() { if is_glob(text.byte(i)) { return true } }
+    false
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// The parts of a path, which both separators divide.
+priv fn segments(path: str) -> Vec<str> { path.replace("\\", "/").split("/") }
+
+priv fn is_relative_path(path: str) -> bool {
+    if path.is_empty() || (path.len() > 1 && is_letter(path.byte(0)) && path.byte(1) == ':') { return false }
+    for s in segments(path) { if s.is_empty() || s == "." || s == ".." { return false } }
+    true
+}
+
+/// The format an extension needs beyond JSON.
+priv fn format_named(extension: str) -> Option<loom.formats.Format> {
+    match extension { "toml" => .Some(.Toml), "yaml" | "yml" => .Some(.Yaml), _ => .None }
+}
+
+priv fn reads(s: Settings, extension: str) -> bool {
+    if format_named(extension) is .Some(f) { s.formats.contains(f) } else { true }
+}
+
+/// The files the pattern names, in the order they are tried, or the sentence for a wrong one.
+priv fn candidates(s: Settings, app: str) -> Result<Vec<str>, str> {
+    if s.file.is_empty() { return .Ok([".$app.json"]) }
+    let lead = "Plugin \"$IDENTITY\" file"
+    if !is_relative_path(s.file) { return .Err("$lead is not a relative path.") }
+    let stray = "$lead holds glob syntax other than an extension of * or a brace list."
+    let extension = loom.formats.extension(s.file) ?? ""
+    if !has_glob(s.file) {
+        if !reads(s, extension) { return .Err(no_reader(extension)) }
+        return .Ok([s.file.clone()])
+    }
+    if extension.is_empty() { return .Err(stray) }
+    let stem = s.file[0..s.file.len() - extension.len()].clone()
+    if has_glob(stem) { return .Err(stray) }
+    let out: Vec<str> = []
+    if extension == "*" {
+        for e in READABLE { if reads(s, e) { out.push("$stem$e") } }
+        return .Ok(out)
+    }
+    if extension.len() < 2 || !extension.starts_with("{") || !extension.ends_with("}") { return .Err(stray) }
+    let inner = extension[1..extension.len() - 1].clone()
+    if has_glob(inner) { return .Err(stray) }
+    let listed = inner.split(",")
+    for e in listed {
+        if !READABLE.any({ r => r == e }) { return .Err("$lead lists an extension the plugin cannot read.") }
+    }
+    for e in listed {
+        if !reads(s, e) { return .Err(no_reader(e)) }
+        if !out.contains("$stem$e") { out.push("$stem$e") }
+    }
+    .Ok(out)
+}
+
+priv fn no_reader(extension: str) -> str {
+    "Plugin \"$IDENTITY\" file names $extension files, and formats holds no reader for them."
+}
+
+priv fn is_variable_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(is_letter(b) || b == '_' || (i > 0 && b >= '0' && b <= '9')) { return false }
+    }
+    !name.is_empty()
+}
+
+/// The first thing wrong with the settings, as one sentence.
+pub fn Settings.fault(s: Settings) -> Option<str> {
+    if candidates(s, "app") is .Err(wrong) { return .Some(wrong.clone()) }
+    if !s.env.is_empty() && !is_variable_name(s.env) { return .Some("Plugin \"$IDENTITY\" env is not a variable name.") }
+    for scope in s.scopes {
+        if scope is .Project { root } {
+            for name in root {
+                if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\\") {
+                    return .Some("Plugin \"$IDENTITY\" root is not a file name.")
+                }
+            }
+        }
+    }
+    s.strict.fault()
+}
+
+/// The formats a sentence offers.
+priv fn readable(s: Settings) -> Vec<str> {
+    let out = ["JSON"]
+    if s.formats.contains(.Toml) { out.push("TOML") }
+    if s.formats.contains(.Yaml) { out.push("YAML") }
+    out
+}

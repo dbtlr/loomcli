@@ -1,0 +1,159 @@
+/// Lets an installed program replace itself with another release from GitHub, and tells an operator at
+/// a terminal when a newer one exists.
+///
+/// The package holds no native code and opens no connection of its own. It asks for `http.Client`, and
+/// the application's `main` supplies one with a TLS backend.
+namespace loom.self_update
+
+pub const IDENTITY: str = "@loomcli/plugins/self-update"
+
+pub struct Settings {
+    pub facts: Facts
+    /// Whether a run at a terminal says that a newer version exists.
+    pub notices: bool = true
+    /// A variable of the application's own that turns notices off when it is set and not empty, beside
+    /// `NO_UPDATE_NOTIFIER`; empty for none.
+    pub notice_env: str = ""
+}
+
+/// What the plugin needs beside the system and the network, for an application with no work of its own
+/// after a replacement. One that has some lists its own layer of [[AfterReplace]] and
+/// [[Refresh.Detached]] in place of this.
+pub layer Host = { AfterReplace.Nothing, Refresh.Detached }
+
+priv const COMMAND: str = "self-update"
+priv const REFRESH: str = "refresh-notice"
+
+/// Adds the `self-update` Command and, after every other action, the notice.
+pub layer Plugin(settings: Settings): loom.App
+    needs { loom.App, loom.Out, http.Client, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, AfterReplace, Refresh } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_commands([command()])
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if is_own_command(inv) { check_inputs(inv, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !is_variable(settings.notice_env) { fail loom.Failure.new("internal", NOTICE_ENV.clone()) }
+        let done = if is_own_command(inv) { run(inv, settings)? } else { loom.App.dispatch(inv, invoke)? }
+        if !inv.by_name && settings.notices && done is .Done && !std.tasks.scope_cancelled() { notify(inv, settings) }
+        done
+    }
+    ..
+}
+
+/// Whether `name` is empty or an environment variable's name.
+priv fn is_variable(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(std.text.is_ascii_alpha(b) || b == '_' || (i > 0 && std.text.is_ascii_digit(b))) { return false }
+    }
+    true
+}
+
+priv fn option(move name: str, kind: loom.OptionKind, move description: str) -> loom.OptionNode {
+    loom.OptionNode { declared: name.clone(), name, kind, description, plugin: IDENTITY.clone() }
+}
+
+priv fn command() -> loom.CommandNode {
+    let text = loom.with_dialect(try std.json.Value.parse("{\"type\":\"string\"}"))
+    let flag: loom.OptionKind = .Boolean { polarity: .Positive }
+    loom.CommandNode {
+        name: COMMAND.clone(), plugin: IDENTITY.clone(), action: true
+        description: "Replace this application with another release."
+        arguments: [loom.ArgumentNode {
+            name: "version", need: .Optional, validated: true, schema: text.clone()
+            description: "A release version to install, newer or older, such as 1.4.0."
+        }]
+        options: [
+            loom.OptionNode {
+                validated: true, schema: text
+                ..option("channel", .Text { words: 1 }, "The release channel to follow, such as stable or next.")
+            }
+            option("check", flag, "Report what an update would do and replace nothing.")
+            loom.OptionNode { hidden: true, ..option(REFRESH.clone(), flag, "Refresh the update notices' cache.") }
+        ]
+    }
+}
+
+priv fn is_own_command(inv: loom.Invocation) -> bool {
+    inv.path == [COMMAND] && inv.graph.at(inv.path) is .Some(c) && c.plugin == IDENTITY
+}
+
+/// The word given for the version, or `.None`.
+priv fn version_word(inv: loom.Invocation) -> Option<Vec<u8>> {
+    for a in inv.parsed.arguments { if a.name == "version" && a.words.len() > 0 { return .Some(a.words[0].clone()) } }
+    .None
+}
+
+priv fn channel_word(inv: loom.Invocation) -> Option<Vec<u8>> {
+    let .Some(h) = inv.held(IDENTITY, "channel") else { return .None }
+    if h.values.len() == 0 { return .None }
+    if h.values[h.values.len() - 1] is .Word { bytes } { .Some(bytes.clone()) } else { .None }
+}
+
+priv fn is_on(inv: loom.Invocation, declared: str) -> bool {
+    let .Some(h) = inv.held(IDENTITY, declared) else { return false }
+    h.values.len() > 0 && h.values[h.values.len() - 1] is .Flag { value } && value
+}
+
+priv fn spelling(inv: loom.Invocation, declared: str) -> str {
+    if inv.option(IDENTITY, declared) is .Some(o) { o.spelling() } else { "--$declared" }
+}
+
+/// Reports a word that `reads` does not take.
+priv fn check_word(word: Option<Vec<u8>>, subject: str, message: str, mut issues: Vec<loom.Issue>, reads: str -> bool) {
+    let .Some(bytes) = word else { return }
+    match (try std.text.from_utf8_slice(bytes)) {
+        .Ok(text) => if !reads(text) { issues.push(loom.Issue { message: message.clone(), subject: subject.clone(), received: .Some(text.clone()) }) }
+        .Err(_) => issues.push(loom.Issue { message: "Supply valid UTF-8 text.", subject: subject.clone() })
+    }
+}
+
+priv fn check_inputs(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
+    check_word(version_word(inv), "Argument \"version\"", VERSION_ISSUE, mut issues) { t => version_of_argument(t).is_some() }
+    check_word(channel_word(inv), "Option ${loom.quoted(spelling(inv, "channel"))}", CHANNEL_ISSUE, mut issues) { t => is_channel(t) }
+}
+
+priv fn usage(message: str, option: str, step: str) -> loom.Failure {
+    loom.Failure {
+        code: "invalid-input", exit: 2, usage: true, message: message.clone()
+        issues: [loom.Issue { message: step.clone(), subject: "Option ${loom.quoted(option)}" }]
+    }
+}
+
+/// Refuses inputs that cannot be given together.
+priv fn refuse_conflicts(inv: loom.Invocation) fails { loom.Failure } {
+    let named = version_word(inv).is_some()
+    let channel = channel_word(inv).is_some()
+    if is_on(inv, REFRESH) && (named || channel || is_on(inv, "check")) {
+        let o = spelling(inv, REFRESH)
+        fail usage(refresh_conflict(o), o, "Leave out the other inputs.")
+    }
+    if named && channel {
+        let o = spelling(inv, "channel")
+        fail usage(channel_conflict(o), o, "Leave out ${loom.escape_controls(o)}, or the version.")
+    }
+}
+
+priv fn text_from(word: Option<Vec<u8>>) -> Option<str> {
+    let .Some(bytes) = word else { return .None }
+    try std.text.from_utf8_slice(bytes)
+}
+
+priv fn run(inv: loom.Invocation, s: Settings) -> loom.Outcome
+    needs { loom.Out, http.Client, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, AfterReplace } fails { loom.Failure } {
+    refuse_conflicts(inv)?
+    let named: Option<Version> = if text_from(version_word(inv)) is .Some(t) { version_of_argument(t) } else { .None }
+    let asked = Asked { named, channel: text_from(channel_word(inv)), check: is_on(inv, "check") }
+    try { if is_on(inv, REFRESH) { refresh(inv, s)? } else { update(inv.graph.name, s.facts, asked)? } } catch {
+        Missed { url, why } => {
+            let tag: Option<str> = if asked.named is .Some(v) { .Some(tag_of(s.facts.tag_prefix, v)) } else { .None }
+            fail fatal(request_failed(inv.graph.name, Missed { url: url.clone(), why }, tag))
+        }
+        _ => ?
+    }
+    .Done
+}

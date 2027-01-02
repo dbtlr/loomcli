@@ -1,0 +1,216 @@
+/// Replaces the running program with another release.
+///
+/// GUARANTEES, each stated again beside the code that gives it:
+///
+/// - **Whole.** At every moment the path holds the old program or the new one, through a kill and a
+///   power cut. The new bytes are complete and on disk beside it before one rename puts them there.
+/// - **Checked.** Nothing is written until the bytes match the digest in the release's `SHA256SUMS`.
+/// - **Refused first.** A copy this package may not replace is refused before any request.
+namespace loom.self_update
+
+priv const RECORD_FILE: str = "install.json"
+
+/// The mode the installer script's `mktemp` gives the record.
+priv const RECORD_MODE: u32 = 0o600
+
+/// What a replacement did, for the author's own work after it.
+pub struct Replaced {
+    /// The application's name.
+    pub name: str
+    pub previous: str
+    pub current: str
+    /// Where the new program is.
+    pub path: str
+}
+
+/// An author's work once the new program is in place, such as restarting a service. The default does
+/// nothing.
+pub shareable service AfterReplace default AfterReplace.Nothing {
+    /// Runs once after the program and its record are replaced and the operator was told. It is the old
+    /// version's code, so anything that needs the new version runs `r.path`. A failure is the run's
+    /// own, and the new program stays. `--check` and a refusal never call it.
+    fn run(r: Replaced) -> () fails { loom.Failure }
+}
+
+pub layer AfterReplace.Nothing: AfterReplace { fn run(_: Replaced) -> () fails { loom.Failure } { () } }
+
+/// What an operator asked for.
+priv struct Asked { named: Option<Version> = .None, channel: Option<str> = .None, check: bool = false }
+
+/// What a run settled before its first request.
+priv struct Ready {
+    name: str
+    running: Version
+    channel: str
+    asset: str
+    source: Source
+    path: str
+    mode: u32
+    /// The folder of the installation record.
+    record: str
+}
+
+priv fn fatal(move message: str) -> loom.Failure { loom.Failure.fatal(message) }
+
+/// Refuses a copy that a package manager owns, and names the command that updates it. Cargo takes a
+/// version, or picks the newest stable one itself, and knows no other channel.
+priv fn refuse_managed(name: str, installed: Option<Installed>, release: Option<Release>, asked: Asked) fails { loom.Failure } {
+    let .Some(how) = installed else { return }
+    let .Some(manager) = how.manager() else { return }
+    let version: Option<str> = if asked.named is .Some(v) { .Some(v.text.clone()) } else { .None }
+    let own = if release is .Some(r) { r.channel.clone() } else { STABLE.clone() }
+    let unnamed = how is .Cargo { .. } && version.is_none() && (asked.channel.clone() ?? own) != STABLE
+    fail fatal(managed(name, manager, if unnamed { .None } else { how.upgrade(version) }))
+}
+
+/// The folder above `path`, by its words alone.
+priv fn folder_of(path: str) -> str { std.path.parent(std.path.normalize(path)) ?? path.clone() }
+
+/// Whether the folder that holds `beside` takes a new file.
+///
+/// The reference asks with `access(2)`, which needs native code in Blood. This creates an empty file
+/// there and removes it, under the name of a staging file, so one a kill leaves goes with the next
+/// update. A failure that is not about permission passes, and the write itself meets it.
+priv fn takes_files(beside: str) -> bool needs { std.sys.Fs } {
+    let name = std.path.file_name_in(std.path.host_flavor(), beside) ?? ""
+    let (_pid, seed) = std.sys.Fs.temp_seed(name)
+    loop (n: u64 = seed) {
+        let digits = std.enc.hex_str([(n >> (56 - 8 * i)).to_u8() for i in 0..8])
+        let at = std.path.join(folder_of(beside), ".$name.$digits.loom-staging")
+        match move (try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(at), .CreateNew, RECORD_MODE)) {
+            .Ok(fd) => {
+                std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.remove(at) ?? ()
+                return true
+            }
+            .Err(e) => match e.kind {
+                .Exists => ()
+                .Denied | .NotPermitted | .NotFound | .NotDir => return false
+                .Other { code } => return code != std.os.EROFS
+                _ => return true
+            }
+        }
+        continue(n.wrapping_add(1))
+    }
+}
+
+/// GUARANTEE: every refusal comes before any request, and refuses `--check` too. A path that holds a
+/// link, no file, or a file changed since it was installed is never replaced.
+priv fn ready(name: str, facts: Facts, asked: Asked) -> Ready needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    let release = facts.release()
+    let installed = installation(name, release)
+    refuse_managed(name, installed, release, asked)?
+    let .Some(r) = release else { fail fatal(not_built(name)) }
+    let .Some(asset) = r.asset else { fail fatal(not_built(name)) }
+    let .Some(running) = parse_version(r.version) else { fail fatal(not_built(name)) }
+    let .Some(record) = application_folder(name, .Record)? else { fail fatal(record_unresolved(name, "HOME")) }
+    let .Some(.Script { path, digest }) = installed else { fail fatal(other_installer(name)) }
+    let mode = match loom.installation.observe(path) catch { e => fail e.failure() } {
+        .Link => fail fatal(linked(name, path))
+        .File { digest: now, mode } => {
+            if now != digest { fail fatal(changed(name, path)) }
+            mode
+        }
+        _ => fail fatal(missing(name, path))
+    }
+    for beside in [path.clone(), std.path.join(record, RECORD_FILE)] {
+        if !takes_files(beside) { fail fatal(unwritable(name, folder_of(beside))) }
+    }
+    Ready {
+        name: name.clone(), running: running.clone(), channel: asked.channel.clone() ?? r.channel.clone()
+        asset: asset.clone(), source: r.source.clone(), path: path.clone(), mode, record: record.clone()
+    }
+}
+
+/// The line for a release that is not newer, which replaces nothing.
+priv fn not_newer(r: Ready, found: Version) -> str {
+    if found.equals(r.running) { newest_line(r.name, r.running.text, r.channel) } else {
+        newer_than_newest_line(r, found.text)
+    }
+}
+
+priv fn check_line(r: Ready, asked: Asked, found: Version) -> str {
+    if asked.named is .Some(v) {
+        return if v.equals(r.running) { installed_line(r.name, r.running.text) } else { can_install_line(r.name, v.text, r.running.text) }
+    }
+    if found.outranks(r.running) { can_update_line(r, found.text) } else { not_newer(r, found) }
+}
+
+/// The digest `SHA256SUMS` lists for the asset, as 64 hexadecimal digits.
+priv fn listed_digest(r: Ready, found: Found, sums: str) -> str fails { loom.Failure } {
+    match listing_of(sums, r.asset) {
+        .Digest { hex } => hex.clone()
+        .Missing => fail fatal(not_listed(r.asset, found.tag, found.repository))
+        .Conflict => fail fatal(conflict(r.asset, found.tag, found.repository))
+    }
+}
+
+/// The bytes of the asset. GUARANTEE: they have the listed digest.
+priv fn download(r: Ready, found: Found, hex: str) -> Vec<u8> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let bytes = fetch_asset(download_url(found.repository, found.tag, r.asset))?
+    if loom.installation.digest_of(bytes) != "sha256:$hex" { fail fatal(mismatch(r.asset, found.tag, found.repository)) }
+    std.Log.log(.Debug, IDENTITY, "Verified {asset} against SHA256SUMS.", [.Str("asset", r.asset)])
+    bytes
+}
+
+/// Puts the new program in place. GUARANTEE: the path holds the old bytes or the new ones, whole, at
+/// every moment, and a run cancelled before the rename changes nothing. The staged file has the old
+/// one's permission bits before it is moved there.
+priv fn place(r: Ready, bytes: [u8]) needs { std.Log, std.sys.Fs } fails { loom.Failure } {
+    let placed = try {
+        loom.installation.remove_staging_files(r.path)?
+        loom.installation.replace_file_unless_cancelled(r.path, bytes, .Some(r.mode))?
+    }
+    let .Err(e) = placed else { return }
+    if e is .Cancelled || std.tasks.scope_cancelled() { fail cancelled() }
+    // The folder is flushed after the rename. When only that failed, the new program is in place, and
+    // its record still has to say so.
+    let now = loom.installation.observe(r.path) ?? .Absent
+    if now is .File { digest, .. } && digest == loom.installation.digest_of(bytes) { return }
+    fail fatal(binary_write(r.name, folder_of(r.path)))
+}
+
+/// The record of the program now at `path`, as the installer script writes it.
+priv fn record_line(path: str, digest: str) -> str { "{\"format\":1,\"method\":\"script\",\"path\":${json_text(path)},\"digest\":\"$digest\"}\n" }
+
+/// Records the new program's digest. A run stopped before this leaves a new program with the old
+/// record, which the next update refuses as changed, until the installer script runs again.
+priv fn write_record(r: Ready, version: Version, bytes: [u8]) needs { std.Log, std.sys.Fs } fails { loom.Failure } {
+    let path = std.path.join(r.record, RECORD_FILE)
+    let line = std.bytes.of_str(record_line(r.path, loom.installation.digest_of(bytes)))
+    let written = try {
+        loom.installation.remove_staging_files(path)?
+        loom.installation.replace_file(path, line, .Some(RECORD_MODE))?
+    }
+    if written.is_err() { fail fatal(record_write(r.name, version.text)) }
+    std.Log.log(.Info, IDENTITY, "File written.", [.Str("path", path)])
+}
+
+/// Finds, checks and places a release, then tells the operator and runs the author's work.
+priv fn update(name: str, facts: Facts, asked: Asked) needs { http.Client, loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, AfterReplace } fails { Missed, loom.Failure } {
+    let r = ready(name, facts, asked)?
+    if !asked.check && asked.named is .Some(v) && v.equals(r.running) { return loom.success(installed_line(name, r.running.text))? }
+    let found = if asked.named is .Some(v) { named_release(r.source, v)? } else {
+        latest_release(r.source, r.channel)? ?? fail fatal(no_release(name, r.channel, r.source.repository))
+    }
+    if asked.named.is_none() && !asked.check {
+        if !found.version.outranks(r.running) { return loom.success(not_newer(r, found.version))? }
+        std.Log.log(.Debug, IDENTITY, "Resolved {tag} on the {channel} channel.", [.Str("channel", r.channel), .Str("tag", found.tag)])
+    }
+    let sums = if found.sums is .Some(text) { text.clone() } else {
+        let (repository, text) = fetch_sums(found.repository, found.tag)?
+        found.repository = repository
+        text
+    }
+    let hex = listed_digest(r, found, sums)?
+    if asked.check { return loom.success(check_line(r, asked, found.version))? }
+    loom.info(downloading_line(r.asset, found.tag, found.repository))?
+    let bytes = download(r, found, hex)?
+    place(r, bytes)?
+    // Nothing from here to the record reads a cancellation, so a run that replaced the program also
+    // records it.
+    std.Log.log(.Info, IDENTITY, "Binary replaced.", [.Str("from", r.running.text), .Str("path", r.path), .Str("to", found.version.text)])
+    write_record(r, found.version, bytes)?
+    loom.success(updated_line(name, r.running.text, found.version.text))?
+    AfterReplace.run(Replaced { name: name.clone(), previous: r.running.text.clone(), current: found.version.text.clone(), path: r.path.clone() })?
+}

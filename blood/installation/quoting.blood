@@ -1,0 +1,19 @@
+/// Text written for a shell, so it reaches the shell as data and never as source.
+namespace loom.installation
+
+/// The text in a POSIX shell's single quotes.
+pub fn posix_quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// The text in Fish's single quotes, which read `\\` and `\'` as escapes.
+pub fn fish_quoted(text: str) -> str { "'${text.replace("\\", "\\\\").replace("'", "\\'")}'" }
+
+/// The text as one word a POSIX shell reads back as the text: as it is when it is not empty and
+/// holds only ASCII letters, digits, `_`, `.`, `/`, `:` and `-`, and otherwise in single quotes.
+pub fn shell_word(text: str) -> str {
+    let plain = !text.is_empty()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '/' || b == ':' || b == '-') { plain = false }
+    }
+    if plain { text.clone() } else { posix_quoted(text) }
+}

@@ -1,0 +1,61 @@
+/// `skills status`: each state, its note, and the JSON each row is.
+namespace loom.skills
+
+test "status reports each state at global scope and writes nothing" {
+    provide { Machine } {
+        fresh()?
+        assert run(shipped(1), "status --agent claude").out == "notes for claude: missing\n  folder  /home/.claude/skills/notes\n  note    Run notes skills install notes --agent claude to install it.\n\nreview for claude: missing\n  folder  /home/.claude/skills/review\n  note    Run notes skills install review --agent claude to install it.\n\ndigest for claude: available\n  folder  /home/.claude/skills/digest\n  note    Run notes skills install digest --agent claude to add it.\n"
+        assert snapshot("/")?.len() == 0
+        let _ = run(referencing(), "install notes digest --agent claude")
+        assert run(referencing(), "status notes --agent claude") == loom.testing.Ran { exit: 0, out: "notes for claude: current\n  folder  /home/.claude/skills/notes\n", err: "" }
+        edit("claude", "notes")?
+        assert run(shipped(1), "status notes --agent claude").out == "notes for claude: modified\n  folder   /home/.claude/skills/notes\n  changed  references/commands/notes-ping.md\n  note     Its command references changed since notes skills install wrote them, so notes skills update will not replace it. Copy the changed files elsewhere to keep them, then run notes skills install notes --agent claude --force to replace the folder.\n"
+        std.sys.Fs.remove_tree(folder("claude", "digest"))?
+        assert run(shipped(1), "status digest --agent claude").out.starts_with("digest for claude: missing\n")
+        put("${folder("claude", "review")}/mine.md", "mine")?
+        assert run(shipped(1), "status review --agent claude").out == "review for claude: unmanaged\n  folder  /home/.claude/skills/review\n  note    The installation record does not list what is at this path. Remove it, or run notes skills install review --agent claude --force to replace it.\n"
+    }
+}
+
+test "a stale row lists each file that differs in the JSON, and a recorded one no longer written" {
+    provide { Machine, loom.format.Plugin(loom.format.Settings {}) } {
+        fresh()?
+        let _ = run(of([Skill { name: "notes", files: .Listed([text_file("SKILL.md", "1"), text_file("old.md", "o"), text_file("same.md", "s")]) }]), "install --agent claude")
+        let next = of([Skill { name: "notes", files: .Listed([text_file("same.md", "s"), text_file("new.md", "n"), text_file("SKILL.md", "2")]) }])
+        assert run(next, "status --agent claude --format json").out == "[\n  {\n    \"skill\": \"notes\",\n    \"target\": \"claude\",\n    \"scope\": \"global\",\n    \"state\": \"stale\",\n    \"folder\": \"/home/.claude/skills/notes\",\n    \"files\": [\n      \"SKILL.md\",\n      \"new.md\",\n      \"old.md\"\n    ],\n    \"notes\": [\n      \"Run notes skills update notes to bring it up to date, once no copy of it reads modified.\"\n    ]\n  }\n]\n"
+    }
+}
+
+test "a plain status names each recorded skill no longer declared, and a named one does not" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(of([skill("notes", 1), guided(skill("old", 1))]), "install --agent claude")
+        let lead = "notes skills install recorded /home/.claude/skills/old, a skill this version no longer declares"
+        assert said(run(shipped(1), "status --agent claude")) == ["$lead. Run notes skills uninstall old --agent claude to remove it."]
+        edit("claude", "old")?
+        assert said(run(shipped(1), "status --agent claude")) == ["$lead, and command references in it changed, so notes skills update will leave it in place. Copy what you want to keep, then remove the folder."]
+        assert run(shipped(1), "status digest --agent claude").err == ""
+        // A declared skill recorded elsewhere is not one of them.
+        std.sys.Env.Test.set("CLAUDE_CONFIG_DIR", "/home/moved")
+        assert run(of([skill("notes", 1), skill("old", 1)]), "status --agent claude").err == ""
+    }
+}
+
+test "status reports a shared folder once, and fails below a link whose folder is gone" {
+    provide { Machine } {
+        share(shipped(1))?
+        let r = run(shipped(1), "status notes")
+        assert said(r) == ["/home/.agents/skills is the same folder as /home/.claude/skills, so notes reports on it once, for claude."]
+        assert r.out == "notes for claude: current\n  folder  /home/.claude/skills/notes\n"
+        std.sys.Fs.remove_tree("/home/.agents")?
+        assert run(shipped(1), "status --agent claude").err
+            == "Cannot reach /home/.claude/skills/notes because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n"
+    }
+}
+
+test "help shows each Command's words and options in the documented order" {
+    provide { Machine, loom.help.Plugin(loom.help.Settings {}) } {
+        assert run(shipped(1), "install --help").out == "notes skills install · Install the skills for your coding agents.\n\nUSAGE\n  notes skills install [skill...] [options]\n\nARGUMENTS\n  skill  The skills to install. The default ones when left out.\n\nOPTIONS\n      --agent <agent>          The agents to install for: claude, or agents for Codex and others. Both when left out. One of: claude, agents.\n      --project                Install into the current repository instead of your home folder.\n  -C, --directory <directory>  Find the repository from this directory instead of the current one.\n      --force                  Replace skill files that something else wrote or that you changed.\n\nGLOBAL OPTIONS\n  -h, --help        Show this help.\n  -v, --verbose...  Show more detail. Repeat it for more.\n  -q, --quiet       Hide info and success messages.\n"
+        assert run(shipped(1), "update --agent claude").exit == 2
+    }
+}

@@ -1,0 +1,88 @@
+/// Reading one file's text: the format its extension chooses, and why a file cannot be used.
+namespace loom.formats
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Format { Json, Toml, Yaml }
+
+/// Why a file cannot be used, which a sentence states after the file's name.
+@derive(Copy, std.Eq, std.Show)
+pub enum Clause {
+    DoesNotExist
+    CouldNotBeRead
+    InvalidJson
+    NotJsonObject
+    InvalidToml
+    InvalidYaml
+    NotYamlMapping
+    /// The application does not read the file's format.
+    Unread { format: Format }
+}
+
+/// A file that cannot be used, and where its text stops parsing when the parser names a place.
+@derive(Copy, std.Eq, std.Show)
+pub struct Unusable { pub clause: Clause, pub at: Option<Position> = .None }
+
+priv fn broken(clause: Clause, text: str, b: Break) -> Unusable {
+    Unusable { clause, at: if b.at is .Some(at) { .Some(position_at(text, at)) } else { .None } }
+}
+
+/// The document itself when an object is at its top.
+priv fn with_object(move d: Document, clause: Clause) -> Document fails { Unusable } {
+    if !(d.nodes[d.root].value is .Object { .. }) { fail Unusable { clause } }
+    d
+}
+
+/// The object a JSON text holds, comments and trailing commas allowed.
+pub fn read_json(text: str) -> Document fails { Unusable } {
+    let d = parse_json(text) catch { Break { at } => fail broken(.InvalidJson, text, Break { at }) }
+    with_object(move d, .NotJsonObject)?
+}
+
+/// The table a TOML 1.1 text holds, which an empty text holds too.
+pub fn read_toml(text: str) -> Document fails { Unusable } {
+    parse_toml(text) catch { Break { at } => fail broken(.InvalidToml, text, Break { at }) }
+}
+
+/// The mapping the one document of a YAML text holds, read under the core schema.
+pub fn read_yaml(text: str) -> Document fails { Unusable } {
+    let found = parse_yaml(text) catch { Break { at } => fail broken(.InvalidYaml, text, Break { at }) }
+    match move found {
+        .Some(d) => with_object(move d, .NotYamlMapping)?
+        .None => fail Unusable { clause: .NotYamlMapping }
+    }
+}
+
+/// Reads a file's text in its format. A leading byte order mark is no part of the text.
+pub fn read(format: Format, text: str) -> Document fails { Unusable } {
+    let body = if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }
+    match format {
+        .Json => read_json(body)?
+        .Toml => read_toml(body)?
+        .Yaml => read_yaml(body)?
+    }
+}
+
+/// The text after the last `.` of a path's last segment, where segments split on `/` and `\`. A dot
+/// that starts the name starts no extension, so `.toml` has none.
+pub fn extension(path: str) -> Option<str> {
+    let bytes: [u8] = path
+    let i = bytes.len
+    while i > 0 {
+        i -= 1
+        if bytes[i] == '/' || bytes[i] == '\\' { return .None }
+        if bytes[i] == '.' {
+            if i == 0 || bytes[i - 1] == '/' || bytes[i - 1] == '\\' { return .None }
+            return .Some(path[i + 1..path.len()].clone())
+        }
+    }
+    .None
+}
+
+/// The format a path's extension names, compared as written. Every other name reads as JSON.
+pub fn Format.of_path(path: str) -> Format {
+    match extension(path) ?? "" {
+        "toml" => .Toml
+        "yaml" | "yml" => .Yaml
+        _ => .Json
+    }
+}

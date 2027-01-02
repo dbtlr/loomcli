@@ -1,0 +1,137 @@
+/// When a page goes to the pager, and what the run does with how the pager ended.
+namespace loom.help_tests
+
+fn environment(all: Vec<(str, str)>) -> loom.Environment {
+    let env = loom.Environment.new()
+    for (name, value) in all { let _ = env.add(name, std.bytes.of_str(value)) }
+    env
+}
+
+test "a page may go to the pager only on a terminal that redraws, outside CI" {
+    assert loom.help.pager_command(true, environment([("TERM", "xterm")])) == .Some("less")
+    assert loom.help.pager_command(false, environment([("TERM", "xterm")])) == .None
+    assert loom.help.pager_command(true, environment([])) == .None
+    assert loom.help.pager_command(true, environment([("TERM", "")])) == .None
+    assert loom.help.pager_command(true, environment([("TERM", "dumb")])) == .None
+    assert loom.help.pager_command(true, environment([("TERM", "xterm"), ("CI", "1")])) == .None
+    assert loom.help.pager_command(true, environment([("TERM", "xterm"), ("CI", "false")])) == .Some("less")
+    assert loom.help.pager_command(true, environment([("TERM", "xterm"), ("CI", "")])) == .Some("less")
+}
+
+test "PAGER names the pager or turns it off" {
+    for off in ["", " \t", "cat", " cat\n", "\u{feff}cat"] {
+        assert loom.help.pager_command(true, environment([("TERM", "xterm"), ("PAGER", off.clone())])) == .None
+    }
+    assert loom.help.pager_command(true, environment([("TERM", "xterm"), ("PAGER", " most -s ")])) == .Some(" most -s ")
+    let env = environment([("TERM", "xterm")])
+    let _ = env.add("PAGER", [0xff])
+    assert loom.help.pager_command(true, env) == .None
+}
+
+test "a page outgrows the screen once it has as many lines as rows" {
+    assert loom.help.outgrows("a\nb\n", .Some(2)) && !loom.help.outgrows("a\nb\n", .Some(3))
+    assert !loom.help.outgrows("a\nb\n", .None)
+}
+
+/// A terminal of `rows` rows.
+layer Rows(rows: u16): std.sys.Tty needs { std.sys.Tty } {
+    fn winsize(fd: std.os.Fd) -> std.sys.Winsize { std.sys.Winsize { rows, cols: 80, x_pixels: 0, y_pixels: 0 } }
+    fn raw_mode(fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn restore(fd: std.os.Fd, mode: std.sys.TtyMode) { () }
+}
+
+/// Raises Ctrl-C as soon as anyone listens for it.
+layer Interrupted: std.sys.Signals needs { std.sys.Signals, std.sys.Signals.TestControl } {
+    fn open(signals: Vec<std.sys.Signal>) -> std.sys.SignalWatcher fails { std.sys.IoError } {
+        let watcher = std.sys.Signals.open(signals)?
+        std.sys.Signals.Test.inject(.Int)
+        watcher
+    }
+    ..
+}
+
+struct Ran { exit: u8, out: str }
+
+fn run_paged(line: str, pager: str) -> Ran needs {
+    loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl
+} {
+    // The name whose size the layer asks for has to exist.
+    std.sys.Fs.make_dir_all("/dev") ?? ()
+    std.sys.Fs.write("/dev/tty", []) ?? ()
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.set_tty(true)
+    std.sys.Env.Test.set("TERM", "xterm")
+    std.sys.Env.Test.set("PAGER", pager)
+    std.sys.Env.Test.set("PATH", "/usr/bin:/bin")
+    let exit = loom.run([std.bytes.of_str(w) for w in line.split(" ")])
+    Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "" }
+}
+
+test "a pager that ran takes the page, and one that did not start leaves it to print" {
+    provide {
+        World, Rows(5), std.sys.SystemProcess, std.sys.Signals.Test
+        Live(removed()), loom.help.Plugin(loom.help.Settings { command: true }), loom.help.Paging
+    } {
+        for line in ["--help", "help list"] {
+            assert run_paged(line, "grep -q USAGE").exit == 0
+            assert run_paged(line, "grep -q USAGE").out == ""
+            // An operator who quits early, whatever the exit code, has still read the page.
+            assert run_paged(line, "false").out == ""
+            let missing = run_paged(line, "/nonexistent/pager 2>/dev/null")
+            assert missing.exit == 0 && missing.out.contains("USAGE")
+            assert run_paged(line, "cat").out.contains("USAGE")
+        }
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "the pager reads the whole page, and LESS only when the operator has none" {
+    provide {
+        World, Rows(5), std.sys.SystemProcess, std.sys.Signals.Test
+        Live(removed()), loom.help.Plugin(loom.help.Settings {}), loom.help.Paging
+    } {
+        // The pager answers 127, and so the page prints, unless what it was given is right.
+        assert run_paged("--help", "sh -c 'test \"$$LESS\" = FRX && test $$(wc -l) -ge 15 || exit 127'").out == ""
+        std.sys.Env.Test.set("LESS", "")
+        assert run_paged("--help", "sh -c 'test \"$$LESS\" = FRX || exit 127'").out.contains("USAGE")
+        assert run_paged("--help", "sh -c 'test -z \"$$LESS\" || exit 127'").out == ""
+    }
+}
+
+test "a page larger than a pipe holds reaches a slow pager whole" {
+    let g = removed()
+    g.root.extensions.push(loom.help.CommandFacts { details: std.text.repeat("A line of details.\n\n", 10_000) }.extension())
+    provide {
+        World, Rows(5), std.sys.SystemProcess, std.sys.Signals.Test
+        Live(g), loom.help.Plugin(loom.help.Settings {}), loom.help.Paging
+    } {
+        assert run_paged("--help", "sh -c 'sleep 0.1; test $$(wc -c) -gt 200000 || exit 127'").out == ""
+        assert run_paged("--help", "head -c 1 | grep -q r").out == ""
+    }
+}
+
+test "a page that fits prints, and so does one when no program may start" {
+    provide {
+        World, Rows(500), std.sys.SystemProcess, std.sys.Signals.Test
+        Live(removed()), loom.help.Plugin(loom.help.Settings {}), loom.help.Paging
+    } {
+        assert run_paged("--help", "true").out.contains("USAGE")
+    }
+    provide {
+        World, Rows(5), std.sys.Process.Test, std.sys.Signals.Test
+        Live(removed()), loom.help.Plugin(loom.help.Settings {}), loom.help.Paging
+    } {
+        assert run_paged("--help", "true").out.contains("USAGE")
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "Ctrl-C ends the pager and the run" {
+    provide {
+        World, Rows(5), std.sys.SystemProcess, std.sys.Signals.Test, Interrupted
+        Live(removed()), loom.help.Plugin(loom.help.Settings {}), loom.help.Paging
+    } {
+        let r = run_paged("--help", "sleep 20")
+        assert r.exit == 130 && r.out == ""
+    }
+}

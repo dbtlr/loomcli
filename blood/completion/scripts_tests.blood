@@ -1,0 +1,38 @@
+/// The scripts as text. The shared cases compare the printed ones with the reference's bytes.
+namespace loom.completion
+
+test "a name becomes a function's name no other name gives" {
+    assert identifier("jsonkit") == "jsonkit" && identifier("git-lfs") == "git_2d_lfs" && identifier("a_b.c") == "a_5f_b_2e_c"
+    assert identifier("x\u{1f600}") == "x_1f600_" && identifier("a-b") != identifier("a_2d_b")
+}
+
+test "each shell's quotes hold any text" {
+    assert loom.installation.posix_quoted("o'n") == "'o'\\''n'" && loom.installation.fish_quoted("a\\b'c") == "'a\\\\b\\'c'"
+    assert nu_quoted("a\"b\\c") == "\"a\\\"b\\\\c\""
+    assert powershell_quoted("o'n\u{2018}\u{2019}\u{201a}\u{201b}\u{201c}`n $$HOME") == "'o''n\u{2018}\u{2018}\u{2019}\u{2019}\u{201a}\u{201a}\u{201b}\u{201b}\u{201c}`n $$HOME'"
+}
+
+test "no script evaluates text, keeps a mark, or spells the name outside quotes" {
+    let all = [bash_script("git-lfs"), zsh_script("git-lfs"), zsh_installed_script("git-lfs"), fish_script("git-lfs"), powershell_script("git-lfs"), nu_script("git-lfs")]
+    for text in all {
+        assert !text.contains("@@") && !text.contains("eval ") && !text.contains("Invoke-Expression") && text.ends_with("\n")
+        assert !text.contains("compgen -W") && !text.contains("_activeHelp_")
+    }
+    assert nu_script("my-app").contains("export extern \"my-app\" [ ...arguments: glob@\"__my_2d_app_complete\" ]")
+    assert powershell_script("a.b_c").split("a.b_c").len() == 2
+}
+
+test "the installed Zsh file differs by its guard and the name it loads as" {
+    let printed = zsh_script("git-lfs")
+    assert printed.contains("\"_git-lfs\"")
+    let expected = printed.replace("#compdef git-lfs\n", "#compdef git-lfs\n$ZSH_GUARD").replace("_git-lfs", "_loom_git_2d_lfs")
+    assert zsh_installed_script("git-lfs") == expected
+}
+
+test "a startup line quotes the script's path for its shell" {
+    let marker = "# added by jsonkit completion install"
+    assert startup_line(.Bash, "jsonkit", "/o'n/x.bash") == "if [ -n \"$${BASH_VERSION-}\" ] && [ -f '/o'\\''n/x.bash' ]; then . '/o'\\''n/x.bash'; fi $marker"
+    assert startup_line(.Zsh, "jsonkit", "/o'n/z/_x") == "fpath=('/o'\\''n/z' $$fpath); if [ -f '/o'\\''n/z/_x' ]; then . '/o'\\''n/z/_x'; fi $marker"
+    assert startup_line(.Pwsh, "jsonkit", "/o'n/x.ps1") == "if (Test-Path -LiteralPath '/o''n/x.ps1') { . '/o''n/x.ps1' } $marker"
+    assert startup_line(.Fish, "jsonkit", "/x") == "" && startup_line(.Nu, "jsonkit", "/x") == ""
+}

@@ -1,0 +1,9 @@
+namespace loom.mcp
+
+/// The sockets, threads and clock a served call really uses.
+layer Net = {
+    std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Dns.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemProcess
+    std.sys.Signals.Live
+}
+
+priv fn words(line: str) -> Vec<Vec<u8>> { [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()] }

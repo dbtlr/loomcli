@@ -1,0 +1,227 @@
+/// Runs a Command by its path with named values, for a host that holds data rather than words: an MCP
+/// client, or a program that embeds the application.
+///
+/// A call goes through the same sources, checks, plugins and action as a command line. Nothing it
+/// writes reaches the process, and its failure comes back as data.
+namespace loom
+
+pub struct Call {
+    pub path: Vec<str>
+    /// Argument and option values by name. A value is text, a number, a Boolean or a list of them.
+    pub arguments: std.json.Value = .Null
+    pub options: std.json.Value = .Null
+    /// Options the call leaves out of its run. No source fills them, and naming one is an error.
+    pub exclude: Vec<str> = []
+    /// Overrides the CLI input policy for missing-value messages. The host enforces its own keys.
+    pub caller_input: Vec<(str, bool)> = []
+    pub passthrough: Vec<str> = []
+    /// The view the result shows in, in place of the piped one.
+    pub view: str = ""
+    /// An embedding host can opt in to its existing log screen. Nested calls always inherit it.
+    pub outer_logs: bool = false
+}
+
+pub struct Reply {
+    pub exit: u8
+    /// What the call wrote, as plain text: its result, and what it said about its work.
+    pub out: str
+    pub err: str
+    /// Set when it failed. `err` holds the same failure as an operator would read it.
+    pub failure: Option<FailureForm>
+}
+
+/// Starts an embedded run in the application provided by the host. A dispatch layer uses its
+/// `invoke` callback instead, so it inherits the graph, environment and outer layers.
+pub fn call(c: Call) -> Reply needs { App, System } {
+    let g = graph()
+    if g.faults.len() > 0 {
+        let message = std.text.join(g.faults, "\n")
+        let err = std.text.join(["${escape_controls(g.name)}: $f\n" for f in g.faults], "")
+        return Reply { exit: 1, out: "", err, failure: .Some(FailureForm { code: "internal", exit: 1, message, hints: [] }) }
+    }
+    call_in(g, read_environment(), c, false)
+}
+
+/// Runs a named call on a fresh stack supplied by a host that already assembled the graph and
+/// prepared the environment. The host installs the outer log screen before calling.
+pub fn call_prepared(g: Graph, env: Environment, c: Call) -> Reply needs { App, System } {
+    call_in(g, env, c, true)
+}
+
+priv fn call_in(g: Graph, env: Environment, c: Call, nested: bool) -> Reply needs { App, System } {
+    let grammar = Grammar.of(g)
+    let parsed = lower(g, grammar, c)
+    let inv = Invocation { graph: g.clone(), path: grammar.commands[parsed.command].path.clone(), parsed, env: env.clone(), by_name: true, caller_input: c.caller_input.clone() }
+    let before = Out.screens()
+    let quiet = Screens.plain()
+    quiet.book = g.book.clone()
+    quiet.verbosity = marked_count(g, inv.parsed, .Verbose, 2) - marked_count(g, inv.parsed, .Quiet, 1)
+    // A nested call inherits both the destination and verbosity of the outermost run.
+    quiet.logs = .Some(if nested || c.outer_logs { before.log_screen() } else {
+        LogScreen { captured: true, ..quiet.log_screen() }
+    })
+    Out.settle(quiet)
+    Out.capture()
+    App.begin_call()
+    let done = try run_named(grammar, mut inv, c, nested)
+    let failure: Option<FailureForm> = .None
+    if done is .Err(f) { failure = .Some(form_of(inv, f)) }
+    let exit = settled_exit(inv, done)
+    App.end_call()
+    let wrote = Out.release()
+    Out.settle(before)
+    Reply { exit, out: wrote.out, err: wrote.err, failure }
+}
+
+priv fn run_named(grammar: Grammar, mut inv: Invocation, c: Call, nested: bool) -> Outcome needs { App, System } fails { Failure } {
+    if !nested { App.environment(mut inv.env)? }
+    let withdrawn = settle(mut inv, false, c.view)
+    execute(grammar, mut inv, withdrawn)?
+}
+
+/// Reads named values into what the parser reads from words.
+priv fn lower(g: Graph, grammar: Grammar, c: Call) -> Parsed {
+    let p = Parsed { command: 0, excluded: c.exclude.clone() }
+    for name in c.path {
+        if grammar.route(p.command, name) is .Some(next) { p.command = next } else {
+            p.fault = .Some(.UnknownCommand { word: name.clone(), candidates: grammar.candidates(p.command) })
+            p.unknown = .Some([])
+            return p
+        }
+    }
+    let path = grammar.commands[p.command].path.clone()
+    let .Some(node) = g.at(path) else { return p }
+    if c.options is .Object { keys, values } {
+        for i in 0..std.buf.len(keys) {
+            let name = std.buf.get(keys, i).clone()
+            let found: Option<(OptionNode, bool)> = .None
+            for o in g.globals { if o.name == name { found = .Some((o.clone(), true)) } }
+            for o in node.options { if o.name == name { found = .Some((o.clone(), false)) } }
+            if found is .Some((o, global)) && !c.exclude.contains(name) {
+                let h = Held { name: o.name.clone(), global, spelling: o.name.clone(), values: [], implied: [] }
+                match lowered(h, o, std.buf.get(values, i)) {
+                    // A value no spelling states is the option left out.
+                    .Ok(own) => if own.values.len() > 0 && !is_absent(own, o) { p.options.push(own.clone()) }
+                    .Err(i) => {
+                        p.unread.push(i.clone())
+                        p.misread.push(o.name.clone())
+                    }
+                }
+            } else if p.fault.is_none() {
+                p.fault = .Some(.UnknownName { name })
+            }
+        }
+    }
+    for name in c.exclude {
+        let known = node.options.any({ o => o.name == name }) || g.globals.any({ o => o.name == name })
+        if !known && p.fault.is_none() { p.fault = .Some(.UnknownName { name: name.clone() }) }
+    }
+    if c.arguments is .Object { keys, values } {
+        for i in 0..std.buf.len(keys) {
+            let name = std.buf.get(keys, i).clone()
+            let slot: Option<ArgumentNode> = .None
+            for a in node.arguments { if a.name == name { slot = .Some(a.clone()) } }
+            let .Some(a) = slot else {
+                if p.fault.is_none() { p.fault = .Some(.UndeclaredArgument { path: path.clone(), name }) }
+                continue
+            }
+            let words = if a.variadic { tokens(std.buf.get(values, i)) } else { one_token(std.buf.get(values, i)) }
+            if words is .Some(w) { if w.len() > 0 { p.arguments.push(Bound { name, words: w.clone() }) } } else {
+                p.unread.push(Issue.of(takes_words(a.variadic)).on(ARGUMENT_SUBJECT.say().with("name", escape_controls(a.name))))
+                p.misread.push(a.name.clone())
+            }
+        }
+    }
+    if c.passthrough.len() > 0 {
+        if node.passthrough { p.passthrough = [std.bytes.of_str(w) for w in c.passthrough] }
+            else if p.fault.is_none() { p.fault = .Some(.NoPassthrough { path }) }
+    }
+    p
+}
+
+priv fn takes_words(several: bool) -> Phrase { if several { TAKES_LIST.say() } else { TAKES_SCALAR.say() } }
+
+/// Whether a flag or a count says what it says when nobody supplies it, which no spelling can.
+priv fn is_absent(h: Held, o: OptionNode) -> bool {
+    match h.values[0] {
+        .Flag { value } => o.kind == (if value { OptionKind.Boolean { polarity: .Negative } } else { OptionKind.Boolean { polarity: .Positive } })
+        .Count { times } => times == 0
+        _ => false
+    }
+}
+
+/// The option `h` names with the value JSON gives it, or what is wrong with that value.
+priv fn lowered(move h: Held, o: OptionNode, v: std.json.Value) -> Result<Held, Issue> {
+    let wrong = Phrase {}
+    match o.kind {
+        .Boolean { .. } => if v is .Bool { value } { h.values.push(.Flag { value }) } else { wrong = TAKES_BOOLEAN.say() }
+        .Count => match whole(v) {
+            .Some(n) => h.values.push(.Count { times: n })
+            .None => { wrong = TAKES_COUNT.say() }
+        }
+        .Text { words } => if words > 1 {
+            if word_group(v, words) is .Some(all) { h.values.push(.Words { all }) } else if o.multiple && word_groups(v, words) is .Some(many) {
+                for all in many { h.values.push(.Words { all: all.clone() }) }
+            } else {
+                wrong = (if o.multiple { TAKES_TUPLES.say() } else { TAKES_TUPLE.say() }).with("arity", "$words")
+            }
+        } else if o.implied is .Some(text) && v is .Bool { value: true } {
+            h.values.push(.Word { bytes: std.bytes.of_str(text) })
+            h.implied.push(0)
+        } else if (if o.multiple { tokens(v) } else { one_token(v) }) is .Some(all) {
+            for w in all { h.values.push(.Word { bytes: w.clone() }) }
+        } else {
+            wrong = if o.implied.is_some() {
+                if o.multiple { TAKES_LIST_OR_IMPLIED.say() } else { TAKES_IMPLIED.say() }
+            } else { takes_words(o.multiple) }
+        }
+        .Content { .. } => if (if o.multiple { tokens(v) } else { one_token(v) }) is .Some(all) {
+            for w in all { h.values.push(.Word { bytes: w.clone() }) }
+        } else { wrong = takes_words(o.multiple) }
+    }
+    if wrong.is_empty() { .Ok(h) } else { .Err(Issue.of(wrong).on(h.about())) }
+}
+
+/// Text, or a number as JavaScript writes it, because that is how the caller's JSON reads one.
+priv fn token(v: std.json.Value) -> Option<Vec<u8>> {
+    match v {
+        .Str { value } => .Some(std.bytes.of_str(value))
+        .Number { .. } => .Some(std.bytes.of_str(loom.views.stringify(v)))
+        _ => .None
+    }
+}
+
+priv fn one_token(v: std.json.Value) -> Option<Vec<Vec<u8>>> { if token(v) is .Some(t) { .Some([t.clone()]) } else { .None } }
+
+priv fn tokens(v: std.json.Value) -> Option<Vec<Vec<u8>>> {
+    if !(v is .List(_)) { return one_token(v) }
+    let out: Vec<Vec<u8>> = []
+    for i in 0..v.len() {
+        let .Some(item) = v.at_view(i) else { return .None }
+        let .Some(t) = token(item) else { return .None }
+        out.push(t)
+    }
+    .Some(out)
+}
+
+priv fn word_group(v: std.json.Value, words: u64) -> Option<Vec<Vec<u8>>> {
+    if !(v is .List(_)) || v.len() != words { return .None }
+    tokens(v)
+}
+
+priv fn word_groups(v: std.json.Value, words: u64) -> Option<Vec<Vec<Vec<u8>>>> {
+    if !(v is .List(_)) { return .None }
+    let out: Vec<Vec<Vec<u8>>> = []
+    for i in 0..v.len() {
+        let .Some(item) = v.at_view(i) else { return .None }
+        let .Some(g) = word_group(item, words) else { return .None }
+        out.push(g)
+    }
+    .Some(out)
+}
+
+priv fn whole(v: std.json.Value) -> Option<u64> {
+    let .Some(n) = v.as_f64() else { return .None }
+    if n < 0.0 || n != std.f64.floor(n) { return .None }
+    .Some(std.num.min(n, 4294967295.0).to_u64())
+}

@@ -1,0 +1,179 @@
+/// The parser's own reading of a graph: every Command in one list, each with the spellings it
+/// accepts. Commands name each other by index, so a reading holds no borrow of the graph.
+namespace loom
+
+/// How a spelling reads its value.
+@derive(std.Eq, std.Show)
+pub enum Form {
+    /// The next word, or the text after `=`.
+    Separate { multiple: bool }
+    /// Exactly `words` separate words.
+    Group { words: u64, multiple: bool }
+    /// `text` unless a value is attached.
+    Implied { text: str, multiple: bool }
+    Flag { value: bool }
+    Count
+}
+
+/// One accepted spelling and the option it binds.
+pub struct Entry {
+    pub spelling: str
+    pub name: str
+    pub global: bool
+    pub form: Form
+    pub last_wins: bool
+}
+
+pub struct Slot { pub name: str, pub variadic: bool }
+
+pub struct GrammarCommand {
+    pub path: Vec<str>
+    pub names: Vec<str>
+    /// Its own options first, then the global ones.
+    pub entries: Vec<Entry>
+    /// The options a sentence may name: declared here and not hidden.
+    pub shown: Vec<str>
+    pub children: Vec<u64>
+    pub slots: Vec<Slot>
+    pub action: bool
+    pub passthrough: bool
+    /// Whether a passthrough word may be other than text.
+    pub native: bool
+    /// Neither hidden nor deprecated.
+    pub listed: bool
+}
+
+/// Command 0 is the root.
+pub struct Grammar { pub globals: Vec<Entry>, pub commands: Vec<GrammarCommand> }
+
+pub fn Grammar.of(g: Graph) -> Grammar {
+    let globals: Vec<Entry> = []
+    for o in g.globals { push_entries(mut globals, o, true) }
+    let out = Grammar { globals, commands: [] }
+    let _ = add_command(mut out, g.root, [])
+    out
+}
+
+priv fn add_command(mut out: Grammar, c: CommandNode, path: Vec<str>) -> u64 {
+    let entries: Vec<Entry> = []
+    for o in c.options { push_entries(mut entries, o, false) }
+    for e in out.globals { entries.push(e.clone()) }
+    let names: Vec<str> = [c.name.clone()]
+    for a in c.aliases { names.push(a.clone()) }
+    for a in c.visible_aliases { names.push(a.clone()) }
+    let at = out.commands.len()
+    out.commands.push(GrammarCommand {
+        path: path.clone()
+        names
+        entries
+        shown: [o.name.clone() for o in c.options if !o.hidden]
+        children: []
+        slots: [Slot { name: a.name.clone(), variadic: a.variadic } for a in c.arguments]
+        action: c.action
+        passthrough: c.passthrough
+        native: c.native
+        listed: !c.hidden && c.deprecated.is_empty()
+    })
+    for child in c.children {
+        let below = path.clone()
+        below.push(child.name.clone())
+        let index = add_command(mut out, child, below)
+        out.commands[at].children.push(index)
+    }
+    at
+}
+
+priv fn push_entries(mut entries: Vec<Entry>, o: OptionNode, global: bool) {
+    if !o.cli { return }
+    let form: Form = match o.kind {
+        .Text { words } => if words > 1 {
+            .Group { words, multiple: o.multiple }
+        } else if o.implied is .Some(text) {
+            .Implied { text: text.clone(), multiple: o.multiple }
+        } else {
+            .Separate { multiple: o.multiple }
+        }
+        .Content { .. } => .Separate { multiple: o.multiple }
+        .Boolean { polarity } => .Flag { value: !(polarity is .Negative) }
+        .Count => .Count
+    }
+    for l in o.long_forms() {
+        // A negative spelling of a two-way option is the one form whose value differs.
+        push_entry(mut entries, l.word, o, global, if o.kind == (OptionKind.Boolean { polarity: .Both }) { .Flag { value: l.on } } else { form.clone() })
+    }
+    if !o.short.is_empty() { push_entry(mut entries, "-${o.short}", o, global, form) }
+}
+
+priv fn push_entry(mut entries: Vec<Entry>, spelling: str, o: OptionNode, global: bool, move form: Form) {
+    if entry_at(entries, spelling).is_some() { return }
+    entries.push(Entry { spelling: spelling.clone(), name: o.name.clone(), global, form: move form, last_wins: o.last_wins })
+}
+
+/// Where `spelling` sits in `entries`.
+pub fn entry_at(entries: [Entry], spelling: str) -> Option<u64> {
+    for i in 0..entries.len {
+        if entries[i].spelling == spelling { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the option reads text, as opposed to a flag or a count.
+pub fn Entry.reads_text(e: Entry) -> bool { !(e.form is .Flag { .. } | .Count) }
+
+/// Whether a later occurrence may supply the option again.
+pub fn Entry.repeats(e: Entry) -> bool {
+    e.last_wins || match e.form {
+        .Separate { multiple } => multiple
+        .Group { multiple, .. } => multiple
+        .Implied { multiple, .. } => multiple
+        .Flag { .. } => false
+        .Count => true
+    }
+}
+
+/// Whether two declarations read their words alike, so one can stand for the other.
+pub fn Entry.same_class(a: Entry, b: Entry) -> bool {
+    match (a.form, b.form) {
+        (.Separate { .. }, .Separate { .. }) => true
+        (.Group { words: x, .. }, .Group { words: y, .. }) => x == y
+        (.Implied { .. }, .Implied { .. }) => true
+        (.Flag { .. }, .Flag { .. }) => true
+        (.Count, .Count) => true
+        _ => false
+    }
+}
+
+/// The visible Commands below `at` that run with the option `spelling` names, in authoring order.
+pub fn Grammar.takers_below(g: Grammar, at: u64, spelling: str) -> Vec<u64> {
+    [i for i in g.declarers(at, spelling) if g.takes(i, spelling)]
+}
+
+/// The visible Commands below `at` whose table holds `spelling`.
+pub fn Grammar.declarers(g: Grammar, at: u64, spelling: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for child in g.commands[at].children {
+        if !g.commands[child].listed { continue }
+        if entry_at(g.commands[child].entries, spelling).is_some() { found.push(child) }
+        for below in g.declarers(child, spelling) { found.push(below) }
+    }
+    found
+}
+
+/// Whether a Command runs with the option and lets a sentence name it.
+pub fn Grammar.takes(g: Grammar, at: u64, spelling: str) -> bool {
+    let c = g.commands[at]
+    let .Some(i) = entry_at(c.entries, spelling) else { return false }
+    c.action && c.shown.contains(c.entries[i].name)
+}
+
+/// The names a routing failure offers.
+pub fn Grammar.candidates(g: Grammar, at: u64) -> Vec<str> {
+    [g.commands[i].names[0].clone() for i in g.commands[at].children if g.commands[i].listed]
+}
+
+pub fn Grammar.route(g: Grammar, at: u64, word: str) -> Option<u64> {
+    for child in g.commands[at].children {
+        if g.commands[child].names.contains(word) { return .Some(child) }
+    }
+    .None
+}

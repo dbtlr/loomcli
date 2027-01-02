@@ -1,0 +1,161 @@
+namespace loom.formats
+
+test "a YAML file reads under the core schema" {
+    assert_reads(.Yaml, [
+        ("a: True\nb: FALSE\nc: 2001-12-14\nd: 0x1F\ne: 1.0\nf: no\ng: ~\n", "{a:true,b:false,c:'2001-12-14',d:31,e:1,f:'no',g:null}")
+        ("h: .inf\ni: 0o17\nj: '5'\nk: +.5e1\nl:\nm: 1_000\n", "{h:inf,i:15,j:'5',k:5,l:null,m:'1_000'}")
+        ("1: a\ntrue: b\n~: c\n0x10: d\n", "{1:'a',true:'b',:'c',16:'d'}")
+        ("a: ! 5\nb: !!float 1.\nc: !!float 1e3\nd: !!float -.inf\ne: ! [x]\nf: !!str 5\n", "{a:'5',b:1,c:1000,d:-inf,e:['x'],f:'5'}")
+        ("__proto__:\n  bytes: 7\n", "{__proto__:{bytes:7}}")
+    ])
+}
+
+test "a YAML file reads each kind of collection and scalar" {
+    assert_reads(.Yaml, [
+        ("a:\n- b\n- c: d\n  e: f\n-\n  - g\n", "{a:['b',{c:'d',e:'f'},['g']]}")
+        ("a: [b: c, {d: e, f}, \"g\":h, ]\n", "{a:[{b:'c'},{d:'e',f:null},{g:'h'}]}")
+        ("? a\n: b\n? c\n", "{a:'b',c:null}")
+        ("a: one\n  two\n\n  three\n", "{a:'one two\nthree'}")
+        ("a: |\n  x\n   y\n\nb: >-\n  one\n  two\n\n  three\nc: |+\n  z\n\n", "{a:'x\n y\n',b:'one two\nthree',c:'z\n\n'}")
+        ("a: \"x\\\n  y\\u00e9\\n\"\nb: 'it''s'\n", "{a:'xy\u{e9}\n',b:'it's'}")
+        ("%YAML 1.2\n---\na: 1\n...\n", "{a:1}")
+    ])
+}
+
+test "an alias reads as the value its anchor names" {
+    assert_reads(.Yaml, [
+        ("a: &x { b: 1 }\nc: *x\nd: [*x]\n", "{a:{b:1},c:{b:1},d:[{b:1}]}")
+        ("&key title: first\n*key : second\n", "{title:'second'}")
+        ("a: &x 1\nb: &x 2\nc: *x\n", "{a:1,b:2,c:2}")
+    ])
+    // Sixty levels of three aliases each would be 3^60 values if each were a copy.
+    let text = "a0: &a0 [x]\n"
+    for i in 1..60u64 { text.push("a$i: &a$i [*a${i - 1}, *a${i - 1}, *a${i - 1}]\n") }
+    let d = read(.Yaml, text)?
+    assert d.nodes.len() < 400
+}
+
+test "a tab after a colon separates the value and stays in a quoted one" {
+    assert_reads(.Yaml, [
+        ("host:\tlocalhost\nport:\t\t8080\n", "{host:'localhost',port:8080}")
+        ("a: \"x:\ty\"\nb: 'x:\ty'\nc: |\n  x:\ty\nd:\tz\n", "{a:'x:\ty',b:'x:\ty',c:'x:\ty\n',d:'z'}")
+    ])
+}
+
+test "a YAML file outside one document of unique keys is refused" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("title: a\n---\ntitle: b\n", 2, 1)
+        ("title: a\ntitle: b\n", 2, 1)
+        ("title: !!binary aGVsbG8=\n", 1, 8)
+        ("title: !!timestamp 2001-12-14\n", 1, 8)
+        ("title: !local value\n", 1, 8)
+        ("title: !!set { a }\n", 1, 8)
+        ("c: !!float 1\n", 1, 4)
+        ("c: !!int x\n", 1, 4)
+        ("? [a]\n: b\n", 1, 3)
+        ("defaults: &defaults 5\ntitle: *defualts\n", 2, 8)
+        ("title: *later\nlater: &later 1\n", 1, 8)
+        ("*nope : 1\ntitle: own\n", 1, 1)
+        ("tree: &t\n  name: root\n  child: *t\n", 3, 10)
+    ])
+    for text in ["", "# only a comment\n", "---\n", "- a\n", "hello\n"] {
+        assert outcome(.Yaml, text) == "does not hold a YAML mapping"
+    }
+}
+
+test "a bad tag is told before an unknown alias and after an error" {
+    assert_breaks(.Yaml, "is not valid YAML", [("a: !x 1\nb: *no\n", 1, 4), ("a: !x 1\nb: [\n", 3, 1)])
+}
+
+test "a quoted scalar left open breaks at the end or at the line that ends it" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("a: \"unterminated\n", 2, 1)
+        ("a: 'x\n", 2, 1)
+        ("a: \"x", 1, 6)
+        ("a: \"x\nb: 2\n", 3, 1)
+        ("a: \"x\\\"\n", 2, 1)
+        ("a: \"ok\"\nb: 'it''s\n", 3, 1)
+        ("a:\n  b: \"x\ny\"\n", 2, 8)
+        ("a: \"x\n\ny\"\n", 2, 1)
+        ("a: \"x\r\ny\"\r\n", 1, 6)
+        ("- - \"x\n  y\"\n", 1, 7)
+        ("a:\n- a: \"x\n  y\"\n", 2, 8)
+        ("a:\n  b: [\"x\n  y\"]\n", 2, 9)
+        ("a: \"x\n\ty\"\n", 1, 6)
+        ("a: \"x\n---\ny\"\n", 1, 6)
+    ])
+    assert outcome(.Yaml, "a:\n  b: \"x\n   y\"\n") == "{a:{b:'x y'}}"
+}
+
+test "a bad escape breaks at its backslash" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("a: \"\\q\"\n", 1, 5)
+        ("a: \"\\x4\"\n", 1, 5)
+        ("a: \"ab\\u12\"\n", 1, 7)
+        ("a: \"\\U0001F600\\z\"\n", 1, 15)
+        ("a: \"\u{e9}\\q\"\n", 1, 6)
+    ])
+}
+
+test "a tab that indents breaks at the tab" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("a: 1\n\tb: 2", 2, 1)
+        ("a: 1\r\n\tb: 2\r\n", 2, 1)
+        ("a:\n  b: 1\n  \tc: 2\n", 3, 3)
+        ("a:\n\t- 1\n", 2, 1)
+        ("\ta: 1\n", 1, 1)
+        ("  \ta: 1\n", 1, 3)
+        ("a:\n  \t- 1\n", 2, 3)
+        ("-\t- a\n", 1, 2)
+        ("- \t- a\n", 1, 2)
+    ])
+}
+
+test "a value that runs into a colon breaks where the value starts" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("key: value\n  bad: indent", 1, 6)
+        ("a: 1\nb: 2\n  c: 3", 2, 4)
+        ("a: b: c", 1, 4)
+        ("a: b:\n", 1, 4)
+        ("a:\n- b\n c: 1\n", 2, 3)
+        ("a: \"q\": b\n", 1, 4)
+        ("a: &x b: c\n", 1, 4)
+        ("foo:\n  bar: 1\n   baz: 2\n", 2, 8)
+    ])
+}
+
+test "a key without a colon breaks at the key" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("a: 1\nb\n", 2, 1)
+        ("a: 1\nb", 2, 1)
+        ("a: b\nc d\n", 2, 1)
+        ("a: |\nx\n", 2, 1)
+        ("a: b #c\n#d\ne\n", 3, 1)
+        ("foo:\n  bar: 1\n  baz\n", 3, 3)
+        ("- a\n- b\nc\n", 3, 1)
+    ])
+}
+
+test "a line no open collection takes breaks at its start" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("a:\n  - 1\n - 2", 3, 1)
+        ("a: |\n  text\n b: 2", 3, 1)
+        ("a: b\n- c", 2, 1)
+        ("a:\n    b: 1\n  c: 2\n", 3, 1)
+        ("list:\n  - name: x\n    port: 1\n   bad: 2", 4, 1)
+        ("- - a\n  - b\n - c\n", 3, 2)
+        ("a: 1 # x\n  b: 2\n", 2, 1)
+        ("a: |2\n x\n", 2, 1)
+        ("a: &x &y 1\n", 1, 7)
+    ])
+}
+
+test "a flow collection left open breaks at the line that ends it" {
+    assert_breaks(.Yaml, "is not valid YAML", [
+        ("a: 1\nb: [1, 2\n", 3, 1)
+        ("a: [1, 2\nb: 3\n", 2, 1)
+        ("a:\n  b: [c, d\n  e: 1\n", 3, 3)
+        ("a: {b: c\nd: e\n", 2, 1)
+        ("a: {b: [c}\n", 1, 10)
+    ])
+}

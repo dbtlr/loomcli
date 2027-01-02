@@ -1,0 +1,313 @@
+/// The command graph: what an application accepts and produces, as plain data every projection reads.
+///
+/// An application and its plugins declare into one [[Graph]]. Nothing here holds code, so help, the
+/// manifest, completion and MCP read the same facts the parser does.
+namespace loom
+
+/// How an option reads its value.
+@derive(Copy, std.Eq, std.Show)
+pub enum OptionKind {
+    /// One word of text, or `words` words when `words` is above one.
+    Text { words: u64 }
+    /// Present or absent.
+    Boolean { polarity: Polarity }
+    /// How many times it was given.
+    Count
+    /// The contents a path or stdin names.
+    Content { stdin: bool }
+}
+
+/// Which spellings a Boolean option answers to.
+@derive(Copy, std.Eq, std.Show)
+pub enum Polarity { Positive, Negative, Both }
+
+/// What a run-wide option does for core itself.
+@derive(Copy, std.Eq, std.Show)
+pub enum Mark { None, Color, Plain, Interaction, Background, Verbose, Quiet }
+
+/// When a value has to be supplied.
+@derive(Copy, std.Eq, std.Show)
+pub enum Need { Optional, Required, RequiredWhenNonInteractive }
+
+/// A value one package attached to a declaration, keyed by the identity of its descriptor.
+pub struct Extension {
+    pub identity: str
+    pub value: std.json.Value
+    /// Whether an edit adds its value to the ones already there, rather than replacing them.
+    pub collects: bool = false
+}
+
+pub struct OptionNode {
+    pub name: str
+    pub kind: OptionKind
+    pub description: str = ""
+    /// The letter, without its dash; empty when it has none.
+    pub short: str = ""
+    pub short_only: bool = false
+    pub aliases: Vec<str> = []
+    pub visible_aliases: Vec<str> = []
+    pub env: Vec<str> = []
+    pub env_delimiter: str = ""
+    pub env_allow_empty: bool = false
+    pub need: Need = .Optional
+    pub multiple: bool = false
+    pub last_wins: bool = false
+    /// How many sources a content option takes. `.None` states no limit.
+    pub min: Option<u64> = .None
+    pub max: Option<u64> = .None
+    pub default: Option<std.json.Value> = .None
+    pub implied: Option<str> = .None
+    /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
+    pub validated: bool = false
+    pub schema: Option<std.json.Value> = .None
+    /// What each word of an occurrence has to allow as a path; empty when none is one.
+    pub path_checks: Vec<PathCheck> = []
+    pub hidden: bool = false
+    /// The message a deprecated option carries; empty when it is not deprecated.
+    pub deprecated: str = ""
+    /// Whether the command line can spell it. The host can still supply one it cannot.
+    pub cli: bool = true
+    pub control: bool = false
+    pub mark: Mark = .None
+    pub extensions: Vec<Extension> = []
+    /// The plugin that declared it; empty for the application's own.
+    pub plugin: str = ""
+    /// The name its plugin declared it under, which an application's rename leaves alone.
+    pub declared: str = ""
+    /// Whether a plugin added it to a Command that did not declare it.
+    pub attached: bool = false
+}
+
+pub struct ArgumentNode {
+    pub name: str
+    pub description: str = ""
+    pub need: Need = .Required
+    pub variadic: bool = false
+    /// Whether the argument reads the contents its words name.
+    pub content: bool = false
+    pub stdin: bool = false
+    pub min: Option<u64> = .None
+    pub max: Option<u64> = .None
+    pub default: Option<std.json.Value> = .None
+    /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
+    pub validated: bool = false
+    pub schema: Option<std.json.Value> = .None
+    /// What its word has to allow as a path; empty when it is none.
+    pub path_checks: Vec<PathCheck> = []
+    pub extensions: Vec<Extension> = []
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum GroupKind { Exclusive, OneRequired, RequiredTogether, Requires }
+
+/// A rule over several options. For `Requires`, the first member needs the others.
+pub struct OptionGroup { pub kind: GroupKind, pub members: Vec<str> }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum ResultKind { Value, Rows }
+
+/// How a view lays a result out. Each holds its settings as data, so a plugin can add one to any
+/// result and every projection can read what it promises.
+pub enum Layout {
+    /// What the row's own [[Row]] implementation writes for the view's name.
+    Text
+    Json
+    JsonLines
+    Table { view: loom.views.Table }
+    Records { view: loom.views.Records }
+    List { view: loom.views.List }
+    Boxed { view: loom.views.BoxedRows }
+}
+
+/// A name `--format` accepts, and how it shows a result.
+pub struct ViewNode { pub name: str, pub layout: Layout = .Text }
+
+pub const JSON: str = "application/json"
+pub const JSON_LINES: str = "application/jsonl"
+
+/// The encoding a layout's text promises; empty for text a person reads.
+pub fn Layout.media_type(l: Layout) -> str {
+    match l { .Json => "application/json", .JsonLines => "application/jsonl", _ => "" }
+}
+
+/// Whether rows can be written one at a time, before the last one is known.
+pub fn Layout.streams(l: Layout) -> bool { l is .Text | .JsonLines | .Records { .. } }
+
+pub struct ResultNode {
+    pub kind: ResultKind
+    pub views: Vec<ViewNode>
+    pub default: str
+    pub piped: str
+}
+
+/// What a Command reads from stdin, apart from any input that can name it.
+pub struct StdinNode { pub description: str = "", pub required: bool = false }
+
+pub struct CommandNode {
+    /// Its canonical name; empty for the root.
+    pub name: str
+    pub description: str = ""
+    pub aliases: Vec<str> = []
+    pub visible_aliases: Vec<str> = []
+    pub hidden: bool = false
+    pub deprecated: str = ""
+    pub arguments: Vec<ArgumentNode> = []
+    pub options: Vec<OptionNode> = []
+    pub groups: Vec<OptionGroup> = []
+    pub result: Option<ResultNode> = .None
+    /// Whether it runs. A Command without an action only holds its children.
+    pub action: bool = false
+    pub passthrough: bool = false
+    pub passthrough_description: str = ""
+    /// Whether its passthrough words may be bytes that are not UTF-8, which its action then reads.
+    pub native: bool = false
+    pub stdin: Option<StdinNode> = .None
+    pub needs_terminal: bool = false
+    pub extensions: Vec<Extension> = []
+    pub plugin: str = ""
+    /// What its own types got wrong, each as the rest of a sentence that opens with the Command.
+    pub faults: Vec<str> = []
+    pub children: Vec<CommandNode> = []
+}
+
+/// The configuration file an application reads, and its JSON Schema when that is known.
+pub struct ConfigurationNode { pub schema: Option<std.json.Value> = .None }
+
+pub struct Graph {
+    pub name: str
+    pub version: str = ""
+    pub root: CommandNode
+    /// The options every Command accepts, the application's own first.
+    pub globals: Vec<OptionNode> = []
+    /// Set by the plugin that reads a configuration file.
+    pub configuration: Option<ConfigurationNode> = .None
+    /// What the semantic tokens of marked text show as. One theme applies; a later one adds to it.
+    pub theme: loom.style.Theme = loom.style.Theme.new()
+    pub rendering: loom.style.Policy = .{}
+    /// Loom's sentences in the language of the run; empty for English.
+    pub book: Phrasebook = Phrasebook {}
+    /// What the application got wrong, found while its layers declared. A run with one does nothing.
+    pub faults: Vec<str> = []
+}
+
+/// The Command at `path`, to change.
+pub fn Graph.command_mut(mut g: Graph, path: [str], change: (mut CommandNode) -> ()) -> bool {
+    change_at(mut g.root, path, change)
+}
+
+priv fn change_at(mut c: CommandNode, path: [str], change: (mut CommandNode) -> ()) -> bool {
+    if path.len() == 0 {
+        change(mut c)
+        return true
+    }
+    for child in mut c.children {
+        if child.name == path[0] { return change_at(mut child, path[1..path.len()], change) }
+    }
+    false
+}
+
+/// Adds a plugin's global options. The application's own come first on every page, and then each
+/// plugin's, the outermost plugin first, whatever order the layers run in.
+pub fn Graph.add_globals(mut g: Graph, options: Vec<OptionNode>) {
+    let out: Vec<OptionNode> = [o.clone() for o in g.globals if o.plugin.is_empty()]
+    for o in options { out.push(o.clone()) }
+    for o in g.globals { if !o.plugin.is_empty() { out.push(o.clone()) } }
+    g.globals = out
+}
+
+/// Puts the root's Commands named here in this order, in the places they hold together. Plugins are
+/// listed in the order they wrap each other, which is not always the one a help page should follow.
+/// Call it from the application's own `edit`, where every Command is there.
+pub fn Graph.order_commands(mut g: Graph, names: [str]) {
+    let places: Vec<u64> = []
+    let moved: Vec<CommandNode> = []
+    for name in names {
+        let .Some(at) = g.root.children.find_index({ c => c.name == name }) else {
+            g.faults.push("No Command is named ${quoted(name)} to put in order.")
+            return
+        }
+        places.push(at)
+        moved.push(g.root.children[at].clone())
+    }
+    places.sort()
+    for i in 0..places.len() { g.root.children[places[i]] = moved[i].clone() }
+}
+
+/// Adds a plugin's Commands to the root, ahead of the application's own.
+pub fn Graph.add_commands(mut g: Graph, commands: Vec<CommandNode>) {
+    let out = commands.clone()
+    for c in g.root.children { out.push(c.clone()) }
+    g.root.children = out
+}
+
+/// Calls `change` with every Command, the root first and then each child in authoring order.
+pub fn Graph.each_command(mut g: Graph, change: (mut CommandNode) -> ()) { each_below(mut g.root, change) }
+
+priv fn each_below(mut c: CommandNode, change: (mut CommandNode) -> ()) {
+    change(mut c)
+    for child in mut c.children { each_below(mut child, change) }
+}
+
+/// The long spellings an option answers to, its own before its aliases.
+pub fn OptionNode.longs(o: OptionNode) -> Vec<str> { [l.word.clone() for l in o.long_forms()] }
+
+/// A long spelling, and what it says of a flag: `--no-color` turns `color` off, whatever its name is.
+pub struct LongForm { pub word: str, pub on: bool }
+
+pub fn OptionNode.long_forms(o: OptionNode) -> Vec<LongForm> {
+    if o.short_only { return [] }
+    let out: Vec<LongForm> = []
+    for name in [o.name.clone()] { push_longs(mut out, name, o.kind) }
+    for name in o.aliases { push_longs(mut out, name, o.kind) }
+    for name in o.visible_aliases { push_longs(mut out, name, o.kind) }
+    out
+}
+
+priv fn push_longs(mut out: Vec<LongForm>, name: str, kind: OptionKind) {
+    let polarity: Polarity = match kind { .Boolean { polarity } => polarity, _ => .Positive }
+    if !(polarity is .Negative) { push_new(mut out, "--$name", true) }
+    if !(polarity is .Positive) { push_new(mut out, "--no-$name", false) }
+}
+
+priv fn push_new(mut out: Vec<LongForm>, move word: str, on: bool) {
+    if !out.any({ l => l.word == word }) { out.push(LongForm { word, on }) }
+}
+
+/// The child a word routes to, by its name or one of its aliases.
+pub fn CommandNode.route(c: CommandNode, word: str) -> Option<u64> {
+    for i in 0..c.children.len() {
+        let child = c.children[i]
+        if child.name == word || child.aliases.contains(word) || child.visible_aliases.contains(word) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The Command at `path`, or `.None` when no such path exists.
+pub fn Graph.at(g: Graph, path: [str]) -> Option<view CommandNode> {
+    command_at(g.root, path)
+}
+
+priv fn command_at(c: CommandNode, path: [str]) -> Option<view CommandNode> {
+    if path.len() == 0 { return .Some(c) }
+    for i in 0..c.children.len() {
+        if c.children[i].name == path[0] { return command_at(c.children[i], path[1..path.len()]) }
+    }
+    .None
+}
+
+/// The JSON Schema dialect every published schema names.
+pub const DIALECT: str = "https://json-schema.org/draft/2020-12/schema"
+
+/// A schema as the graph publishes it, which names its dialect first.
+pub fn with_dialect(schema: Option<std.json.Value>) -> Option<std.json.Value> {
+    let .Some(given) = schema else { return .None }
+    let .Object { keys, values } = given else { return .Some(given.clone()) }
+    let out = std.json.object()
+    out.push("$$schema", .Str(DIALECT.clone()))
+    for i in 0..std.buf.len(keys) {
+        if std.buf.get(keys, i) != "$$schema" { out.push(std.buf.get(keys, i), std.buf.get(values, i)) }
+    }
+    .Some(std.json.ObjectBuilder.finish(move out))
+}

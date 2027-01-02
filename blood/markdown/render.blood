@@ -1,0 +1,272 @@
+/// Markdown as the marked lines help prints for Details and epilogs: each authored line one line
+/// of the page off a terminal, and paragraphs reflowed to the width on one.
+namespace loom.markdown
+
+/// The modifiers around an inline run, and whether its text takes `primary`. A heading's does not,
+/// so the heading's own `dim` shows through.
+@derive(Copy)
+priv struct Modifiers { bold: bool = false, italic: bool = false, primary: bool = true }
+
+/// The columns left for a block after the page indent and the markers of its containers, which
+/// deep nesting takes below zero. `.None` off a terminal.
+@derive(Copy)
+priv struct Layout { renderer: view loom.style.Renderer, width: Option<i64> }
+
+priv const PAGE_INDENT: str = "  "
+
+/// The columns of a quote's `> `.
+priv const QUOTE_WIDTH: i64 = 2
+
+/// More columns than any text has, which keeps the arithmetic on them in range.
+priv const MAX_COLUMNS: u64 = 9_007_199_254_740_991
+
+priv fn within(l: Layout, used: u64) -> Layout {
+    Layout { renderer: l.renderer, width: if l.width is .Some(width) { .Some(width - used.to_i64()) } else { .None } }
+}
+
+/// `text` with the modifiers applied to the chain.
+priv fn apply(move style: loom.style.Style, m: Modifiers, text: str) -> str {
+    let bold = if m.bold { style.bold() } else { move style }
+    let italic = if m.italic { bold.italic() } else { move bold }
+    if italic.operations().is_empty() { text.clone() } else { italic.apply(text) }
+}
+
+/// Authored text as the block around it prints it.
+priv fn body(text: str, m: Modifiers) -> str {
+    let style = if m.primary { loom.style.new().primary() } else { loom.style.new() }
+    apply(move style, m, loom.style.escape(text))
+}
+
+priv fn code_span(content: str, backtick_length: u64) -> str {
+    let ticks = std.text.repeat("`", backtick_length)
+    "$ticks$content$ticks"
+}
+
+/// Appends the text inline nodes print, without their styles.
+priv fn push_plain(mut out: str, nodes: [Inline]) {
+    for node in nodes {
+        match node {
+            .Text(text) | .Address(text) => out.push(text)
+            .Code { content, backtick_length } => out.push(code_span(content, backtick_length))
+            .Emphasis { children, .. } => push_plain(mut out, children)
+            .Link { children, destination } | .Image { children, destination } => {
+                let text = ""
+                push_plain(mut text, children)
+                out.push(text)
+                if text != destination { out.push(" ($destination)") }
+            }
+        }
+    }
+}
+
+/// Appends inline nodes as marked text.
+priv fn push_inline(mut out: str, nodes: [Inline], m: Modifiers, l: Layout) {
+    for node in nodes {
+        match node {
+            .Text(text) | .Address(text) => out.push(body(text, m))
+            .Code { content, backtick_length } => {
+                let raw = loom.style.escape(code_span(content, backtick_length))
+                let span = apply(loom.style.new().highlight(), m, raw)
+                out.push(if l.width.is_some() { loom.style.nowrap(span) } else { move span })
+            }
+            .Emphasis { children, strong } => {
+                push_inline(mut out, children, Modifiers { bold: m.bold || strong, italic: m.italic || !strong, ..m }, l)
+            }
+            .Link { children, destination } | .Image { children, destination } => push_link(mut out, children, destination, m, l)
+        }
+    }
+}
+
+/// A link or an image is its text and its destination, or the destination alone when its text
+/// prints the same.
+priv fn push_link(mut out: str, children: [Inline], destination: str, m: Modifiers, l: Layout) {
+    let text = ""
+    push_plain(mut text, children)
+    if text == destination {
+        out.push(body(destination, m))
+        return
+    }
+    push_inline(mut out, children, m, l)
+    // Each modifier is a frame of its own here, which is how the reference marks the space.
+    let space = if m.bold { loom.style.new().bold().apply(" ") } else { " " }
+    out.push(if m.italic { loom.style.new().italic().apply(space) } else { move space })
+    out.push(apply(loom.style.new().dim(), m, loom.style.escape("($destination)")))
+}
+
+priv fn inline_text(nodes: [Inline], m: Modifiers, l: Layout) -> str {
+    let out = ""
+    push_inline(mut out, nodes, m, l)
+    out
+}
+
+/// A rendered line as a terminal shows it, its tabs expanded from the line's start.
+priv fn expanded(l: Layout, line: str) -> str {
+    if l.width.is_some() { l.renderer.expand_tabs(line) } else { line.clone() }
+}
+
+/// Authored lines as one text, each line's tabs expanded before one space joins them.
+priv fn joined(l: Layout, lines: [str]) -> str {
+    let parts = [expanded(l, line) for line in lines]
+    std.text.join(parts, " ")
+}
+
+/// Text wrapped at `room` columns. With less than one left it keeps its own lines.
+priv fn wrapped(l: Layout, text: str, room: i64) -> str {
+    let wide = l.renderer.expand_tabs(text)
+    if room < 1 { return wide }
+    l.renderer.wrap(wide, .Some(room.to_u64())) ?? wide
+}
+
+/// The authored lines of a block that reflows, a paragraph or a heading.
+priv fn reflowing(b: Block, l: Layout) -> Option<Vec<str>> {
+    match b.kind {
+        .Paragraph { lines } => .Some([inline_text(line, Modifiers {}, l) for line in lines])
+        .Heading { text, .. } => .Some([inline_text(text, Modifiers { primary: false }, l)])
+        _ => .None
+    }
+}
+
+/// Reflowed lines as they print: a heading's are `dim`, with a line under them at level 1.
+priv fn headed(b: Block, move lines: Vec<str>, l: Layout) -> Vec<str> {
+    let .Heading { level, .. } = b.kind else { return lines }
+    let dim = loom.style.new().dim()
+    let out = [dim.apply(line) for line in lines]
+    if level == 1 {
+        let width = l.renderer.width(std.text.join(lines, "\n"))
+        out.push(dim.apply(std.text.repeat(loom.style.Glyph.Line.marked(), width)))
+    }
+    out
+}
+
+priv fn reflowed(b: Block, l: Layout) -> Vec<str> {
+    let lines = reflowing(b, l) ?? []
+    if l.width is .Some(width) { lines = loom.style.split_lines(wrapped(l, joined(l, lines), width)) }
+    headed(b, move lines, l)
+}
+
+/// Code never wraps. Blank lines at its ends and whitespace at the end of each line go.
+priv fn code_lines(lines: [str], l: Layout) -> Vec<str> {
+    let out: Vec<str> = []
+    let filled: u64 = 0
+    for line in lines {
+        let end = trim_end(line, 0, line.len())
+        if end > 0 {
+            let kept = line[0..end].clone()
+            let code = loom.style.new().highlight().apply(loom.style.escape(kept))
+            out.push("  ${expanded(l, code)}")
+            filled = out.len()
+        } else if filled > 0 { out.push("") }
+    }
+    out.truncate(filled)
+    out
+}
+
+/// One list's markers, right-aligned to the widest, and the columns from a marker to its text.
+priv struct Markers { all: Vec<str>, offset: u64 }
+
+priv fn markers_of(marker: ListMarker, count: u64, l: Layout) -> Markers {
+    let labels: Vec<str> = []
+    for i in 0..count {
+        labels.push(match marker {
+            .Bullet { .. } => loom.style.Glyph.Bullet.marked()
+            .Ordered { start, .. } => "${start.to_u64() + i}."
+        })
+    }
+    let width = l.renderer.width(std.text.join(labels, "\n"))
+    let dim = loom.style.new().dim()
+    Markers {
+        all: [dim.apply(loom.style.pad(label, width, .Right) ?? label.clone()) for label in labels]
+        offset: width + 1
+    }
+}
+
+/// A hanging text: its first line, whether the later ones start under it, and those lines.
+priv struct Hung { lines: Vec<str>, hangs: bool }
+
+/// Wraps an item's opening text after its marker. When the text's widest word does not fit there,
+/// the later lines start at the list's own indent. Leading spaces stand for the marker then, and
+/// leave with the line they start.
+priv fn hang(l: Layout, lines: [str], width: i64, indent: u64) -> Hung {
+    let text = l.renderer.expand_tabs(joined(l, lines))
+    let floor = l.renderer.width(l.renderer.wrap(text, .Some(1)) ?? text.clone())
+    if indent.to_i64() + floor.to_i64() <= width { return Hung { lines: [], hangs: true } }
+    let lead = std.text.repeat(" ", indent)
+    let out = loom.style.split_lines(wrapped(l, "$lead$text", width))
+    if out.len() > 0 && out[0].starts_with(lead) { out[0] = out[0][indent..].clone() }
+    Hung { lines: move out, hangs: false }
+}
+
+priv fn push_item(mut out: Vec<str>, marker: str, indent: u64, item: Item, l: Layout) {
+    let inner = within(l, indent)
+    let content = render_blocks(item.blocks, inner)
+    let opening: Vec<str> = []
+    // How many of the item's lines `opening` stands in for.
+    let replaced: u64 = 0
+    if item.blocks.len() > 0 && l.width is .Some(width) && reflowing(item.blocks[0], l) is .Some(lines) {
+        let hung = hang(l, lines, width, indent)
+        if !hung.hangs {
+            opening = headed(item.blocks[0], hung.lines, l)
+            replaced = render_block(item.blocks[0], inner).len()
+        }
+    }
+    if opening.is_empty() && content.len() > 0 {
+        opening.push(content[0].clone())
+        replaced = 1
+    }
+    let first = if opening.len() > 0 { opening[0].clone() } else { "" }
+    out.push(if l.renderer.plain(first).is_empty() { marker.clone() } else { "$marker $first" })
+    for i in 1..opening.len() { out.push(opening[i].clone()) }
+    let pad = std.text.repeat(" ", indent)
+    for i in replaced..content.len() { out.push(if content[i].is_empty() { "" } else { "$pad${content[i]}" }) }
+}
+
+priv fn list_lines(marker: ListMarker, items: [Item], l: Layout) -> Vec<str> {
+    let markers = markers_of(marker, items.len(), l)
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        if items[i].blank_before && i > 0 { out.push("") }
+        push_item(mut out, markers.all[i], markers.offset, items[i], l)
+    }
+    out
+}
+
+priv fn render_block(b: Block, l: Layout) -> Vec<str> {
+    match b.kind {
+        .Paragraph { .. } | .Heading { .. } => reflowed(b, l)
+        .Table { lines } => [expanded(l, inline_text(line, Modifiers {}, l)) for line in lines]
+        .Code { lines } => code_lines(lines, l)
+        .Break { text } => [expanded(l, body(text, Modifiers {}))]
+        .List { marker, items } => list_lines(marker, items, l)
+        .Quote { blocks } => {
+            let marker = loom.style.new().dim().apply(">")
+            [if line.is_empty() { marker.clone() } else { "$marker $line" } for line in render_blocks(blocks, within(l, QUOTE_WIDTH.to_u64()))]
+        }
+    }
+}
+
+/// Only an authored blank line separates two blocks. One before a block that prints nothing
+/// carries to the next that prints.
+priv fn render_blocks(blocks: [Block], l: Layout) -> Vec<str> {
+    let out: Vec<str> = []
+    let blank_before = false
+    for b in blocks {
+        blank_before = blank_before || b.blank_before
+        let lines = render_block(b, l)
+        if lines.is_empty() { continue }
+        if blank_before && !out.is_empty() { out.push("") }
+        out.append_move(move lines)
+        blank_before = false
+    }
+    out
+}
+
+/// A Details or epilog source as marked lines, each indented two spaces unless it is blank.
+/// `columns` is the width of the terminal the lines are for: paragraphs, headings and items wrap
+/// to it. With `.None` every authored line stays one line.
+pub fn render(source: str, renderer: loom.style.Renderer, columns: Option<u64>) -> Vec<str> {
+    let width: Option<i64> = if columns is .Some(n) {
+        .Some(std.num.min(n, MAX_COLUMNS).to_i64() - PAGE_INDENT.len().to_i64())
+    } else { .None }
+    let lines = render_blocks(parse(source), Layout { renderer, width })
+    [if line.is_empty() { "" } else { "$PAGE_INDENT$line" } for line in lines]
+}

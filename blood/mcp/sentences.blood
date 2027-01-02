@@ -1,0 +1,98 @@
+/// What `install`, `uninstall` and the HTTP server tell an operator. Every name and path a sentence
+/// repeats is escaped, because these are marked text.
+namespace loom.mcp
+
+priv fn command_shown(words: Vec<str>) -> str { std.text.join([loom.shown(w) for w in words], " ") }
+
+/// How a call to an agent's program ended, such as `claude mcp add exited with code 1`.
+priv fn call_ended(agent: str, verb: str, code: Option<u8>) -> str {
+    let call = "${loom.shown(agent)} mcp $verb"
+    if code is .Some(c) { "$call exited with code $c" } else { "$call could not start" }
+}
+
+priv fn add_failed(app: str, registration: str, agent: str, code: Option<u8>, force: Option<str>) -> str {
+    let a = loom.shown(app)
+    let r = loom.shown(registration)
+    let lead = "$a could not register with ${loom.shown(agent)}, because ${call_ended(agent, "add", code)}."
+    if agent != "claude" { return "$lead Fix what ${loom.shown(agent)} reported, then run $a mcp install again." }
+    let fix = "If claude already has a server named $r, remove it with claude mcp remove $r -s user"
+    if force is .Some(f) { "$lead $fix, or run $a mcp install ${loom.shown(f)} to replace it." } else { "$lead $fix." }
+}
+
+priv fn agent_missing(app: str, agent: str, option: str) -> str {
+    let g = loom.shown(agent)
+    "${loom.shown(app)} mcp install cannot register with $g, because $g could not start. Install $g, or leave out ${loom.shown(option)}."
+}
+
+priv fn cannot_tell(app: str, registration: str, agent: str, code: Option<u8>) -> str {
+    let a = loom.shown(app)
+    let g = loom.shown(agent)
+    "$a cannot tell whether $g already has a server named ${loom.shown(registration)}, because ${call_ended(agent, "get", code)}. Fix what $g reported, then run $a mcp install again."
+}
+
+priv fn control_character(app: str) -> str {
+    let a = loom.shown(app)
+    "$a cannot register its MCP server because its path holds a control character. Install $a where its path has none."
+}
+
+priv fn in_the_way(app: str, registration: str, force: Option<str>) -> str {
+    let a = loom.shown(app)
+    let lead = "$a mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove ${loom.shown(registration)}"
+    if force is .Some(f) { "$lead, or run $a mcp install ${loom.shown(f)} to replace it." } else { "$lead." }
+}
+
+priv fn no_agent(app: str) -> str {
+    let a = loom.shown(app)
+    "$a mcp install found no agent to register with, because neither claude nor codex could start. Install one of them, then run $a mcp install again."
+}
+
+priv fn not_on_windows(app: str, child: str) -> str {
+    let a = loom.shown(app)
+    "$a mcp $child registers with claude and codex on Linux and macOS. Print a client configuration with $a mcp config and add it to your agent yourself."
+}
+
+priv fn record_unreadable(app: str, path: str, child: str) -> str {
+    let a = loom.shown(app)
+    "${loom.shown_whole(path)} cannot be read, so $a will not change the registration it lists. Remove it, then run $a mcp $child again."
+}
+
+priv fn uninstall_incomplete(app: str, registration: str, agents: Vec<str>) -> str {
+    let a = loom.shown(app)
+    "$a mcp uninstall could not remove every registration. Make ${loom.shown(std.text.join(agents, " and "))} available and run $a mcp uninstall again, or remove ${loom.shown(registration)} from ${loom.shown(std.text.join(agents, "'s and "))}'s MCP configuration yourself."
+}
+
+priv fn build_note(app: str, development: bool) -> str {
+    let a = loom.shown(app)
+    "$a is ${if development { "a development build" } else { "a source build" }}, so the registration runs it from this checkout. Run mcp install from an installed $a to register that one instead."
+}
+
+priv fn held_name(app: str, registration: str, agent: str) -> str {
+    "${loom.shown(agent)} already has an MCP server named ${loom.shown(registration)}, which ${loom.shown(app)} mcp install did not register."
+}
+
+priv fn nothing_to_remove(app: str, registration: str, agent: Option<str>) -> str {
+    "${loom.shown(registration)} is not registered with ${if agent is .Some(g) { loom.shown(g) } else { "any agent" }} by ${loom.shown(app)} mcp install, so there is nothing to remove."
+}
+
+priv fn replaced(app: str, registration: str, agent: str) -> str {
+    "Replaced the ${loom.shown(registration)} server ${loom.shown(agent)} had, which ${loom.shown(app)} mcp install did not register."
+}
+
+priv fn bind_failed(app: str, written: str, code: str) -> str {
+    let why = match code {
+        "EADDRINUSE" => "another program is using that port. Run it with another port, or with 0 to take any free port."
+        "EACCES" => "the system does not permit this program to use that port. Run it with a port at or above 1024."
+        "EADDRNOTAVAIL" => "that address is not one this machine has. Run it with an address this machine has, or with a port alone."
+        "ENOTFOUND" | "EAI_AGAIN" => "its host name does not resolve. Run it with an address, or with a host name that resolves."
+        _ => "listening failed with the system error ${loom.shown(code)}. Run it with another address, or free the one it names."
+    }
+    "${loom.shown(app)} mcp cannot serve at ${loom.shown(written)}, because $why"
+}
+
+priv fn open_network(written: str) -> str {
+    "Serving at ${loom.shown(written)}, which other hosts can reach, with no authorize hook, so any host that reaches it can call the tools without credentials. Serve on 127.0.0.1, or put the server behind something that authenticates."
+}
+
+priv fn cleartext(written: str) -> str {
+    "Serving at ${loom.shown(written)} over plain HTTP, so requests and their credentials cross the network unencrypted, where anyone on the path can read and replay them. Put TLS in front of the server, such as a reverse proxy that terminates it."
+}

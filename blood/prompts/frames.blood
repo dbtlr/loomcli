@@ -1,0 +1,388 @@
+/// What each question draws: its frame, and the line it leaves once it is over.
+namespace loom.prompts
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Kind { Text, Secret, Confirm, Select, Multiselect, Editor }
+
+/// A question whose answer is typed on its own row.
+pub struct TypedFrame {
+    pub kind: Kind
+    /// The question, marked text of one line.
+    pub message: str
+    /// What was typed so far; always empty for a secret.
+    pub typed: str = ""
+    /// A grapheme index into `typed`.
+    pub cursor: u64 = 0
+    /// The answer Enter alone takes, and for a confirmation its legend, such as `[Y/n]`.
+    pub hint: str = ""
+    /// Why the last answer was refused; empty when none was.
+    pub issue: str = ""
+}
+
+pub enum ListRow {
+    Choice(ChoiceRow)
+    /// Plain text between choices. An empty one is an empty row.
+    Separator(str)
+}
+
+pub struct ChoiceRow {
+    pub label: str
+    /// Shown under the list while the choice is highlighted.
+    pub description: str = ""
+    pub disabled: bool = false
+    pub reason: str = ""
+    pub selected: bool = false
+}
+
+/// A list's window on its choices.
+pub struct ListFrame {
+    pub multiple: bool
+    pub message: str
+    pub rows: Vec<ListRow>
+    /// An index into `rows`.
+    pub highlighted: Option<u64> = .None
+    /// The rows hidden on each side of the window.
+    pub above: u64 = 0
+    pub below: u64 = 0
+    /// The choices selected, shown or not, and how many may be.
+    pub count: u64 = 0
+    pub max: Option<u64> = .None
+    /// What was typed to search; `.None` when the list does not search.
+    pub term: Option<str> = .None
+    pub cursor: u64 = 0
+    pub loading: bool = false
+    pub issue: str = ""
+    /// The terminal's height.
+    pub height: Option<u64> = .None
+}
+
+priv fn mark() -> str { st().info().bold().apply("?") }
+
+priv fn issue_text(issue: str) -> str { "${cross()} ${loom.shown(issue)}" }
+
+priv fn issue_below(issue: str) -> str { if issue.is_empty() { "" } else { "\n  ${st().error().apply(issue_text(issue))}" } }
+
+/// The asking row, fitted to one row: the message and the separator give way as it narrows.
+priv fn asking_row(f: TypedFrame, editor: bool, c: loom.views.Context) -> str {
+    let columns = columns_of(c)
+    let label = if f.kind == .Confirm { f.hint.clone() } else { "›" }
+    let separator = " ${dim(label)} "
+    let separator_width = c.renderer.width(label) + 2
+    let prefix = if columns >= 3 + separator_width + 16 {
+        let room = columns - 2 - separator_width - 16
+        let message = if c.renderer.width(f.message) <= room { f.message.clone() } else { clipped(f.message, room, c) }
+        "${mark()} ${st().bold().apply(message)}$separator"
+    } else if columns > separator_width + 4 {
+        "${mark()}$separator"
+    } else if columns >= 3 {
+        "${mark()} "
+    } else if columns == 2 {
+        mark()
+    } else {
+        ""
+    }
+    if f.kind == .Secret { return "$prefix${st().inverse().apply(" ")}" }
+    let hinted = f.kind == .Text && f.typed.is_empty() && !f.hint.is_empty()
+    let shown = if hinted { Field { text: f.hint.clone(), cursor: 0, hint: true, editor } } else { Field { text: f.typed.clone(), cursor: f.cursor, editor } }
+    "$prefix${field(shown, less(columns, c.renderer.width(prefix)), c)}"
+}
+
+pub fn TypedFrame.render(f: TypedFrame, c: loom.views.Context) -> str { "${asking_row(f, false, c)}${issue_below(f.issue)}" }
+
+/// The frame of a question an editor answers.
+priv fn editor_frame(message: str, editing: bool, issue: str, c: loom.views.Context) -> str {
+    let hint = if editing { "$EDITOR_WAITING${c.renderer.plain(ellipsis())}" } else { EDITOR_OPEN.clone() }
+    "${asking_row(TypedFrame { kind: .Text, message: message.clone(), hint }, true, c)}${issue_below(issue)}"
+}
+
+// ── Lists ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn list_help(f: ListFrame, short: bool) -> str {
+    if f.loading { return "Searching${ellipsis()}" }
+    let keys = list_keys(f.multiple, f.term.is_some(), short)
+    if f.multiple { "$keys · ${selected_count(f.count, f.max)}" } else { keys }
+}
+
+priv fn at_max(f: ListFrame) -> bool { if f.max is .Some(most) { f.multiple && f.count >= most } else { false } }
+
+priv fn list_row(f: ListFrame, row: ListRow, highlighted: bool) -> str {
+    let choice = match row {
+        .Separator(label) => return if label.is_empty() { "" } else { dim("  ${loom.shown(label)}") }
+        .Choice(choice) => choice
+    }
+    let pointer = if highlighted { "${loom.style.Glyph.Pointer.marked()} " } else { "  " }
+    let box = if !f.multiple {
+        ""
+    } else if choice.selected {
+        "${st().highlight().apply(loom.style.Glyph.CircleFilled.marked())} "
+    } else {
+        "${dim(loom.style.Glyph.Circle.marked())} "
+    }
+    let label = loom.shown(choice.label)
+    if choice.disabled { return dim("$pointer$box$label (${if choice.reason.is_empty() { DISABLED.clone() } else { loom.shown(choice.reason) }})") }
+    if at_max(f) && !choice.selected { return "${if highlighted { st().highlight().apply(pointer) } else { pointer }}${dim("$box$label")}" }
+    if highlighted { st().highlight().apply("$pointer$box$label") } else { "$pointer$box$label" }
+}
+
+priv fn active_choice(f: ListFrame) -> Option<ChoiceRow> {
+    let .Some(at) = f.highlighted else { return .None }
+    if at >= f.rows.len() { return .None }
+    match f.rows[at] { .Choice(choice) => .Some(choice.clone()), .Separator(_) => .None }
+}
+
+/// The highlighted row clipped to `columns`, with the styles clipping took put back.
+priv fn compact_choice(f: ListFrame, selected: str, columns: u64, c: loom.views.Context) -> str {
+    let drawn = clipped(selected, columns, c)
+    let .Some(active) = active_choice(f) else { return dim(drawn) }
+    if !f.multiple || active.selected { return st().highlight().apply(drawn) }
+    if at_max(f) {
+        let pointer = c.renderer.plain(loom.style.Glyph.Pointer.marked())
+        if !drawn.starts_with(pointer) { return st().highlight().apply(drawn) }
+        return "${st().highlight().apply(pointer)}${dim(drawn[pointer.len()..drawn.len()])}"
+    }
+    let circle = c.renderer.plain(loom.style.Glyph.Circle.marked())
+    let at = drawn.find(circle) catch { std.NotFound {} => return st().highlight().apply(drawn) }
+    st().highlight().apply("${drawn[0..at]}${dim(loom.style.Glyph.Circle.marked())}${drawn[at + circle.len()..drawn.len()]}")
+}
+
+/// The key help and the markers that joined its row, short when the whole does not fit.
+priv fn key_help(f: ListFrame, joined: Vec<str>, columns: u64, c: loom.views.Context) -> str {
+    let whole = list_help(f, false)
+    for m in joined { whole.push(" · $m") }
+    if c.renderer.width(whole) <= columns { return whole }
+    let short = list_help(f, true)
+    for m in joined { short.push(" · $m") }
+    short
+}
+
+/// A part of a row it shares with others.
+priv enum Part {
+    Choice(str)
+    Title
+    Help(Vec<str>)
+    Issue
+}
+
+/// How soon a part gives up its place, the highest first. 0 never does.
+priv fn Part.drop(p: Part) -> u64 { match p { .Title => 2, .Choice(_) => 1, .Help(_) | .Issue => 0 } }
+
+priv fn part_width(f: ListFrame, p: Part, whole: bool, c: loom.views.Context) -> u64 {
+    match p {
+        .Choice(selected) => c.renderer.width(loom.shown(c.renderer.plain(selected)))
+        .Title => 2 + c.renderer.width(loom.shown(c.renderer.plain(f.message)))
+        .Help(joined) => c.renderer.width(key_help(f, joined, if whole { std.u64.MAX } else { 0 }, c))
+        .Issue => c.renderer.width(issue_text(f.issue))
+    }
+}
+
+priv fn draw_part(f: ListFrame, p: Part, columns: u64, c: loom.views.Context) -> str {
+    match p {
+        .Choice(selected) => compact_choice(f, selected, columns, c)
+        .Title => if columns > 2 { "${mark()} ${st().bold().apply(clipped(f.message, columns - 2, c))}" } else { mark() }
+        .Help(joined) => dim(clipped(key_help(f, joined, columns, c), columns, c))
+        .Issue => st().error().apply(clipped(issue_text(f.issue), columns, c))
+    }
+}
+
+/// Parts on one row, each whole when all fit and clipped when not.
+priv fn shared_row(f: ListFrame, parts: Vec<Part>, columns: u64, c: loom.views.Context) -> str {
+    let present = parts.clone()
+    while present.len() > 1 && columns < 3 * (present.len() - 1) + present.len() {
+        let highest: u64 = 0
+        for p in present { highest = std.num.max(highest, p.drop()) }
+        let kept: Vec<Part> = [p.clone() for p in present if p.drop() != highest]
+        if kept.is_empty() { break }
+        present = kept
+    }
+    let budget = less(columns, 3 * (present.len() - 1))
+    let widths = [part_width(f, p, true, c) for p in present]
+    let total: u64 = 0
+    for w in widths { total += w }
+    if total > budget { widths = [part_width(f, p, false, c) for p in present] }
+    let given = shares(widths, budget)
+    let drawn: Vec<str> = []
+    for i in 0..present.len() { drawn.push(draw_part(f, present[i], std.num.max(given[i], 1), c)) }
+    std.text.join(drawn, " ${dim("·")} ")
+}
+
+/// The rows marked text takes, with the last column left free. A terminal of unknown width counts
+/// one a line.
+priv fn rows_of(text: str, columns: u64, c: loom.views.Context) -> u64 {
+    let total: u64 = 0
+    for line in text.split("\n") {
+        if c.columns.is_none() {
+            total += 1
+            continue
+        }
+        let per = std.num.max(less(columns, 1), 1)
+        total += std.num.max((c.renderer.width(line) + per - 1) / per, 1)
+    }
+    total
+}
+
+/// The rows from `start` up to `end`, with everything around them.
+priv fn whole_list(f: ListFrame, first: str, start: u64, end: u64, columns: u64, c: loom.views.Context) -> str {
+    let lines: Vec<str> = [first.clone()]
+    if f.above + start > 0 { lines.push(dim("↑ ${f.above + start} more")) }
+    for i in start..end { lines.push(list_row(f, f.rows[i], f.highlighted == .Some(i))) }
+    if f.rows.is_empty() && !f.loading { lines.push(dim("  $NO_MATCHES")) }
+    let below = f.below + f.rows.len() - end
+    if below > 0 { lines.push(dim("↓ $below more")) }
+    if active_choice(f) is .Some(choice) {
+        if !choice.description.is_empty() && columns > 2 { lines.push(dim("  ${clipped(loom.shown(choice.description), columns - 2, c)}")) }
+    }
+    lines.push(dim(list_help(f, false)))
+    if !f.issue.is_empty() { lines.push(st().error().apply("  ${issue_text(f.issue)}")) }
+    std.text.join(lines, "\n")
+}
+
+/// The list, with fewer rows on a short terminal and one line a part on a very short one.
+pub fn ListFrame.render(f: ListFrame, c: loom.views.Context) -> str {
+    let columns = columns_of(c)
+    let height = std.num.max(f.height ?? std.u64.MAX, 1)
+    let first = if f.term is .Some(term) {
+        asking_row(TypedFrame { kind: .Text, message: f.message.clone(), typed: term.clone(), cursor: f.cursor }, false, c)
+    } else {
+        "${mark()} ${st().bold().apply(f.message)}"
+    }
+    let start: u64 = 0
+    let end = f.rows.len()
+    let text = whole_list(f, first, start, end, columns, c)
+    while end - start > 1 && rows_of(text, columns, c) > height {
+        let from_top = if f.highlighted is .Some(at) { at - start > end - 1 - at } else { false }
+        if from_top { start += 1 } else { end -= 1 }
+        text = whole_list(f, first, start, end, columns, c)
+    }
+    if rows_of(text, columns, c) <= height { text } else { compact_list(f, first, height, columns, c) }
+}
+
+priv fn compact_list(f: ListFrame, first: str, height: u64, columns: u64, c: loom.views.Context) -> str {
+    let searching = f.term.is_some()
+    let refused = !f.issue.is_empty()
+    let selected: Option<str> = if f.highlighted is .Some(at) && at < f.rows.len() {
+        .Some(list_row(f, f.rows[at], true))
+    } else if !f.rows.is_empty() {
+        .Some(NO_CHOICE_AVAILABLE.clone())
+    } else if !f.loading {
+        .Some(NO_MATCHES.clone())
+    } else {
+        .None
+    }
+    let choice: Vec<Part> = if selected is .Some(text) { [Part.Choice(text.clone())] } else { [] }
+    let above = f.above + (f.highlighted ?? 0)
+    let below = f.below + (if f.highlighted is .Some(at) { less(f.rows.len(), at + 1) } else { 0 })
+    let markers: Vec<str> = []
+    if above > 0 { markers.push("↑ $above more") }
+    if below > 0 { markers.push("↓ $below more") }
+    let joined: Vec<str> = []
+    while !markers.is_empty() && 2 + choice.len() + markers.len() + (if refused { 1 } else { 0 }) > height {
+        if markers.try_pop() is .Some(last) { joined = both([last.clone()], joined) }
+    }
+    let footer = if refused { Part.Issue } else { Part.Help(joined.clone()) }
+    let issue_row = st().error().apply(clipped("  ${issue_text(f.issue)}", columns, c))
+    if height <= 2 && searching {
+        if height == 1 { return if refused { issue_row } else { first.clone() } }
+        return "$first\n${shared_row(f, both(choice, [footer]), columns, c)}"
+    }
+    if height == 1 { return shared_row(f, both(choice, [Part.Title, footer]), columns, c) }
+    if height == 2 {
+        let second = if refused { issue_row } else { draw_part(f, footer, columns, c) }
+        return "${shared_row(f, both(choice, [Part.Title]), columns, c)}\n$second"
+    }
+    let lines: Vec<str> = [if searching { first.clone() } else { draw_part(f, .Title, columns, c) }]
+    for p in choice { lines.push(draw_part(f, p, columns, c)) }
+    for m in markers { lines.push(dim(clipped(m, columns, c))) }
+    if !(height == 3 && refused) { lines.push(draw_part(f, .Help(joined), columns, c)) }
+    if refused { lines.push(issue_row) }
+    std.text.join(lines, "\n")
+}
+
+// ── Lines a question leaves ─────────────────────────────────────────────────────────────────
+
+/// The answer a finished question shows.
+pub enum Shown {
+    /// A secret shows that it was answered, and nothing else.
+    Hidden
+    Answer(str)
+    /// The first line that says something, and how many lines there are.
+    Saved { first: str, lines: u64 }
+}
+
+pub fn answered_line(kind: Kind, message: str, shown: Shown, c: loom.views.Context) -> str {
+    match shown {
+        .Hidden => "${dim("?")} $message\n"
+        .Saved { first, lines } => editor_answer(message, first, lines, c)
+        .Answer(text) => {
+            let drawn = if text.is_empty() && kind == .Multiselect { dim("none") } else { st().highlight().apply(loom.shown(text)) }
+            "${dim("?")} $message ${dim("·")} $drawn\n"
+        }
+    }
+}
+
+pub fn cancelled_line(message: str) -> str { "${dim("? $message · $CANCELLED")}\n" }
+
+/// An editor's answer on one row: the answer clips first, then the message, and then the count goes.
+priv fn editor_answer(message: str, answer: str, lines: u64, c: loom.views.Context) -> str {
+    let columns = columns_of(c)
+    let empty = answer.is_empty()
+    let text = if empty { "empty" } else { answer.clone() }
+    let paint = if empty { st().dim() } else { st().highlight() }
+    let gap = c.renderer.width(ellipsis())
+    let said = message.clone()
+    let drawn = paint.apply(loom.shown(text))
+    let count = if !empty && lines > 1 { " ${dim(additional_lines(lines - 1))}" } else { "" }
+    let full = c.renderer.width(answer_row(said, drawn, count))
+    if full > columns {
+        let budget = std.num.max(gap, less(columns + c.renderer.width(drawn), full))
+        drawn = paint.apply("${loom.shown(leading(text, less(budget, gap), c))}${ellipsis()}")
+    }
+    full = c.renderer.width(answer_row(said, drawn, count))
+    if full > columns { said = clipped(said, std.num.max(gap, less(columns + c.renderer.width(said), full)), c) }
+    if c.renderer.width(answer_row(said, drawn, count)) > columns { count = "" }
+    if c.renderer.width(answer_row(said, drawn, count)) <= columns { return "${answer_row(said, drawn, count)}\n" }
+    // Not even the ellipses fit, so the row keeps what it can from its start.
+    let room = columns
+    let out = ""
+    let plain = st()
+    for (piece, style) in [("?", st().dim()), (" ", plain.clone()), (c.renderer.plain(said), plain.clone()), (" ", plain.clone()), ("·", st().dim()), (" ", plain.clone()), (c.renderer.plain(drawn), paint.clone())] {
+        let kept = leading(piece, room, c)
+        if !kept.is_empty() { out.push(style.apply(loom.shown(kept))) }
+        if kept != piece { break }
+        room = less(room, c.renderer.width(loom.shown(kept)))
+    }
+    "$out\n"
+}
+
+priv fn answer_row(message: str, drawn: str, count: str) -> str { "${dim("?")} $message ${dim("·")} $drawn$count" }
+
+// ── Asking line by line ─────────────────────────────────────────────────────────────────────
+
+/// The row a question waits on where nothing redraws.
+priv fn line_row(text: str, hint: Option<str>) -> str {
+    if hint is .Some(h) { "$text ${dim("[${loom.shown(h)}]")}: " } else { "$text: " }
+}
+
+priv fn line_issue(issue: str) -> str { "${st().error().apply(issue_text(issue))}\n" }
+
+/// A list with a number before each choice that can be taken, or the row that says it is empty.
+priv fn numbered_rows(rows: Vec<ListRow>) -> str {
+    if rows.is_empty() { return "${dim("  $NO_MATCHES")}\n" }
+    let out = ""
+    let number: u64 = 0
+    for row in rows {
+        match row {
+            .Separator(text) => out.push(if text.is_empty() { "\n" } else { "${dim("  ${loom.shown(text)}")}\n" })
+            .Choice(choice) => {
+                let label = loom.shown(choice.label)
+                if choice.disabled {
+                    out.push("${dim("  $label (${if choice.reason.is_empty() { DISABLED.clone() } else { loom.shown(choice.reason) }})")}\n")
+                    continue
+                }
+                number += 1
+                let description = if choice.description.is_empty() { "" } else { "${dim(" · ")}${loom.shown(choice.description)}" }
+                out.push("  $number. $label$description\n")
+            }
+        }
+    }
+    out
+}

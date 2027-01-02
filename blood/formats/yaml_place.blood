@@ -1,0 +1,183 @@
+/// Turns the place the scanner stops at into the one the reference's YAML parser names, which is
+/// the place an operator is told.
+namespace loom.formats
+
+priv fn place_of(y: Yaml, mark: u64, why: Why) -> u64 {
+    let chars: [u32] = y.chars
+    let line = line_start(chars, mark)
+    let at = std.num.min(mark, chars.len)
+    match why {
+        .Here | .UnknownAnchor => mark
+        .Escape => bad_escape(chars, mark) ?? mark
+        .Quoted => quoted_break(chars, mark, indent_next(y)) ?? mark
+        // The scanner names the line, and the quote stands at the node after the last event.
+        .QuotedTab => quoted_break(chars, next_node(chars, y.last_end), indent_next(y)) ?? mark
+        .PlainTab => tab_in_later_indentation(chars, mark) ?? mark
+        .DashTab => {
+            // Where the white space before the second dash starts.
+            let i = at
+            while i > line && is_blank(chars[i - 1]) { i -= 1 }
+            i
+        }
+        .IndentTab => tab_in_indentation(chars, mark) ?? mark
+        // The value before the colon is taken as a key.
+        .ColonAfterValue => y.last_start
+        .KeyWithoutColon => next_node(chars, y.last_end)
+        .OpenFlow => {
+            // A collection left open on an earlier line ends at the first node of this one.
+            if y.last_start >= line { return mark }
+            let i = line
+            while i < at && is_blank(chars[i]) { i += 1 }
+            i
+        }
+        .NoKey => {
+            for i in line..at { if !is_blank(chars[i]) && chars[i] != '-' { return mark } }
+            line
+        }
+        .NoDash => if char_at(chars, mark) == '-' { mark } else { line }
+        .CommentInText => {
+            let i = at
+            while i < chars.len && chars[i] != '#' { i += 1 }
+            next_line(chars, if i < chars.len { i } else { mark })
+        }
+        .BlockText => line
+    }
+}
+
+/// The first character of the line that holds `at`.
+priv fn line_start(chars: [u32], at: u64) -> u64 {
+    let i = std.num.min(at, chars.len)
+    while i > 0 && !is_break(chars[i - 1]) { i -= 1 }
+    i
+}
+
+/// The line break that ends the line, or the end.
+priv fn line_break_after(chars: [u32], at: u64) -> u64 {
+    let i = std.num.min(at, chars.len)
+    while i < chars.len && !is_break(chars[i]) { i += 1 }
+    i
+}
+
+priv fn next_line(chars: [u32], at: u64) -> u64 {
+    let end = line_break_after(chars, at)
+    if char_at(chars, end) == '\r' && char_at(chars, end + 1) == '\n' { return end + 2 }
+    std.num.min(end + 1, chars.len)
+}
+
+/// Unicode's white space, as the reference tells it.
+priv fn is_white(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 0x20 || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}
+
+/// The first character from `from` on that starts a node: past white space, comments, and the
+/// marks that stand before one.
+priv fn next_node(chars: [u32], from: u64) -> u64 {
+    let i = from
+    while i < chars.len {
+        let c = chars[i]
+        let apart = i + 1 == chars.len || is_white(chars[i + 1])
+        if is_blank(c) || is_break(c) || c == BOM || c == ',' {
+            i += 1
+        } else if c == '#' {
+            i = line_break_after(chars, i)
+        } else if (c == ':' || c == '-' || c == '?') && apart {
+            i += 1
+        } else {
+            break
+        }
+    }
+    std.num.min(i, chars.len)
+}
+
+priv fn tab_in_indentation(chars: [u32], at: u64) -> Option<u64> {
+    let i = line_start(chars, at)
+    while i < chars.len && is_blank(chars[i]) {
+        if chars[i] == '\t' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn tab_in_later_indentation(chars: [u32], at: u64) -> Option<u64> {
+    let line = next_line(chars, at)
+    while line < chars.len {
+        if tab_in_indentation(chars, line) is .Some(tab) { return .Some(tab) }
+        line = next_line(chars, line)
+    }
+    .None
+}
+
+/// Where a quoted scalar breaks, whose quote stands at `quote`: at the end of the text when nothing
+/// closes it, or at the line break before its first line indented too little.
+priv fn quoted_break(chars: [u32], quote: u64, indent: u64) -> Option<u64> {
+    let mark = char_at(chars, quote)
+    if mark != '"' && mark != '\'' { return .None }
+    let end = quote + 1
+    let escaped = false
+    while end < chars.len {
+        let c = chars[end]
+        if c == mark {
+            if mark == '\'' {
+                if char_at(chars, end + 1) != '\'' { break }
+                end += 1
+            } else if !escaped {
+                break
+            }
+        }
+        escaped = c == '\\' && !escaped
+        end += 1
+    }
+    if end >= chars.len { return .Some(chars.len) }
+    for i in quote..end {
+        if chars[i] == '\n' && !continues(chars, i + 1, indent) {
+            return .Some(if chars[i - 1] == '\r' { i - 1 } else { i })
+        }
+    }
+    .None
+}
+
+/// Whether the line at `line` goes on with a quoted scalar: a blank one, or one indented enough. At
+/// the top level, any line but a document marker.
+priv fn continues(chars: [u32], line: u64, indent: u64) -> bool {
+    let c = char_at(chars, line)
+    if indent == 0 {
+        let marker = (c == '-' || c == '.') && char_at(chars, line + 1) == c && char_at(chars, line + 2) == c
+        return !(marker && (line + 3 >= chars.len || is_white(chars[line + 3])))
+    }
+    let i = line
+    while char_at(chars, i) == ' ' { i += 1 }
+    if i >= chars.len || chars[i] == '\n' { return true }
+    if chars[i] == '\r' { return i + 1 >= chars.len || chars[i + 1] == '\n' }
+    i - line >= indent
+}
+
+/// The backslash of the first escape in a double-quoted scalar that names no character.
+priv fn bad_escape(chars: [u32], quote: u64) -> Option<u64> {
+    let i = quote + 1
+    while i < chars.len && chars[i] != '"' {
+        if chars[i] != '\\' {
+            i += 1
+            continue
+        }
+        let digits: u64 = match char_at(chars, i + 1) {
+            'x' => 2
+            'u' => 4
+            'U' => 8
+            '0' | 'a' | 'b' | 'e' | 'f' | 'n' | 'r' | 't' | 'v' | 'N' | '_' | 'L' | 'P' | ' ' | '"' | '/' | '\\' | '\t' | '\n' => 0
+            '\r' if char_at(chars, i + 2) == '\n' => 1
+            _ => return .Some(i)
+        }
+        if digits > 1 {
+            let code: u32 = 0
+            for n in 0..digits {
+                let digit = hex_of(char_at(chars, i + 2 + n))
+                if digit > 15 { return .Some(i) }
+                code = (code << 4) | digit
+            }
+            if code > 0x10ffff { return .Some(i) }
+        }
+        i += 2 + digits
+    }
+    .None
+}

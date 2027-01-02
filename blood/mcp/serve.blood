@@ -1,0 +1,219 @@
+/// Runs the calls a transport hands over, and serves a client over stdin and stdout.
+///
+/// The transport owns framing. Each tool gets a scoped job and a private event channel.
+namespace loom.mcp
+
+/// What the tasks of one server share. Every change to `hub` and everything it sends go out under one
+/// lock, so a client reads its messages in the order they were decided.
+priv struct Desk {
+    hub: std.sync.Mutex<Hub>
+    jobs: std.sync.Channel<Job>
+    active: std.sync.Mutex<Vec<Active>>
+    parcels: std.sync.Channel<Parcel>
+    /// Wakes a transport that waits on sockets.
+    waker: Option<std.sys.Waker>
+}
+
+priv fn open_desk(move hub: Hub, move waker: Option<std.sys.Waker>) -> Desk {
+    Desk {
+        hub: std.sync.Mutex.new(move hub), jobs: std.sync.Channel.unbounded(), active: std.sync.Mutex.new<Vec<Active>>(Vec.new_linear<Active>())
+        parcels: std.sync.Channel.unbounded(), waker: move waker
+    }
+}
+
+priv fn close_desk(move d: Desk) {
+    let Desk { hub, jobs, active, parcels, waker } = move d
+    let _ = std.sync.Mutex.into_inner(move hub)
+    jobs.release()
+    for item in move std.sync.Mutex.into_inner(move active) { release_active(move item) }
+    parcels.release()
+    if move waker is .Some(w) { w.release() }
+}
+
+/// Changes the state and hands out what came of it. The channels are unbounded, so nothing waits here.
+priv fn change_hub(d: Desk, change: (mut Hub) -> ()) {
+    d.hub.with { mut h =>
+        change(mut h)
+        for p in std.mem.take(mut h.parcels) { let _ = d.parcels.try_send(p.clone()) }
+        for s in std.mem.take(mut h.stops) { interrupt(d, s) }
+        for j in std.mem.take(mut h.jobs) { let _ = d.jobs.try_send(j.clone()) }
+    }
+    if d.waker is .Some(w) { w.wake() }
+}
+
+/// Runs calls until their channel closes, or the run around them is cancelled.
+priv fn run_jobs(d: Desk, inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { loom.System, Worker, std.tasks.Tasks } {
+    if Worker.concurrent() { return concurrent_jobs(d, context_of(inv)) }
+    drain(d) { job =>
+        let events = std.sync.Channel.new<CallEvent>(1)
+        let answer = dispatch_job(d, job, events) { serial_reply(d, job, invoke) }
+        events.release()
+        complete(d, job.number, answer)
+    }
+}
+
+/// Keep the loop on the serving task. Only the watcher and progress relay cross into workers.
+priv fn drain(d: Desk, run: Job -> ()) {
+    let next: Option<Job> = try d.jobs.recv()
+    while next is .Some(job) {
+        run(job)
+        next = try d.jobs.recv()
+    }
+}
+
+/// Serial calls use the application's own layers and its existing progress channel.
+priv fn serial_reply(d: Desk, job: Job, invoke: loom.Call -> loom.Reply) -> loom.Reply needs { loom.Out, std.tasks.Tasks } {
+    let c = call_of(job)
+    if !job.watched { return invoke(c).clone() }
+    loom.Out.watch(true)
+    scope {
+        let relay = fork { pass_progress(d, job.number) }
+        let reply = invoke(c).clone()
+        loom.Out.watch(false)
+        relay.join_ok()
+        reply
+    }
+}
+
+priv fn pass_progress(d: Desk, job: u64) needs { loom.Out } {
+    while loom.Out.next_progress() is .Some(p) { change_hub(d) { mut h => let _ = note_progress(mut h, job, progress_text(p)) } }
+}
+
+priv fn progress_text(p: loom.Progress) -> str {
+    let parts: Vec<str> = []
+    if !p.label.is_empty() { parts.push(p.label.clone()) }
+    if p.completed is .Some(n) { parts.push(if p.total is .Some(t) { "${number_text(n)}/${number_text(t)}" } else { number_text(n) }) }
+    parts.push(match p.state { .Started => "(started)", .Updated => "(updated)", .Ended => "(ended)", .Failed => "(failed)", .Skipped => "(skipped)", .Warned => "(warned)", .Cancelled => "(cancelled)" })
+    std.text.join(parts, " ")
+}
+
+/// A number as JavaScript's `String` writes it.
+priv fn number_text(n: f64) -> str {
+    if n != n { return "NaN" }
+    if n - n != 0.0 { return if n < 0.0 { "-Infinity" } else { "Infinity" } }
+    loom.views.stringify(std.json.Value.from_f64(n))
+}
+
+priv fn call_of(job: Job) -> loom.Call {
+    let arguments = std.json.object()
+    let options = std.json.object()
+    if job.arguments is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if job.tool.arguments.contains(keys.get(i)) { arguments.push(keys.get(i), values.get(i)) } else { options.push(keys.get(i), values.get(i)) }
+        }
+    }
+    loom.Call {
+        path: job.tool.path.clone(), arguments: arguments.finish(), options: options.finish()
+        exclude: job.tool.exclude.clone(), caller_input: job.tool.caller_input.clone(), view: job.tool.view.clone()
+    }
+}
+
+/// A view's promise of JSON is its author's, so output that does not parse is text alone.
+priv fn answer_of(t: Tool, r: loom.Reply) -> Answer {
+    let structured: Option<std.json.Value> = .None
+    if r.failure is .Some(f) {
+        let form = std.json.object()
+        form.push("code", text_value(f.code))
+        form.push("exitCode", count_value(f.exit.to_u64()))
+        form.push("message", text_value(f.message))
+        form.push("hints", list_value([text_value(h) for h in f.hints]))
+        let whole = std.json.object()
+        whole.push("exitCode", count_value(f.exit.to_u64()))
+        whole.push("failure", form.finish())
+        structured = .Some(whole.finish())
+    } else if t.structured { structured = try std.json.Value.parse(r.out) }
+    Answer { output: r.out.clone(), messages: r.err.clone(), structured, failed: r.failure.is_some() }
+}
+
+// ── Over stdin and stdout ───────────────────────────────────────────────────────────────────
+
+/// Serves one client until stdin ends. The calls still running then stop and answer nothing.
+priv fn serve_stdio(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) needs { Worker, loom.System, std.tasks.Tasks } fails { loom.Failure } {
+    let hub = hub_of(inv.graph)
+    let link = add_link(mut hub)
+    let d = open_desk(move hub, .None)
+    scope {
+        let writer = fork { write_lines(d) }
+        let reader = fork { read_lines(d, link) }
+        run_jobs(d, inv, invoke)
+        change_hub(d) { mut h => end_all(mut h) }
+        d.parcels.close()
+        writer.join_ok()
+        reader.join_ok()
+        // A cancelled run ends its writer early, and a client is still told that its subscriptions end.
+        let _ = write_waiting(d)
+    }
+    close_desk(move d)
+    if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() }
+}
+
+priv fn write_lines(d: Desk) needs { std.sys.Stdio } {
+    loop {
+        let p = d.parcels.recv() catch { std.sync.ChannelClosed { .. } => break }
+        // A client that stopped reading gets nothing more, and the server still ends when stdin does.
+        if !write_line(p) { return }
+        continue()
+    }
+    if std.tasks.scope_cancelled() {
+        // The main task may still be joining workers. Close subscriptions while stdout is open.
+        change_hub(d) { mut h => silence(mut h); end_all(mut h) }
+        let _ = write_waiting(d)
+    }
+}
+
+priv fn write_waiting(d: Desk) -> bool needs { std.sys.Stdio } {
+    while d.parcels.try_recv() is .Ok(p) { if !write_line(p) { return false } }
+    true
+}
+
+priv fn write_line(p: Parcel) -> bool needs { std.sys.Stdio } {
+    p.text.is_empty() || (try std.sys.Stdio.write_out_no_sigpipe("${p.text}\n")).is_ok()
+}
+
+priv fn read_lines(d: Desk, link: u64) needs { std.sys.Stdio } {
+    let held: Lines = Lines {}
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk) ?? 0
+        if n == 0 { break }
+        for line in split_lines(mut held, chunk.view_of()) { take_line(d, link, line) }
+        continue()
+    }
+    for line in last_line(mut held) { take_line(d, link, line) }
+    change_hub(d) { mut h => abort_all(mut h) }
+    d.jobs.close()
+}
+
+priv fn take_line(d: Desk, link: u64, line: str) { change_hub(d) { mut h => if link_at(h, link) is .Some(at) { receive_line(mut h, at, line) } } }
+
+/// Splits what stdin gives into lines. A blank one carries no message, and the byte-order mark a stream
+/// may open with is no part of the first.
+priv struct Lines { rest: Vec<u8> = [], started: bool = false }
+
+priv fn split_lines(mut l: Lines, bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != '\n' { continue }
+        l.rest.push_bytes(bytes[start..i])
+        l.take(mut out)
+        start = i + 1
+    }
+    l.rest.push_bytes(bytes[start..bytes.len()])
+    out
+}
+
+priv fn Lines.take(mut l: Lines, mut out: Vec<str>) {
+    let line = std.mem.take(mut l.rest)
+    let from: u64 = if !l.started && line.len() >= 3 && line[0] == 0xef && line[1] == 0xbb && line[2] == 0xbf { 3 } else { 0 }
+    l.started = true
+    let body = line.view_of()[from..line.len()]
+    if body.any({ b => b != ' ' && b != '\t' && b != '\r' }) { out.push(std.text.from_utf8_lossy(body)) }
+}
+
+priv fn last_line(mut l: Lines) -> Vec<str> {
+    let out: Vec<str> = []
+    l.take(mut out)
+    out
+}

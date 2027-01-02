@@ -1,0 +1,294 @@
+/// Dates, times of day, and the two together, in ISO form or in layouts an author lists.
+namespace loom.validators
+
+/// The fields one match reads, zero for a field the word leaves out.
+priv struct Fields {
+    year: u64 = 0
+    month: u64 = 0
+    day: u64 = 0
+    hour: u64 = 0
+    minute: u64 = 0
+    second: u64 = 0
+    /// Milliseconds, cut and not rounded from a longer fraction.
+    fraction: u64 = 0
+    /// Whether a 12-hour clock reads after noon; `.None` on a 24-hour clock.
+    afternoon: Option<bool> = .None
+    /// Seconds east of UTC, or `.None` when the word names no offset.
+    offset: Option<i64> = .None
+}
+
+/// A real day of the proleptic Gregorian calendar, years 0000 through 9999. [[date]] takes layouts.
+@derive(Copy, std.Eq, std.Ord, std.Show)
+pub struct Date { pub date: std.time.Date }
+
+/// The day as `YYYY-MM-DD`, whichever form the word took.
+pub fn Date.text(d: Date) -> str { std.time.format_date(d.date) }
+
+impl loom.Value for Date {
+    fn read(word: str) -> Date fails { loom.Issues } {
+        let read: Option<std.time.Date> = try std.time.parse_date(word)
+        let .Some(date) = read else {
+            fail loom.Issues.of(EXPECTED_DATE.say())
+        }
+        Date { date }
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""format":"date""#) }
+}
+
+/// Reads a date as `YYYY-MM-DD` or in the first of `layouts` that reads it, such as `"%d/%m/%Y"`.
+pub fn date(word: str, layouts: [str]) -> Date fails { loom.Issues } {
+    assert layouts_fault(.Date, layouts).is_none()
+    let plain: Option<std.time.Date> = try std.time.parse_date(word)
+    if plain is .Some(date) { return Date { date } }
+    for i in 0..layouts.len() {
+        if match_layout(word, layouts[i]) is .Some(f) && day_of(f) is .Some(date) { return Date { date } }
+    }
+    fail loom.Issues.of(EXPECTED_DATE_LAYOUTS.say().with("forms", listing(forms(.Date, layouts))))
+}
+
+pub fn date_schema(layouts: [str]) -> Option<std.json.Value> {
+    assert layouts_fault(.Date, layouts).is_none()
+    layouts_schema(r#"{"format":"date"}"#, layouts)
+}
+
+priv fn day_of(f: Fields) -> Option<std.time.Date> {
+    let month: std.time.Month = std.time.Month.check(f.month.to_u8())?
+    let day: std.time.Day = std.time.Day.check(f.day.to_u8())?
+    try std.time.date(f.year.to_i32(), month, day)
+}
+
+/// A time of day to the millisecond. [[time]] takes bounds and layouts.
+@derive(Copy, std.Eq, std.Ord, std.Show)
+pub struct Time {
+    /// Milliseconds since midnight, the unit of [[Duration]].
+    pub milliseconds: u64
+}
+
+/// The time as `hh:mm`, with its seconds and milliseconds when they are not zero.
+pub fn Time.text(t: Time) -> str {
+    let out: str = "${two(t.milliseconds / HOUR)}:${two(t.milliseconds % HOUR / MINUTE)}"
+    let second: u64 = t.milliseconds % MINUTE / SECOND
+    let fraction: u64 = t.milliseconds % SECOND
+    if second == 0 && fraction == 0 { return out }
+    out.push(":${two(second)}")
+    if fraction == 0 { return out }
+    out.push(".${fraction / 100}")
+    if fraction % 100 > 0 { out.push("${fraction / 10 % 10}") }
+    if fraction % 10 > 0 { out.push("${fraction % 10}") }
+    out
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+impl loom.Value for Time {
+    fn read(word: str) -> Time fails { loom.Issues } { time(word, Bounds {}, [])? }
+    fn schema() -> Option<std.json.Value> { string_schema(pattern_member(TIME_PATTERN)) }
+}
+
+priv const TIME_PATTERN: str = r"^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?$"
+
+/// Whether each bound is itself a time in the default form, and the two are in order. [[time]]
+/// requires it.
+pub fn time_bounds_valid(bounds: Bounds<str>) -> bool {
+    let read: Bounds<u64> = time_bounds(bounds)
+    read.min.is_some() == bounds.min.is_some() && read.max.is_some() == bounds.max.is_some() && read.ordered()
+}
+
+priv fn time_bounds(bounds: Bounds<str>) -> Bounds<u64> {
+    Bounds {
+        min: if bounds.min is .Some(lo) { read_time(lo) } else { .None },
+        max: if bounds.max is .Some(hi) { read_time(hi) } else { .None },
+    }
+}
+
+priv const TIMES: Bounded = Bounded { plain: EXPECTED_TIME, min: EXPECTED_TIME_MIN, max: EXPECTED_TIME_MAX, range: EXPECTED_TIME_RANGE }
+
+/// Reads a time of day as `hh:mm`, with optional seconds and fraction, or in the first of `layouts`
+/// that reads it, such as `"%I:%M%p"`. `bounds` are written in the default form.
+pub fn time(word: str, bounds: Bounds<str>, layouts: [str]) -> Time fails { loom.Issues } {
+    assert time_bounds_valid(bounds)
+    assert layouts.len() == 0 || layouts_fault(.Time, layouts).is_none()
+    let limits: Bounds<u64> = time_bounds(bounds)
+    let found: Option<u64> = read_time(word)
+    for i in 0..layouts.len() {
+        if found.is_some() { break }
+        if match_layout(word, layouts[i]) is .Some(f) { found = clock_of(f) }
+    }
+    if found is .Some(milliseconds) && within(limits, milliseconds) { return Time { milliseconds } }
+    let min: Option<str> = if limits.min is .Some(lo) { .Some(Time { milliseconds: lo }.text()) } else { .None }
+    let max: Option<str> = if limits.max is .Some(hi) { .Some(Time { milliseconds: hi }.text()) } else { .None }
+    if layouts.len() > 0 && min.is_none() && max.is_none() {
+        fail loom.Issues.of(EXPECTED_TIME_LAYOUTS.say().with("forms", listing(forms(.Time, layouts))))
+    }
+    fail outside(TIMES, min, max)
+}
+
+/// The bounds are not stated, because a pattern cannot carry them.
+pub fn time_schema(layouts: [str]) -> Option<std.json.Value> {
+    assert layouts.len() == 0 || layouts_fault(.Time, layouts).is_none()
+    if layouts.len() == 0 { return string_schema(pattern_member(TIME_PATTERN)) }
+    layouts_schema("{${pattern_member(TIME_PATTERN)}}", layouts)
+}
+
+priv fn read_time(word: str) -> Option<u64> {
+    let f: Fields = Fields {}
+    if read_clock(word, 0, mut f) != .Some(word.len()) { return .None }
+    clock_of(f)
+}
+
+/// Milliseconds since midnight, or `.None` when a field is out of range.
+priv fn clock_of(f: Fields) -> Option<u64> {
+    let hour: u64 = f.hour
+    if f.afternoon is .Some(pm) {
+        if hour < 1 || hour > 12 { return .None }
+        hour = hour % 12 + (if pm { 12 } else { 0 })
+    }
+    if hour > 23 || f.minute > 59 || f.second > 59 { return .None }
+    .Some(hour * HOUR + f.minute * MINUTE + f.second * SECOND + f.fraction)
+}
+
+/// Reads `hh:mm`, optional `:ss` and an optional fraction at `from`, and answers where they end.
+priv fn read_clock(b: [u8], from: u64, mut f: Fields) -> Option<u64> {
+    f.hour = digits_at(b, from, 2)?
+    if !byte_at(b, from + 2, ':') { return .None }
+    f.minute = digits_at(b, from + 3, 2)?
+    let end: u64 = from + 5
+    if !byte_at(b, end, ':') { return .Some(end) }
+    f.second = digits_at(b, end + 1, 2)?
+    end += 3
+    if !byte_at(b, end, '.') { return .Some(end) }
+    let stop: u64 = skip_digits(b, end + 1)
+    if stop == end + 1 { return .None }
+    for i in 1..4 {
+        let digit: u64 = if end + i < stop { (b[end + i] - '0').to_u64() } else { 0 }
+        f.fraction = f.fraction * 10 + digit
+    }
+    .Some(stop)
+}
+
+priv fn byte_at(b: [u8], at: u64, want: u8) -> bool { at < b.len() && b[at] == want }
+
+/// The number exactly `count` digits spell at `at`. `count` is four at most.
+priv fn digits_at(b: [u8], at: u64, count: u64) -> Option<u64> {
+    if at > b.len() || b.len() - at < count { return .None }
+    let n: u64 = 0
+    for i in at..at + count {
+        if !is_digit(b[i]) { return .None }
+        n = n * 10 + (b[i] - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// A date and a time of day, with the offset from UTC when the word names one. [[date_time]] takes
+/// layouts.
+///
+/// A word with no offset names an instant only in some time zone, which reading cannot ask the host
+/// for, so [[DateTime.instant_in]] takes the zone once the word is read.
+@derive(Copy, std.Eq, std.Show)
+pub struct DateTime {
+    pub date: std.time.Date
+    pub time: Time
+    /// Seconds east of UTC.
+    pub offset: Option<i64>
+}
+
+/// The instant in milliseconds since 1970-01-01T00:00:00Z, or `.None` when the word names no offset.
+pub fn DateTime.instant(d: DateTime) -> Option<i64> {
+    if d.offset is .Some(east) { .Some(d.wall() - east * 1000) } else { .None }
+}
+
+/// The instant in milliseconds since 1970-01-01T00:00:00Z, read in a zone when the word names no
+/// offset. `offset_at` answers the zone's seconds east of UTC at a Unix time in seconds.
+///
+/// A time a clock change skips moves forward by the length of the gap, and one it repeats takes the
+/// earlier instant.
+pub fn DateTime.instant_in(d: DateTime, offset_at: |i64| -> i64) -> i64 {
+    if d.instant() is .Some(at) { return at }
+    let wall: i64 = d.wall()
+    let seconds: i64 = days(d.date) * 86_400 + (d.time.milliseconds / 1000).to_i64()
+    // No offset reaches a day, so these two are on either side of a change near the wall time.
+    let before: i64 = offset_at(seconds - 86_400)
+    let after: i64 = offset_at(seconds + 86_400)
+    let unchanged: bool = offset_at(seconds - before) == before
+    if !unchanged && offset_at(seconds - after) == after { return wall - after * 1000 }
+    wall - before * 1000
+}
+
+priv fn days(d: std.time.Date) -> i64 { std.time.days_from_civil(d) }
+
+/// The date and time as if they were in UTC.
+priv fn DateTime.wall(d: DateTime) -> i64 { days(d.date) * 86_400_000 + d.time.milliseconds.to_i64() }
+
+impl loom.Value for DateTime {
+    fn read(word: str) -> DateTime fails { loom.Issues } {
+        if read_date_time(word) is .Some(d) { return d }
+        fail loom.Issues.of(EXPECTED_DATE_TIME.say())
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(pattern_member(DATE_TIME_PATTERN)) }
+}
+
+priv const DATE_TIME_PATTERN: str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:[Zz]|[+-][0-9]{2}(?::?[0-9]{2})?)?$"
+
+/// Reads an ISO 8601 or RFC 3339 date and time, or one in the first of `layouts` that reads it, such
+/// as `"%d/%m/%Y %H:%M"`.
+pub fn date_time(word: str, layouts: [str]) -> DateTime fails { loom.Issues } {
+    assert layouts_fault(.DateTime, layouts).is_none()
+    if read_date_time(word) is .Some(d) { return d }
+    for i in 0..layouts.len() {
+        if match_layout(word, layouts[i]) is .Some(f) && date_time_of(f) is .Some(d) { return d }
+    }
+    fail loom.Issues.of(EXPECTED_DATE_TIME_LAYOUTS.say().with("forms", listing(forms(.DateTime, layouts))))
+}
+
+pub fn date_time_schema(layouts: [str]) -> Option<std.json.Value> {
+    assert layouts_fault(.DateTime, layouts).is_none()
+    layouts_schema("{${pattern_member(DATE_TIME_PATTERN)}}", layouts)
+}
+
+/// `std.time.parse_rfc3339` needs an offset and stops at the year 2262, so the form is read here.
+priv fn read_date_time(word: str) -> Option<DateTime> {
+    let b: [u8] = word
+    let f: Fields = Fields {}
+    f.year = digits_at(b, 0, 4)?
+    f.month = digits_at(b, 5, 2)?
+    f.day = digits_at(b, 8, 2)?
+    if !byte_at(b, 4, '-') || !byte_at(b, 7, '-') { return .None }
+    if !byte_at(b, 10, 'T') && !byte_at(b, 10, 't') && !byte_at(b, 10, ' ') { return .None }
+    let end: u64 = read_clock(b, 11, mut f)?
+    if end < b.len() {
+        let (offset, stop) = offset_at_end(b, end)?
+        if stop != b.len() { return .None }
+        f.offset = .Some(offset)
+    }
+    date_time_of(f)
+}
+
+priv fn date_time_of(f: Fields) -> Option<DateTime> {
+    let date: std.time.Date = day_of(f)?
+    let milliseconds: u64 = clock_of(f)?
+    if f.offset is .Some(o) && o == BAD_OFFSET { return .None }
+    .Some(DateTime { date, time: Time { milliseconds }, offset: f.offset })
+}
+
+/// An offset whose hour or minute is out of range. It matches its layout, and then the whole word is
+/// refused, as any other field out of range is.
+priv const BAD_OFFSET: i64 = 1_000_000
+
+/// The longest offset at `at` and where it ends: `Z`, or a sign and `hh`, `hhmm` or `hh:mm`.
+priv fn offset_at_end(b: [u8], at: u64) -> Option<(i64, u64)> {
+    for length in [6u64, 5, 3, 1] { if offset_of(b, at, length) is .Some(o) { return .Some((o, at + length)) } }
+    .None
+}
+
+/// The offset that exactly `length` bytes at `at` spell.
+priv fn offset_of(b: [u8], at: u64, length: u64) -> Option<i64> {
+    if at > b.len() || b.len() - at < length { return .None }
+    if length == 1 { return if b[at] == 'Z' || b[at] == 'z' { .Some(0) } else { .None } }
+    if b[at] != '+' && b[at] != '-' { return .None }
+    if length == 6 && b[at + 3] != ':' { return .None }
+    let hours: u64 = digits_at(b, at + 1, 2)?
+    let minutes: u64 = if length == 3 { 0 } else { digits_at(b, at + length - 2, 2)? }
+    if hours > 23 || minutes > 59 { return .Some(BAD_OFFSET) }
+    let east: i64 = (hours * 3600 + minutes * 60).to_i64()
+    .Some(if b[at] == '-' { 0 - east } else { east })
+}

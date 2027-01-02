@@ -1,0 +1,95 @@
+/// The rows the Commands report.
+namespace loom.agent_hooks
+
+/// What a run did to one entry.
+@derive(Copy, std.Eq, std.Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum ChangeKind {
+    Added
+    /// Written in place of the one an earlier install added.
+    Replaced
+    Unchanged
+    /// Already there, and the operator's own.
+    Found
+    /// Left as the operator changed it.
+    Kept
+    Removed
+    /// No longer in the file.
+    Gone
+}
+
+/// One row of `hooks install` or `hooks uninstall`.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Change {
+    pub agent: AgentName
+    pub event: Event
+    @std.Json(omit_empty) pub matcher: Option<str>
+    /// This version's commands, or the recorded entry's for `kept`, `removed` and `gone`.
+    pub commands: Vec<str>
+    /// The file the run read or changed for the entry.
+    pub file: str
+    pub change: ChangeKind
+}
+
+/// One row of `hooks status`: one entry at one agent.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Status {
+    pub agent: AgentName
+    pub event: Event
+    @std.Json(omit_empty) pub matcher: Option<str>
+    /// Each command of the entry, as this version writes it.
+    pub commands: Vec<str>
+    pub state: State
+    /// The agent's file as configured, before any link is resolved.
+    pub file: str
+    /// What the operator can do about the state, and what the agent needs before it runs the hook.
+    pub notes: Vec<str>
+}
+
+priv fn change_of(agent: AgentName, e: HookEntry, file: str, change: ChangeKind) -> Change {
+    Change { agent, event: e.event, matcher: e.matcher.clone(), commands: e.commands.clone(), file: file.clone(), change }
+}
+
+priv fn shown_change(name: str, c: Change, left: bool) -> loom.Written<Change> { loom.Written { text: "${change_line(name, c, left)}\n", data: c.clone() } }
+
+/// The row of an entry this version writes, by what was done to it.
+priv fn declared_row(name: str, agent: Agent, d: Declared, done: loom.installation.EntryChange) -> loom.Written<Change> {
+    let kind: ChangeKind = match done {
+        .Replaced => .Replaced
+        .Unchanged => .Unchanged
+        .Present => .Found
+        .Held => .Kept
+        _ => .Added
+    }
+    let entry = if kind == .Kept && d.recorded is .Some(r) { r.entry.clone() } else { d.entry.clone() }
+    shown_change(name, change_of(agent.name, entry, agent.file, kind), false)
+}
+
+/// The row of a recorded entry a run removes, leaves in place, or finds gone.
+priv fn unwritten_row(name: str, agent: AgentName, r: RecordedEntry, outcomes: Vec<loom.installation.EntryOutcome>) -> loom.Written<Change> {
+    let kind: ChangeKind = .Gone
+    for o in outcomes {
+        if !loom.installation.same_entry(o.entry, r.recorded) { continue }
+        kind = match o.change { .Removed => .Removed, .Released => .Kept, _ => .Gone }
+        break
+    }
+    shown_change(name, change_of(agent, r.entry, r.recorded.path, kind), true)
+}
+
+/// A status block: a headline and its padded rows, a blank line before each but the first.
+priv fn status_block(s: Status, first: bool) -> str {
+    let rows: Vec<(str, str)> = [("file", loom.shown(s.file))]
+    for c in s.commands { rows.push(("command", loom.shown(c))) }
+    for n in s.notes { rows.push(("note", loom.shown(n))) }
+    "${if first { "" } else { "\n" }}${entry_name(s.event, s.matcher)} for ${s.agent.text()}: ${s.state.text()}\n${loom.views.aligned_rows(rows)}"
+}
+
+/// What the operator can do about an entry's state, and what Codex needs before it runs the hook.
+priv fn notes_of(t: Task, agent: AgentName, d: Declared) -> Vec<str> {
+    let out: Vec<str> = []
+    if d.state == .Current {
+        if d.recorded is .None { out.push(unrecorded_note(t.name)) }
+    } else if t.can_type_option { out.push(step_note(t.name, agent, d.state, t.option)) }
+    if agent == .Codex && d.state != .Missing { out.push(REVIEW_NOTE.clone()) }
+    out
+}

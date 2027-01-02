@@ -1,0 +1,302 @@
+/// What the library reads on disk and the writes it makes there.
+///
+/// Every write is flushed before the step that relies on it, which the Rust port leaves to the
+/// system: a run survives a power cut here as well as a kill. `std.sys.Fs.write_atomic` does not
+/// flush, and it and `std.sys.Fs.write_durable` name their staging file so that no recovery of this
+/// library or of the reference's would find it, so the staged write is written out here.
+namespace loom.installation
+
+/// The bits of a mode that are permissions.
+pub const PERMISSION_BITS: u32 = 0o7777
+
+/// What a file, and a folder, are created with before the umask when the caller names no mode.
+priv const FILE_MODE: u32 = 0o666
+priv const FOLDER_MODE: u32 = 0o777
+
+priv const STAGING: str = ".loom-staging"
+priv const RETIRED: str = ".loom-retired"
+
+/// What a path holds, read without following a link.
+@derive(std.Eq, std.Show)
+pub enum Observed {
+    Absent
+    /// `digest` is `sha256:` and 64 lowercase hexadecimal digits; `mode` the permission bits.
+    File { digest: str, mode: u32 }
+    Link
+    Directory
+    /// A pipe, a socket or a device.
+    Special
+}
+
+/// The digest of some bytes, as a record spells it.
+pub fn digest_of(content: [u8]) -> str { "sha256:${std.enc.hex_str(std.crypto.sha256(content))}" }
+
+pub fn observe(path: str) -> Observed needs { std.sys.Fs } fails { Error } {
+    let .Some(st) = present(path, path)? else { return .Absent }
+    match st.kind {
+        .Symlink => .Link
+        .Dir => .Directory
+        .File => {
+            let content = std.sys.Fs.read(path) catch { e => fail read_failure(path, e) }
+            .File { digest: digest_of(content), mode: st.mode.to_u32() & PERMISSION_BITS }
+        }
+        .Other => .Special
+    }
+}
+
+/// The folder above `path`, and `path` itself for the root.
+priv fn parent_of(path: str) -> str { std.path.parent_in(std.path.host_flavor(), path) ?? path.clone() }
+
+priv fn name_of(path: str) -> str { std.path.file_name_in(std.path.host_flavor(), path) ?? "" }
+
+/// A name beside `path` that recovery knows, `.<name>.<16 hex><suffix>`, unique to the attempt. The
+/// digits come from the system's random source. A virtual file system answers a constant there, so
+/// the name is also one nothing holds.
+priv fn marked_path(path: str, suffix: str) -> str needs { std.sys.Fs } fails { Error } {
+    let name = name_of(path)
+    let (_pid, seed) = std.sys.Fs.temp_seed(name)
+    loop (n: u64 = seed) {
+        let digits = std.enc.hex_str([(n >> (56 - 8 * i)).to_u8() for i in 0..8])
+        let marked = std.path.join(parent_of(path), ".$name.$digits$suffix")
+        if lstat(marked)? is .None { return marked }
+        continue(n.wrapping_add(1))
+    }
+}
+
+/// Whether `entry` is a marked name of `name` alone.
+priv fn is_marked(entry: str, name: str, suffix: str) -> bool {
+    let lead = ".$name."
+    if !entry.starts_with(lead) || !entry.ends_with(suffix) { return false }
+    if entry.len() != lead.len() + 16 + suffix.len() { return false }
+    for i in lead.len()..lead.len() + 16 {
+        let b = entry.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// The names in a folder, none when it is gone.
+priv fn entries_of(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    match (try std.sys.Fs.list(folder)) {
+        .Ok(found) => [e.name.clone() for e in found]
+        .Err(e) => if e.kind is .NotFound { [] } else { fail read_failure(folder, e) }
+    }
+}
+
+priv fn staging_files(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let folder = parent_of(path)
+    let name = name_of(path)
+    [std.path.join(folder, e) for e in entries_of(folder)? if is_marked(e, name, STAGING)]
+}
+
+/// Removes each staging file a stopped run left beside `path`, and nothing else there. One its folder
+/// refuses to give up fails naming `path`, the file the operator knows.
+pub fn remove_staging_files(path: str) needs { std.sys.Fs, std.Log } fails { Error } {
+    for staging in staging_files(path)? {
+        let gone = remove_file(staging) catch { e => fail write_failure(path, e) }
+        if gone { removed(staging) }
+    }
+}
+
+priv fn written(path: str) needs { std.Log } { std.Log.info("File written.", [.Str("path", path)]) }
+
+priv fn removed(path: str) needs { std.Log } { std.Log.info("File removed.", [.Str("path", path)]) }
+
+priv fn io(e: std.sys.IoError) -> Error { .Io { error: e.clone() } }
+
+/// Flushes the names in a folder, so a create, a rename or a removal there survives a power cut. A
+/// folder that cannot be opened for reading, and a file system that cannot flush one, take the
+/// change all the same, as the reference does, and are left to the system.
+priv fn flush_names(folder: str) needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder)) catch {
+        e => {
+            let passes = is_denied(e.kind) || is_missing(e.kind) || e.kind is .Invalid
+                || (e.kind is .Other { code } && (code == std.os.ENOTSUP || code == std.os.ENOSYS))
+            if !passes { fail io(e) }
+        }
+    }
+}
+
+/// Gives an open file its permission bits whatever the umask. A virtual file system has none.
+priv fn set_mode(fd: std.os.Fd, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.native_fd(fd) is .None { return }
+    std.sys.set_file_mode(fd, mode)?
+}
+
+priv fn fill(fd: std.os.Fd, content: [u8], mode: Option<u32>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_all(fd, content)?
+    if mode is .Some(m) { set_mode(fd, m)? }
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Writes `content` to a new staging file beside `path` and flushes it. A failed write removes it.
+priv fn stage(path: str, content: [u8], mode: Option<u32>) -> str needs { std.sys.Fs } fails { Error } {
+    let staging = marked_path(path, STAGING)?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(staging), .CreateNew, mode ?? FILE_MODE) catch { e => fail io(e) }
+    let filled = try fill(fd, content, mode)
+    let closed = try std.sys.Fs.close(move fd)
+    if filled is .Err(e) { fail dropped(staging, io(e)) }
+    if closed is .Err(e) { fail dropped(staging, io(e)) }
+    staging
+}
+
+/// Removes a staging file this run will not publish, and answers the failure to report. A file that
+/// stays is the next recovery's.
+priv fn dropped(staging: str, e: Error) -> Error needs { std.sys.Fs } {
+    std.sys.Fs.remove(staging) ?? ()
+    e.clone()
+}
+
+/// A fresh name beside the folder at `path` to build that folder under. [[remove_folder_leftovers]]
+/// removes what a stopped run left there.
+pub fn staging_path(path: str) -> str needs { std.sys.Fs } fails { Error } { marked_path(path, STAGING)? }
+
+/// Moves a folder built under [[staging_path]] to `path`, which holds nothing. A failure removes it.
+pub fn publish_folder(staging: str, path: str) needs { std.sys.Fs } fails { Error } {
+    let moved = try {
+        if exists(path)? { fail .Io { error: std.sys.io(.Exists, path) } }
+        std.sys.Fs.rename(staging, path) catch { e => fail io(e) }
+    }
+    if moved is .Err(e) {
+        // The move's own failure is the one to report.
+        std.sys.Fs.remove_tree(staging) ?? ()
+        fail e.clone()
+    }
+    flush_names(parent_of(path))?
+}
+
+/// Moves a staged file into place.
+priv fn publish(staging: str, path: str) needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.rename(staging, path) catch { e => fail dropped(staging, io(e)) }
+    flush_names(parent_of(path))?
+}
+
+/// Replaces the file at `path` whole. GUARANTEE: a reader, another run and a run after a kill or a
+/// power cut find the old bytes or the new ones, never part of either; when this returns, the new
+/// ones are on disk. `mode` holds whatever the umask.
+pub fn replace_file(path: str, content: [u8], mode: Option<u32> = .None) needs { std.sys.Fs } fails { Error } {
+    publish(stage(path, content, mode)?, path)?
+}
+
+/// [[replace_file]] for a run that may be cancelled until the last moment: nothing has changed at
+/// `path` when it fails with `.Cancelled`.
+pub fn replace_file_unless_cancelled(path: str, content: [u8], mode: Option<u32> = .None) needs { std.sys.Fs } fails { Error } {
+    let staging = stage(path, content, mode)?
+    stop_if_cancelled() catch { e => fail dropped(staging, e) }
+    publish(staging, path)?
+}
+
+/// Fails once the task scope the run is in was cancelled.
+priv fn stop_if_cancelled() fails { Error } { if std.tasks.scope_cancelled() { fail .Cancelled } }
+
+/// Adds `bytes` at the end of the file `path` names through any link, in place. GUARANTEE: two runs
+/// that append at once both land whole, because the system places each write at the end.
+priv fn append(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, FILE_MODE) catch { e => fail io(e) }
+    let filled = try fill(fd, bytes, .None)
+    let closed = try std.sys.Fs.close(move fd)
+    if filled is .Err(e) { fail io(e) }
+    if closed is .Err(e) { fail io(e) }
+}
+
+/// Creates `path` holding `bytes`, or answers `false` when something is there already. The bytes
+/// are appended, so a line another run adds to the new file first stays whole before them.
+pub fn create_new(path: str, bytes: [u8], mode: u32) -> bool needs { std.sys.Fs } fails { Error } {
+    let fd = match move (try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)) {
+        .Ok(fd) => fd
+        .Err(e) => if e.kind is .Exists { return false } else { fail io(e) }
+    }
+    let set = try set_mode(fd, mode)
+    std.sys.Fs.close_quiet(move fd)
+    if set is .Err(e) { fail io(e) }
+    append(path, bytes)?
+    flush_names(parent_of(path))?
+    true
+}
+
+/// Removes a file and answers whether it was there.
+priv fn remove_file(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    match (try std.sys.Fs.remove(path)) {
+        .Ok(_) => {
+            flush_names(parent_of(path))?
+            true
+        }
+        .Err(e) => if is_missing(e.kind) { false } else { fail io(e) }
+    }
+}
+
+/// Creates one folder, whose parent exists. `mode` bounds it from the start, so no one else writes
+/// there before [[create_directory]] widens it.
+priv fn make_directory(path: str, mode: Option<u32>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(path, mode ?? FOLDER_MODE)?
+}
+
+/// Creates one folder, whose parent exists, with the bits `mode` names whatever the umask. One
+/// another process created first keeps its own.
+pub fn create_directory(path: str, mode: Option<u32> = .None) needs { std.sys.Fs } fails { Error } {
+    make_directory(path, mode) catch { e => if e.kind is .Exists { return } else { fail io(e) } }
+    if mode is .Some(m) {
+        let fd = std.sys.Fs.open(path, .Read) catch { e => fail io(e) }
+        let set = try set_mode(fd, m)
+        std.sys.Fs.close_quiet(move fd)
+        if set is .Err(e) { fail io(e) }
+    }
+    flush_names(parent_of(path))?
+}
+
+/// Removes a folder when it is empty. One that holds anything, or is gone, stays as it is.
+pub fn remove_empty_directory(path: str) needs { std.sys.Fs } fails { Error } {
+    if !is_dir(path)? { return }
+    std.sys.Fs.remove(path) catch { e => if e.kind is .NotEmpty | .Exists | .NotFound { return } else { fail io(e) } }
+    flush_names(parent_of(path))?
+}
+
+/// The real path of `path`: its nearest ancestor that exists resolved through every link, and the
+/// parts below it as they are.
+pub fn real_path(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let below: Vec<str> = []
+    let at = path.clone()
+    loop {
+        match (try followed(at)) {
+            .Ok(.Some(_)) => {
+                let real = std.sys.Fs.resolve(at) catch { e => fail read_failure(at, e) }
+                while (try below.pop()) is .Ok(part) { real = std.path.join(real, part) }
+                return real
+            }
+            .Err(e) if !is_missing(e.kind) => fail read_failure(at, e)
+            _ => ()
+        }
+        let up = parent_of(at)
+        if up == at { fail .Io { error: std.sys.io(.NotFound, at) } }
+        below.push(name_of(at))
+        at = up
+    }
+}
+
+/// The file `path` names through every link, or `path` itself when that is nothing.
+priv fn real_file(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if (followed(path) catch { e => fail io(e) }) is .None { return path.clone() }
+    std.sys.Fs.resolve(path) catch { e => fail io(e) }
+}
+
+/// The missing folders above `path`, outermost first.
+pub fn missing_parents(path: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let missing: Vec<str> = []
+    let folder = parent_of(path)
+    while !exists(folder)? {
+        missing.push(folder.clone())
+        let up = parent_of(folder)
+        if up == folder { break }
+        folder = up
+    }
+    missing.reverse()
+    missing
+}
+
+/// The entries in order, each once.
+priv fn unique(entries: Vec<str>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for e in entries { if seen.insert(e.clone()) { out.push(e.clone()) } }
+    out
+}

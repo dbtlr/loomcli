@@ -1,0 +1,333 @@
+/// What only a real file system shows: locks between open files, permissions, links and renames.
+/// Each test works in a temporary folder of its own.
+namespace loom.installation
+
+layer RealDisk = { std.sys.SystemFs, std.sys.SystemEnv, std.Log.Null }
+
+priv fn mode_of(path: str) -> u32 needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return 0).mode.to_u32() & PERMISSION_BITS }
+
+priv fn chmod(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, mode)?
+}
+
+priv fn told(e: Error) -> str { e.failure().message }
+
+test "modes are what the plugin names, and an owned file keeps its own" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-modes")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/rc", "a\nold\n")?
+        chmod("$root/rc", 0o640)?
+        let r = Record { folder: "$root/state", plugin: "notes", modes: .Some(Modes { file: 0o664, folder: 0o775 }) }
+        let request = Install {
+            files: [File { path: "$root/share/deep/run.sh", content: bytes("x"), mode: .Some(0o777) }]
+            lines: [Line { path: "$root/rc", line: "new" }, Line { path: "$root/fresh", line: "new" }]
+            entries: [ListedEntry { entry: Entry { path: "$root/s.json", pointer: ["a"], value: json("1") } }]
+            directory_mode: .Some(0o777)
+        }
+        let _ = done(r, request)?
+        assert mode_of("$root/share/deep/run.sh") == 0o777 && mode_of("$root/share") == 0o777 && mode_of("$root/share/deep") == 0o777
+        assert mode_of("$root/state") == 0o775 && mode_of(r.path()) == 0o664
+        assert mode_of("$root/fresh") == 0o644 && mode_of("$root/s.json") == 0o600
+        let _ = undone(r, Uninstall {})?
+        assert mode_of("$root/rc") == 0o640 && text_at("$root/rc") == "a\nold\n"
+    }
+}
+
+test "a linked file is written through its link and recovery looks beside the real one" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-links")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/dot/rc", "a\n")?
+        put("$root/dot/s.json", "{}")?
+        std.sys.Fs.symlink("dot/rc", "$root/rc")?
+        std.sys.Fs.symlink("dot/s.json", "$root/s.json")?
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let entry = Entry { path: "$root/s.json", pointer: ["a"], value: json("1") }
+        let _ = done(r, Install { lines: [Line { path: "$root/rc", line: "new" }], entries: [ListedEntry { entry: entry.clone() }] })?
+        assert text_at("$root/dot/rc") == "a\nnew\n" && text_at("$root/dot/s.json") == "{\n  \"a\": [\n    1\n  ]\n}"
+        put("$root/dot/.s.json.0123456789abcdef.loom-staging", "half")?
+        put("$root/dot/.rc.0123456789abcdef.loom-staging", "half")?
+        put(r.path(), text_at(r.path()).replace("\"committed\"", "\"pending\"").replace("\"line\":\"new\"", "\"prior\":null,\"intended\":\"new\"").replace("\"value\":1", "\"prior\":null,\"intended\":1"))?
+        let _ = undone(r, Uninstall {})?
+        assert std.sys.Fs.stat("$root/rc")?.kind is .Symlink && std.sys.Fs.stat("$root/s.json")?.kind is .Symlink
+        assert text_at("$root/dot/rc") == "a\n"
+        assert entries_of("$root/dot")? == ["rc", "s.json"]
+    }
+}
+
+test "a path behind a file or a broken link fails by name and the record keeps it" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-reach")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let page = "$root/share/man/notes.1"
+        let _ = done(r, Install { files: [File { path: page.clone(), content: bytes("x") }] })?
+        let before = text_at(r.path())
+        std.sys.Fs.rename("$root/share", "$root/away")?
+        put("$root/share", "a file")?
+        let blocked = "Cannot reach $page because a file sits where one of its folders is needed. Remove or rename that file, then run the command again."
+        assert (try r.uninstall(Uninstall {})) is .Err(e) && told(e) == blocked
+        assert (try r.read()) is .Err(e) && told(e) == blocked
+        std.sys.Fs.remove("$root/share")?
+        std.sys.Fs.symlink("$root/nowhere", "$root/share")?
+        let dangling = "Cannot reach $page because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again."
+        assert (try r.uninstall(Uninstall {})) is .Err(e) && told(e) == dangling
+        assert (try r.install(Install {})) is .Err(e) && told(e) == dangling
+        assert text_at(r.path()) == before
+        // Once the folder is back, so is everything the record said.
+        std.sys.Fs.rename("$root/away", "$root/nowhere")?
+        assert undone(r, Uninstall {})?.removed == [page]
+    }
+}
+
+test "a startup file behind a broken folder link fails, and one that is only missing does not" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-target")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/dot/v1/rc", "a\n")?
+        std.sys.Fs.symlink("v1", "$root/dot/current")?
+        std.sys.Fs.symlink("dot/current/rc", "$root/rc")?
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let _ = done(r, Install { lines: [Line { path: "$root/rc", line: "new" }] })?
+        std.sys.Fs.rename("$root/dot/v1", "$root/dot/v2")?
+        assert (try r.uninstall(Uninstall {})) is .Err(e) && told(e).starts_with("Cannot reach $root/rc because one of its folders is a link")
+        std.sys.Fs.make_dir_all("$root/dot/v1")?
+        assert undone(r, Uninstall {})?.lines is .Some(l) && l.no_longer_held.len() == 1
+    }
+}
+
+test "a file that may not be read, and a folder that may not be written, fail by name" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-denied")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let page = "$root/share/notes.1"
+        let request = Install { files: [File { path: page.clone(), content: bytes("x") }] }
+        let _ = done(r, request)?
+        let next = Install { files: [File { path: page.clone(), content: bytes("y") }] }
+        let before = text_at(r.path())
+        let unwritable = "Cannot write $page because you do not have permission to write or search there. Make the location writable and searchable, then run the command again."
+        chmod("$root/share", 0o555)?
+        let install = try r.check_install(next)
+        let uninstall = try r.check_uninstall(Uninstall {})
+        let wrote = try r.install(next)
+        chmod("$root/share", 0o755)?
+        assert install is .Err(e) && told(e) == unwritable
+        assert uninstall is .Err(e) && told(e) == unwritable
+        // The write itself says the same, and the next run finishes it.
+        assert wrote is .Err(e) && told(e) == unwritable
+        assert r.has_pending()? && text_at(page) == "x"
+        put(r.path(), before)?
+        r.check_install(next)?
+        r.check_uninstall(Uninstall {})?
+        assert entries_of("$root/share")? == ["notes.1"] && text_at(r.path()) == before && entries_of("$root/state")? == ["notes.json"]
+        chmod(page, 0)?
+        let read = try r.uninstall(Uninstall {})
+        std.sys.Fs.remove(page)?
+        assert read is .Err(e) && told(e) == "Cannot read $page because you do not have permission to reach or read it. Make it readable, then run the command again."
+        // A missing folder is named by the first one a write would create.
+        chmod(root, 0o555)?
+        let fresh = try r.check_install(Install { files: [File { path: "$root/new/deep/a", content: bytes("x") }] })
+        chmod(root, 0o755)?
+        assert fresh is .Err(e) && told(e).starts_with("Cannot write $root/new because you do not have permission")
+    }
+}
+
+test "a folder that cannot be emptied fails the check before anything changes" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-empty")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let _ = done(r, guides([guide("$root/s/notes", "one")]))?
+        put("$root/s/notes/sub/mine", "x")?
+        put("$root/s/.notes.0123456789abcdef.loom-retired/left/x", "x")?
+        for closed in ["$root/s/notes/sub", "$root/s/.notes.0123456789abcdef.loom-retired/left"] {
+            chmod(closed, 0o555)?
+            let check = try r.check_install(guides([guide("$root/s/notes", "two")]))
+            chmod(closed, 0o755)?
+            assert check is .Err(e) && told(e).starts_with("Cannot write $closed because you do not have permission")
+        }
+        assert text_at("$root/s/notes/SKILL.md") == "one"
+        r.check_uninstall(Uninstall {})?
+        let _ = undone(r, Uninstall {})?
+    }
+}
+
+test "a folder another run published first stays whole on a real disk" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-race")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let path = "$root/s/notes"
+        put("$path/SKILL.md", "old")?
+        put("$root/theirs/SKILL.md", "theirs")?
+        let overtaken = "Cannot write $path because another run changed the folder at the same time. Wait for that run to finish, then run the command again."
+        let files = guide("", "new").files
+        // It takes the path between this run's two renames.
+        let late = provide { Meanwhile(.Rename { to: path.clone() }, .Move { from: "$root/theirs", to: path.clone() }) } { try write_folder(path, files) }
+        assert late is .Err(e) && told(e) == overtaken
+        assert text_at("$path/SKILL.md") == "theirs" && entries_of("$root/s")?.len() == 2
+        write_folder(path, files)?
+        assert text_at("$path/SKILL.md") == "new" && entries_of("$root/s")? == ["notes"]
+        // A link inside a folder is removed as a link.
+        put("$root/real/keep", "x")?
+        std.sys.Fs.symlink("$root/real", "$path/link")?
+        assert remove_whole(path)? && text_at("$root/real/keep") == "x" && entries_of("$root/s")?.len() == 0
+    }
+}
+
+/// Takes and ends one turn: "held" with a lock, "free" without one, or the sentence it failed with.
+priv fn turn(folder: str, plugin: str = "notes") -> Option<str> needs { std.sys.Fs, std.sys.Clock, loom.Out } {
+    match move (try take_turn(folder, plugin)) {
+        .Ok(t) => {
+            let held = exists("$folder/$plugin.lock") ?? false
+            t.end()
+            if held { .Some("held") } else { .Some("free") }
+        }
+        .Err(f) => .Some(f.message.clone())
+    }
+}
+
+layer Waiting = { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.sys.Stdio.Capture, loom.Out.Live }
+
+test "a command waits for the lock, says so once, and fails after ten seconds" {
+    provide { Waiting } {
+        let dir = std.r#test.TempDir.with_prefix("loom-lock")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = "${dir.path()}/state"
+        let first = take_turn(folder, "notes")?
+        let start = std.sys.Clock.now()
+        let said = turn(folder)
+        let waited = std.sys.Clock.now() - start
+        // Another plugin's lock is its own.
+        let other = turn(folder, "other")
+        first.end()
+        assert said == .Some("Cannot change the installed files because another command is still changing them. Wait for that command to finish, then run the command again.")
+        assert waited == 10_000_000_000 && other == .Some("held")
+        assert std.sys.Stdio.Capture.stderr_text()? == "\u{2139} Waiting for another command to finish changing the same files.\n"
+        assert entries_of(folder)?.len() == 0
+        assert turn(folder) == .Some("held")
+    }
+}
+
+test "a lock file a dead command left holds no one back" {
+    provide { Waiting } {
+        let dir = std.r#test.TempDir.with_prefix("loom-stale")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = "${dir.path()}/state"
+        put("$folder/notes.lock", "")?
+        let start = std.sys.Clock.now()
+        assert turn(folder) == .Some("held")
+        assert std.sys.Clock.now() == start && !std.sys.Fs.exists("$folder/notes.lock")?
+    }
+}
+
+test "a lock counts only on the file at its path" {
+    provide { Waiting } {
+        let dir = std.r#test.TempDir.with_prefix("loom-inode")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/notes.lock"
+        // A holder removes its file before it lets go, so the next command locks a new one, and the
+        // first one's end leaves that alone.
+        let first = take_turn(dir.path(), "notes")?
+        std.sys.Fs.remove(path) ?? ()
+        let second = take_turn(dir.path(), "notes") catch {
+            f => {
+                first.end()
+                fail f
+            }
+        }
+        first.end()
+        let kept = std.sys.Fs.exists(path) ?? false
+        second.end()
+        assert kept
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+test "a folder that refuses the lock stops no command" {
+    provide { Waiting } {
+        let dir = std.r#test.TempDir.with_prefix("loom-nolock")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        chmod(dir.path(), 0o555)?
+        let said = turn("${dir.path()}/state")
+        chmod(dir.path(), 0o755)?
+        assert said == .Some("free")
+    }
+}
+
+test "a cancelled run changes nothing" {
+    provide { RealDisk, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, std.sys.Stdio.Null, loom.Out.Live } {
+        let dir = std.r#test.TempDir.with_prefix("loom-cancel")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let r = Record { folder: "$root/state", plugin: "notes" }
+        let _ = done(r, Install { files: [File { path: "$root/a", content: bytes("one") }] })?
+        let before = text_at(r.path())
+        scope {
+            let token = std.tasks.scope_token()
+            token.cancel()
+            assert (try r.install(Install { files: [File { path: "$root/a", content: bytes("two") }] })) is .Err(.Cancelled)
+            assert (try r.uninstall(Uninstall {})) is .Err(.Cancelled)
+            assert (try replace_file_unless_cancelled("$root/a", bytes("two"))) is .Err(.Cancelled)
+        }
+        assert text_at("$root/a") == "one" && text_at(r.path()) == before
+        assert entries_of(root)? == ["a", "state"]
+    }
+}
+
+test "the record folder follows an absolute state home and else the home" {
+    assert (record_directory_in("notes", .Some("/srv/../state//"), .None, false) ?? "") == "/state/notes/installation"
+    assert (record_directory_in("notes", .None, .Some("/home/me"), false) ?? "") == "/home/me/.local/state/notes/installation"
+    assert (record_directory_in("notes", .None, .Some("/home/me"), true) ?? "") == "/home/me/Library/Application Support/notes/installation"
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "me")
+        std.sys.Env.TestControl.set("XDG_STATE_HOME", "state")
+        assert (try record_directory("notes")) is .Err(f) && f.message == "notes cannot find its installation record because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
+        std.sys.Env.TestControl.set("HOME", "/home/me")
+        std.sys.Env.TestControl.set("XDG_STATE_HOME", "/state")
+        assert (record_directory_on("notes", false) ?? "") == "/state/notes/installation"
+        assert (record_directory_on("notes", true) ?? "") == "/home/me/Library/Application Support/notes/installation"
+        std.sys.Env.TestControl.set("HOME", "me")
+        assert (try required_home("notes")) is .Err(f) && f.message == "notes cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
+        std.sys.Env.TestControl.set_bytes("HOME", b"/h\xff")?
+        assert (try required_home("notes")) is .Err(f) && f.message == "notes cannot use /h\\xFF, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again."
+    }
+    assert (try required_program("notes", [b"/b\xff"])) is .Err(f) && f.message == "notes cannot write the command that starts it, because the path of its program, /b\\xFF, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again."
+}
+
+test "a startup file may be changed when it and its folder can be written, and checking leaves nothing" {
+    provide { RealDisk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-change")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        put("$root/dot/rc", "a\n")?
+        chmod("$root/dot/rc", 0o640)?
+        std.sys.Fs.symlink("dot/rc", "$root/rc")?
+        assert may_change("$root/rc")? && may_change("$root/new/deep/rc")?
+        assert text_at("$root/dot/rc") == "a\n" && mode_of("$root/dot/rc") == 0o640 && entries_of(root)? == ["dot", "rc"] && entries_of("$root/dot")? == ["rc"]
+        // Root may write anything, so these say nothing there.
+        if std.os.current_euid() == .Some(0) { return }
+        chmod("$root/dot/rc", 0o440)?
+        let file = may_change("$root/rc")?
+        chmod("$root/dot/rc", 0o640)?
+        chmod("$root/dot", 0o555)?
+        let (linked, fresh) = (may_change("$root/rc")?, may_change("$root/dot/new/rc")?)
+        chmod("$root/dot", 0o755)?
+        assert !file && !linked && !fresh
+    }
+}
+
+test "a failure repeats a path that holds the style library's own marks as it is" {
+    let sentence = Error.Told { kind: .NotDir, sentence: path_blocked("/icon\u{e002}\u{e003}E002") }.failure().message
+    assert loom.Screens.plain().err.renderer.plain(sentence).starts_with("Cannot reach /icon\u{e002}\u{e003}E002 because")
+}

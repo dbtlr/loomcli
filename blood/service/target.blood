@@ -1,0 +1,221 @@
+/// The service a Command acts on: whose it is, where its unit and its record are, and what every
+/// Command checks before it reads or writes anything else.
+namespace loom.service
+
+@derive(Copy, std.Eq, std.Show)
+priv enum Child { Install, Uninstall, Start, Stop, Restart, Status }
+
+priv const CHILDREN: [Child; 6] = [.Install, .Uninstall, .Start, .Stop, .Restart, .Status]
+
+fn Child.word(c: Child) -> str {
+    match c { .Install => "install", .Uninstall => "uninstall", .Start => "start", .Stop => "stop", .Restart => "restart", .Status => "status" }
+}
+
+/// The manager that runs the service.
+@derive(Copy, std.Eq, std.Show)
+pub enum Manager { Systemd, Launchd }
+
+fn Manager.name(m: Manager) -> str { match m { .Systemd => "systemd", .Launchd => "launchd" } }
+
+fn Manager.unit_file(m: Manager, label: str) -> str { match m { .Systemd => "$label.service", .Launchd => "$label.plist" } }
+
+priv const ROOT: u32 = 0
+
+/// Where a system service lives on one platform.
+priv struct Places {
+    units: str
+    /// The platform's log folder, which holds one for each application.
+    logs: str
+    /// The folder of every application's record of a system service.
+    records: str
+    /// The folder a walk judges first. Those above it are taken as they are.
+    start: str
+}
+
+/// The platform's own folders, under `root` when a test gives one.
+priv fn places_of(m: Manager, root: str) -> Places {
+    let start = if root.is_empty() { "/" } else { root.clone() }
+    match m {
+        .Systemd => Places { units: "$root/etc/systemd/system", logs: "$root/var/log", records: "$root/var/lib/loomcli", start }
+        .Launchd => Places { units: "$root/Library/LaunchDaemons", logs: "$root/Library/Logs", records: "$root/Library/Application Support/loomcli", start }
+    }
+}
+
+/// How an operator types the options of a system service, as the application installed them. `.None`
+/// for one the command line cannot spell.
+priv struct Spelled { system: Vec<Option<str>>, account: Option<str> }
+
+priv struct Target {
+    /// The application's name.
+    name: str
+    label: str
+    manager: Manager
+    /// Whether it is the system's service rather than the user's.
+    system: bool
+    /// The account of a system service, when the run knows it.
+    account: Option<str>
+    /// The user this process runs as.
+    runner: u32
+    /// The user it belongs to: the runner, or the home's owner for root on macOS.
+    user: u32
+    /// The unit file.
+    path: str
+    /// The home of a user service, and empty for a system one.
+    home: str
+    record: loom.installation.Record
+    places: Places
+    /// Whether the application allows a system service.
+    allowed: bool
+    /// What the managers run in.
+    env: Vec<(str, str)>
+    spelled: Spelled
+}
+
+priv fn fatal(move message: str) -> loom.Failure { loom.Failure.fatal(message) }
+
+priv fn is_absolute(path: str) -> bool { path.starts_with("/") }
+
+priv fn folder_of(path: str) -> str { std.path.parent_in(.Posix, path) ?? path.clone() }
+
+priv fn file_name(path: str) -> str { std.path.file_name_in(.Posix, path) ?? "" }
+
+/// The option of the plugin's own Command as an operator types it.
+priv fn spelling(g: loom.Graph, child: Child, declared: str) -> Option<str> {
+    let .Some(c) = g.at([GROUP.clone(), child.word()]) else { return .None }
+    for o in c.options { if o.plugin == IDENTITY && o.declared == declared && o.cli { return .Some(o.spelling()) } }
+    .None
+}
+
+priv fn spelled_in(g: loom.Graph) -> Spelled {
+    Spelled { system: [spelling(g, c, SYSTEM) for c in CHILDREN], account: spelling(g, .Install, ACCOUNT) }
+}
+
+fn Spelled.system_of(s: Spelled, child: Child) -> Option<str> {
+    for i in 0..CHILDREN.len() { if CHILDREN[i] == child { return s.system[i].clone() } }
+    .None
+}
+
+/// A system service's Command without `sudo`, or `.None` when an operator cannot type it.
+fn Target.system_words(t: Target, child: Child, account: Option<str>) -> Option<str> {
+    let .Some(option) = t.spelled.system_of(child) else { return .None }
+    let words = "${t.name} service ${child.word()} $option"
+    if child != .Install { return .Some(words) }
+    let .Some(named) = t.spelled.account else { return .None }
+    .Some("$words $named ${account ?? "<account>"}")
+}
+
+/// A system service's Command as a sentence tells an operator to run it.
+fn Target.system_command(t: Target, child: Child, account: Option<str> = .None) -> str {
+    let .Some(words) = t.system_words(child, account) else { return "the system service ${child.word()} through the host" }
+    if child == .Status { words } else { "sudo $words" }
+}
+
+/// The Command that acts on this service.
+fn Target.command(t: Target, child: Child) -> str {
+    if t.system { t.system_command(child, t.account) } else { "${t.name} service ${child.word()}" }
+}
+
+/// The folders a system's own programs are in, ahead of the run's `PATH`.
+priv const SYSTEM_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+/// The run's environment for a program it starts. A value that is not text cannot be passed on, and
+/// of `PATH` only the folders that are text are searched.
+priv fn run_environment() -> Vec<(str, str)> needs { std.sys.Env } {
+    let out: Vec<(str, str)> = []
+    for e in std.sys.Env.vars_bytes() {
+        let name = e.key.to_str() ?? continue
+        let value = if name == "PATH" { std.text.from_utf8_lossy(e.value.view_of()) } else { e.value.to_str() ?? continue }
+        out.push((name, value))
+    }
+    out
+}
+
+priv fn value_of(env: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in env { if k == name { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn with_value(env: Vec<(str, str)>, name: str, value: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [(k.clone(), v.clone()) for (k, v) in env if k != name]
+    out.push((name.clone(), value.clone()))
+    out
+}
+
+/// The environment of a user's manager. `sudo -u` drops `XDG_RUNTIME_DIR`, which `systemctl --user`
+/// needs.
+priv fn user_environment(m: Manager, user: u32) -> Vec<(str, str)> needs { std.sys.Env } {
+    let env = run_environment()
+    if value_of(env, "PATH").is_none() { env.push(("PATH", SYSTEM_PATH.clone())) }
+    if m == .Systemd && value_of(env, "XDG_RUNTIME_DIR").is_none() { env.push(("XDG_RUNTIME_DIR", "/run/user/$user")) }
+    env
+}
+
+/// The environment root's own programs run in, where the system's copy of each is found first.
+priv fn system_environment() -> Vec<(str, str)> needs { std.sys.Env } {
+    let env = run_environment()
+    let own = value_of(env, "PATH") ?? ""
+    with_value(env, "PATH", if own.is_empty() { SYSTEM_PATH.clone() } else { "$SYSTEM_PATH:$own" })
+}
+
+/// The checks of every Command, in order: the platform, and then an absolute home for a user service
+/// or root for a system one.
+priv fn prepare(inv: loom.Invocation, s: Settings, child: Child) -> Target needs { Machine, std.sys.Env, std.Log } fails { loom.Failure } {
+    let name = inv.graph.name.clone()
+    let platform = Machine.platform()
+    let manager: Manager = match platform { "linux" => .Systemd, "darwin" => .Launchd, _ => fail fatal(no_manager(name, platform)) }
+    let places = places_of(manager, Machine.root())
+    let system = s.system && is_on(inv, SYSTEM)
+    if system {
+        let runner = current_user(name)?
+        if child != .Status && runner != ROOT { fail fatal(needs_root(name, child.word())) }
+        return Target {
+            label: s.label.clone(), manager, system, account: if child == .Install { text_of(inv, ACCOUNT) } else { .None }, runner, user: runner
+            path: std.path.join(places.units, manager.unit_file(s.label)), home: ""
+            record: loom.installation.Record {
+                folder: std.path.join(std.path.join(places.records, name), "installation"), plugin: GROUP.clone()
+                modes: .Some(loom.installation.Modes { file: 0o600, folder: FOLDER_MODE })
+            }
+            places, allowed: true, env: system_environment(), spelled: spelled_in(inv.graph), name
+        }
+    }
+    let .Some(home) = loom.installation.absolute_variable(name, "HOME")? else { fail fatal(home_not_absolute(name)) }
+    let runner = current_user(name)?
+    // `sudo` on macOS keeps the home, and launchd loads that home's agents in its owner's domain.
+    let user = if runner == ROOT && manager == .Launchd { home_owner(name, home)? } else { runner }
+    let units = match manager {
+        .Systemd => std.path.join(loom.installation.absolute_variable(name, "XDG_CONFIG_HOME")? ?? std.path.join(home, ".config"), "systemd/user")
+        .Launchd => std.path.join(home, "Library/LaunchAgents")
+    }
+    Target {
+        label: s.label.clone(), manager, system, account: .None, runner, user
+        path: std.path.normalize(std.path.join(units, manager.unit_file(s.label))), home
+        record: loom.installation.Record { folder: loom.installation.record_directory_on(name, manager == .Launchd)?, plugin: GROUP.clone() }
+        places, allowed: s.system, env: user_environment(manager, user), spelled: spelled_in(inv.graph), name
+    }
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } fails { loom.Failure } {
+    loom.installation.exists(path) catch { e => fail e.failure() }
+}
+
+/// Whether anything is at the unit's path, of any kind.
+fn Target.is_installed(t: Target) -> bool needs { std.sys.Fs } fails { loom.Failure } { there(t.path)? }
+
+/// Whether the system service is the one installed, for a Command that acts on the user's.
+fn Target.is_system_instead(t: Target) -> bool needs { std.sys.Fs } fails { loom.Failure } {
+    if t.system || !t.allowed || t.is_installed()? { return false }
+    there(std.path.join(t.places.units, t.manager.unit_file(t.label)))?
+}
+
+fn Target.refuse_system_instead(t: Target, child: Child) needs { std.sys.Fs } fails { loom.Failure } {
+    if !t.is_system_instead()? { return }
+    fail fatal(if t.spelled.system_of(child).is_some() { installed_as_system(t.label, t.system_command(child)) } else { loom.style.escape(system_service_only_note(t.label)) })
+}
+
+/// What the unit file of a system service says, or `.None` for a user's and for one that cannot be
+/// read. It holds what the settings said when it was installed.
+fn Target.installed_names(t: Target) -> Option<UnitNames> needs { std.sys.Fs } {
+    if !t.system { return .None }
+    let unit = std.text.from_utf8_lossy(std.sys.Fs.read(t.path) ?? return .None)
+    .Some(match t.manager { .Systemd => named_in_unit(unit), .Launchd => named_in_plist(unit) })
+}

@@ -1,0 +1,107 @@
+/// Folders in the way, command references an operator changed, and `--force`.
+namespace loom.skills
+
+priv fn refusal(verb: str, step: str) -> str {
+    "notes skills $verb changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run $step to replace them."
+}
+
+test "a skill in the way stops only a Command that acts on it, and --force replaces it" {
+    provide { Machine } {
+        fresh()?
+        put("/home/.claude/skills/digest/mine.md", "mine")?
+        assert run(shipped(1), "install").exit == 0 && run(shipped(1), "update").exit == 0
+        let before = snapshot("/home")?
+        let r = run(shipped(1), "install digest notes")
+        assert r.exit == 1 && said(r) == [
+            "/home/.claude/skills/digest was not installed by notes skills install.", refusal("install", "notes skills install digest --agent claude --force")
+        ]
+        assert snapshot("/home")? == before
+        assert done(shipped(1), "install digest --agent claude --force") == [
+            "Replaced /home/.claude/skills/digest, which notes skills install did not install.", "Installed digest for claude in /home/.claude/skills/digest."
+        ]
+        assert !there("/home/.claude/skills/digest/mine.md")
+    }
+}
+
+test "a changed command reference keeps its folder until --force, and an edit elsewhere does not" {
+    provide { Machine } {
+        fresh()?
+        let _ = run(referencing(), "install notes review")
+        edit("claude", "review")?
+        edit("agents", "notes")?
+        let r = run(referencing(), "update")
+        assert r.exit == 1 && said(r) == [
+            "/home/.claude/skills/review/references/commands/notes-ping.md changed since notes skills install wrote it."
+            "/home/.agents/skills/notes/references/commands/notes-ping.md changed since notes skills install wrote it."
+            refusal("update", "notes skills install review --agent claude --force and notes skills install notes --agent agents --force")
+        ]
+        assert done(referencing(), "install review --agent claude --force") == [
+            "Replaced /home/.claude/skills/review, whose command references changed since notes skills install wrote them."
+            "Installed review for claude in /home/.claude/skills/review."
+        ]
+        assert listed("claude") == [folder("claude", "notes"), folder("claude", "review")]
+        assert done(referencing(), "uninstall notes --agent agents") == [
+            "/home/.agents/skills/notes was left in place, because command references in it changed since notes skills install wrote them. Copy what you want to keep, then remove the folder."
+        ]
+        assert there("/home/.agents/skills/notes/SKILL.md") && listed("agents") == [folder("agents", "review")]
+        std.sys.Fs.write("${folder("claude", "notes")}/SKILL.md", std.bytes.of_str("mine"))?
+        assert done(referencing(), "update notes")[0] == "Updated notes for claude in /home/.claude/skills/notes."
+        assert held("claude") == ["# notes v1", "# review v1"]
+    }
+}
+
+test "both targets refusing the same skills get one step, and an option that cannot be typed is not suggested" {
+    provide { Machine } {
+        fresh()?
+        put("/home/.claude/skills/notes/mine.md", "mine")?
+        put("/home/.agents/skills/notes/mine.md", "mine")?
+        assert said(run(shipped(1), "install"))[2] == refusal("install", "notes skills install notes --force")
+    }
+    provide { loom.testing.World, std.sys.Clock.Fixed, Loader.None, Notes, Plugin(shipped(1).settings), loom.Edits([
+        loom.edit(IDENTITY, "force").on(["skills", "install"]).removed(), loom.edit(IDENTITY, "agent").on(["skills", "install"]).host_only()
+    ]) } {
+        fresh()?
+        put("/home/.claude/skills/notes/mine.md", "mine")?
+        assert loom.testing.run("skills install").err.ends_with("Copy any file you want to keep out of them, then remove them.\n")
+        assert !loom.testing.run("skills status").out.contains("Run notes skills install")
+    }
+}
+
+test "renamed options are named as installed" {
+    provide { loom.testing.World, std.sys.Clock.Fixed, Loader.None, Notes, Plugin(shipped(1).settings), loom.Edits([
+        loom.edit(IDENTITY, "agent").on(["skills", "install"]).renamed("to"), loom.edit(IDENTITY, "project").on(["skills", "install"]).renamed("here")
+        loom.edit(IDENTITY, "directory").on(["skills", "install"]).renamed("root")
+    ]) } {
+        fresh()?
+        assert loom.testing.run("skills status notes --agent claude").out.contains("Run notes skills install notes --to claude to install it.")
+        assert loom.testing.run("skills status notes --project -C /repo --agent claude").out.contains("Run notes skills install notes --here --to claude --root /repo to install it.")
+        let r = loom.testing.run("skills install --root /repo")
+        assert r.exit == 2 && r.err == "notes: Option \"--root\" needs --here. Add --here, or leave out --root.\n"
+    }
+}
+
+test "a record that cannot be read is refused in each Command's own words" {
+    provide { Machine } {
+        fresh()?
+        put(record("claude"), "damaged")?
+        for (line, rest) in [
+            ("install", "notes will not change the folders it lists. Remove it and the folders it lists, then run notes skills install again.")
+            ("uninstall", "notes will not change the folders it lists. Remove it and the folders it lists, then run notes skills uninstall again.")
+            ("status", "notes cannot tell which skills it installed. Remove it and the folders it lists, then run notes skills install again.")
+        ] {
+            let r = run(shipped(1), line)
+            assert r.exit == 1 && r.out == "" && r.err == "${record("claude")} cannot be read, so $rest\n"
+        }
+        assert snapshot("/home")?.len() == 0 && text_at(record("claude")) == "damaged"
+    }
+}
+
+test "a record of the old format is read, replaced whole and written in the new one" {
+    provide { Machine } {
+        fresh()?
+        put("/home/.claude/skills/notes/mine.md", "mine")?
+        put(record("claude"), "{\"format\":1,\"state\":\"committed\",\"directories\":[],\"files\":[],\"folders\":[{\"path\":\"/home/.claude/skills/notes\"}]}\n")?
+        assert done(shipped(1), "update notes") == ["Updated notes for claude in /home/.claude/skills/notes."]
+        assert !there("/home/.claude/skills/notes/mine.md") && text_at(record("claude")).starts_with("{\"format\":2,\"state\":\"committed\"")
+    }
+}

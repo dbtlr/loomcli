@@ -1,0 +1,55 @@
+/// `@derive(loom.Value)`: an enum whose variants are the only words an input takes.
+namespace loom.internal
+
+/// The word each variant reads, in order.
+priv fn words_named(variants: Vec<std.meta.Variant>) -> Vec<str> fails { std.meta.Refused } {
+    let out: Vec<str> = []
+    for v in variants {
+        if v.fields.len() > 0 { fail refuse(v.name, "a value is one word, so its variant holds nothing; write `impl loom.Value` for anything else") }
+        let given = std.meta.attr_str(v.attrs, "name", "")?
+        let word = if given.is_empty() { kebab(v.name) } else { given }
+        if out.contains(word) { fail refuse(v.name, "another variant already reads `$word`") }
+        out.push(word)
+    }
+    if out.len() == 0 { fail refuse("", "an input that takes no word can never be given") }
+    out
+}
+
+@budget(max_steps: 2000000)
+pub fn derive_value(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let .Enum { variants, .. } = std.meta.def_info(s, s.target).shape else {
+        fail refuse("", "only an enum lists the words it takes; write `impl loom.Value` for another type")
+    }
+    let words = words_named(variants)?
+    let b = std.meta.builder(s)
+    let all = std.text.join(words, "\n")
+    let named = std.meta.str_lit(mut b, all)
+    let refused = call(mut b, s, "not_listed", .None, [std.meta.read_arg(named)])?
+    let read = std.meta.push_expr(mut b, .Fail { value: refused })
+    for k in 0..variants.len() {
+        let i = variants.len() - 1 - k
+        let word = std.meta.param(mut b, 0)
+        let own = std.meta.str_lit(mut b, words[i])
+        let same = call(mut b, s, "is_word", .None, [std.meta.read_arg(word), std.meta.read_arg(own)])?
+        let made = std.meta.enum_unit(mut b, s.target, variants[i].name)
+        read = std.meta.if_expr(mut b, same, made, read)
+    }
+    let listed_again = std.meta.str_lit(mut b, all)
+    let schema = call(mut b, s, "listed", .None, [std.meta.read_arg(listed_again)])?
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "read", overflow: .Default, body: read }
+        std.meta.ImplFn { name: "schema", overflow: .Default, body: schema }
+    ])
+}
+
+pub fn is_word(word: str, own: str) -> bool { word == own }
+
+/// `all` holds one word to a line.
+pub fn not_listed(all: str) -> loom.Issues {
+    loom.Issues.one("Expected one of: ${std.text.join([loom.escape_controls(w) for w in all.split("\n")], ", ")}.")
+}
+
+pub fn listed(all: str) -> Option<std.json.Value> {
+    let words: Vec<str> = [w.clone() for w in all.split("\n")]
+    try std.json.Value.parse("{\"type\":\"string\",\"enum\":${std.json.encode<Vec<str>>(words)}}")
+}

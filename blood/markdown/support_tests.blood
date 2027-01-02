@@ -1,0 +1,51 @@
+namespace loom.markdown
+
+fn piped() -> loom.style.Renderer {
+    loom.style.Renderer { capabilities: loom.style.Capabilities {}, palette: loom.style.Palette.new() }
+}
+
+/// The lines as a destination with no color shows them, joined with line feeds.
+fn shown(source: str, columns: Option<u64> = .None) -> str {
+    let r = piped()
+    std.text.join([r.resolve(line) for line in render(source, r, columns)], "\n")
+}
+
+/// The printable text of a line's inline constructs.
+fn plain(nodes: [Inline]) -> str {
+    let out = ""
+    push_plain(mut out, nodes)
+    out
+}
+
+/// Each block's name, after `_` when a blank line stands before it.
+fn kinds(blocks: [Block]) -> str {
+    let names = [
+        "${if b.blank_before { "_" } else { "" }}${match b.kind {
+            .Paragraph { .. } => "paragraph"
+            .Table { .. } => "table"
+            .Heading { .. } => "heading"
+            .Code { .. } => "code"
+            .Break { .. } => "break"
+            .Quote { .. } => "quote"
+            .List { .. } => "list"
+        }}"
+        for b in blocks
+    ]
+    std.text.join(names, " ")
+}
+
+/// The printed text lines of a paragraph, a table or a heading.
+fn texts(b: Block) -> Vec<str> {
+    match b.kind {
+        .Paragraph { lines } | .Table { lines } => [plain(line) for line in lines]
+        .Heading { text, .. } => [plain(text)]
+        _ => []
+    }
+}
+
+/// The blocks of a list's only item.
+fn only_item(b: Block) -> Vec<Block> {
+    let .List { items, .. } = b.kind else { return [] }
+    assert items.len() == 1
+    items[0].blocks.clone()
+}

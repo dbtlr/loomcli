@@ -1,0 +1,78 @@
+/// Where each record goes, which `loom.logging.files` decides, and what to say when it cannot go there.
+namespace loom.logging
+
+/// A step of writing a record that failed. The run goes on without the record.
+@derive(std.Eq, std.Show)
+pub enum Trouble {
+    /// No variable names the folder the file belongs in.
+    Unresolved { variable: str }
+    CreateFolder { path: str }
+    Append { path: str }
+    Rotate { path: str }
+}
+
+pub fn Trouble.message(t: Trouble) -> str {
+    match t {
+        .Unresolved { variable } => "Cannot resolve the log directory because ${loom.escape_controls(variable)} is not set."
+        .CreateFolder { path } => "Cannot create the log directory ${loom.quoted(path)}."
+        .Append { path } => "Cannot append to the log file ${loom.quoted(path)}."
+        .Rotate { path } => "Cannot rotate the log file ${loom.quoted(path)}."
+    }
+}
+
+/// One destination, ready to write to.
+priv struct Route {
+    level: std.log.Level
+    /// `.None` for stderr.
+    file: Option<FileRoute>
+}
+
+priv struct FileRoute {
+    settings: LogFile
+    path: Result<str, Trouble>
+    mode: Option<u32>
+    /// The author's own file, while the operator's has taken no record yet.
+    fallback: Option<Result<str, Trouble>> = .None
+    announced: bool = false
+}
+
+priv struct Plan {
+    routes: Vec<Route>
+    /// What to say about a variable that cannot be used, as marked text.
+    warnings: Vec<str>
+    /// The operator's variable for the file, and its value.
+    given: Option<(str, str)>
+}
+
+priv fn bad_file(name: str, value: str) -> str {
+    "Cannot append to the log file ${loom.shown(value)} named by ${loom.shown(name)}. Set it to a writable file path; using the application's log file for this run."
+}
+
+priv fn plan_of(s: Settings, application: str, env: loom.Environment) -> Plan needs { std.sys.Fs } {
+    let r = loom.logging.files.resolve(s.facts(), loom.logging.files.Place { application: application.clone(), env: env.clone(), mac: std.os.target() is .MacOs })
+    let out = Plan { routes: [], warnings: [], given: .None }
+    if r.bad_level is .Some(g) {
+        out.warnings.push("Cannot use ${loom.shown(g.name)}=${loom.shown(g.value)} as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.")
+    }
+    if r.bad_file is .Some(g) { out.warnings.push(bad_file(g.name, g.value)) }
+    if r.file is .Some(g) { out.given = .Some((g.name.clone(), g.value.clone())) }
+    // The resolved files are the file destinations, in the same order.
+    let next: u64 = 0
+    for d in s.destinations {
+        match d {
+            .Console { level } => out.routes.push(Route { level, file: .None })
+            .File { file } => {
+                let f = r.files[next]
+                let route = FileRoute { settings: file.clone(), path: routed(f.path), mode: f.mode }
+                if next == 0 && r.file.is_some() { route.fallback = .Some(routed(f.own)) }
+                next += 1
+                out.routes.push(Route { level: f.level, file: .Some(route) })
+            }
+        }
+    }
+    out
+}
+
+priv fn routed(path: Result<str, str>) -> Result<str, Trouble> {
+    match path { .Ok(p) => .Ok(p.clone()), .Err(variable) => .Err(.Unresolved { variable: variable.clone() }) }
+}

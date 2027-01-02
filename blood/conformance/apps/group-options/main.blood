@@ -1,0 +1,125 @@
+/// Options declared on groups and on some of their Commands.
+namespace group_options
+
+@derive(loom.Command)
+enum App {
+    /// Work with vaults.
+    Vault(VaultGroup)
+    /// Work with notes.
+    Note(NoteGroup)
+}
+
+/// The group hides the options it only carries to a Command below.
+@derive(loom.Command)
+struct VaultGroup {
+    /// The vault to use.
+    @loom.Command(hidden: true) vault: Option<str>
+    /// The folder to read.
+    @loom.Command(hidden: true) root: Option<str>
+    /// The key to use.
+    @loom.Command(hidden: true) key: Option<str>
+    command: Vaults
+}
+
+@derive(loom.Command)
+enum Vaults {
+    /// List the vaults.
+    List(ListArgs)
+    /// Show one vault.
+    Status(StatusArgs)
+    /// Check the vaults.
+    Check(CheckArgs)
+    /// Repair one vault.
+    @loom.Command(hidden: true) Repair(RepairArgs)
+    /// Fix one vault.
+    @loom.Command(deprecated: "Use check instead.") Fix(FixArgs)
+}
+
+@derive(loom.Command)
+struct ListArgs {
+    /// How many vaults to list.
+    limit: Option<str>
+}
+
+@derive(loom.Command)
+struct StatusArgs {
+    /// The vault to use.
+    vault: Option<str>
+    /// The folder to read.
+    root: Option<str>
+}
+
+@derive(loom.Command)
+struct CheckArgs {
+    /// The folder to read.
+    root: Option<str>
+}
+
+@derive(loom.Command)
+struct RepairArgs {
+    /// The vault to use.
+    vault: Option<str>
+    /// The key to use.
+    key: Option<str>
+}
+
+@derive(loom.Command)
+struct FixArgs {
+    /// The vault to use.
+    vault: Option<str>
+}
+
+/// It runs with its own `--tag` and has Commands below it.
+@derive(loom.Command)
+enum NoteGroup {
+    @loom.Command(root: true) Itself(TagArgs)
+    /// Add a note.
+    Add(TagArgs)
+    /// Show a note.
+    Show
+    /// Remove old notes.
+    Prune(PruneArgs)
+}
+
+@derive(loom.Command)
+struct TagArgs {
+    /// The tag to use.
+    tag: Option<str>
+}
+
+@derive(loom.Command, Copy)
+struct PruneArgs {
+    /// Print each step.
+    @loom.Command(hidden: true) trace: bool
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "group-options"
+        g.root.description = "Declare options on groups and on some of their commands."
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        loom.print(match loom.read<App>(inv)? {
+            .Vault(g) => match g.command {
+                .List(_) => "list"
+                .Status(_) => "status"
+                .Check(_) => "check"
+                .Repair(_) => "repair"
+                .Fix(_) => "fix"
+            }
+            .Note(.Itself(_)) => "note"
+            .Note(.Add(_)) => "add"
+            .Note(.Show) => "show"
+            .Note(.Prune(_)) => "prune"
+        })?
+        .Done
+    }
+}
+
+pub fn main() -> u8 {
+    provide { loom.Host, Live, loom.suggestions.Plugin } {
+        loom.main_with_args()
+    }
+}

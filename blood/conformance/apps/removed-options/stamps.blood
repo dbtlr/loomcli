@@ -1,0 +1,59 @@
+/// A plugin that knows nothing of edits. Its Command prints what it reads of its own options.
+namespace removed_options
+
+const STAMPS: str = "@fixture/stamps"
+
+@derive(loom.Command)
+struct StampsOptions {
+    /// Record this run.
+    audit: bool
+    /// Show each step.
+    @loom.Command(count: true) trace: u64
+    /// Choose a mode.
+    @loom.Command(default: "plain", env: "STAMPS_MODE") mode: str
+    /// Skip the cache.
+    @loom.Command(polarity: "negative") cache: bool
+    /// Stop after this many.
+    @loom.Command(env: "STAMPS_LIMIT") limit: Option<str>
+}
+
+/// The options the plugin adds to each Command.
+@derive(loom.Command)
+@loom.Command(require: "group stamp")
+struct StampOptions {
+    /// Label this run.
+    stamp: Option<str>
+    /// Group runs.
+    group: Option<str>
+}
+
+@derive(loom.Command, Copy)
+enum StampsCommands {
+    /// Show what the plugin reads.
+    Stamps
+}
+
+layer Stamps: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_plugin_commands<StampsCommands>(STAMPS)
+        g.add_global_options<StampsOptions>(STAMPS)
+    }
+    fn attach(mut g: loom.Graph) -> () {
+        g.attach_options<StampOptions>(STAMPS)
+        loom.App.attach(mut g)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        loom.check_options<StampsOptions>(inv, STAMPS, mut issues)
+        loom.check_options<StampOptions>(inv, STAMPS, mut issues)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let own = loom.own_options<StampsOptions>(inv, STAMPS)?
+        if own.audit || own.trace > 0 { loom.info("stamps: trace ${own.trace}")? }
+        if !inv.is_command_of(STAMPS) { return loom.App.dispatch(inv, invoke)? }
+        loom.print("audit=${own.audit}\ntrace=${own.trace}\nmode=${own.mode}\ncache=${own.cache}\nlimit=${own.limit ?? "none"}")?
+        .Done
+    }
+    ..
+}

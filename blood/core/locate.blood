@@ -1,0 +1,85 @@
+/// Where a half-typed word sits, read with the parser's own grammar, so what completion offers is
+/// what the parser would take.
+namespace loom
+
+pub enum Place {
+    /// A name of a Command below `command`. `argument` is set when the word could be one as well.
+    Command { argument: Option<ArgumentNode> }
+    /// An option's spelling.
+    Option
+    /// The value of `option`. `lead` is the part of the word before it, such as `--format=`.
+    Value { option: OptionNode, lead: str }
+    Argument { argument: ArgumentNode }
+    Passthrough
+    /// The words before it are wrong, or leave no room for another.
+    Nowhere
+}
+
+pub struct Located {
+    pub place: Place
+    /// The Command the earlier words reached, from the root.
+    pub path: Vec<str>
+    /// The part of the last word a candidate continues.
+    pub prefix: str
+    /// What the earlier words supplied.
+    pub parsed: Parsed
+}
+
+/// Locates `last` after `earlier`. It reads no variable and asks no plugin.
+pub fn locate(g: Graph, earlier: [Vec<u8>], last: str) -> Located {
+    let grammar = Grammar.of(g)
+    let (parsed, half) = parse_partial(grammar, earlier)
+    let at = parsed.command
+    let path = grammar.commands[at].path.clone()
+    let word = std.bytes.of_str(last)
+    let prefix = last.clone()
+    let place: Place = .Nowhere
+    if parsed.fault.is_none() && g.at(path) is .Some(c) {
+        if half.delimited {
+            place = if c.passthrough { .Passthrough } else { plain(c, half, false) }
+        } else if half.awaiting is .Some(name) {
+            if !refuses_value(word) { place = value_of(g, c, name, "") }
+        } else if last == "-" || last == "--" {
+            place = .Option
+        } else if is_option_word(word) {
+            let typing = last.starts_with("--") && !last.contains("=")
+            place = .Option
+            if !typing { carried(g, c, grammar.commands[at].entries, parsed, word, mut place, mut prefix) }
+        } else {
+            place = plain(c, half, !half.committed && c.children.len() > 0)
+        }
+    }
+    Located { place, path, prefix, parsed }
+}
+
+priv fn plain(c: CommandNode, half: Half, routing: bool) -> Place {
+    if routing { return .Command { argument: if c.arguments.len() > 0 { .Some(c.arguments[0].clone()) } else { .None } } }
+    let slots = [Slot { name: a.name.clone(), variadic: a.variadic } for a in c.arguments]
+    if slot_at(slots, half.plain) is .Some(i) { .Argument { argument: c.arguments[i].clone() } } else { .Nowhere }
+}
+
+priv fn value_of(g: Graph, c: CommandNode, name: str, lead: str) -> Place {
+    for o in c.options { if o.name == name { return .Value { option: o.clone(), lead: lead.clone() } } }
+    for o in g.globals { if o.name == name { return .Value { option: o.clone(), lead: lead.clone() } } }
+    .Nowhere
+}
+
+/// A word that carries its value, after `=` or after a short letter, and one that cannot be finished.
+priv fn carried(g: Graph, c: CommandNode, entries: [Entry], parsed: Parsed, word: [u8], mut place: Place, mut prefix: str) {
+    let s = State { out: parsed.clone() }
+    for o in read_option(entries, s, word, []).found {
+        match o.what {
+            .Value { value, attached: true, .. } => {
+                let .Word { bytes } = value else { continue }
+                let .Some(e) = o.entry else { continue }
+                let text = display_word(bytes)
+                let whole = display_word(word)
+                place = value_of(g, c, e.name, if whole.ends_with(text) { whole[0..whole.len() - text.len()].clone() } else { "" })
+                prefix = text
+            }
+            .Value { .. } => ()
+            .Missing { .. } | .Unknown => ()
+            _ => { place = .Nowhere }
+        }
+    }
+}

@@ -1,0 +1,86 @@
+/// Adds the application's own commands to the hooks Claude Code and Codex run at events of their
+/// own, such as the start of a session, reports whether they are there, and removes them.
+///
+/// Each agent's user-level file is the operator's: an install keeps every other byte of it, leaves an
+/// entry the operator changed, and records what it added, so an uninstall removes nothing else.
+namespace loom.agent_hooks
+
+pub const IDENTITY: str = "@loomcli/plugins/agent-hooks"
+
+pub struct Settings {
+    /// Hooks that share an event and a matcher become one entry, and a hook listed twice counts once.
+    pub hooks: Vec<Hook>
+    /// How the running copy was built. An install from any but a release says that the hooks run it.
+    pub build: loom.version.Build = .Source
+}
+
+@derive(loom.Command, Copy)
+priv enum Root {
+    /// Manage this application's hooks in your coding agents.
+    Hooks(Group)
+}
+
+@derive(loom.Command, Copy)
+priv enum Group {
+    /// Add this application's hooks to your coding agents.
+    Install(InstallArgs)
+    /// Report whether this application's hooks are in your coding agents' settings.
+    Status(StatusArgs)
+    /// Remove this application's hooks from your coding agents.
+    Uninstall(UninstallArgs)
+}
+
+@derive(loom.Command, Copy)
+priv struct InstallArgs {
+    /// The agent to add them to: claude or codex. Every agent found when left out.
+    agent: Option<AgentName>
+}
+
+@derive(loom.Command, Copy)
+priv struct StatusArgs {
+    /// The agent to report on: claude or codex. Every agent found when left out.
+    agent: Option<AgentName>
+}
+
+@derive(loom.Command, Copy)
+priv struct UninstallArgs {
+    /// The agent to remove them from: claude or codex. Every agent they were added to when left out.
+    agent: Option<AgentName>
+}
+
+/// Adds the `hooks` Commands.
+pub layer Plugin(settings: Settings): loom.App
+    needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        add_commands(mut g)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv, invoke)? }
+        act(inv, settings)?
+        .Done
+    }
+    ..
+}
+
+priv fn add_commands(mut g: loom.Graph) {
+    g.add_plugin_commands<Root>(IDENTITY)
+    for child in ["install", "status", "uninstall"] {
+        let _ = g.command_mut([HOOKS, child.clone()]) { mut c => c.result = .Some(loom.ResultNode {
+            kind: .Rows, default: "text", piped: "text"
+            views: [loom.ViewNode { name: "text" }, loom.ViewNode { name: "json", layout: .Json }]
+        }) }
+    }
+}
+
+priv fn act(inv: loom.Invocation, s: Settings) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    match loom.own_options<Root>(inv, IDENTITY)? {
+        .Hooks(.Install(a)) => install(inv, s, a.agent)?
+        .Hooks(.Status(a)) => status(inv, s, a.agent)?
+        .Hooks(.Uninstall(a)) => uninstall(inv, s, a.agent)?
+    }
+}

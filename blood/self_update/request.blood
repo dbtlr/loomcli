@@ -1,0 +1,147 @@
+/// One download over HTTPS, with every redirect followed here.
+///
+/// GUARANTEES: each address requested is `https:`; at most 20 redirects are followed; no credential
+/// is sent; and a body longer than its response declared, or than this package allows, is refused.
+/// The application supplies `http.Client`, and has to supply it without `http.Client.Redirects`.
+namespace loom.self_update
+
+priv const GITHUB: str = "https://github.com"
+priv const MAX_REDIRECTS: u64 = 20
+priv const OK: u16 = 200
+priv const NOT_FOUND: u16 = 404
+
+/// Loom and its version, and never the application's or the operator's name.
+priv const AGENT: str = "loomcli/0.1.0"
+
+/// The most a page of text and an asset may hold. The reference sets no limit. These only stop a
+/// response without end, which would otherwise use all memory and end the process.
+priv const MAX_TEXT: u64 = 16_777_216
+priv const MAX_ASSET: u64 = 1_073_741_824
+
+priv const CHUNK: u64 = 65_536
+
+@derive(Copy, std.Eq, std.Show)
+priv enum Why {
+    /// A redirect led away from `https:`.
+    Insecure
+    TooMany
+    /// Another status than 200 at the end of the redirects.
+    Status { code: u16 }
+    /// None arrived, or its body was not what it declared.
+    NoResponse
+}
+
+/// A download that failed. `url` is where it started, which never carries a credential: a redirect
+/// can lead to a signed address, and that one is not kept.
+@derive(std.Eq, std.Show)
+priv struct Missed { url: str, why: Why }
+
+/// Where a download ended.
+priv struct Ended {
+    /// The body of a 200, when it was asked for.
+    body: Vec<u8> = []
+    /// The redirect the caller asked to stop at, which was not requested.
+    stopped: Option<std.url.Url> = .None
+    /// The last github.com address reached or named, which tells a renamed repository.
+    github: std.url.Url
+}
+
+priv fn is_github(u: std.url.Url) -> bool { u.origin() == GITHUB }
+
+/// The failure of a run that was cancelled, which ends silently as its signal does.
+priv fn cancelled() -> loom.Failure { loom.installation.Error.Cancelled.failure() }
+
+priv fn stop_if_cancelled() fails { loom.Failure } { if std.tasks.scope_cancelled() { fail cancelled() } }
+
+priv fn is_redirect(status: u16) -> bool { status == 301 || status == 302 || status == 303 || status == 307 || status == 308 }
+
+/// The request for `url`. It has no time limit, as in the reference: a slow line still finishes.
+priv fn request_for(url: str, most: u64) -> http.ClientRequest {
+    let agent = http.ClientHeaders.new()
+    agent.set("User-Agent", AGENT) ?? ()
+    http.ClientRequest {
+        method: .Get, url: url.clone(), body: .Empty, headers: agent, max_response_bytes: most
+        timeout: http.ClientTimeout { connect_ms: 0, headers_ms: 0, total_ms: 0, idle_ms: 0 }
+    }
+}
+
+/// The length a response declares for the bytes it sends. A decoded body has another length.
+priv fn declared_length(h: http.ClientHeaders) -> Option<u64> {
+    if h.contains("Content-Encoding") { return .None }
+    let .Some(text) = h.get("Content-Length") else { return .None }
+    try std.num.parse_u64(text.trim())
+}
+
+/// Reads a body whole, or answers `.None` for one that ended early or ran past its limit.
+priv fn read_whole(mut body: http.BodyHandle, declared: Option<u64>, most: u64) -> Option<Vec<u8>> needs { http.Client } fails { loom.Failure } {
+    let limit = std.num.min(declared ?? most, most)
+    let out: Vec<u8> = []
+    loop {
+        stop_if_cancelled()?
+        let chunk = match move (try http.Client.read_body(mut body, std.num.min(CHUNK, limit - out.len() + 1))) {
+            .Ok(c) => c
+            .Err(e) => {
+                if was_cancelled(e) { fail cancelled() }
+                return .None
+            }
+        }
+        if chunk.data.len() > limit - out.len() { return .None }
+        out.push_bytes(chunk.data)
+        if chunk.done { break }
+    }
+    if declared is .Some(n) && n != out.len() { return .None }
+    .Some(out)
+}
+
+priv fn was_cancelled(e: http.ClientError) -> bool { std.tasks.scope_cancelled() || (e is .Request { kind, .. } && kind is .Cancelled) }
+
+/// Requests `start` and follows its redirects, to a response or to the first one `stop` accepts.
+/// `most` is how long the body of a 200 may be, or `.None` to leave it unread.
+priv fn walk(start: str, most: Option<u64>, stop: std.url.Url -> bool) -> Ended needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let at = std.url.parse(start) catch { std.Malformed { .. } => fail Missed { url: start.clone(), why: .NoResponse } }
+    let github = at.clone()
+    loop (redirects: u64 = 0) {
+        stop_if_cancelled()?
+        // The query and the user information may carry a signature or a credential.
+        let shown = "${at.origin()}${at.path}"
+        std.Log.log(.Trace, IDENTITY, "Requested {url}.", [.Str("url", shown)])
+        let opened = match move (try http.Client.open(request_for(at.href(), most ?? MAX_TEXT))) {
+            .Ok(o) => o
+            .Err(e) => {
+                if was_cancelled(e) { fail cancelled() }
+                fail Missed { url: start.clone(), why: .NoResponse }
+            }
+        }
+        let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move body)
+        let location: Option<str> = if is_redirect(status) { headers.get("Location") } else { .None }
+        let .Some(target) = location else {
+            if status != OK { fail Missed { url: start.clone(), why: .Status { code: status } } }
+            let .Some(limit) = most else { return Ended { github } }
+            let .Some(whole) = read_whole(mut body, declared_length(headers), limit)? else {
+                fail Missed { url: start.clone(), why: .NoResponse }
+            }
+            return Ended { body: whole, github }
+        }
+        let next = at.resolve(target) catch { std.Malformed { .. } => fail Missed { url: start.clone(), why: .NoResponse } }
+        if next.scheme != "https" { fail Missed { url: start.clone(), why: .Insecure } }
+        // The limit comes before `stop`, so a 21st redirect fails wherever it leads.
+        if redirects == MAX_REDIRECTS { fail Missed { url: start.clone(), why: .TooMany } }
+        if is_github(next) { github = next.clone() }
+        if stop(next) { return Ended { stopped: .Some(next), github } }
+        at = next
+        continue(redirects + 1)
+    }
+}
+
+/// The text at `url`, and the last github.com address on the way to it.
+priv fn fetch_text(url: str) -> (str, std.url.Url) needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let ended = walk(url, .Some(MAX_TEXT)) { _ => false }?
+    let text = std.text.from_utf8_lossy(ended.body)
+    (std.text.strip_prefix(text, "\u{feff}") ?? text, ended.github.clone())
+}
+
+priv fn fetch_asset(url: str) -> Vec<u8> needs { http.Client, std.Log } fails { Missed, loom.Failure } {
+    let Ended { body, .. } = walk(url, .Some(MAX_ASSET)) { _ => false }?
+    body
+}

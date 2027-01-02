@@ -1,0 +1,138 @@
+/// Prints what a Command accepts: `--help` on every Command, and `help <command>` when asked for.
+///
+/// It answers a command line that is otherwise wrong, and sends the reader of any other mistake to
+/// the page of the Command they reached.
+namespace loom.help
+
+pub const IDENTITY: str = "@loomcli/plugins/help"
+
+pub struct Settings {
+    /// Adds the `help` Command, which prints the page of the Command its words name.
+    pub command: bool = false
+    /// Whether there is a help option at all.
+    pub option: bool = true
+    /// The option's long name, without its dashes.
+    pub name: str = "help"
+    /// The option's letter, without its dash; empty for none. It asks for the compact page.
+    pub short: str = "h"
+}
+
+/// Adds the help option. List [[Paging]] after it to open a long page in a pager.
+pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        if settings.option { g.add_globals([help_option(settings)]) }
+        if settings.command { add_help_command(mut g) }
+    }
+    fn attach(mut g: loom.Graph) -> () {
+        g.each_command { mut c => share_with_manifest(mut c) }
+        loom.App.attach(mut g)
+    }
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        let .Some(variant) = asked(inv) else { return loom.App.answer(inv)? }
+        loom.Out.write(.Out, page(inv.graph, inv.path, variant, loom.Out.screens().out)?)?
+        .Some(.Answered { exit: 0 })
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if !is_own_command(inv) { return }
+        for a in inv.parsed.arguments { for w in a.words {
+            if (try std.text.from_utf8_slice(w)).is_err() { issues.push(loom.Issue.of(loom.UTF8_TEXT.say()).on(loom.ARGUMENT_SUBJECT.say().with("name", "command"))) }
+        } }
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !is_own_command(inv) { return loom.App.dispatch(inv, invoke)? }
+        loom.Out.write(.Out, page(inv.graph, named_path(inv)?, .Extended, loom.Out.screens().out)?)?
+        .Done
+    }
+    fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
+        let out: Vec<str> = []
+        // A program that called by name has no command line to read a page for.
+        if f.usage && !inv.by_name { if usage_hint(inv, settings.command) is .Some(hint) { out.push(inv.say(hint)) } }
+        out.append_move(loom.App.hints(f, inv))
+        out
+    }
+    ..
+}
+
+priv fn help_option(s: Settings) -> loom.OptionNode {
+    loom.OptionNode {
+        name: s.name.clone(), declared: "help", plugin: IDENTITY.clone(), kind: .Boolean { polarity: .Positive }
+        short: s.short.clone(), control: true, description: "Show this help."
+        extensions: [InputFacts { opens_help: true }.extension()]
+    }
+}
+
+/// Adds the `help` Command.
+priv fn add_help_command(mut g: loom.Graph) {
+    let argument = loom.ArgumentNode {
+        name: "command", need: .Optional, variadic: true
+        description: "The command to show help for, as you would type it. The application itself when left out."
+        extensions: [loom.Extension {
+            identity: "@loomcli/plugins/completion/argument"
+            value: std.json.Value.parse(r#"{"commands":true}"#) ?? .Null
+        }]
+    }
+    let command = loom.CommandNode {
+        name: "help", plugin: IDENTITY.clone(), action: true, description: "Show help for a command."
+        arguments: [argument], extensions: [CommandFacts { opens_help: true }.extension()]
+    }
+    g.add_commands([command])
+}
+
+/// Supplies details and examples to the manifest under its own identity, so the manifest knows
+/// nothing of help. Wrong facts are left for the page to report.
+priv fn share_with_manifest(mut c: loom.CommandNode) {
+    let .Some(value) = extension_value(c.extensions, COMMAND) else { return }
+    let shared = std.json.object()
+    for key in ["details", "examples"] { if value.get_view(key) is .Some(v) { shared.push(key, v) } }
+    if shared.keys.len() > 0 {
+        c.extensions.push(loom.Extension { identity: "@loomcli/plugins/manifest/command", value: shared.finish() })
+    }
+}
+
+/// The page the words ask for. An unknown command has none, so its failure is reported.
+priv fn asked(inv: loom.Invocation) -> Option<Variant> {
+    if inv.parsed.unknown.is_some() { return .None }
+    let .Some(held) = inv.held(IDENTITY, "help") else { return .None }
+    let .Some(option) = inv.option(IDENTITY, "help") else { return .None }
+    if held.values.len() == 0 { return .None }
+    .Some(if !option.short.is_empty() && held.spelling == "-${option.short}" { .Compact } else { .Extended })
+}
+
+priv fn is_own_command(inv: loom.Invocation) -> bool {
+    if inv.graph.at(inv.path) is .Some(c) { c.plugin == IDENTITY } else { false }
+}
+
+/// The Command the `help` Command's words name. Hidden and deprecated ones can be named too.
+priv fn named_path(inv: loom.Invocation) -> Vec<str> fails { loom.Failure } {
+    let path: Vec<str> = []
+    for a in inv.parsed.arguments {
+        for w in a.words {
+            let word = loom.display_word(w)
+            let .Some(reached) = inv.graph.at(path) else { break }
+            let .Some(i) = reached.route(word) else {
+                let candidates = [c.name.clone() for c in reached.children if !c.hidden && c.deprecated.is_empty()]
+                fail loom.Failure.usage(.UnknownCommand { word, candidates })
+            }
+            path.push(reached.children[i].name.clone())
+        }
+    }
+    path
+}
+
+/// The line that says what to type for the page of the Command a failure reached. It holds declared names only.
+priv fn usage_hint(inv: loom.Invocation, has_command: bool) -> Option<loom.Phrase> {
+    let out: Vec<str> = [inv.graph.name.clone()]
+    let option = inv.option(IDENTITY, "help")
+    if option is .Some(o) && o.cli {
+        for p in inv.path { out.push(p.clone()) }
+        out.push(o.spelling())
+        return .Some(USAGE_HINT.say().with("command", loom.shown(std.text.join(out, " "))))
+    }
+    if !has_command { return .None }
+    out.push("help")
+    // The page of the help Command is the application's.
+    if !is_own_command(inv) { for p in inv.path { out.push(p.clone()) } }
+    .Some(COMMAND_USAGE_HINT.say().with("command", loom.shown(std.text.join(out, " "))))
+}

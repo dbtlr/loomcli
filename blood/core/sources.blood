@@ -1,0 +1,214 @@
+/// Where a value comes from when the command line leaves it out: a variable, then later tiers.
+namespace loom
+
+/// The run's environment. A plugin may add a variable, and never replaces one the operator set.
+pub struct Environment { priv names: Vec<str>, priv values: Vec<Vec<u8>> }
+
+pub fn Environment.new() -> Environment { Environment { names: [], values: [] } }
+
+pub fn Environment.get(e: Environment, name: str) -> Option<[u8]> {
+    for i in 0..e.names.len() { if e.names[i] == name { return .Some(e.values[i].view_of()) } }
+    .None
+}
+
+/// The value as text, or `.None` when it is unset or is not UTF-8.
+pub fn Environment.text(e: Environment, name: str) -> Option<str> {
+    let .Some(bytes) = e.get(name) else { return .None }
+    try std.text.from_utf8_slice(bytes)
+}
+
+/// Adds a variable the environment lacks, and answers whether it did.
+pub fn Environment.add(mut e: Environment, name: str, value: [u8]) -> bool {
+    if e.get(name).is_some() { return false }
+    e.names.push(name.clone())
+    e.values.push(value.to_vec())
+    true
+}
+
+/// Every variable, in the form `std.sys.Env.vars_bytes` gives.
+pub fn Environment.entries(e: Environment) -> Vec<std.sys.EnvEntryBytes> {
+    [std.sys.EnvEntryBytes { key: std.bytes.Bytes.from_vec(std.bytes.of_str(e.names[i])), value: std.bytes.Bytes.from_vec(e.values[i].clone()) } for i in 0..e.names.len()]
+}
+
+priv fn read_environment() -> Environment needs { std.sys.Env } {
+    let e = Environment.new()
+    for entry in std.sys.Env.vars_bytes() {
+        let name: Option<str> = try entry.key.to_str()
+        if name is .Some(n) { let _ = e.add(n, entry.value.view_of()) }
+    }
+    e
+}
+
+/// Fills each option the words left out from the first of its variables that holds something. A
+/// value the option cannot read stops there, and never falls through to a later tier.
+priv fn fill_from_environment(mut inv: Invocation, env: Environment) {
+    let options: Vec<(OptionNode, bool)> = [(o.clone(), true) for o in inv.graph.globals]
+    if inv.graph.at(inv.path) is .Some(c) { for o in c.options { options.push((o.clone(), false)) } }
+    for (o, global) in options {
+        if o.env.len() == 0 || inv.parsed.faulted.contains(o.name) || inv.parsed.excluded.contains(o.name) { continue }
+        if inv.parsed.options.any({ h => h.name == o.name && h.global == global }) { continue }
+        for name in o.env {
+            let .Some(value) = env.get(name) else { continue }
+            if value.len() == 0 && !o.env_allow_empty { continue }
+            inv.parsed.options.push(from_variable(o, global, inv.name_of(o), name, value))
+            break
+        }
+    }
+}
+
+priv fn from_variable(o: OptionNode, global: bool, called: str, variable: str, value: [u8]) -> Held {
+    let h = Held { name: o.name.clone(), global, spelling: called.clone(), values: [], implied: [], origin: variable.clone() }
+    match o.kind {
+        .Boolean { .. } => match truth(value) {
+            .Some(on) => h.values.push(.Flag { value: on })
+            .None => { h.refused = ENVIRONMENT_BOOLEAN.say() }
+        }
+        .Count => match digits(value) {
+            .Some(times) => h.values.push(.Count { times })
+            .None => { h.refused = ENVIRONMENT_COUNT.say() }
+        }
+        .Text { words } => {
+            let split: Vec<Vec<u8>> = if o.multiple || words > 1 { split_on(value, o.env_delimiter) } else { [value.to_vec()] }
+            if words <= 1 {
+                for w in split { h.values.push(.Word { bytes: w.clone() }) }
+            } else if split.len() == words {
+                h.values.push(.Words { all: split })
+            } else {
+                h.refused = ENVIRONMENT_TUPLE.say().with("arity", "$words").with("delimiter", escape_controls(o.env_delimiter))
+            }
+        }
+        .Content { .. } => {
+            let split: Vec<Vec<u8>> = if o.multiple { split_on(value, o.env_delimiter) } else { [value.to_vec()] }
+            for w in split { h.values.push(.Word { bytes: w.clone() }) }
+        }
+    }
+    h
+}
+
+priv fn truth(value: [u8]) -> Option<bool> {
+    let text = std.text.lower(std.text.from_utf8_slice(value) ?? "")
+    match text {
+        "true" | "yes" | "y" | "on" | "1" => .Some(true)
+        "false" | "no" | "n" | "off" | "0" => .Some(false)
+        _ => .None
+    }
+}
+
+/// A count beyond what fits reads as the largest that does.
+priv fn digits(value: [u8]) -> Option<u64> {
+    if value.len == 0 { return .None }
+    for b in value { if b < '0' || b > '9' { return .None } }
+    .Some(std.num.parse_u64_bytes(value) catch { std.Malformed { .. } => std.u32.MAX.to_u64(), std.Overflow => std.u32.MAX.to_u64() })
+}
+
+/// The words a delimiter separates. Without one, the value is a single word.
+priv fn split_on(value: [u8], delimiter: str) -> Vec<Vec<u8>> {
+    let d: [u8] = delimiter
+    if d.len == 0 { return [value.to_vec()] }
+    let out: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i + d.len <= value.len {
+        if value[i..i + d.len] == d {
+            out.push(value[start..i].to_vec())
+            i += d.len
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(value[start..value.len].to_vec())
+    out
+}
+
+/// The spelling a sentence names an option by when nobody typed one.
+pub fn OptionNode.spelling(o: OptionNode) -> str {
+    let longs = o.longs()
+    if longs.len() > 0 { longs[0].clone() } else if !o.short.is_empty() { "-${o.short}" } else { o.name.clone() }
+}
+
+/// An option as a sentence about its value opens with it: its own first spelling, whichever one was
+/// typed, and the source that filled it.
+pub fn Held.subject(h: Held) -> str { h.about().text() }
+
+/// The same subject, to be said in the run's language.
+pub fn Held.about(h: Held) -> Phrase { option_subject(h.spelling, h.origin) }
+
+/// An option as a sentence about its value opens, with the variable or file the value came from.
+pub fn option_subject(spelling: str, origin: str) -> Phrase {
+    if origin.is_empty() { return OPTION_SUBJECT.say().with("spelling", escape_controls(spelling)) }
+    OPTION_SUBJECT_FROM.say().with("spelling", escape_controls(spelling)).with("origin", escape_controls(origin))
+}
+
+/// The values a variable held that its option cannot read.
+priv fn refused_values(inv: Invocation, mut issues: Vec<Issue>) {
+    for h in inv.parsed.options {
+        if !h.refused.is_empty() { issues.push(Issue.of(h.refused).on(h.about())) }
+    }
+}
+
+/// A value a configuration file gives an option. `label` names the place, as a sentence repeats it.
+/// A value the option cannot read falls back to its default, unless `strict`, which fails the run.
+/// `directory` is the folder of the file, which a relative path in it starts from.
+pub struct Answer { pub option: str, pub value: std.json.Value, pub label: str, pub strict: bool = false, pub directory: str = "" }
+
+/// Asks the configuration plugin about every option that is still empty.
+priv fn fill_from_configuration(mut inv: Invocation) needs { App, std.Log } fails { Failure } {
+    let wanted: Vec<(OptionNode, bool)> = [(o.clone(), true) for o in inv.graph.globals]
+    if inv.graph.at(inv.path) is .Some(c) { for o in c.options { wanted.push((o.clone(), false)) } }
+    let empty: Vec<(OptionNode, bool)> = []
+    for (o, global) in wanted {
+        if inv.parsed.faulted.contains(o.name) || inv.parsed.excluded.contains(o.name) { continue }
+        if inv.parsed.options.any({ h => h.name == o.name && h.global == global }) { continue }
+        empty.push((o.clone(), global))
+    }
+    if empty.len() == 0 { return }
+    for a in App.configure(inv, [o.clone() for (o, _) in empty])? {
+        for (o, global) in empty {
+            if o.name != a.option { continue }
+            let h = Held {
+                name: o.name.clone(), global, spelling: inv.name_of(o), values: [], implied: []
+                origin: a.label.clone(), configured: true, strict: a.strict, directory: a.directory.clone()
+            }
+            // What a file says counts as supplied, `false`, `0` and an empty list included.
+            match lowered(h.clone(), o, a.value) {
+                .Ok(own) => inv.parsed.options.push(own.clone())
+                .Err(i) => if a.strict {
+                    inv.parsed.unread.push(i.clone())
+                    inv.parsed.misread.push(o.name.clone())
+                } else { ignored(h, "", i) }
+            }
+        }
+    }
+}
+
+/// Says at `-v` that a file's value was passed over. `place` is where it stands among several.
+priv fn ignored(h: Held, place: str, i: Issue) -> () needs { std.Log } {
+    if place.is_empty() {
+        std.Log.debug(IGNORED_FILL.english, [.Str("option", h.spelling), .Str("label", h.origin), .Str("issue", i.message)])
+    } else {
+        std.Log.debug(IGNORED_FILL_AT.english, [.Str("option", h.spelling), .Str("position", place), .Str("label", h.origin), .Str("issue", i.message)])
+    }
+}
+
+/// Takes back each value a configuration file gave that `issues` rejects, unless it is strict, so its
+/// option reads as one nobody supplied. Answers whether it took any back, and says so at `-v`.
+priv fn fall_back(mut inv: Invocation, issues: Vec<Issue>) -> bool needs { std.Log } {
+    let kept: Vec<Held> = []
+    for h in inv.parsed.options {
+        let rejection: Option<Issue> = .None
+        if h.configured && !h.strict {
+            let subject = h.subject()
+            for i in issues { if i.subject == subject || i.subject.starts_with("$subject at ") { rejection = .Some(i.clone()); break } }
+        }
+        let .Some(i) = rejection else {
+            kept.push(h.clone())
+            continue
+        }
+        let lead = h.subject().len()
+        ignored(h, if i.subject.len() > lead { i.subject[lead + " at ".len()..i.subject.len()].clone() } else { "" }, i)
+    }
+    let took = kept.len() < inv.parsed.options.len()
+    inv.parsed.options = kept
+    took
+}

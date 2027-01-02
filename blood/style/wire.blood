@@ -1,0 +1,285 @@
+/// The frame parser: it decodes marked text once, with an explicit stack, into its characters, the
+/// style scope of each, and the padding boundaries between them.
+namespace loom.style
+
+/// One style scope: the attributes its frame resolves to, and its own operations, which the ANSI
+/// scanner applies again over what raw ANSI changed around it.
+priv struct Scope { attributes: Attributes = Attributes {}, parent: u64 = 0, operations: Vec<Operation> = [] }
+
+@derive(Copy, std.Eq)
+priv struct Padding { width: u64, align: Alignment }
+
+@derive(Copy, std.Eq)
+priv enum Edge { Open { padding: Padding, scope: u64 }, Close }
+
+/// A padding frame opening or closing before the decoded character at `at`.
+@derive(Copy, std.Eq)
+priv struct Boundary { at: u64, edge: Edge }
+
+/// A style, padding or no-wrap frame opening or closing before the decoded character at `at`.
+@derive(Copy, std.Eq)
+priv enum Mark {
+    /// The header is `from..to` of the input. `scoped` is whether it starts a style scope.
+    Open { at: u64, from: u64, to: u64, scoped: bool }
+    Close { at: u64 }
+}
+
+/// Decoded marked text. Scope 0 is the root: no operation, and no attribute.
+priv struct Parsed {
+    text: Vec<u32> = []
+    scopes: Vec<u64> = []
+    /// Where each character came from in the input.
+    origins: Vec<u64> = []
+    /// Whether line breaking keeps each character with its neighbors: inside a padding or no-wrap
+    /// frame, or part of a glyph, an escape or a rejected header.
+    whole: Vec<bool> = []
+    arena: Vec<Scope> = []
+    boundaries: Vec<Boundary> = []
+    marks: Vec<Mark> = []
+}
+
+priv enum Header {
+    Style(Vec<Operation>)
+    Glyph(Glyph)
+    Pad(Padding)
+    Nowrap
+}
+
+/// Which token names a header may use. Splitting lines accepts any, so the framing reads the same
+/// whatever palette resolves the lines later.
+@derive(Copy, std.Eq)
+priv enum Tokens { Any, Known }
+
+priv fn whole_number(value: std.json.Value, most: u64) -> Option<u64> {
+    let .Some(n) = value.as_f64() else { return .None }
+    if n < 0.0 || n > most.to_f64() || n.to_u64().to_f64() != n { return .None }
+    .Some(n.to_u64())
+}
+
+priv fn byte_of(value: std.json.Value) -> Option<u8> {
+    let .Some(n) = whole_number(value, 255) else { return .None }
+    .Some(n.to_u8())
+}
+
+priv fn named_color(value: std.json.Value) -> Option<Ansi16> {
+    let .Some(name) = value.as_str_view() else { return .None }
+    Ansi16.from_name(name)
+}
+
+/// The fallback object of a color, which holds only the members its kind allows, each valid.
+priv fn fallbacks_of(value: std.json.Value, allow256: bool) -> Option<Fallbacks> {
+    let out = Fallbacks {}
+    let .Object { keys, values } = value else { return .None }
+    for i in 0..keys.len() {
+        if keys[i] == "ansi16" {
+            out.ansi16 = named_color(values[i])
+            if out.ansi16.is_none() { return .None }
+        } else if keys[i] == "ansi256" && allow256 {
+            out.ansi256 = byte_of(values[i])
+            if out.ansi256.is_none() { return .None }
+        } else {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+priv fn color_of(value: std.json.Value) -> Option<Color> {
+    let .List { items } = value else {
+        let .Some(name) = named_color(value) else { return .None }
+        return .Some(.Named(name))
+    }
+    let count = items.len()
+    if count < 2 { return .None }
+    if is_text(items[0], "ansi256") && count <= 3 {
+        let .Some(index) = byte_of(items[1]) else { return .None }
+        if count == 2 { return .Some(.Ansi256 { index, ansi16: .None }) }
+        let .Some(fallbacks) = fallbacks_of(items[2], false) else { return .None }
+        return .Some(.Ansi256 { index, ansi16: fallbacks.ansi16 })
+    }
+    if is_text(items[0], "rgb") && (count == 4 || count == 5) {
+        let .Some(red) = byte_of(items[1]) else { return .None }
+        let .Some(green) = byte_of(items[2]) else { return .None }
+        let .Some(blue) = byte_of(items[3]) else { return .None }
+        if count == 4 { return .Some(.Rgb { red, green, blue, fallbacks: Fallbacks {} }) }
+        let .Some(fallbacks) = fallbacks_of(items[4], true) else { return .None }
+        return .Some(.Rgb { red, green, blue, fallbacks })
+    }
+    .None
+}
+
+priv fn is_text(value: std.json.Value, text: str) -> bool {
+    if value.as_str_view() is .Some(s) { s == text } else { false }
+}
+
+priv fn operation_of(value: std.json.Value, palette: Palette, tokens: Tokens) -> Option<Operation> {
+    let .List { items } = value else { return .None }
+    if items.len() == 1 {
+        if is_text(items[0], "reset") { return .Some(.Reset) }
+        if is_text(items[0], "resetForeground") { return .Some(.ResetForeground) }
+        if is_text(items[0], "resetBackground") { return .Some(.ResetBackground) }
+        return .None
+    }
+    if items.len() != 2 { return .None }
+    if is_text(items[0], "foreground") {
+        let .Some(color) = color_of(items[1]) else { return .None }
+        return .Some(.Foreground { color })
+    }
+    if is_text(items[0], "background") {
+        let .Some(color) = color_of(items[1]) else { return .None }
+        return .Some(.Background { color })
+    }
+    let .Some(name) = items[1].as_str() else { return .None }
+    if is_text(items[0], "token") && (tokens == .Any || palette.contains(name) || is_core(name)) {
+        return .Some(.Token { name })
+    }
+    if is_text(items[0], "modifier") {
+        let .Some(modifier) = Modifier.from_name(name) else { return .None }
+        return .Some(.Modifier { modifier })
+    }
+    .None
+}
+
+priv fn is_core(name: str) -> bool {
+    for token in CORE_TOKENS { if token == name { return true } }
+    false
+}
+
+/// A header's meaning, or `.None` when anything in it is unknown or invalid.
+priv fn header_of(text: str, palette: Palette, tokens: Tokens) -> Option<Header> {
+    let .Ok(value) = try std.json.Value.parse(text) else { return .None }
+    let .List { items } = value else { return .None }
+    let count = items.len()
+    if count == 1 && is_text(items[0], "nowrap") { return .Some(.Nowrap) }
+    if count == 2 && is_text(items[0], "glyph") {
+        let .Some(name) = items[1].as_str_view() else { return .None }
+        let .Some(glyph) = Glyph.from_name(name) else { return .None }
+        return .Some(.Glyph(glyph))
+    }
+    if count == 3 && is_text(items[0], "pad") {
+        let .Some(width) = whole_number(items[1], MAX_SAFE) else { return .None }
+        for align in [Alignment.Left, Alignment.Right, Alignment.Center] {
+            if is_text(items[2], align.name()) { return .Some(.Pad(Padding { width, align })) }
+        }
+        return .None
+    }
+    if count != 2 || !is_text(items[0], "style") { return .None }
+    let .List { items: listed } = items[1] else { return .None }
+    let operations: Vec<Operation> = []
+    for i in 0..listed.len() {
+        let .Some(operation) = operation_of(listed[i], palette, tokens) else { return .None }
+        operations.push(move operation)
+    }
+    .Some(.Style(move operations))
+}
+
+@derive(Copy)
+priv enum Frame { Style { previous: u64 }, Pad, Nowrap }
+
+/// The parser's place in the input.
+priv struct Parser {
+    out: Parsed
+    stack: Vec<Frame> = []
+    active: u64 = 0
+    /// How many open frames keep their content whole.
+    unbroken: u64 = 0
+}
+
+/// Appends one decoded character.
+priv fn add(mut p: Parser, character: u32, origin: u64, whole: bool) {
+    p.out.text.push(character)
+    p.out.scopes.push(p.active)
+    p.out.origins.push(origin)
+    p.out.whole.push(whole || p.unbroken > 0)
+}
+
+priv fn close_frame(mut p: Parser) {
+    let .Ok(frame) = try p.stack.pop() else { return }
+    match frame {
+        .Style { previous } => { p.active = previous }
+        .Nowrap => { p.unbroken -= 1 }
+        .Pad => {
+            p.unbroken -= 1
+            p.out.boundaries.push(Boundary { at: p.out.text.len(), edge: .Close })
+        }
+    }
+}
+
+/// The delimiter the four characters after an escape spell.
+priv fn escaped_delimiter(input: [u32], at: u64) -> Option<u32> {
+    if input.len() - at < 5 { return .None }
+    if input[at + 1] != 'E' || input[at + 2] != '0' || input[at + 3] != '0' { return .None }
+    let last = input[at + 4]
+    if last >= '0' && last <= '3' { .Some(OPEN + (last - '0')) } else { .None }
+}
+
+/// Decodes framing once. A rejected header stays literal through its end and is never rescanned,
+/// and the end of the input closes every frame still open.
+priv fn parse(input: [u32], palette: Palette, tokens: Tokens, main_glyphs: bool) -> Parsed {
+    let p = Parser { out: Parsed { arena: [Scope {}] } }
+    let at: u64 = 0
+    while at < input.len() {
+        let character = input[at]
+        if character == OPEN {
+            at = open_frame(mut p, input, at, palette, tokens, main_glyphs)
+        } else if character == CLOSE && !p.stack.is_empty() {
+            p.out.marks.push(.Close { at: p.out.text.len() })
+            close_frame(mut p)
+            at += 1
+        } else if character == ESCAPE && escaped_delimiter(input, at) is .Some(delimiter) {
+            add(mut p, delimiter, at, true)
+            at += 5
+        } else {
+            add(mut p, character, at, false)
+            at += 1
+        }
+    }
+    while !p.stack.is_empty() { close_frame(mut p) }
+    let Parser { out, .. } = move p
+    out
+}
+
+/// Opens the frame whose header starts at `from`, and answers where the input goes on.
+priv fn open_frame(mut p: Parser, input: [u32], from: u64, palette: Palette, tokens: Tokens, main_glyphs: bool) -> u64 {
+    let end = from + 1
+    while end < input.len() && input[end] != HEADER_END { end += 1 }
+    let header: Option<Header> = if end < input.len() {
+        header_of(text_of(input[from + 1..end]), palette, tokens)
+    } else { .None }
+    let after = std.num.min(end + 1, input.len())
+    // A glyph frame holds nothing, so one with a body is not a glyph.
+    let filled = header is .Some(.Glyph(_)) && !(after < input.len() && input[after] == CLOSE)
+    if header.is_none() || filled {
+        for i in from..after { add(mut p, input[i], i, true) }
+        return after
+    }
+    let at = p.out.text.len()
+    match header {
+        .Some(.Glyph(glyph)) => {
+            let form = if main_glyphs { glyph.main_form() } else { glyph.compatibility_form() }
+            for c in characters(form) { add(mut p, c, from, true) }
+            return after + 1
+        }
+        .Some(.Nowrap) => {
+            p.out.marks.push(.Open { at, from, to: after, scoped: false })
+            p.stack.push(.Nowrap)
+            p.unbroken += 1
+        }
+        .Some(.Pad(padding)) => {
+            p.out.marks.push(.Open { at, from, to: after, scoped: false })
+            p.stack.push(.Pad)
+            p.unbroken += 1
+            p.out.boundaries.push(Boundary { at, edge: .Open { padding, scope: p.active } })
+        }
+        .Some(.Style(operations)) => {
+            p.out.marks.push(.Open { at, from, to: after, scoped: true })
+            p.stack.push(.Style { previous: p.active })
+            let concrete = expanded(operations, palette)
+            let attributes = applied(p.out.arena[p.active].attributes, concrete)
+            p.out.arena.push(Scope { attributes, parent: p.active, operations: move concrete })
+            p.active = p.out.arena.len() - 1
+        }
+        .None => {}
+    }
+    after
+}

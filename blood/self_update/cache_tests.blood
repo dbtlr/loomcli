@@ -1,0 +1,7 @@
+namespace loom.self_update
+
+test "a cache checked centuries ago is an old one" {
+    let now = std.time.Timestamp { ns: NOW }
+    assert !is_fresh("1700-01-01T00:00:00.000Z", now) && !is_fresh("1960-01-01T00:00:00.000Z", now)
+    assert is_fresh(iso_time(std.time.Timestamp { ns: NOW - HOUR }), now)
+}

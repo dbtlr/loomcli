@@ -1,0 +1,10 @@
+namespace loom.installation
+
+test "a repeated member keeps its first place and its last value, however many there are" {
+    assert read_strict("{\"a\":1,\"b\":2,\"a\":3,\"c\":0,\"b\":4}")?.encode() == "{\"a\":3.0,\"b\":4.0,\"c\":0.0}"
+    let text = "{\"first\":1"
+    for i in 0..30_000 { text.push(",\"k$i\":$i") }
+    text.push(",\"first\":2}")
+    let all = read_strict(text)?
+    assert all.len() == 30_001 && all.encode().starts_with("{\"first\":2.0,\"k0\":0.0,")
+}

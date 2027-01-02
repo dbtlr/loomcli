@@ -1,0 +1,324 @@
+namespace loom.mcp_tests
+
+layer Served = { Client, DeskApp, loom.mcp.Authorize.Anyone, Around }
+
+test "a serial call that is cancelled stops and answers nothing, and the one behind it still runs" {
+    provide { Served, loom.mcp.Serial, loom.mcp.Plugin(loom.mcp.Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "wait", "a"))
+                assert await_note("waiting a")
+                // Both reach the server while the first call runs.
+                Wire.send(calls(2, "say", "b"))
+                Wire.send(asks(3, "tools/list"))
+                assert answered(lines(1)) == ["3"]
+                Wire.send(cancels(1))
+                let got = lines(2)
+                Wire.hang_up()
+                assert answered(got) == ["3", "2"] && said(got[1]) == "b\n"
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["waiting a", "stopped a", "said b"]
+        assert lines(2).len() == 2 && Wire.errors() == ""
+    }
+}
+
+test "serial calls answer by their own ids, and a call cancelled before its turn never runs" {
+    provide { Served, loom.mcp.Serial, loom.mcp.Plugin(loom.mcp.Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "wait", "a"))
+                assert await_note("waiting a")
+                for (id, word) in [(2u64, "b"), (3u64, "c"), (4u64, "d")] { Wire.send(calls(id, "say", word)) }
+                Wire.send(cancels(3))
+                // An id stays taken while its request waits, and is free once it is cancelled.
+                Wire.send(calls(2, "say", "twice"))
+                Wire.send(calls(3, "say", "again"))
+                assert said(lines(1)[0]) == ID_IN_USE
+                Wire.send(cancels(1))
+                let got = lines(4)
+                Wire.hang_up()
+                assert answered(got) == ["2", "2", "4", "3"]
+                assert [said(l) for l in got] == [ID_IN_USE.clone(), "b\n", "d\n", "again\n"]
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["waiting a", "stopped a", "said b", "said d", "said again"]
+    }
+}
+
+test "progress goes out as it happens, counts itself, and ends with its call" {
+    provide { Served, loom.mcp.Serial, loom.mcp.Plugin(loom.mcp.Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "fetch", "packages", ",\"progressToken\":\"p\""))
+                let got = lines(4)
+                let head = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"p\",\"progress\":"
+                assert got[0] == "${head}1,\"message\":\"packages (started)\"}}"
+                assert got[1] == "${head}2,\"message\":\"packages 1/2.5 (updated)\"}}"
+                assert got[2] == "${head}3,\"message\":\"3 (ended)\"}}"
+                assert said(got[3]) == "fetched\n"
+                // Without a token nothing is sent, and a cancelled call's last word is dropped.
+                Wire.send(calls(2, "fetch", "x"))
+                assert answered(lines(5)).len() == 2
+                Wire.send(calls(3, "wait", "y", ",\"progressToken\":7"))
+                assert await_note("waiting y")
+                Wire.send(cancels(3))
+                Wire.send(calls(4, "fetch", "z", ",\"progressToken\":8"))
+                assert lines(9).len() == 9 && !std.text.join(lines(9), "").contains("late")
+                Wire.hang_up()
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+    }
+}
+
+test "stdio EOF cancels active work then closes subscriptions" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
+        scope {
+            let client = fork {
+                Wire.send(asks(1, "subscriptions/listen", ",\"notifications\":{}"))
+                Wire.send(calls(2, "wait", "a"))
+                assert await_note("waiting a")
+                Wire.hang_up()
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["waiting a", "stopped a"]
+        let got = lines(3)
+        assert got.len() == 3 && answered(got) == ["1"] && got[1].contains("notifications/cancelled")
+    }
+}
+
+test "a client that stops reading does not hold up the server" {
+    provide { Served, loom.mcp.Serial, loom.mcp.Plugin(loom.mcp.Settings {}) } {
+        Wire.stop_reading()
+        for id in 1..=20u64 { Wire.send(calls(id, "say", "x")) }
+        Wire.hang_up()
+        assert loom.run(words("mcp")) == 0 && Wire.errors() == ""
+    }
+}
+
+test "a cancelled run stops its calls, answers none and exits 130" {
+    provide { Served, loom.mcp.Serial, loom.mcp.Plugin(loom.mcp.Settings {}) } {
+        let code: u8 = 0
+        scope {
+            let token = std.tasks.scope_token()
+            scope {
+                let client = fork {
+                    Wire.send(calls(1, "wait", "a"))
+                    assert await_note("waiting a")
+                    token.cancel()
+                }
+                code = loom.run(words("mcp"))
+                client.join_ok()
+            }
+        }
+        assert code == 130 && Wire.notes() == ["waiting a", "stopped a"] && lines(0).len() == 0
+    }
+}
+
+/// Declares nothing. Each tool, including the second on the same connection, must reach it.
+layer Observe: loom.App needs { loom.App, Wire } {
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.by_name { Wire.note("observed") }
+        loom.App.dispatch(inv, invoke)?
+    }
+    ..
+}
+
+test "middleware outside MCP sees every tool call" {
+    provide { Served, loom.mcp.Serial, loom.mcp.Plugin(loom.mcp.Settings {}), Observe } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "say", "first"))
+                Wire.send(calls(2, "say", "second"))
+                let got = lines(2)
+                Wire.hang_up()
+                assert answered(got) == ["1", "2"]
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["observed", "said first", "observed", "said second"]
+    }
+}
+
+test "a cancelled step reports its end while the tool continues" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "fallback", "mirror", ",\"progressToken\":\"p\""))
+                let _ = lines(3)
+                Wire.hang_up()
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        let got = lines(0)
+        assert got.len() == 3
+        assert got[0].contains(r#""progress":1,"message":"mirror (cancelled)""#)
+        assert got[1].contains(r#""progress":2,"message":"origin (ended)""#)
+        assert said(got[2]) == "fetched\n"
+    }
+}
+
+test "only the calling tool reports progress under its token" {
+    provide { Client, Around, loom.mcp.Authorize.Anyone, Expanded, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "bundle", "subtask", ",\"progressToken\":\"p\""))
+                let _ = lines(2)
+                Wire.hang_up()
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        let got = lines(2)
+        assert got.len() == 2
+        assert got[0].contains(r#""progressToken":"p","progress":1,"message":"bundled (updated)""#)
+        assert said(got[1]) == "fetched\n"
+    }
+}
+
+test "a short tool call returns while another is still waiting" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "wait", "first"))
+                assert await_note("waiting first")
+                Wire.send(calls(2, "say", "second"))
+                let replies = lines(1)
+                Wire.send(cancels(1))
+                let _ = lines(1)
+                Wire.hang_up()
+                assert answered(replies) == ["2"]
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        assert Wire.notes() == ["waiting first", "said second", "stopped first"]
+    }
+}
+
+test "cancelling one waiter allows id reuse and leaves another waiter running" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "wait", "a"))
+                Wire.send(calls(2, "wait", "report", ",\"progressToken\":\"old\""))
+                assert await_note("waiting a") && await_note("waiting report")
+                let opening = lines(1)
+                assert opening.len() == 1 && opening[0].contains(r#""progressToken":"old","progress":1,"message":"report (started)""#)
+                Wire.send(cancels(2))
+                Wire.send(calls(2, "fetch", "next", ",\"progressToken\":\"fresh\""))
+                assert await_note("stopped report")
+                let seen = lines(5)
+                assert seen.len() == 5 && answered(seen) == ["2"] && said(seen[4]) == "fetched\n"
+                assert seen[1].contains(r#""progressToken":"fresh","progress":1"#) && !Wire.notes().contains("stopped a")
+                Wire.send(cancels(1))
+                assert await_note("stopped a")
+                Wire.hang_up()
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        assert lines(0).len() == 5 && !Wire.written().contains("late")
+    }
+}
+
+test "overlapping calls keep their own run ids and one server log destination" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings { destinations: [.File(loom.logging.LogFile { file: "/desk.log" })] }) } {
+        std.sys.Env.Test.set("REGION", "north")
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "inspect", "first"))
+                assert await_note("inspect first")
+                Wire.send(calls(2, "inspect", "second"))
+                let _ = lines(2)
+                Wire.hang_up()
+            }
+            assert serve("-v mcp") == 0
+            client.join_ok()
+        }
+        let got = lines(2)
+        assert got.len() == 2
+        for line in got {
+            let word = if answered([line.clone()]) == ["1"] { "first" } else { "second" }
+            assert said(line) == "$word north north\n"
+        }
+        let records = [std.json.Value.parse(line) ?? .Null for line in std.sys.Fs.read_text("/desk.log")?.lines() if !line.is_empty()]
+        let ids = [member_text(r, "run") for r in records]
+        assert ids.len() == 4 && ids[0] != ids[1]
+        for r in records {
+            let id = if member_text(r, "message").ends_with("first") { ids[0] } else { ids[1] }
+            assert member_text(r, "run") == id
+        }
+        assert [line.clone() for line in Wire.errors().lines() if line.contains("Logging to")].len() == 1
+    }
+}
+
+test "shutdown cancels both workers and closes a live subscription" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings {}) } {
+        let code: u8 = 0
+        scope {
+            let token = std.tasks.scope_token()
+            scope {
+                let client = fork {
+                    Wire.send(asks(1, "subscriptions/listen", ",\"notifications\":{}"))
+                    Wire.send(calls(2, "wait", "a", ",\"progressToken\":\"one\""))
+                    Wire.send(calls(3, "wait", "b", ",\"progressToken\":\"two\""))
+                    assert await_note("waiting a") && await_note("waiting b")
+                    token.cancel()
+                }
+                code = serve("mcp")
+                client.join_ok()
+            }
+        }
+        assert code == 130 && Wire.notes().contains("stopped a") && Wire.notes().contains("stopped b")
+        let got = lines(0)
+        assert got.len() == 3 && got[1].contains("notifications/cancelled") && answered(got) == ["1"]
+        assert !Wire.written().contains("late")
+    }
+}
+
+test "concurrent calls keep progress tokens and failures with their own output" {
+    provide { Concurrent, loom.logging.Live(loom.logging.Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "fetch", "alpha", ",\"progressToken\":\"left\""))
+                Wire.send(calls(2, "fetch", "beta", ",\"progressToken\":\"right\""))
+                Wire.send(asks(3, "tools/call", ",\"name\":\"say\",\"arguments\":{}"))
+                let _ = lines(9)
+                Wire.hang_up()
+            }
+            assert serve("mcp") == 0
+            client.join_ok()
+        }
+        let got = lines(0)
+        assert got.len() == 9
+        for (id, token, word) in [("1", "left", "alpha"), ("2", "right", "beta")] {
+            let count: u64 = 0
+            let finished = false
+            for line in got {
+                if line.contains("\"progressToken\":\"$token\"") {
+                    assert !finished
+                    count += 1
+                    assert line.contains("\"progress\":$count,")
+                    if count == 1 { assert line.contains("$word (started)") }
+                }
+                if answered([line.clone()]) == [id.clone()] {
+                    assert count == 3 && said(line) == "fetched\n"
+                    finished = true
+                }
+            }
+            assert finished
+        }
+        assert got.any({ l => l.contains("\"id\":3,") && l.contains("\"isError\":true") })
+    }
+}

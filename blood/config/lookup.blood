@@ -1,0 +1,277 @@
+/// The search for the one file a run reads, and the lines it writes on the way.
+///
+/// `--config` names the file, or else the variable does, or else it is the first of the pattern's
+/// files in the folders the settings choose. Files are never merged. The option and the variable may
+/// name a path that is not UTF-8, so every path here keeps its bytes.
+namespace loom.config
+
+/// A file, and the name a sentence calls it by.
+priv struct Place { path: std.path.OsPath, shown: str }
+
+/// A file that was read.
+priv struct Opened { path: std.path.OsPath, shown: str, document: loom.formats.Document }
+
+/// One folder the search looks in, and the files it tries there.
+priv struct Look { folder: std.path.OsPath, names: Vec<str>, walked: bool }
+
+priv enum Line {
+    Warn { phrase: loom.Phrase }
+    Info { phrase: loom.Phrase }
+    Read { file: str }
+    Missing { file: str }
+    NoFile
+}
+
+/// What decides the file of one run.
+priv struct Search {
+    settings: Settings
+    app: str
+    cwd: std.path.OsPath
+    start: std.path.OsPath
+    home: Option<std.path.OsPath>
+    xdg: Option<std.path.OsPath>
+}
+
+/// How a folder or a file ended the search.
+priv enum Ended { Nothing, Unusable, File { file: Opened } }
+
+priv fn absolute(bytes: Option<[u8]>) -> Option<std.path.OsPath> {
+    let .Some(b) = bytes else { return .None }
+    let p = std.path.OsPath.from_bytes(b)
+    if p.is_absolute() { .Some(p.normalize()) } else { .None }
+}
+
+priv fn search_of(s: Settings, inv: loom.Invocation) -> Search needs { std.sys.Fs } {
+    // A folder that is gone has no path. The search then looks in it alone.
+    let cwd = std.path.OsPath.from_str(std.sys.Fs.resolve(".") ?? ".")
+    let start = cwd.clone()
+    if s.directory is .Some(d) && word_of(inv, d.name) is .Some(given) { start = cwd.join(given).normalize() }
+    Search {
+        settings: s.clone(), app: inv.graph.name.clone(), cwd, start
+        home: absolute(inv.env.get("HOME")), xdg: absolute(inv.env.get("XDG_CONFIG_HOME"))
+    }
+}
+
+/// The word supplied for one of the plugin's own options.
+priv fn word_of(inv: loom.Invocation, declared: str) -> Option<Vec<u8>> {
+    let .Some(h) = inv.held(IDENTITY, declared) else { return .None }
+    for v in h.values { if v is .Word { bytes } { return .Some(bytes.clone()) } }
+    .None
+}
+
+priv fn is_within(folder: std.path.OsPath, above: std.path.OsPath) -> bool {
+    if folder == above || above.eq_bytes("/") { return true }
+    folder.starts_with_bytes(above.view_of()) && folder.len() > above.len() && folder.view_of()[above.len()] == '/'
+}
+
+/// The start folder and those above it, nearest first. Home belongs to the user's folders.
+priv fn walk(s: Search) -> Vec<std.path.OsPath> {
+    let out: Vec<std.path.OsPath> = []
+    let stop: Option<std.path.OsPath> = .None
+    if s.home is .Some(h) { if is_within(s.start, h) { stop = .Some(h.clone()) } }
+    let at = s.start.clone()
+    loop {
+        if stop is .Some(h) && at == h { break }
+        out.push(at.clone())
+        if !at.is_absolute() { break }
+        let .Some(up) = at.parent() else { break }
+        let next = std.path.OsPath.from_bytes(up)
+        if next == at { break }
+        at = next
+    }
+    out
+}
+
+/// `config.<ext>` for each extension the pattern names, where a name that reads as JSON counts as one.
+priv fn user_names(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names {
+        let e = loom.formats.extension(n) ?? ""
+        let name = "config.${if READABLE.any({ r => r == e }) { e.clone() } else { "json" }}"
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+priv fn project_looks(s: Search, names: Vec<str>) -> Vec<Look> {
+    [Look { folder: f.clone(), names: names.clone(), walked: true } for f in walk(s)]
+}
+
+priv fn user_looks(s: Search, names: Vec<str>) -> Vec<Look> {
+    let out: Vec<Look> = []
+    if s.home is .Some(h) { out.push(Look { folder: h.clone(), names: names.clone(), walked: is_within(s.start, h) }) }
+    let base = s.xdg.clone()
+    if base is .None && s.home is .Some(h) { base = .Some(h.join_str(".config")) }
+    if base is .Some(b) { out.push(Look { folder: b.join_str(s.app), names: user_names(names), walked: false }) }
+    out
+}
+
+/// A file in the working folder goes by its own name, and any other by its whole path.
+priv fn places(s: Search, l: Look) -> Vec<Place> {
+    let working = l.walked && l.folder == s.cwd
+    let out: Vec<Place> = []
+    for n in l.names {
+        let path = l.folder.join_str(n).normalize()
+        out.push(Place { shown: if working { n.clone() } else { loom.display_word(path.view_of()) }, path })
+    }
+    out
+}
+
+priv fn is_absent(kind: std.sys.IoKind) -> bool { kind is .NotFound | .NotDir }
+
+/// Whether anything is at a path. One that cannot be asked about counts, so that reading it reports why.
+priv fn is_present(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat_follow_os(path)) { .Ok(_) => true, .Err(e) => !is_absent(e.kind) }
+}
+
+priv fn holds_marker(folder: std.path.OsPath, markers: Vec<str>) -> bool needs { std.sys.Fs } {
+    for m in markers {
+        match (try std.sys.Fs.stat_os(folder.join_str(m))) { .Ok(_) => return true, .Err(e) => if !is_absent(e.kind) { return true } }
+    }
+    false
+}
+
+priv fn open(s: Settings, p: Place) -> Opened needs { std.sys.Fs } fails { loom.formats.Unusable } {
+    let format = loom.formats.Format.of_path(loom.display_word(p.path.view_of()))
+    if format != .Json && !s.formats.contains(format) { fail loom.formats.Unusable { clause: .Unread { format } } }
+    let bytes = std.bytes.Bytes.new()
+    std.sys.Fs.read_into_os(p.path, mut bytes) catch {
+        e => fail loom.formats.Unusable { clause: if is_absent(e.kind) { .DoesNotExist } else { .CouldNotBeRead } }
+    }
+    let document = loom.formats.read(format, std.text.from_utf8_lossy(bytes))?
+    Opened { path: p.path.clone(), shown: p.shown.clone(), document }
+}
+
+/// Reads a file the run found by itself. One that cannot be used ends the search.
+priv fn discovered(s: Settings, p: Place, mut lines: Vec<Line>) -> Ended needs { std.sys.Fs } fails { loom.Failure } {
+    match move (try open(s, p)) {
+        .Ok(file) => .File { file }
+        .Err(u) => {
+            if u.clause is .DoesNotExist { return .Nothing }
+            if s.strict.enabled() { fail told([u.strict_failure(p.shown, readable(s))]) }
+            lines.push(.Warn { phrase: u.skipped(p.shown, readable(s)) })
+            .Unusable
+        }
+    }
+}
+
+priv fn look(s: Search, l: Look, mut lines: Vec<Line>) -> Ended needs { std.sys.Fs } fails { loom.Failure } {
+    let found: Option<Place> = .None
+    let skipped: Vec<str> = []
+    for p in places(s, l) {
+        let here = is_present(p.path)
+        if found.is_some() {
+            if here { skipped.push(loom.shown_whole(p.shown)) }
+        } else if here {
+            found = .Some(p.clone())
+        } else {
+            lines.push(.Missing { file: p.shown.clone() })
+        }
+    }
+    let .Some(p) = found else { return .Nothing }
+    if skipped.len() > 0 {
+        lines.push(.Warn { phrase: SKIPPED_CANDIDATES.say().with("skipped", std.text.join(skipped, ", ")).with("found", loom.shown_whole(p.shown)) })
+    }
+    discovered(s.settings, p, mut lines)?
+}
+
+/// The project's folders first, whatever order the settings give.
+priv fn searched(s: Search, names: Vec<str>, mut lines: Vec<Line>) -> Ended needs { std.sys.Fs } fails { loom.Failure } {
+    if markers_of(s.settings) is .Some(markers) {
+        for l in project_looks(s, names) {
+            let e = look(s, l, mut lines)?
+            if !(e is .Nothing) { return e }
+            if holds_marker(l.folder, markers) { break }
+        }
+    }
+    if s.settings.scopes.any({ x => x is .User }) {
+        for l in user_looks(s, names) {
+            let e = look(s, l, mut lines)?
+            if !(e is .Nothing) { return e }
+        }
+    }
+    .Nothing
+}
+
+/// The entries that end the walk, or `.None` when the project is not searched.
+priv fn markers_of(s: Settings) -> Option<Vec<str>> {
+    let found = false
+    let all: Vec<str> = []
+    for scope in s.scopes {
+        if scope is .Project { root } {
+            found = true
+            for m in root { all.push(m.clone()) }
+        }
+    }
+    if found { .Some(all) } else { .None }
+}
+
+/// The notice names the first file the search would have read.
+priv fn notice(s: Search, names: Vec<str>) -> Option<Line> {
+    let looks: Vec<Look> = if markers_of(s.settings).is_some() { project_looks(s, names) } else { [] }
+    if looks.len() == 0 && s.settings.scopes.any({ x => x is .User }) { looks = user_looks(s, names) }
+    if looks.len() == 0 { return .None }
+    let first = places(s, looks[0])
+    if first.len() == 0 { return .None }
+    .Some(.Info { phrase: NO_FILE_NOTICE.say().with("file", loom.shown_whole(first[0].shown)).with("app", loom.shown(s.app)) })
+}
+
+/// The file this run reads, or `.None` when it reads none.
+priv fn find(s: Settings, inv: loom.Invocation, mut lines: Vec<Line>) -> Option<Opened> needs { std.sys.Fs } fails { loom.Failure } {
+    let named = word_of(inv, "config")
+    if is_on(inv, "no-config") {
+        if named.is_none() { return .None }
+        let both = loom.listed_phrases([loom.quoted_phrase(own_name(inv, "config")), loom.quoted_phrase(own_name(inv, "no-config"))])
+        fail told([EXCLUSIVE_FILE_OPTIONS.say().holding("spellings", both)])
+    }
+    let q = search_of(s, inv)
+    if named is .Some(word) {
+        let p = Place { path: q.cwd.join(word).normalize(), shown: loom.display_word(word) }
+        let file = open(s, p) catch {
+            u => fail loom.Failure.invalid([loom.Issue.of(u.named(p.shown, readable(s))).on(loom.OPTION_SUBJECT.say().with("spelling", loom.escape_controls(own_name(inv, "config"))))])
+        }
+        lines.push(.Read { file: file.shown.clone() })
+        return .Some(file)
+    }
+    let ended: Ended = .Nothing
+    let given = inv.env.get(s.env)
+    if !s.env.is_empty() && given is .Some(word) && word.len > 0 {
+        // The variable's file ends the search whether or not it is there.
+        let p = Place { path: q.cwd.join(word).normalize(), shown: loom.display_word(word) }
+        ended = discovered(s, p, mut lines)?
+        if ended is .Nothing { lines.push(.Missing { file: p.shown.clone() }) }
+    } else {
+        let names = match candidates(s, q.app) { .Ok(n) => n.clone(), .Err(_) => [] }
+        ended = searched(q, names, mut lines)?
+        if ended is .Nothing && s.notice && notice(q, names) is .Some(l) {
+            lines.push(l.clone())
+            return .None
+        }
+    }
+    match ended {
+        .File { file } => {
+            lines.push(.Read { file: file.shown.clone() })
+            .Some(file.clone())
+        }
+        .Unusable => .None
+        .Nothing => {
+            lines.push(.NoFile)
+            .None
+        }
+    }
+}
+
+priv fn is_on(inv: loom.Invocation, declared: str) -> bool {
+    let .Some(h) = inv.held(IDENTITY, declared) else { return false }
+    h.values.any({ v => v is .Flag { value: true } })
+}
+
+/// How a sentence names one of the plugin's options: as it is typed, or by name for a call by name.
+priv fn own_name(inv: loom.Invocation, declared: str) -> str {
+    if inv.option(IDENTITY, declared) is .Some(o) { name_of(inv, o) } else { "--$declared" }
+}
+
+priv fn name_of(inv: loom.Invocation, o: loom.OptionNode) -> str { if inv.by_name { o.name.clone() } else { o.spelling() } }
+
+/// A failure whose lines are already whole sentences.
+priv fn told(lines: Vec<loom.Phrase>) -> loom.Failure { loom.Failure.invalid([loom.Issue.of(l) for l in lines]) }

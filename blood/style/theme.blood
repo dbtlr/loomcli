@@ -1,0 +1,86 @@
+/// Themes: how each semantic name looks, and the palette a theme becomes on one background.
+namespace loom.style
+
+priv struct ThemeEntry {
+    name: str
+    dark: Vec<Operation>
+    /// The operations on a light background, when they differ.
+    light: Option<Vec<Operation>> = .None
+}
+
+/// A theme's mapping from semantic names, core or custom, to concrete chains. Its names are the
+/// application's whole token vocabulary. Setting a name again replaces its value in place.
+pub struct Theme { priv entries: Vec<ThemeEntry> }
+
+pub fn Theme.new() -> Theme { Theme { entries: [] } }
+
+/// Maps `name` to one chain on both backgrounds. A chain that names a token fails.
+pub fn Theme.with(move t: Theme, name: str, style: Style) -> Theme fails { Error } {
+    if !style.is_concrete() { fail .ThemeEntry { name: name.clone() } }
+    set_entry(mut t, ThemeEntry { name: name.clone(), dark: style.operations().to_vec() })
+    t
+}
+
+/// Maps `name` to a chain for each background. An unknown background takes the dark one.
+pub fn Theme.with_adaptive(move t: Theme, name: str, dark: Style, light: Style) -> Theme fails { Error } {
+    if !dark.is_concrete() || !light.is_concrete() { fail .AdaptiveSide }
+    set_entry(mut t, ThemeEntry {
+        name: name.clone(),
+        dark: dark.operations().to_vec(),
+        light: .Some(light.operations().to_vec()),
+    })
+    t
+}
+
+/// Adds `name` to the vocabulary with no style, so its text inherits what surrounds it.
+pub fn Theme.with_declared(move t: Theme, name: str) -> Theme {
+    set_entry(mut t, ThemeEntry { name: name.clone(), dark: [] })
+    t
+}
+
+/// This theme with every entry of `over` set on top.
+pub fn Theme.merged(move t: Theme, over: Theme) -> Theme {
+    for entry in over.entries { set_entry(mut t, entry.clone()) }
+    t
+}
+
+priv fn set_entry(mut t: Theme, move entry: ThemeEntry) {
+    for i in 0..t.entries.len() {
+        if t.entries[i].name == entry.name {
+            t.entries[i] = move entry
+            return
+        }
+    }
+    t.entries.push(move entry)
+}
+
+/// Whether an entry depends on the background, which makes a run detect its own.
+pub fn Theme.adapts(t: Theme) -> bool {
+    for entry in t.entries { if entry.light.is_some() { return true } }
+    false
+}
+
+/// The names the theme declares, in the order they were first set.
+pub fn Theme.names(t: Theme) -> Vec<str> { [entry.name.clone() for entry in t.entries] }
+
+/// The concrete operations of every name on one background.
+pub fn Theme.palette(t: Theme, background: Option<Background>) -> Palette {
+    let on_light = background == .Some(.Light)
+    let out = Palette.new()
+    for entry in t.entries {
+        let operations = if on_light { entry.light.clone() ?? entry.dark.clone() } else { entry.dark.clone() }
+        out.entries.insert(entry.name.clone(), move operations)
+    }
+    out
+}
+
+/// What each declared name resolves to on one destination.
+pub struct Palette { priv entries: Map<str, Vec<Operation>> }
+
+/// The palette of an application with no theme: core tokens inherit their surroundings.
+pub fn Palette.new() -> Palette { Palette { entries: Map.new() } }
+
+/// The operations a name maps to, or `.None` when the palette does not declare it.
+pub fn Palette.get(p: Palette, name: str) -> Option<view Vec<Operation>> { p.entries.get_view(name) }
+
+pub fn Palette.contains(p: Palette, name: str) -> bool { p.entries.contains(name) }

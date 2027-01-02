@@ -1,0 +1,183 @@
+/// Line breaking and tab expansion. Both edit the input in place, so every frame header, escape and
+/// command keeps its bytes.
+namespace loom.style
+
+/// One input character replaced by other text.
+priv struct Edit { at: u64, with: str }
+
+priv fn edited(input: [u32], edits: [Edit]) -> str {
+    let out = std.text.Builder.with_capacity(input.len())
+    let from: u64 = 0
+    for edit in edits {
+        push_characters(mut out, input[from..edit.at])
+        out.push_str(edit.with)
+        from = edit.at + 1
+    }
+    push_characters(mut out, input[from..input.len()])
+    out.finish()
+}
+
+priv fn check_wrap_width(columns: u64) fails { Error } {
+    if columns == 0 || columns > MAX_SAFE { fail .WrapWidth }
+}
+
+/// Plain text, read as literal characters, with line breaks inserted by the rules marked text
+/// wraps by.
+pub fn wrap_plain(text: str, columns: u64) -> str fails { Error } {
+    check_wrap_width(columns)?
+    let parsed = literal(text)
+    edited(parsed.text, breaks(parsed, Capabilities {}, columns))
+}
+
+/// Whether each character is part of an ANSI command.
+priv fn commanded(text: [u32]) -> Vec<bool> {
+    let out = Vec.filled(text.len(), false)
+    let at: u64 = 0
+    while at < text.len() {
+        let .Some(found) = command(text, at) else {
+            at += 1
+            continue
+        }
+        for i in at..found.end { out[i] = true }
+        at = found.end
+    }
+    out
+}
+
+/// The spaces between two words, and where they are.
+priv struct Gap { spaces: Vec<u64> }
+
+/// The gaps of the line `from..to`. Its leading spaces stay with its first word and its trailing
+/// ones with its last, so neither is a gap, and both count toward the fit.
+priv fn gaps_of(parsed: Parsed, commands: [bool], from: u64, to: u64) -> Vec<Gap> {
+    let out: Vec<Gap> = []
+    let seen = false
+    let open: Vec<u64> = []
+    for i in from..to {
+        if commands[i] { continue }
+        if parsed.text[i] == ' ' && !parsed.whole[i] {
+            open.push(i)
+            continue
+        }
+        let spaces = std.mem.replace(mut open, [])
+        if seen && !spaces.is_empty() { out.push(Gap { spaces: move spaces }) }
+        seen = true
+    }
+    out
+}
+
+/// The first boundary at or after the character at `at`.
+priv fn boundary_from(boundaries: [Boundary], at: u64) -> u64 {
+    boundaries.partition_point { b => b.at < at }
+}
+
+/// The columns of the characters `from..to` laid out as a line of their own, with the padding
+/// frames `enclosing` open around it.
+priv fn span_width(parsed: Parsed, caps: Capabilities, from: u64, to: u64, enclosing: [Boundary]) -> u64 {
+    let boundaries: Vec<Boundary> = [Boundary { at: 0, edge: b.edge } for b in enclosing]
+    let depth = enclosing.len()
+    let i = boundary_from(parsed.boundaries, from)
+    while i < parsed.boundaries.len() && parsed.boundaries[i].at <= to {
+        let b = parsed.boundaries[i]
+        if b.edge is .Open { .. } { depth += 1 } else { depth -= std.num.min(depth, 1) }
+        boundaries.push(Boundary { at: b.at - from, edge: b.edge })
+        i += 1
+    }
+    for _ in 0..depth { boundaries.push(Boundary { at: to - from, edge: .Close }) }
+    let text = parsed.text[from..to]
+    let scanned = scan(text, parsed.scopes[from..to], parsed.arena, boundaries, caps)
+    widest(lines_of(text, lay_out(text, scanned.units)))
+}
+
+/// One line's clusters, read once, which answer the width of any span that starts and ends where a
+/// cluster does.
+priv struct Ruler {
+    /// For each character of the line, and one past it, how many visible ones precede it.
+    visible: Vec<u64>
+    columns: Columns
+}
+
+/// The ruler of the line `from..to`, or `.None` when its width depends on more than its clusters:
+/// it holds a tab, or its text holds a padding frame.
+priv fn ruler_of(parsed: Parsed, commands: [bool], from: u64, to: u64) -> Option<Ruler> {
+    if !parsed.boundaries.is_empty() { return .None }
+    let visible: Vec<u64> = []
+    let text: Vec<u32> = []
+    for i in from..to {
+        visible.push(text.len())
+        if commands[i] { continue }
+        if parsed.text[i] == '\t' { return .None }
+        text.push(parsed.text[i])
+    }
+    visible.push(text.len())
+    .Some(Ruler { visible: move visible, columns: columns_of(text) })
+}
+
+/// The columns from offset `from` to offset `to` of a ruler's line.
+priv fn ruled(r: Ruler, from: u64, to: u64) -> Option<u64> {
+    let a = r.visible[from]
+    let b = r.visible[to]
+    if !r.columns.boundary[a] || !r.columns.boundary[b] { return .None }
+    .Some(r.columns.before[b] - r.columns.before[a])
+}
+
+/// Where greedy fitting breaks a text: the first space of each gap it breaks at becomes the line
+/// break, and the rest go.
+priv fn breaks(parsed: Parsed, caps: Capabilities, columns: u64) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    let commands = commanded(parsed.text)
+    let count = parsed.text.len()
+    let enclosing: Vec<Boundary> = []
+    let passed: u64 = 0
+    let from: u64 = 0
+    for i in 0..=count {
+        if i < count && (parsed.text[i] != '\n' || commands[i]) { continue }
+        let crlf = i < count && i > from && parsed.text[i - 1] == '\r'
+        let to = if crlf { i - 1 } else { i }
+        while passed < parsed.boundaries.len() && parsed.boundaries[passed].at < from {
+            let b = parsed.boundaries[passed]
+            if b.edge is .Open { .. } { enclosing.push(b) } else { enclosing.truncate(enclosing.len() - std.num.min(enclosing.len(), 1)) }
+            passed += 1
+        }
+        break_line(mut out, parsed, commands, caps, columns, from, to, enclosing, if crlf { "\r\n" } else { "\n" })
+        from = i + 1
+    }
+    out
+}
+
+priv fn break_line(mut out: Vec<Edit>, parsed: Parsed, commands: [bool], caps: Capabilities, columns: u64, from: u64, to: u64, enclosing: [Boundary], ending: str) {
+    let gaps = gaps_of(parsed, commands, from, to)
+    if gaps.is_empty() { return }
+    let ruler = ruler_of(parsed, commands, from, to)
+    let quick: Option<u64> = if ruler is .Some(r) { ruled(r, 0, to - from) } else { .None }
+    if (quick ?? span_width(parsed, caps, from, to, enclosing)) <= columns { return }
+    let start = from
+    for g in 0..gaps.len() {
+        let end = if g + 1 < gaps.len() { gaps[g + 1].spaces[0] } else { to }
+        let fast: Option<u64> = if ruler is .Some(r) { ruled(r, start - from, end - from) } else { .None }
+        let around = if start == from { enclosing } else { enclosing[0..0] }
+        if (fast ?? span_width(parsed, caps, start, end, around)) <= columns { continue }
+        for space in gaps[g].spaces {
+            out.push(Edit { at: parsed.origins[space], with: if space == gaps[g].spaces[0] { ending.clone() } else { "" } })
+            start = space + 1
+        }
+    }
+}
+
+/// What replaces each tab outside a padding frame.
+priv fn tab_edits(parsed: Parsed, caps: Capabilities) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    let advances = measure(parsed.text, laid_out(parsed, caps).laid.units).tabs
+    let commands = commanded(parsed.text)
+    let depth: u64 = 0
+    let passed: u64 = 0
+    for i in 0..parsed.text.len() {
+        while passed < parsed.boundaries.len() && parsed.boundaries[passed].at <= i {
+            if parsed.boundaries[passed].edge is .Open { .. } { depth += 1 } else { depth -= 1 }
+            passed += 1
+        }
+        if parsed.text[i] != '\t' || commands[i] || depth > 0 || out.len() >= advances.len() { continue }
+        out.push(Edit { at: parsed.origins[i], with: " ".repeat(advances[out.len()]) })
+    }
+    out
+}

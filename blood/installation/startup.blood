@@ -1,0 +1,148 @@
+/// Reads and edits a shell's startup file, which is the operator's: the library appends a line in
+/// place, replaces or removes only lines equal to a recorded one, and keeps every other byte.
+namespace loom.installation
+
+/// A file's text past its byte order mark, and whether it had one.
+@derive(std.Eq)
+priv struct Text { marked: bool, text: str }
+
+/// What a file the operator owns is, read through any link.
+@derive(std.Eq)
+priv enum OwnedRead {
+    Absent
+    /// `.Link` for a link to nothing, or the kind it resolves to.
+    NotFile(Reason)
+    Unreadable
+    /// Not UTF-8.
+    UnknownEncoding
+    Found(Text)
+}
+
+priv const MARK: [u8; 3] = b"\xef\xbb\xbf"
+
+/// The mode of a startup file the library creates, whatever the umask.
+priv const STARTUP_MODE: u32 = 0o644
+
+priv fn decode(bytes: [u8]) -> OwnedRead {
+    let marked = bytes.len >= 3 && bytes[0..3] == MARK
+    match (try std.text.from_utf8_slice(if marked { bytes[3..bytes.len] } else { bytes })) {
+        .Ok(text) => .Found(Text { marked, text: text.clone() })
+        .Err(_) => .UnknownEncoding
+    }
+}
+
+priv fn encode(text: str, marked: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    if marked { out.push_bytes(MARK) }
+    out.push_str(text)
+    out.into_vec()
+}
+
+/// Tells a link to a missing file from one hidden behind a folder link that is broken, by following
+/// the links that name the file one at a time.
+priv fn check_target(path: str) needs { std.sys.Fs } fails { Error } {
+    let link = path.clone()
+    loop {
+        let target = std.sys.Fs.read_link(link) catch { e => fail read_failure(path, e) }
+        link = std.path.anchor_in(std.path.host_flavor(), parent_of(link), target)
+        if !(present(link, path)? is .Some(st) && st.kind is .Symlink) { return }
+    }
+}
+
+/// Reads a file the operator owns through any link.
+priv fn read_owned(path: str) -> OwnedRead needs { std.sys.Fs } fails { Error } {
+    let .Some(own) = present(path, path)? else { return .Absent }
+    let kind = own.kind
+    if kind is .Symlink {
+        match (followed(path) catch { e => fail read_failure(path, e) }) {
+            .Some(st) => { kind = st.kind }
+            .None => {
+                check_target(path)?
+                return .NotFile(.Link)
+            }
+        }
+    }
+    if kind is .Dir { return .NotFile(.Directory) }
+    if !(kind is .File) { return .NotFile(.Special) }
+    match (try std.sys.Fs.read(path)) {
+        .Ok(bytes) => decode(bytes)
+        .Err(e) => if is_denied(e.kind) { .Unreadable } else { fail io(e) }
+    }
+}
+
+priv struct Segment { content: str, ending: str }
+
+/// The lines of some text, split at each line feed, with a carriage return right before it moved
+/// into the ending. A last line with no line feed has an empty one.
+priv fn segments_of(text: str) -> Vec<Segment> {
+    let out: Vec<Segment> = []
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '\n' { continue }
+        let crlf = i > start && text.byte(i - 1) == '\r'
+        let end = if crlf { i - 1 } else { i }
+        out.push(Segment { content: text[start..end].clone(), ending: if crlf { "\r\n" } else { "\n" } })
+        start = i + 1
+    }
+    if start < text.len() { out.push(Segment { content: text[start..text.len()].clone(), ending: "" }) }
+    out
+}
+
+/// Whether one of the text's lines equals `line` exactly.
+priv fn holds_line(text: str, line: str) -> bool { segments_of(text).any({ s => s.content == line }) }
+
+/// What appending `line` adds: a line break first when the text does not end with one, in the
+/// text's own ending, a line feed when it has none.
+priv fn appendix(text: str, line: str) -> str {
+    let segments = segments_of(text)
+    let ending = if segments.len() > 0 && !segments[0].ending.is_empty() { segments[0].ending.clone() } else { "\n" }
+    let lead = if text.is_empty() || text.ends_with("\n") { "" } else { ending.clone() }
+    "$lead$line$ending"
+}
+
+/// The text with each line equal to `prior` replaced where it stands, or removed with its ending.
+priv fn edited(text: str, prior: str, replacement: Option<str>) -> str {
+    let out = ""
+    for s in segments_of(text) {
+        if s.content != prior {
+            out.push(s.content)
+            out.push(s.ending)
+        } else if replacement is .Some(r) {
+            out.push(r)
+            out.push(s.ending)
+        }
+    }
+    out
+}
+
+/// Replaces or removes each line equal to `prior`. GUARANTEE: the file's real path is written, so a
+/// link stays a link, and every other byte, the byte order mark and the permission bits stay.
+priv fn rewrite_lines(path: str, found: Text, prior: str, replacement: Option<str>) needs { std.sys.Fs } fails { Error } {
+    let real = real_file(path)?
+    let st = std.sys.Fs.stat(real) catch { e => fail io(e) }
+    replace_file(real, encode(edited(found.text, prior, replacement), found.marked), .Some(st.mode.to_u32() & PERMISSION_BITS))?
+}
+
+/// Whether the library can change a startup file, which a plugin asks before it lists a line there.
+@derive(Copy, std.Eq, std.Show)
+pub enum StartupState {
+    Absent
+    /// A folder, another kind of file, or a link to nothing.
+    NotFile
+    Unreadable
+    /// Not UTF-8, as a file in another encoding is.
+    UnknownEncoding
+    /// A file the library reads, and whether one of its lines equals the line.
+    Text { holds: bool }
+}
+
+/// Reads a startup file through any link, and says whether it holds `line`.
+pub fn inspect_startup_file(path: str, line: str) -> StartupState needs { std.sys.Fs } fails { Error } {
+    match read_owned(path)? {
+        .Absent => .Absent
+        .NotFile(_) => .NotFile
+        .Unreadable => .Unreadable
+        .UnknownEncoding => .UnknownEncoding
+        .Found(found) => .Text { holds: holds_line(found.text, line) }
+    }
+}

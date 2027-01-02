@@ -1,0 +1,68 @@
+/// Where each agent target keeps its skills, and the host reads the Commands share.
+namespace loom.skills
+
+/// An agent target, `claude` first in every list. `Agents` is the folder Codex and others read.
+@derive(loom.Value, Copy, std.Eq, std.Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Target { Claude, Agents }
+
+pub fn Target.text(t: Target) -> str { match t { .Claude => "claude", .Agents => "agents" } }
+
+fn Target.other(t: Target) -> Target { match t { .Claude => .Agents, .Agents => .Claude } }
+
+priv fn selected_targets(agent: Option<Target>) -> Vec<Target> { if agent is .Some(t) { [t] } else { [.Claude, .Agents] } }
+
+/// The target's file in the installation record.
+fn Target.record(t: Target, folder: str) -> loom.installation.Record {
+    loom.installation.Record { folder: folder.clone(), plugin: "skills.${t.text()}" }
+}
+
+/// One target's global skills folder.
+@derive(std.Eq)
+priv struct Place { target: Target, folder: str }
+
+/// The global skills folder of a target, or `.None` when no home names it.
+priv fn skills_folder(t: Target, name: str) -> Option<str> needs { std.sys.Env } fails { loom.Failure } {
+    if t == .Claude {
+        if loom.installation.absolute_variable(name, "CLAUDE_CONFIG_DIR")? is .Some(given) { return .Some(std.path.normalize("$given/skills")) }
+    }
+    let .Some(home) = loom.installation.absolute_variable(name, "HOME")? else { return .None }
+    .Some(std.path.normalize("$home/.${t.text()}/skills"))
+}
+
+priv fn global_places(name: str, agent: Option<Target>) -> Vec<Place> needs { std.sys.Env } fails { loom.Failure } {
+    let out: Vec<Place> = []
+    for target in selected_targets(agent) {
+        let found = skills_folder(target, name)?
+        if found is .None { let _ = loom.installation.required_home(name)? }
+        out.push(Place { target, folder: found ?? "" })
+    }
+    out
+}
+
+/// The name of the skill a folder holds.
+priv fn skill_of(folder: str) -> str { std.path.file_name_in(std.path.host_flavor(), folder) ?? "" }
+
+priv fn folder_above(path: str) -> str { std.path.parent_in(std.path.host_flavor(), path) ?? path.clone() }
+
+priv fn real(path: str) -> str needs { std.sys.Fs } fails { loom.Failure } { loom.installation.real_path(path) catch { e => fail e.failure() } }
+
+/// The real path of a skill's folder: the folder above it through every link, and its own name as it
+/// is, because an install replaces a link there and never follows it.
+priv fn real_folder(path: str) -> str needs { std.sys.Fs } fails { loom.Failure } { std.path.join(real(folder_above(path))?, skill_of(path)) }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } fails { loom.Failure } { loom.installation.exists(path) catch { e => fail e.failure() } }
+
+/// The command references of a recorded folder that somebody changed.
+priv fn changed_in(f: loom.installation.RecordedFolder) -> Vec<str> needs { std.sys.Fs } fails { loom.Failure } {
+    loom.installation.changed_files(f) catch { e => fail e.failure() }
+}
+
+priv fn is_changed(f: loom.installation.RecordedFolder) -> bool needs { std.sys.Fs } fails { loom.Failure } { changed_in(f)?.len() > 0 }
+
+/// Whether two recorded paths are one folder: one path, or one name in one real folder. A path that
+/// cannot be resolved reaches no folder the two targets share.
+priv fn is_same(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a == b { return true }
+    skill_of(a) == skill_of(b) && (try real_folder(a)) is .Ok(x) && (try real_folder(b)) is .Ok(y) && x == y
+}

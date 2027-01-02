@@ -1,0 +1,17 @@
+/// What a page says as data, which the man pages lay out.
+namespace loom.help_tests
+
+test "an outline says what the page says, in the page's order, as plain text" {
+    let o = loom.help.outline(wide(), ["group", "send"], true)?
+    assert o.notes == ["Aliases: post, mail", "Needs a terminal: stdin and stderr, outside CI.", "Deprecated: Use push instead."]
+    assert o.usage.len() == 1 && o.usage[0].producer && o.usage[0].path == "wide group send" && o.usage[0].rest.starts_with("<to> [rest...] (--box <box> <box>)... [options]")
+    assert o.epilogs == ["See **more** at `send help`.", "Group epilog.", "Root epilog.\n\nTwo parts."]
+    let sizes: Vec<loom.help.Entry> = [e.clone() for e in o.options if e.name == "size"]
+    assert sizes[0].binding is .Some(b) && b.env == ["SIZE", "BOX_SIZE"] && b.noun == "2 values" && b.delimiter == "\"x\"" && b.spelling == "--size"
+    // The variables a page lists elsewhere are not in the row's own text, and the globals come last.
+    assert sizes[0].text == "A size." && o.options[o.options.len() - 1].name == "loud"
+    let folder = loom.help.outline(wide(), ["group"], false)?
+    assert [s.heading.clone() for s in folder.command_sections] == ["COMMANDS", "Y"]
+    assert [folder.commands[i].name.clone() for i in folder.command_sections[1].rows] == ["sub"]
+    assert folder.command_sections[1].below[0].heading == "INNER PART" && (try loom.help.outline(wide(), ["nope"], false)).is_err()
+}

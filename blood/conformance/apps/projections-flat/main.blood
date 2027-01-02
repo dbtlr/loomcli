@@ -1,0 +1,61 @@
+/// A root that takes arguments and installs no `help` Command, so the word `help` is an argument. Its
+/// option sits in a nested help section and has a default, a variable and a configuration key. It
+/// installs no completion yet.
+namespace projections_flat
+
+@derive(loom.Command)
+struct Inputs {
+    /// The files and piped text to read. Use - to place stdin.
+    @loom.Command(positional: true, stdin: true, required: true) sources: Vec<loom.Content>
+    /// What to read the sources as.
+    @loom.Command(short: "S", default: "lines", env: "PROJECTIONS_FLAT_SHAPE") shape: Shape
+}
+
+struct Shape { name: str }
+
+const SHAPES: [str; 2] = ["lines", "words"]
+
+impl loom.Value for Shape {
+    fn read(word: str) -> Shape fails { loom.Issues } { Shape { name: loom.validators.one_of(word, SHAPES)? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(SHAPES) }
+}
+
+@derive(std.Json)
+struct File { shape: Option<str> }
+
+layer Holds: loom.config.Schema {
+    fn reject(json: str) -> Option<std.json.Bad> { loom.config.rejected_by<File>(json) }
+    fn schema() -> Option<std.json.Value> {
+        loom.with_dialect(try std.json.Value.parse(r#"{"type":"object","properties":{"shape":{"type":"string"}}}"#))
+    }
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "projections-flat"
+        g.version = "0.0.0"
+        g.root.description = "Read text sources at the root."
+        loom.Command.declare<Inputs>(mut g.root)
+        let _ = loom.config.link_option(mut g.root, "shape", "shape")
+        let _ = loom.help.describe_option(mut g.root, "shape", loom.help.InputFacts { section: ["Reading", "Shape"] })
+        g.root.extensions.push(loom.help.CommandFacts {
+            details: "Use - to place stdin among the sources.", examples: [loom.help.Example { command: "one.txt -" }]
+            option_sections: [["Reading", "Shape"]]
+        }.extension())
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Inputs>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        loom.print("${loom.read<Inputs>(inv)?.sources.len()} sources")?
+        .Done
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, Holds, loom.config.Live(loom.config.Settings { file: ".projections-flat.json", short: "c" }), loom.completion.Completer.Nothing, Live
+        loom.completion.Plugin, loom.config.Plugin, loom.manifest.Plugin(loom.manifest.Settings { short: "M" })
+        loom.version.Plugin(loom.version.Settings {}), loom.help.Plugin(loom.help.Settings {})
+    } {
+        loom.main_with_args()
+    }
+}

@@ -1,0 +1,115 @@
+/// Completion of an application's Commands and options at the Tab key: `completion <shell>` prints a
+/// script, `completion install` puts it where the shell finds it, and the hidden `completion
+/// __complete` answers what the scripts ask.
+///
+/// An answer reads the half-typed line with the parser's own grammar, so no offered word is one the
+/// parser refuses.
+namespace loom.completion
+
+pub const IDENTITY: str = "@loomcli/plugins/completion"
+
+@derive(loom.Command, Copy)
+priv enum Root {
+    /// Print or install a shell completion script.
+    Completion(Children)
+}
+
+@derive(loom.Command, Copy)
+priv enum Children {
+    /// Print the Bash completion script.
+    Bash
+    /// Print the Zsh completion script.
+    Zsh
+    /// Print the Fish completion script.
+    Fish
+    /// Print the Nushell completion script.
+    Nu
+    /// Print the PowerShell completion script.
+    Powershell
+    /// Install completion for your shell.
+    Install(InstallArgs)
+    /// Bring installed completion up to date with this version.
+    Update
+    /// Remove completion from your shell.
+    Uninstall(UninstallArgs)
+    /// Answer a completion script.
+    @loom.Command(name: "__complete", hidden: true) Complete
+}
+
+@derive(loom.Command, Copy)
+priv struct InstallArgs {
+    /// The shell: bash, zsh, fish, pwsh, or nu. Your login shell when left out.
+    @loom.Command(positional: true) shell: Option<Shell>
+}
+
+@derive(loom.Command, Copy)
+priv struct UninstallArgs {
+    /// The shell: bash, zsh, fish, pwsh, or nu. Every installed shell when left out.
+    @loom.Command(positional: true) shell: Option<Shell>
+}
+
+/// Adds the `completion` Command. `Completer.Nothing` stands in for an application whose values need
+/// no code of its own.
+pub layer Plugin: loom.App
+    needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, Completer } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_plugin_commands<Root>(IDENTITY)
+        // The words come after a bare `--`, so none of them is read as an option of this run.
+        let _ = g.command_mut(["completion", "__complete"]) { mut c =>
+            c.passthrough = true
+            c.native = true
+        }
+    }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        judge_hints(g, mut faults)
+        loom.App.judge(g, mut faults)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if inv.is_command_of(IDENTITY) { loom.check_options<Root>(inv, IDENTITY, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(IDENTITY) { return loom.App.dispatch(inv, invoke)? }
+        let .Completion(child) = loom.own_options<Root>(inv, IDENTITY)?
+        let name = inv.graph.name.clone()
+        let site = this_site(name)
+        try {
+            match child {
+                .Bash => exactly(bash_script(name))?
+                .Zsh => exactly(zsh_script(name))?
+                .Fish => exactly(fish_script(name))?
+                .Nu => exactly(nu_script(name))?
+                .Powershell => exactly(powershell_script(name))?
+                .Complete => exactly(answer(inv.graph, inv.parsed.passthrough)?)?
+                .Install(a) => install(site, a.shell)?
+                .Update => update(site)?
+                .Uninstall(a) => uninstall(site, a.shell)?
+            }
+        } catch {
+            // A last arm cannot bind one of two errors, so each variant is named.
+            loom.installation.Error.Cancelled => fail loom.installation.Error.Cancelled.failure()
+            loom.installation.Error.Told { kind, sentence } => fail loom.installation.Error.Told { kind, sentence: sentence.clone() }.failure()
+            loom.installation.Error.Defect { sentence } => fail loom.installation.Error.Defect { sentence: sentence.clone() }.failure()
+            loom.installation.Error.Io { error } => fail loom.installation.Error.Io { error: error.clone() }.failure()
+            _ => ?
+        }
+        .Done
+    }
+    ..
+}
+
+/// Writes text another program reads, with no style and no added line break.
+priv fn exactly(text: str) -> () needs { loom.Out } fails { loom.Failure } { loom.Out.write(.Out, loom.style.escape(text))? }
+
+/// Brings installed completion up to date after a self-update replaced the program at `path`: call
+/// it from the application's own `loom.self_update.AfterReplace`. Nothing installed starts nothing,
+/// and a refresh that fails leaves a warning, because the update itself is done.
+pub fn refresh(name: str, path: str) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    loom.installation.Refresh {
+        words: ["completion", "update"], records: ["completion.${s.name()}" for s in SHELLS]
+        warning: "Completion was not refreshed after the update."
+        skipped: "Skipped the completion refresh: nothing is installed."
+        stopped: "Completion was not refreshed"
+    }.run(name, path)
+}

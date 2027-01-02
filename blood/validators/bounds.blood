@@ -1,0 +1,28 @@
+/// The inclusive bounds a numeric or a spelled kind takes.
+namespace loom.validators
+
+/// Inclusive bounds, either or both absent. A kind with a grammar of its own, such as a duration,
+/// takes `Bounds<str>` and reads each bound in that grammar.
+@derive(Copy)
+pub struct Bounds<T> { pub min: Option<T> = .None, pub max: Option<T> = .None }
+
+/// Whether `min` is at or below `max`. Every function that takes bounds requires it.
+pub fn Bounds.ordered<T: std.Ord>(b: Bounds<T>) -> bool {
+    if b.min is .Some(lo) && b.max is .Some(hi) { lo <= hi } else { true }
+}
+
+priv fn within<T: std.Ord>(b: Bounds<T>, x: T) -> bool {
+    if b.min is .Some(lo) && x < lo { return false }
+    if b.max is .Some(hi) && x > hi { return false }
+    true
+}
+
+/// The sentences of a kind that takes bounds: with neither, and with one or both.
+priv struct Bounded { plain: loom.Sentence, min: loom.Sentence, max: loom.Sentence, range: loom.Sentence }
+
+/// The issue of a word outside its bounds, each bound already printed.
+priv fn outside(s: Bounded, min: Option<str>, max: Option<str>) -> loom.Issues {
+    loom.Issues.of(if min is .Some(lo) {
+        if max is .Some(hi) { s.range.say().with("min", lo).with("max", hi) } else { s.min.say().with("min", lo) }
+    } else if max is .Some(hi) { s.max.say().with("max", hi) } else { s.plain.say() })
+}

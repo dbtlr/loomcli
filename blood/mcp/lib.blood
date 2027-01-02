@@ -1,0 +1,156 @@
+/// Serves an application's Commands as tools to an MCP client.
+///
+/// A Command is a tool when it carries [[CommandFacts]]. A call runs it by name through the plugins
+/// of the assembled application, including those outside this layer. The protocol runs on tasks of
+/// its own. Tool calls overlap unless the application explicitly provides [[Serial]].
+namespace loom.mcp
+
+pub const IDENTITY: str = "@loomcli/plugins/mcp"
+
+/// Only `build` changes anything but the HTTP server.
+@derive(Copy)
+pub struct Settings {
+    /// The largest request body the HTTP server reads, in bytes.
+    pub max_body_bytes: u64 = 4_194_304
+    /// How long a session of a client that opened with `initialize` may sit idle.
+    pub session_idle: std.time.Duration = std.time.seconds(1800)
+    /// How this copy was built, which `mcp install` tells an operator when it is no release.
+    pub build: loom.version.Build = .Source
+}
+
+/// The headers of one HTTP request.
+pub struct Headers { priv all: Vec<(str, str)> }
+
+/// The headers of a request, for a test of a layer of [[Authorize]].
+pub fn Headers.of(pairs: Vec<(str, str)>) -> Headers { Headers { all: [(std.text.lower(n), v.clone()) for (n, v) in pairs] } }
+
+/// A header's value whatever its name's letter case, repeats joined by `, `, or `.None` without one.
+pub fn Headers.get(h: Headers, name: str) -> Option<str> {
+    let wanted = std.text.lower(name)
+    let found: Vec<str> = [v.clone() for (n, v) in h.all if n == wanted]
+    if found.len() == 0 { .None } else { .Some(std.text.join(found, ", ")) }
+}
+
+/// Judges each HTTP request by its headers. An application that serves more than its own machine lists
+/// its own layer in place of [[Authorize.Anyone]].
+///
+/// Compare a secret in constant time, as `std.Redacted` does, and refuse when the expected one is empty.
+/// `allows` runs on the task that serves every connection, so it should answer at once. A header such
+/// as `Mcp-Name` is checked against the body only under `MCP-Protocol-Version: 2026-07-28`.
+pub shareable service Authorize {
+    /// Whether requests are judged at all, which decides what an operator is warned about.
+    fn judges() -> bool { true }
+    /// `true` serves the request and `false` answers 401. A failure answers 500, and fails the run with
+    /// its first one once the server stops.
+    fn allows(headers: Headers) -> bool fails { loom.Failure }
+}
+
+/// Serves every request that reaches the server, which suits one that only its own machine reaches.
+pub layer Authorize.Anyone: Authorize {
+    fn judges() -> bool { false }
+    fn allows(headers: Headers) -> bool { true }
+}
+
+/// Adds the `mcp` Command, with `install`, `uninstall` and `config` under it.
+pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.System, Worker, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Signals } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_commands([command()])
+    }
+    fn judge(g: loom.Graph, mut faults: Vec<str>) -> () {
+        if tool_fault(g) is .Some(why) { faults.push(why.clone()) }
+        loom.App.judge(g, mut faults)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if !is_own(inv) { return }
+        let _ = read_option<Address>(inv, "http", mut issues)
+        let _ = read_option<Agent>(inv, "agent", mut issues)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if !is_own(inv) { return loom.App.dispatch(inv, invoke)? }
+        let none: Vec<loom.Issue> = []
+        match if inv.path.len() > 1 { inv.path[1].clone() } else { "" } {
+            "install" => install(inv, Asked {
+                agent: read_option<Agent>(inv, "agent", mut none), force: is_on(inv, "force"), build: settings.build
+                agent_option: spelled(inv, "agent") ?? "--agent", force_option: spelled(inv, "force")
+            })?
+            "uninstall" => uninstall(inv, read_option<Agent>(inv, "agent", mut none))?
+            "config" => loom.Out.write(.Out, loom.style.escape(client_configuration(inv.graph.name)?))?
+            _ => if read_option<Address>(inv, "http", mut none) is .Some(a) { serve_http(inv, a, settings, invoke)? } else { serve_stdio(inv, invoke)? }
+        }
+        .Done
+    }
+    ..
+}
+
+priv fn option(name: str, kind: loom.OptionKind, description: str) -> loom.OptionNode {
+    loom.OptionNode { name: name.clone(), declared: name.clone(), kind, description: description.clone(), plugin: IDENTITY.clone() }
+}
+
+/// An option whose word `T` reads.
+priv fn worded<T: loom.Value>(name: str, description: str) -> loom.OptionNode {
+    loom.OptionNode { validated: true, schema: loom.with_dialect(loom.Value.schema<T>()), ..option(name, .Text { words: 1 }, description) }
+}
+
+priv fn child(name: str, description: str, options: Vec<loom.OptionNode>) -> loom.CommandNode {
+    loom.CommandNode { name: name.clone(), description: description.clone(), plugin: IDENTITY.clone(), action: true, options: options.clone() }
+}
+
+priv fn command() -> loom.CommandNode {
+    let http = loom.OptionNode {
+        control: true
+        ..worded<Address>("http", "Serve over HTTP at this address instead of stdin and stdout: a port, or host:port. A port alone listens on 127.0.0.1, and port 0 takes any free port.")
+    }
+    loom.CommandNode {
+        children: [
+            child("install", "Register this application's MCP server with your coding agents.", [
+                worded<Agent>("agent", "The agent to register with: claude or codex. Every agent that starts when left out.")
+                option("force", .Boolean { polarity: .Positive }, "Replace a registration of this name that mcp install did not make.")
+            ])
+            child("uninstall", "Remove this application's MCP server from your coding agents.", [
+                worded<Agent>("agent", "The agent to remove it from: claude or codex. Every agent it is registered with when left out.")
+            ])
+            child("config", "Print a client configuration that starts this application's MCP server.", [])
+        ]
+        ..child("mcp", "Serve this application's tools to an MCP client.", [http])
+    }
+}
+
+priv fn is_own(inv: loom.Invocation) -> bool { inv.is_command_of(IDENTITY) }
+
+/// One of this plugin's options, read as `T`, with what is wrong with it.
+priv fn read_option<T: loom.Value>(inv: loom.Invocation, declared: str, mut issues: Vec<loom.Issue>) -> Option<T> {
+    let .Some(h) = inv.held(IDENTITY, declared) else { return .None }
+    if h.values.len() == 0 { return .None }
+    let .Word { bytes } = h.values[h.values.len() - 1] else { return .None }
+    let word = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => { issues.push(loom.Issue { message: "Supply valid UTF-8 text.", subject: subject(inv, declared, h) }); return .None }
+    }
+    match move (try loom.Value.read<T>(word)) {
+        .Ok(v) => .Some(move v)
+        .Err(found) => {
+            for i in found.all {
+                issues.push(loom.Issue { message: i.message.clone(), subject: subject(inv, declared, h), received: .Some(word.clone()), accepted: loom.closed_set(loom.Value.schema<T>()) })
+            }
+            .None
+        }
+    }
+}
+
+/// The option's own first spelling, whichever one was typed.
+priv fn subject(inv: loom.Invocation, declared: str, h: loom.Held) -> str {
+    loom.Held { spelling: if inv.option(IDENTITY, declared) is .Some(o) { inv.name_of(o) } else { h.spelling.clone() }, ..h.clone() }.subject()
+}
+
+priv fn is_on(inv: loom.Invocation, declared: str) -> bool {
+    let .Some(h) = inv.held(IDENTITY, declared) else { return false }
+    h.values.len() > 0 && h.values[h.values.len() - 1] is .Flag { value } && value
+}
+
+/// How an operator types one of `mcp install`'s options, or `.None` when they cannot.
+priv fn spelled(inv: loom.Invocation, declared: str) -> Option<str> {
+    let .Some(c) = inv.graph.at([inv.path[0].clone(), "install"]) else { return .None }
+    for o in c.options { if o.plugin == IDENTITY && o.declared == declared && o.cli { return .Some(o.spelling()) } }
+    .None
+}

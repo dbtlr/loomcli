@@ -1,0 +1,198 @@
+/// What the assembled command graph may not hold.
+///
+/// The compiler checks each type an author derives from, and no type sees another. Two layers can still
+/// declare one spelling, or a plugin can add a Command whose name is taken, so the whole graph is judged
+/// once every layer has declared. A run of a graph with a fault does nothing but name it, and each
+/// sentence says what to change.
+namespace loom
+
+priv fn judge_graph(mut g: Graph) {
+    let faults: Vec<str> = []
+    if !g.name.is_empty() && !is_portable_name(g.name) { faults.push(not_portable("The application", g.name)) }
+    judge_marks(g, mut faults)
+    judge_scope(g.globals, [], "every Command", mut faults)
+    for o in g.globals { judge_option(g, o, "every Command", mut faults) }
+    judge_command(g, g.root, [], mut faults)
+    for f in faults { if !g.faults.contains(f) { g.faults.push(f.clone()) } }
+}
+
+/// The names a shell takes as they are: letters, digits, `.`, `_` and `-`, with no leading `-` or `.`.
+pub fn is_portable_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") || name.starts_with(".") { return false }
+    for b in std.bytes.of_str(name) { if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false } }
+    true
+}
+
+priv fn not_portable(who: str, name: str) -> str {
+    "$who is named ${quoted(name)}, which a shell does not take as it is. Use letters, digits, \".\", \"_\" and \"-\", and start with a letter or a digit."
+}
+
+/// The Command as a sentence opens with it, by its whole path.
+priv fn at(path: [str]) -> str { if path.len == 0 { "The root Command" } else { "Command ${quoted(std.text.join(path.to_vec(), " "))}" } }
+
+/// The same Command inside a sentence.
+priv fn place_of_path(path: [str]) -> str { if path.len == 0 { "the root Command" } else { at(path) } }
+
+priv fn who(plugin: str) -> str { if plugin.is_empty() { "the application" } else { "plugin ${quoted(plugin)}" } }
+
+priv fn judge_command(g: Graph, c: CommandNode, path: Vec<str>, mut faults: Vec<str>) {
+    let here = at(path)
+    for f in c.faults { faults.push("$here $f") }
+    let runs = c.action
+    if !runs && c.children.len() == 0 { faults.push("$here runs nothing and holds no Command. Give it an action, or a Command below it.") }
+    if !runs && (c.arguments.len() > 0 || c.stdin.is_some() || c.passthrough || c.needs_terminal) {
+        faults.push("$here takes arguments, piped input, words after \"--\" or a terminal, and runs nothing that could use them. Declare them on the Command that does.")
+    }
+    judge_arguments(c, here, mut faults)
+    judge_scope(c.options, g.globals, place_of_path(path), mut faults)
+    for o in c.options { judge_option(g, o, place_of_path(path), mut faults) }
+    judge_groups(c, here, mut faults)
+    judge_result(c, here, mut faults)
+    if !runs { for child in c.children { judge_shared(c, child, path, mut faults) } }
+    let taken: Vec<str> = []
+    for child in c.children {
+        for name in joined_names_of(child) {
+            if !is_portable_name(name) { faults.push(not_portable("A Command below ${place_of_path(path)}", name)) }
+            if taken.contains(name) { faults.push("$here holds two Commands that answer to ${quoted(name)}. Rename one, or take the alias away.") }
+            taken.push(name.clone())
+        }
+        let below = path.clone()
+        below.push(child.name.clone())
+        judge_command(g, child, below, mut faults)
+    }
+}
+
+priv fn joined_names_of(c: CommandNode) -> Vec<str> {
+    let out: Vec<str> = [c.name.clone()]
+    for a in c.aliases { out.push(a.clone()) }
+    for a in c.visible_aliases { out.push(a.clone()) }
+    out
+}
+
+priv fn judge_arguments(c: CommandNode, here: str, mut faults: Vec<str>) {
+    let seen: Vec<str> = []
+    let optional: Option<str> = .None
+    let variadic: Option<str> = .None
+    for a in c.arguments {
+        if !is_declarable(a.name) { faults.push("$here declares an argument named ${quoted(a.name)}. Use a name with no space or \"=\" that does not start with \"-\".") }
+        if seen.contains(a.name) { faults.push("$here declares argument ${quoted(a.name)} twice. Rename one.") }
+        seen.push(a.name.clone())
+        let needed = a.need == .Required || (a.min ?? 0) > 0
+        if variadic is .Some(v) && (!needed || a.variadic || a.content) {
+            faults.push("$here declares argument ${quoted(a.name)} after ${quoted(v)}, which takes every word that is left. Only an argument that always takes one word can follow it.")
+        } else if optional is .Some(v) && needed {
+            faults.push("$here declares required argument ${quoted(a.name)} after optional ${quoted(v)}. Put the required ones first.")
+        }
+        if a.variadic { variadic = .Some(a.name.clone()) } else if !needed && optional.is_none() { optional = .Some(a.name.clone()) }
+    }
+    let claims: Vec<str> = []
+    for a in c.arguments { if a.content && a.stdin { claims.push("argument ${quoted(a.name)}") } }
+    for o in c.options { if o.kind is .Content { stdin: true } { claims.push("option ${quoted(o.spelling())}") } }
+    if c.stdin.is_some() { claims.push("its own stdin") }
+    if claims.len() > 1 { faults.push("$here reads piped input into ${joined_names(claims)}, and there is one stream. Leave it to one of them.") }
+}
+
+priv fn is_declarable(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") { return false }
+    for c in name.chars() { if c == '=' || std.text.is_whitespace(c) { return false } }
+    true
+}
+
+/// Names, spellings and variables that two options of one scope both claim. `outer` holds the options
+/// every Command takes, which were compared with each other already.
+priv fn judge_scope(own: Vec<OptionNode>, outer: Vec<OptionNode>, place: str, mut faults: Vec<str>) {
+    for i in 0..own.len() {
+        for other in outer { clash(other, own[i], place, mut faults) }
+        for k in i + 1..own.len() { clash(own[i], own[k], place, mut faults) }
+    }
+}
+
+/// Compares an option with one declared after it.
+priv fn clash(a: OptionNode, b: OptionNode, place: str, mut faults: Vec<str>) {
+    let pair = if a.plugin == b.plugin { "${who(a.plugin)} twice" } else { "${who(a.plugin)} and ${who(b.plugin)}" }
+    let fix = if a.plugin.is_empty() && b.plugin.is_empty() { "Rename one." } else { "Rename one, or edit the plugin's with \"loom.Edits\"." }
+    if a.name == b.name {
+        faults.push("Option ${quoted(a.name)} of $place is declared by $pair. $fix")
+        return
+    }
+    if a.cli && b.cli {
+        let words = spellings(b)
+        for word in spellings(a) { if words.contains(word) { faults.push("Spelling ${quoted(word)} of $place belongs to options ${quoted(a.name)} and ${quoted(b.name)}, declared by $pair. $fix") } }
+    }
+    for name in a.env { if b.env.contains(name) { faults.push("Variable ${quoted(name)} fills both option ${quoted(a.name)} and option ${quoted(b.name)} of $place. Bind it to one of them.") } }
+}
+
+priv fn spellings(o: OptionNode) -> Vec<str> {
+    let out = o.longs()
+    if !o.short.is_empty() { out.push("-${o.short}") }
+    out
+}
+
+priv fn judge_option(g: Graph, o: OptionNode, place: str, mut faults: Vec<str>) {
+    let lead = "Option ${quoted(o.name)} of ${place}"
+    if !is_declarable(o.name) { faults.push("$lead has a name the command line cannot hold. Use one with no space or \"=\" that does not start with \"-\".") }
+    if !(o.short.is_empty() || o.short.len() == 1 && std.text.is_ascii_alpha(o.short.byte(0))) { faults.push("$lead has the letter ${quoted(o.short)}. Use one ASCII letter.") }
+    if o.need == .Required && !o.cli && o.env.len() == 0 && g.configuration.is_none() {
+        faults.push("$lead is required, and nothing can supply it. Give it a variable, or let the command line spell it.")
+    }
+    let several = o.multiple || o.kind is .Text { words } && words > 1
+    if several && o.env.len() > 0 && o.env_delimiter.is_empty() { faults.push("$lead takes several values, and its variable holds one text. Say what separates them with \"delimiter\".") }
+}
+
+priv fn judge_result(c: CommandNode, here: str, mut faults: Vec<str>) {
+    let .Some(r) = c.result else { return }
+    let names = [v.name.clone() for v in r.views]
+    for (name, what) in [(r.default.clone(), "at a terminal"), (r.piped.clone(), "in a pipe")] {
+        if !names.contains(name) { faults.push("$here shows its result $what in the view ${quoted(name)}, which it does not declare. Name one of: ${listed(names)}.") }
+    }
+    for i in 0..names.len() { for k in i + 1..names.len() { if names[i] == names[k] { faults.push("$here declares the view ${quoted(names[i])} twice. Rename one.") } } }
+}
+
+/// A group reads its own option from the Command below it, by name. One that reads other words there
+/// would refuse what that Command accepts.
+priv fn judge_shared(group: CommandNode, below: CommandNode, path: Vec<str>, mut faults: Vec<str>) {
+    let there = path.clone()
+    there.push(below.name.clone())
+    for o in group.options {
+        for other in below.options {
+            // A plugin reads what it attached by name, on the Command it is on.
+            if other.name != o.name || o.attached || other.attached || reads_alike(o, other) { continue }
+            faults.push("Option ${quoted(o.name)} reads other values on ${place_of_path(path)} than on ${place_of_path(there)}, and both stand for one option on the command line. Give both the same type.")
+        }
+    }
+    if !below.action { for child in below.children { judge_shared(group, child, there, mut faults) } }
+}
+
+priv fn reads_alike(a: OptionNode, b: OptionNode) -> bool {
+    let (x, y) = (schema_text(a), schema_text(b))
+    a.kind == b.kind && a.multiple == b.multiple && x == y
+}
+
+priv fn schema_text(o: OptionNode) -> str { if o.schema is .Some(s) { s.encode() } else { "" } }
+
+priv fn judge_groups(c: CommandNode, here: str, mut faults: Vec<str>) {
+    for group in c.groups {
+        if group.members.len() == 0 || group.members.len() == 1 && group.kind != .OneRequired { faults.push("$here has a rule over fewer than two options. Name at least two.") }
+        for m in group.members {
+            if group.kind == .Exclusive && c.options.any({ o => o.name == m && o.need == .Required }) { faults.push("$here requires option ${quoted(m)} and has a rule that it excludes others, which could then never be used. Make it optional, or drop the rule.") }
+        }
+        for i in 0..group.members.len() {
+            let m = group.members[i]
+            if !c.options.any({ o => o.name == m }) { faults.push("$here has a rule over option ${quoted(m)}, which it does not declare. Name one of its own options.") }
+            for k in i + 1..group.members.len() { if group.members[k] == m { faults.push("$here has a rule that names option ${quoted(m)} twice. Name it once.") } }
+        }
+    }
+}
+
+/// Each of these options decides something for the whole run, so there is one of each.
+priv fn judge_marks(g: Graph, mut faults: Vec<str>) {
+    for i in 0..g.globals.len() {
+        let o = g.globals[i]
+        if o.mark == .None { continue }
+        for k in i + 1..g.globals.len() {
+            if g.globals[k].mark == o.mark { faults.push("Options ${quoted(o.name)} and ${quoted(g.globals[k].name)} both decide the same thing for the whole run. Keep one of them.") }
+        }
+        // These are read before the command line is, by their long spelling alone.
+        if o.mark is .Color | .Plain | .Background && !o.short.is_empty() { faults.push("Option ${quoted(o.name)} is read before the command line is, so it takes no letter. Take ${quoted(o.short)} away.") }
+    }
+}

@@ -1,0 +1,69 @@
+/// How a page lays text out against the terminal's width. Off a terminal nothing wraps.
+namespace loom.help
+
+/// The widest terminal a page lays out for. Terminals report their width in 16 bits.
+priv const WIDEST: u64 = 65535
+
+priv fn columns_of(c: loom.views.Context) -> Option<i64> {
+    if c.columns is .Some(n) { .Some(std.num.min(n, WIDEST).to_i64()) } else { .None }
+}
+
+priv fn width_of(c: loom.views.Context, text: str) -> i64 { c.renderer.width(text).to_i64() }
+
+priv fn padded(text: str, width: i64) -> str {
+    loom.style.pad(text, std.num.max(width, 0).to_u64()) ?? text.clone()
+}
+
+/// A line placed under the text it continues. A blank one stays bare.
+priv fn continuation(text: str, indent: str, c: loom.views.Context) -> str {
+    if c.renderer.plain(text).is_empty() { text.clone() } else { "$indent$text" }
+}
+
+/// `text` wrapped at `room` columns, and at 1 when `room` is less.
+priv fn wrap_at(text: str, room: i64, c: loom.views.Context) -> str {
+    c.renderer.wrap(text, .Some(std.num.max(room, 1).to_u64())) ?? text.clone()
+}
+
+/// The columns of the widest word or frame that wrapping keeps whole.
+priv fn unit_width(text: str, c: loom.views.Context) -> i64 { width_of(c, wrap_at(text, 1, c)) }
+
+/// Where a hanging text sits: the indent of its block, the terminal's width, and the column its
+/// first line starts at.
+@derive(Copy)
+priv struct Hang { base: i64, columns: i64, lead: i64 }
+
+priv struct HungLines { first: str, indent: i64, rest: Vec<str> }
+
+/// Wraps a text whose later lines start under its first. When its widest word does not fit there,
+/// they start at the block's own indent. Leading spaces then stand for the lead while the text
+/// wraps, and leave with the first line.
+priv fn hang_lines(text: str, h: Hang, c: loom.views.Context) -> HungLines {
+    let wide = c.renderer.expand_tabs(text)
+    let indent = if h.lead + unit_width(wide, c) > h.columns { h.base } else { h.lead }
+    let offset = spaces(h.lead - indent)
+    let moved = "$offset$wide"
+    let room = h.columns - indent
+    let lines = loom.style.split_lines(if room >= 1 { wrap_at(moved, room, c) } else { move moved })
+    let first = if lines.len() > 0 { lines[0].clone() } else { "" }
+    if first.starts_with(offset) { first = first[offset.len()..first.len()].clone() }
+    HungLines { first, indent, rest: [lines[i].clone() for i in 1..lines.len()] }
+}
+
+/// Text after `lead`, wrapped under its own start on a terminal. Its later lines start at `base`
+/// when they do not fit there, and without a base they hang regardless.
+priv fn prose(text: str, base: Option<i64>, lead: str, c: loom.views.Context) -> Vec<str> {
+    let .Some(columns) = columns_of(c) else { return ["$lead$text"] }
+    let start = width_of(c, lead)
+    let hung = hang_lines(text, Hang { base: base ?? start, columns, lead: start }, c)
+    let margin = spaces(hung.indent)
+    let out: Vec<str> = ["$lead${hung.first}"]
+    for line in hung.rest { out.push(continuation(line, margin, c)) }
+    out
+}
+
+// ── Styles of raw text ──────────────────────────────────────────────────────────────────────
+
+priv fn dim(text: str) -> str { loom.style.new().dim().apply(loom.style.escape(text)) }
+priv fn word(text: str) -> str { loom.style.new().dim().italic().apply(loom.style.escape(text)) }
+priv fn highlight(text: str) -> str { loom.style.new().highlight().apply(loom.style.escape(text)) }
+priv fn primary(text: str) -> str { loom.style.new().primary().apply(loom.style.escape(text)) }

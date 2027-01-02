@@ -1,0 +1,707 @@
+/// Pages no shared case holds: each at a terminal's width, and the `wide` graph through a pipe too. The
+/// Rust implementation printed them for the same graphs. `^[` stands for an escape character.
+namespace loom.help_tests
+
+const PROJECTIONS_SHOW_HELP_AT_FOUR_FOUR: str = r####"^[[33;1mprojections show^[[39;22m ^[[90m·^[[39m Print one entry.
+
+  Show prints one entry as JSON.
+
+  ^[[90m●^[[39m A ^[[1mname^[[22m selects an entry, such as
+    ^[[33m`alpha`^[[39m.
+  ^[[90m●^[[39m An unknown name fails, such as ^[[33m`zeta`^[[39m.
+
+  Each entry is ^[[3mJSON^[[23m; see the format
+  ^[[90m(https://www.json.org/json-en.html)^[[39m.
+
+^[[90mUSAGE^[[39m
+  ^[[33mprojections show^[[39m ^[[90;3m<name>^[[39;23m ^[[90;3m[options]^[[39;23m
+
+^[[90mARGUMENTS^[[39m
+  ^[[90;3mname^[[39;23m  The entry to print.
+
+^[[90mOPTIONS^[[39m
+      ^[[33m--compact^[[39m          Print the JSON on
+                         one line.
+      ^[[33m--indent^[[39m ^[[90;3m<spaces>^[[39;23m  Indent nested JSON
+                         by this many
+                         spaces, from 0 to
+                         8.  ^[[90m(default: 2)^[[39m
+
+^[[90mGLOBAL OPTIONS^[[39m
+  ^[[33m-h^[[90m,^[[39m ^[[33m--help^[[39m        Show this help.
+  ^[[33m-V^[[90m,^[[39m ^[[33m--version^[[39m     Print the version.
+  ^[[33m-M^[[90m,^[[39m ^[[33m--manifest^[[39m    Print this command's
+                    manifest as JSON.
+  ^[[33m-a^[[90m,^[[39m ^[[33m--about^[[39m       Describe the selected
+                    command and exit.
+      ^[[33m--[no-]color^[[39m  Turn color on or off,
+                    overriding NO_COLOR.
+  ^[[33m-v^[[90m,^[[39m ^[[33m--verbose^[[90;3m...^[[39;23m  Show more detail. Repeat
+                    it for more.
+  ^[[33m-q^[[90m,^[[39m ^[[33m--quiet^[[39m       Hide info and success
+                    messages.
+
+  Use at most one of --compact and --indent.
+
+^[[90mEXAMPLES^[[39m
+  ^[[90m$^[[39m ^[[33mprojections^[[39m show alpha
+  ^[[90m$^[[39m ^[[33mprojections^[[39m show alpha --compact
+"####
+
+const PROJECTIONS_H_AT_THREE_THREE: str = r####"^[[33;1mprojections^[[39;22m ^[[90m·^[[39m Project one command
+              graph onto every
+              surface.
+
+^[[90mUSAGE^[[39m
+  ^[[33mprojections^[[39m ^[[90;3m[options]^[[39;23m
+  ^[[33mprojections^[[39m ^[[90;3m<command>^[[39;23m ^[[90;3m[options]^[[39;23m
+
+^[[90mENTRY COMMANDS^[[39m
+  ^[[90mREAD^[[39m
+    ^[[33mshow^[[39m            Print one
+                    entry.
+    ^[[33mlist^[[39m            List the
+                    entry names.
+    ^[[33mtree^[[39m ^[[90;3m<command>^[[39;23m  Hold a
+                    branch.
+    ^[[33mread^[[39m            Print one
+                    entry.
+                    ^[[90m(^[[93mdeprecated:^[[39m
+                    ^[[93mUse show^[[39m
+                    ^[[93minstead.^[[90m)^[[39m
+  ^[[90mCHANGE^[[39m
+    ^[[33mpick^[[39m  Print the named entries
+          as one object.
+
+^[[90mCOMMANDS^[[39m
+  ^[[33mhelp^[[39m
+      Show help for a command.
+  ^[[33mping^[[39m
+      Answer with a short report.
+  ^[[33mcompletion^[[39m ^[[90;3m<command>^[[39;23m
+      Print or install a shell
+      completion script.
+  ^[[33mmcp^[[39m ^[[90;3m[command]^[[39;23m
+      Serve this application's
+      tools to an MCP client.
+  ^[[33mmanpage^[[39m ^[[90;3m<command>^[[39;23m
+      Write or install the man
+      pages.
+
+^[[90mOPTIONS^[[39m
+  ^[[33m-s^[[90m,^[[39m ^[[33m--source^[[39m ^[[90;3m<path>^[[39;23m
+          The text to read. Omit
+          it to read piped text.
+          ^[[90m(file or piped stdin, -^[[39m
+          ^[[90mselects stdin;^[[39m
+          ^[[90mrequired)^[[39m
+  ^[[33m-o^[[90m,^[[39m ^[[33m--format^[[39m ^[[90;3m<format>^[[39;23m
+          Select the output
+          format, records by
+          default. One of:
+          records, json, jsonl.
+      ^[[33m--fields^[[39m ^[[90;3m<fields>^[[39;23m
+          Select top-level fields
+          of json and jsonl
+          output, as a comma
+          list.  ^[[90m(repeatable)^[[39m
+
+^[[90mGLOBAL OPTIONS^[[39m
+  ^[[33m-h^[[90m,^[[39m ^[[33m--help^[[39m        Show this
+                    help.
+  ^[[33m-V^[[90m,^[[39m ^[[33m--version^[[39m     Print the
+                    version.
+  ^[[33m-M^[[90m,^[[39m ^[[33m--manifest^[[39m    Print this
+                    command's
+                    manifest as
+                    JSON.
+  ^[[33m-a^[[90m,^[[39m ^[[33m--about^[[39m       Describe the
+                    selected
+                    command and
+                    exit.
+      ^[[33m--[no-]color^[[39m  Turn color on
+                    or off,
+                    overriding
+                    NO_COLOR.
+  ^[[33m-v^[[90m,^[[39m ^[[33m--verbose^[[90;3m...^[[39;23m  Show more
+                    detail.
+                    Repeat it for
+                    more.
+  ^[[33m-q^[[90m,^[[39m ^[[33m--quiet^[[39m       Hide info and
+                    success
+                    messages.
+
+^[[90mRun^[[39m ^[[33mprojections^[[39m ^[[90;3m<command>^[[39;23m ^[[33m-h^[[39m ^[[90mfor^[[39m
+^[[90mcommand details.^[[39m
+^[[90mRun^[[39m ^[[33mprojections^[[39m ^[[33m--help^[[39m ^[[90mfor^[[39m
+^[[90mdetails and examples.^[[39m
+"####
+
+const PROJECTIONS_FLAT_HELP_AT_SIX_ZERO: str = r####"^[[1mprojections-flat^[[22m · Read text sources at the root.
+
+  Use - to place stdin among the sources.
+
+USAGE
+  projections-flat ^[[3m[sources...]^[[23m ^[[3m[options]^[[23m
+  projections-flat ^[[3m<command>^[[23m ^[[3m[options]^[[23m
+
+COMMANDS
+  completion ^[[3m<command>^[[23m  Print or install a shell completion
+                        script.
+
+ARGUMENTS
+  ^[[3msources^[[23m  The files and piped text to read. Use - to place
+           stdin.  (files and piped stdin, - places stdin)
+  --       Read every later word as an argument, even a
+           command name.
+
+READING
+  SHAPE
+    -S, --shape ^[[3m<shape>^[[23m  What to read the sources as. One
+                         of: lines, words.  (default: lines;
+                         env: PROJECTIONS_FLAT_SHAPE;
+                         config: shape)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -V, --version          Print the version.
+  -M, --manifest         Print this command's manifest as
+                         JSON.
+  -c, --config ^[[3m<config>^[[23m  Read configuration from this file
+                         alone.
+      --no-config        Read no configuration file.
+
+EXAMPLES
+  $ projections-flat one.txt -
+
+Run projections-flat ^[[3m<command>^[[23m --help for command details.
+"####
+
+const PROJECTIONS_FLAT_HELP_AT_TWO_FOUR: str = r####"^[[1mprojections-flat^[[22m · Read
+  text sources at the
+  root.
+
+  Use - to place stdin
+  among the sources.
+
+USAGE
+  projections-flat ^[[3m[sources...]^[[23m ^[[3m[options]^[[23m
+  projections-flat ^[[3m<command>^[[23m ^[[3m[options]^[[23m
+
+COMMANDS
+  completion ^[[3m<command>^[[23m
+      Print or install a
+      shell completion
+      script.
+
+ARGUMENTS
+  ^[[3msources^[[23m  The files and
+           piped text to
+           read. Use -
+           to place
+           stdin.
+           (files and
+           piped stdin,
+           - places
+           stdin)
+  --       Read every
+           later word as
+           an argument,
+           even a
+           command name.
+
+READING
+  SHAPE
+    -S, --shape ^[[3m<shape>^[[23m
+        What to read the
+        sources as. One
+        of: lines,
+        words.
+        (default: lines;
+        env:
+        PROJECTIONS_FLAT_SHAPE;
+        config: shape)
+
+GLOBAL OPTIONS
+  -h, --help
+          Show this
+          help.
+  -V, --version
+          Print the
+          version.
+  -M, --manifest
+          Print this
+          command's
+          manifest as
+          JSON.
+  -c, --config ^[[3m<config>^[[23m
+          Read
+          configuration
+          from this file
+          alone.
+      --no-config
+          Read no
+          configuration
+          file.
+
+EXAMPLES
+  $ projections-flat one.txt -
+
+Run
+projections-flat ^[[3m<command>^[[23m --help
+for command details.
+"####
+
+const OPTION_EDITS_REPORT_U_AT_FOUR_FOUR: str = r####"^[[1mkit report^[[22m · Print the audit report.
+
+USAGE
+  kit report ^[[3m[options]^[[23m
+  kit report ^[[3m<command>^[[23m ^[[3m[options]^[[23m
+
+COMMANDS
+  send  Send the audit report.
+  list  List the audit entries.
+
+OPTIONS
+      --layout ^[[3m<layout>^[[23m  Read the report's
+                         layout from this
+                         file.
+  -f, --force            Print even when
+                         nothing changed.
+
+GLOBAL OPTIONS
+      --audit ^[[3m<audit>^[[23m    Name the auditor.
+  -a, --config ^[[3m<config>^[[23m  Choose a build
+                         profile.  (env:
+                         KIT_CONFIG)
+  -u, --usage            Show this help.
+      --manifest         Print this
+                         command's manifest
+                         as JSON.
+  -r, --trace            Record what the run
+                         did.  (env:
+                         KIT_AUDIT)
+      --detail ^[[3m<detail>^[[23m  Choose how much to
+                         record. One of:
+                         info, debug.
+                         (default: info)
+  -t, --style ^[[3m<style>^[[23m    Choose how to write
+                         the record.
+      --[no-]sign        Sign the record.
+      --tag ^[[3m<tag>^[[23m        Tag the record.
+                         (repeatable)
+  -y, --tally^[[3m...^[[23m         Count the passes.
+                         (alias: --passes)
+
+Run kit report ^[[3m<command>^[[23m -u for command
+details.
+"####
+
+const WIDE_GROUP_SEND_HELP_PIPED: str = r####"wide group send · Send the text. It goes to every reader.
+  Aliases: post, mail
+  Needs a terminal: stdin and stderr, outside CI.
+  Deprecated: Use push instead.
+
+  Title
+  ─────
+
+  A paragraph that is long enough to wrap on a narrow terminal.
+
+  1. one
+  2. two with more words to wrap
+
+  > quoted
+
+    code	here
+
+USAGE
+  <producer> | wide group send <to> [rest...] (--box <box> <box>)... [options] [-- <args>...]
+
+ARGUMENTS
+  to            Who reads it.  (required when not interactive)
+  rest          Any reader.  (default: a b c)
+  -- <args>...  Words for the program.
+
+INPUT
+  The text to send.
+  Required. Reads piped or redirected stdin. Terminal input is not accepted.
+  Example: <producer> | wide group send
+
+OPTIONS
+      --box <box> <box>      Two words.  (required; repeatable)
+  -z, --size <size> <size>   A size.  (env: SIZE BOX_SIZE as 2 values separated by "x")
+      --control[=<control>]  Implied.  (implied: auto\nmatic)
+  -w[<when>]                 Short implied.  (implied: now)
+      --field <field>        Fields.	Tabbed.  (aliases: --column, --col; repeatable; default: a b; env: FIELDS as a list separated by ",")
+      --kind <kind>          One of: "a b", "", "c,d", plain, "q\"q", é.
+      --many <many>          Too many to list.
+      --said <word>          Whatever you like.
+      --bound <bound>        (required when not interactive; env: B; config: limits.bytes)
+      --no-off               Negative.  (alias: --no-nope; env: OFF)
+  -O                         (deprecated: Use new.)
+      --pipe <pipe>          With ansi and  marks.
+
+ÖTHER STRASSE
+      --quiet-bind <quiet-bind>  Hides.
+
+GLOBAL OPTIONS
+  -l, --loud  Be loud.
+  -h, --help  Show this help.
+
+  Use at most one of --pipe, --size, and --control.
+  Use --pipe and --kind together.
+  Use -w only with --field, --kind, and --said.
+
+EXAMPLES
+  $ wide send a	b
+    Sends a tab, which the note explains at some length.
+  $ wide send x
+
+  See more at `send help`.
+
+  Group epilog.
+
+  Root epilog.
+
+  Two parts.
+"####
+
+const WIDE_GROUP_READ_HELP_PIPED: str = r####"wide group read · Read files.
+  Alias: cat
+
+USAGE
+  wide group read <file> <files...> --body <body> [options]
+
+ARGUMENTS
+  file   One file.  (file path)
+  files  More files.  (file path; min: 1 source; max: 3 sources)
+
+OPTIONS
+      --body <body>    The body.  (file path; required)
+      --extra <extra>  (file path)
+      --parts <parts>  Parts.  (files and piped stdin, - places stdin; min: 2 sources; max: 1000 sources; required; repeatable)
+
+GLOBAL OPTIONS
+  -l, --loud  Be loud.
+  -h, --help  Show this help.
+
+  Use --parts and --extra together (piped stdin does not count).
+
+  Group epilog.
+
+  Root epilog.
+
+  Two parts.
+"####
+
+const WIDE_GROUP_HELP_PIPED: str = r####"wide group · Hold both.
+
+USAGE
+  wide group <command> [options]
+
+COMMANDS
+  send  Send the text. It goes to every reader.  (aliases: post, mail; deprecated: Use push instead.)
+  read  Read files.  (alias: cat)
+
+Y
+  sub  In y.
+  INNER PART
+    low
+
+GLOBAL OPTIONS
+  -l, --loud  Be loud.
+  -h, --help  Show this help.
+
+Run wide group <command> --help for command details.
+
+  Group epilog.
+
+  Root epilog.
+
+  Two parts.
+"####
+
+const WIDE_GROUP_SEND_HELP_AT_FOUR_EIGHT: str = r####"^[[1mwide group send^[[22m · Send the text. It goes to
+                  every reader.
+  Aliases: post, mail
+  Needs a terminal: stdin and stderr, outside
+                    CI.
+  Deprecated: Use push instead.
+
+  Title
+  ─────
+
+  A paragraph that is long enough to wrap on a
+  narrow terminal.
+
+  1. one
+  2. two with more words to wrap
+
+  > quoted
+
+    code    here
+
+USAGE
+  ^[[3m<producer>^[[23m | wide group send ^[[3m<to>^[[23m ^[[3m[rest...]^[[23m ^[[3m(^[[23m--box ^[[3m<box> <box>)...^[[23m ^[[3m[options]^[[23m ^[[3m[-- <args>...]^[[23m
+
+ARGUMENTS
+  ^[[3mto^[[23m            Who reads it.  (required when
+                not interactive)
+  ^[[3mrest^[[23m          Any reader.  (default: a b c)
+  -- ^[[3m<args>...^[[23m  Words for the program.
+
+INPUT
+  The text to send.
+  Required. Reads piped or redirected stdin.
+  Terminal input is not accepted.
+  Example: <producer> | wide group send
+
+OPTIONS
+      --box ^[[3m<box> <box>^[[23m      Two words.
+                             (required;
+                             repeatable)
+  -z, --size ^[[3m<size> <size>^[[23m   A size.  (env: SIZE
+                             BOX_SIZE as 2
+                             values separated by
+                             "x")
+      --control^[[3m[=<control>]^[[23m  Implied.  (implied:
+                             auto\nmatic)
+  -w^[[3m[<when>]^[[23m                 Short implied.
+                             (implied: now)
+      --field ^[[3m<field>^[[23m        Fields. Tabbed.
+                             (aliases: --column,
+                             --col; repeatable;
+                             default: a b; env:
+                             FIELDS as a list
+                             separated by ",")
+      --kind ^[[3m<kind>^[[23m          One of: "a b", "",
+                             "c,d", plain,
+                             "q\"q", é.
+      --many ^[[3m<many>^[[23m          Too many to list.
+      --said ^[[3m<word>^[[23m          Whatever you like.
+      --bound ^[[3m<bound>^[[23m        (required when not
+                             interactive; env:
+                             B; config:
+                             limits.bytes)
+      --no-off               Negative.  (alias:
+                             --no-nope; env:
+                             OFF)
+  -O                         (deprecated: Use
+                             new.)
+      --pipe ^[[3m<pipe>^[[23m          With ^[[31mansi^[[39m and 
+                             marks.
+
+ÖTHER STRASSE
+      --quiet-bind ^[[3m<quiet-bind>^[[23m  Hides.
+
+GLOBAL OPTIONS
+  -l, --loud  Be loud.
+  -h, --help  Show this help.
+
+  Use at most one of --pipe, --size, and
+  --control.
+  Use --pipe and --kind together.
+  Use -w only with --field, --kind, and --said.
+
+EXAMPLES
+  $ wide send a b
+    Sends a tab, which the note explains at some
+    length.
+  $ wide send x
+
+  See ^[[1mmore^[[22m at `send help`.
+
+  Group epilog.
+
+  Root epilog.
+
+  Two parts.
+"####
+
+const WIDE_GROUP_SEND_HELP_AT_TWO_ZERO: str = r####"^[[1mwide group send^[[22m · Send
+  the text. It goes
+  to every reader.
+  Aliases: post,
+           mail
+  Needs a terminal: stdin
+  and stderr,
+  outside CI.
+  Deprecated: Use
+  push instead.
+
+  Title
+  ─────
+
+  A paragraph that
+  is long enough to
+  wrap on a narrow
+  terminal.
+
+  1. one
+  2. two with more
+     words to wrap
+
+  > quoted
+
+    code    here
+
+USAGE
+  ^[[3m<producer>^[[23m | wide group send ^[[3m<to>^[[23m ^[[3m[rest...]^[[23m ^[[3m(^[[23m--box ^[[3m<box> <box>)...^[[23m ^[[3m[options]^[[23m ^[[3m[-- <args>...]^[[23m
+
+ARGUMENTS
+  ^[[3mto^[[23m
+      Who reads it.
+      (required when
+      not
+      interactive)
+  ^[[3mrest^[[23m
+      Any reader.
+      (default: a b
+      c)
+  -- ^[[3m<args>...^[[23m
+      Words for the
+      program.
+
+INPUT
+  The text to send.
+  Required. Reads
+  piped or
+  redirected stdin.
+  Terminal input is
+  not accepted.
+  Example: <producer> | wide group send
+
+OPTIONS
+      --box ^[[3m<box> <box>^[[23m
+          Two words.
+          (required;
+          repeatable)
+  -z, --size ^[[3m<size> <size>^[[23m
+          A size.
+          (env: SIZE
+          BOX_SIZE
+          as 2
+          values
+          separated
+          by "x")
+      --control^[[3m[=<control>]^[[23m
+          Implied.
+          (implied:
+          auto\nmatic)
+  -w^[[3m[<when>]^[[23m
+          Short
+          implied.
+          (implied:
+          now)
+      --field ^[[3m<field>^[[23m
+          Fields.
+          Tabbed.
+          (aliases:
+          --column,
+          --col;
+          repeatable;
+          default: a
+          b; env:
+          FIELDS as
+          a list
+          separated
+          by ",")
+      --kind ^[[3m<kind>^[[23m
+          One of: "a
+          b", "",
+          "c,d",
+          plain,
+          "q\"q", é.
+      --many ^[[3m<many>^[[23m
+          Too many
+          to list.
+      --said ^[[3m<word>^[[23m
+          Whatever
+          you like.
+      --bound ^[[3m<bound>^[[23m
+          (required
+          when not
+          interactive;
+          env: B;
+          config:
+          limits.bytes)
+      --no-off
+          Negative.
+          (alias:
+          --no-nope;
+          env: OFF)
+  -O
+          (deprecated:
+          Use new.)
+      --pipe ^[[3m<pipe>^[[23m
+          With ^[[31mansi^[[39m
+          and 
+          marks.
+
+ÖTHER STRASSE
+      --quiet-bind ^[[3m<quiet-bind>^[[23m
+          Hides.
+
+GLOBAL OPTIONS
+  -l, --loud  Be
+              loud.
+  -h, --help  Show
+              this
+              help.
+
+  Use at most one of
+  --pipe, --size,
+  and --control.
+  Use --pipe and
+  --kind together.
+  Use -w only with
+  --field, --kind,
+  and --said.
+
+EXAMPLES
+  $ wide send a b
+    Sends a tab,
+    which the note
+    explains at some
+    length.
+  $ wide send x
+
+  See ^[[1mmore^[[22m at
+  `send help`.
+
+  Group epilog.
+
+  Root epilog.
+
+  Two parts.
+"####
+
+fn projections_terminal_cases() -> Vec<Case> {
+    [
+        Case { line: "show --help", expected: PROJECTIONS_SHOW_HELP_AT_FOUR_FOUR, exit: 0, columns: 44 }
+        Case { line: "-h", expected: PROJECTIONS_H_AT_THREE_THREE, exit: 0, columns: 33 }
+    ]
+}
+
+fn flat_terminal_cases() -> Vec<Case> {
+    [
+        Case { line: "--help", expected: PROJECTIONS_FLAT_HELP_AT_SIX_ZERO, exit: 0, columns: 60 }
+        Case { line: "--help", expected: PROJECTIONS_FLAT_HELP_AT_TWO_FOUR, exit: 0, columns: 24 }
+    ]
+}
+
+fn kit_terminal_cases() -> Vec<Case> {
+    [
+        Case { line: "report -u", expected: OPTION_EDITS_REPORT_U_AT_FOUR_FOUR, exit: 0, columns: 44 }
+    ]
+}
+
+fn wide_terminal_cases() -> Vec<Case> {
+    [
+        Case { line: "group send --help", expected: WIDE_GROUP_SEND_HELP_PIPED, exit: 0, columns: 0 }
+        Case { line: "group read --help", expected: WIDE_GROUP_READ_HELP_PIPED, exit: 0, columns: 0 }
+        Case { line: "group --help", expected: WIDE_GROUP_HELP_PIPED, exit: 0, columns: 0 }
+        Case { line: "group send --help", expected: WIDE_GROUP_SEND_HELP_AT_FOUR_EIGHT, exit: 0, columns: 48 }
+        Case { line: "group send --help", expected: WIDE_GROUP_SEND_HELP_AT_TWO_ZERO, exit: 0, columns: 20 }
+    ]
+}

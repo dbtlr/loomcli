@@ -1,0 +1,148 @@
+/// Ending a run by a signal, with time for its work to unwind.
+///
+/// Like any Blood program, an application ends at once on Ctrl-C. One whose work has something to
+/// put back calls [[main_on_signals]] instead: a signal then cancels the run's scope, which ends its
+/// sleeps and its network waits, and every `defer` runs.
+namespace loom
+
+/// How long the work gets once a signal asked it to end. Work that is still busy by then is cut off
+/// where it stands, and so is all work once a second signal arrives.
+@derive(Copy)
+pub struct Unwind { pub timeout_ms: u64 = 500 }
+
+/// The signals that end a run.
+priv const ENDING: [std.sys.Signal; 4] = [std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit]
+
+/// The signals to listen for. A process `nohup` started ignores a closed terminal, and listening for that
+/// signal would undo it. Linux says so in the process's own status; where nothing does, it is heard.
+priv fn heard() -> Vec<std.sys.Signal> needs { std.sys.Fs } {
+    let status: Option<str> = try std.sys.Fs.read_text("/proc/self/status")
+    let ignores = if status is .Some(text) { ignores_hangup(text) } else { false }
+    [s for s in ENDING if !(ignores && s == .Hup)]
+}
+
+/// Whether `SIGHUP`, which is signal 1, is in the mask of ignored signals.
+priv fn ignores_hangup(status: str) -> bool {
+    for line in status.lines() {
+        if !line.starts_with("SigIgn:") { continue }
+        let digits = line.trim()
+        let last = digits.byte(digits.len() - 1)
+        let value = if last >= 'a' && last <= 'f' { last - 'a' + 10 } else if last >= '0' && last <= '9' { last - '0' } else { 0 }
+        return value & 1 == 1
+    }
+    false
+}
+
+/// What the run and its watcher tell each other.
+priv struct Ending {
+    /// The signal that ended the run, or 0.
+    came: std.sync.Atomic<u8>
+    over: std.sync.Atomic<bool>
+}
+
+/// The failure of a run its operator ended. It says nothing, because they know.
+pub fn Failure.cancelled() -> Failure { Failure { code: "cancelled", message: "", exit: 130 } }
+
+/// Runs the program's own arguments as [[main_with_args]] does, and on Ctrl-C, `SIGTERM` or a closed
+/// terminal window gives the work time to unwind. The process then ends by that signal, so a script
+/// that runs it in a loop stops as well. Ctrl-\ ends it at once.
+///
+/// An action that computes without waiting asks `std.tasks.scope_cancelled()` between its steps, and
+/// fails with [[Failure.cancelled]].
+pub fn main_on_signals(u: Unwind = Unwind {}) -> u8 needs { App, System, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let words = [std.bytes.Bytes.into_vec(w.clone()) for w in std.os.args_bytes()]
+    // Opened ahead of every thread, which then leave these signals to the watcher.
+    let signals = heard()
+    let opened = try std.sys.Signals.open(signals)
+    match move opened {
+        .Err(_) => run(words)
+        .Ok(held) => {
+            let e = Ending { came: std.sync.Atomic.new<u8>(0), over: std.sync.Atomic.new<bool>(false) }
+            let exit: u8 = 0
+            scope {
+                let inside = [std.tasks.scope_token()]
+                exit = watched(words, inside[0], e, u, signals)
+            }
+            if (try std.sys.Signals.close(move held)).is_err() { return exit }
+            let came = e.came.load(.Acquire)
+            raise(if came > 0 { 128 + came } else { exit })
+        }
+    }
+}
+
+/// Runs the words beside a thread that waits for a signal, and cancels `run` when one comes.
+priv fn watched(words: Vec<Vec<u8>>, token: std.tasks.CancelToken, e: Ending, u: Unwind, signals: Vec<std.sys.Signal>) -> u8
+    needs { App, System, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+{
+    let exit: u8 = 0
+    scope {
+        let watcher = fork { watch(token, e, u.timeout_ms, signals) }
+        exit = run_as(words, true)
+        e.over.store(true, .Release)
+        watcher.cancel()
+    }
+    exit
+}
+
+priv fn watch(token: std.tasks.CancelToken, e: Ending, timeout_ms: u64, signals: Vec<std.sys.Signal>) needs { std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let opened = try std.sys.Signals.open(signals)
+    match move opened {
+        .Err(_) => ()
+        .Ok(w) => {
+            attend(w, token, e, timeout_ms) catch { std.sys.IoError { .. } => end_at_once(w, e) }
+            if (try std.sys.Signals.close(move w)).is_err() { return }
+        }
+    }
+}
+
+/// What is left where no poller opens: a signal ends the process with no time to unwind. Without it
+/// the signals would stay blocked, and nothing but `SIGKILL` would end the process.
+priv fn end_at_once(w: std.sys.SignalWatcher, e: Ending) needs { std.sys.Signals, std.sys.Process } {
+    while !e.over.load(.Acquire) {
+        let came: Option<std.sys.Signal> = std.sys.Signals.wait(w, .Some(20_000_000)) catch { std.sys.IoError { .. } => return }
+        if came is .Some(s) { std.sys.Process.exit(128 + s.number().to_u8()) }
+    }
+}
+
+/// Waits for the first signal, and then for the run to end, for its time to pass or for a second one.
+priv fn attend(w: std.sys.SignalWatcher, token: std.tasks.CancelToken, e: Ending, timeout_ms: u64)
+    needs { std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError }
+{
+    // A wait on a poller ends when the scope it is in does. `Signals.wait` would go on.
+    let p = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut p)?
+    if std.sys.Signals.poll_fd(w) is .Some(fd) {
+        std.sys.Poll.register_fd(mut p, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let first: Option<std.sys.Signal> = .None
+    while first.is_none() {
+        if e.over.load(.Acquire) { return }
+        let _ = std.sys.Poll.wait(mut p, mut ready, .None)?
+        first = std.sys.Signals.try_recv(w)?
+    }
+    let .Some(s) = first else { return }
+    let number = s.number().to_u8()
+    e.came.store(number, .Release)
+    token.cancel()
+    let end = std.sys.Clock.now() + std.num.min(timeout_ms, 3_600_000) * 1_000_000
+    let second = s == .Quit
+    while !second && !e.over.load(.Acquire) {
+        let now = std.sys.Clock.now()
+        if now >= end { break }
+        // This scope is cancelled already, so the wait ends within 20 ms and sees that the run is over.
+        let _ = std.sys.Poll.wait(mut p, mut ready, .Some(end - now))?
+        second = std.sys.Signals.try_recv(w)?.is_some()
+    }
+    if !e.over.load(.Acquire) { std.sys.Process.exit(128 + number) }
+}
+
+/// Ends the process by the signal an exit code stands for, and answers any other code. A question
+/// that reads Ctrl-C as a key ends its run with that code too.
+priv fn raise(exit: u8) -> u8 needs { std.sys.Process } {
+    for s in ENDING {
+        if exit != 128 + s.number().to_u8() { continue }
+        if (try std.sys.Process.kill(std.sys.Process.pid().to_u64(), s.number())).is_err() { return exit }
+    }
+    exit
+}

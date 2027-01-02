@@ -1,0 +1,108 @@
+/// The shells completion installs for: where each one's script goes, what it holds, and the line of
+/// a startup file that loads it.
+namespace loom.completion
+
+/// In the order `uninstall` with no shell takes them. `Pwsh` is PowerShell 7, whose script is the one
+/// `completion powershell` prints.
+@derive(loom.Value, Copy, std.Eq, std.Show)
+pub enum Shell { Bash, Zsh, Fish, Pwsh, Nu }
+
+priv const SHELLS: [Shell; 5] = [.Bash, .Zsh, .Fish, .Pwsh, .Nu]
+
+pub fn Shell.name(s: Shell) -> str {
+    match s { .Bash => "bash", .Zsh => "zsh", .Fish => "fish", .Pwsh => "pwsh", .Nu => "nu" }
+}
+
+priv fn shell_named(name: str) -> Option<Shell> {
+    for s in SHELLS { if s.name() == name { return .Some(s) } }
+    .None
+}
+
+/// The application, and the system whose folders it follows, which a test may state.
+@derive(std.Eq)
+priv struct Site { name: str, mac: bool, windows: bool }
+
+priv fn this_site(name: str) -> Site {
+    Site { name: name.clone(), mac: std.os.target() is .MacOs, windows: std.os.target() is .Windows }
+}
+
+/// The shell an install acts on: the one named, or the login shell.
+priv fn selected_shell(s: Site, named: Option<Shell>) -> Shell needs { std.sys.Env } fails { loom.Failure } {
+    if named is .Some(shell) { return shell }
+    let login = ""
+    if std.sys.Env.var_bytes("SHELL") is .Some(value) { login = loom.display_word(value.view_of()) }
+    let parts = login.split("/")
+    let last = if parts.len() == 0 { "" } else { parts[parts.len() - 1].clone() }
+    shell_named(last) ?? fail loom.Failure {
+        code: "invalid-input", exit: 2, usage: true, message: shell_unknown(s.name, if login.is_empty() { "(unset)" } else { login })
+    }
+}
+
+priv fn under(base: str, below: str) -> str { std.path.normalize(std.path.join(base, below)) }
+
+/// The folder `variable` names, or `fallback` under the home.
+priv fn folder(s: Site, variable: str, fallback: str) -> str needs { std.sys.Env } fails { loom.Failure } {
+    if loom.installation.absolute_variable(s.name, variable)? is .Some(path) { return path }
+    under(loom.installation.required_home(s.name)?, fallback)
+}
+
+priv fn config_folder(s: Site) -> str needs { std.sys.Env } fails { loom.Failure } { folder(s, "XDG_CONFIG_HOME", ".config")? }
+
+/// Where a shell's script goes.
+priv fn script_path(s: Site, shell: Shell) -> str needs { std.sys.Env } fails { loom.Failure } {
+    let n = s.name
+    if shell == .Fish { return under(config_folder(s)?, "fish/completions/$n.fish") }
+    // Nushell follows the system's own data folder.
+    let data = folder(s, "XDG_DATA_HOME", if s.mac && shell == .Nu { "Library/Application Support" } else { ".local/share" })?
+    under(data, match shell {
+        .Zsh => "$n/completion/zsh/_loom_${identifier(n)}"
+        .Pwsh => "$n/completion/$n.pwsh.ps1"
+        .Nu => "nushell/vendor/autoload/$n.nu"
+        _ => "$n/completion/$n.bash"
+    })
+}
+
+/// The script a shell's file holds.
+priv fn script_content(s: Site, shell: Shell) -> str {
+    match shell {
+        .Bash => bash_script(s.name)
+        .Zsh => zsh_installed_script(s.name)
+        .Fish => fish_script(s.name)
+        .Pwsh => powershell_script(s.name)
+        .Nu => nu_script(s.name)
+    }
+}
+
+/// Bash's or Zsh's startup file. macOS starts Bash as a login shell, which reads the first of three
+/// files that is there.
+priv fn startup_path(s: Site, shell: Shell) -> str needs { std.sys.Env, std.sys.Fs } fails { loom.installation.Error, loom.Failure } {
+    if shell == .Zsh {
+        let base = loom.installation.absolute_variable(s.name, "ZDOTDIR")? ?? loom.installation.required_home(s.name)?
+        return under(base, ".zshrc")
+    }
+    let home = loom.installation.required_home(s.name)?
+    if !s.mac { return under(home, ".bashrc") }
+    for file in [".bash_profile", ".bash_login", ".profile"] {
+        if loom.installation.exists(under(home, file))? { return under(home, file) }
+    }
+    under(home, ".bash_profile")
+}
+
+/// The line a startup file holds to load the script at `script`; empty for a shell that loads it
+/// from its own folder. An operator can move or delete the script and the line still does no harm.
+pub fn startup_line(shell: Shell, name: str, script: str) -> str {
+    let marker = "# added by $name completion install"
+    let quoted = loom.installation.posix_quoted(script)
+    match shell {
+        .Bash => "if [ -n \"$${BASH_VERSION-}\" ] && [ -f $quoted ]; then . $quoted; fi $marker"
+        .Zsh => {
+            let holder = loom.installation.posix_quoted(std.path.parent(script) ?? "/")
+            "fpath=($holder $$fpath); if [ -f $quoted ]; then . $quoted; fi $marker"
+        }
+        .Pwsh => {
+            let whole = powershell_quoted(script)
+            "if (Test-Path -LiteralPath $whole) { . $whole } $marker"
+        }
+        .Fish | .Nu => ""
+    }
+}

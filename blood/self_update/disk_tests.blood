@@ -1,0 +1,203 @@
+/// What only a real machine shows: modes, links, folders that refuse a file, a cancelled run and a
+/// child that outlives its parent. Each test works in a temporary folder of its own.
+namespace loom.self_update
+
+layer Disk = { std.sys.SystemFs, std.sys.SystemEnv }
+
+/// A run on the real disk, with its environment, its network and its program's path in memory.
+layer Box = { std.sys.Env.Test, std.Log.Null, std.sys.Stdio.Capture, loom.Out.Live, std.sys.Process.Test, Stage.Live, Running, Hook }
+
+priv fn chmod(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, mode)?
+}
+
+priv fn mode_at(path: str) -> u32 needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return 0).mode.to_u32() & 0o7777 }
+
+priv fn record_in(root: str) -> str { "$root/.local/state/notes/installation/install.json" }
+
+/// The old program at `path`, recorded there.
+priv fn install_in(root: str, path: str) needs { std.sys.Fs, std.sys.Env.TestControl, Stage } fails { std.sys.IoError } {
+    put(path, OLD)?
+    chmod(path, 0o755)?
+    put(record_in(root), record_line(path, "sha256:${sha(OLD)}"))?
+    std.sys.Env.Test.set("HOME", root)
+    Stage.set(Scene { program: path.clone() })
+}
+
+/// Updates the program and answers the failure's sentence, or an empty one.
+priv fn updated() -> str needs { http.Client, loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, AfterReplace } {
+    update("notes", released_facts("1.4.2"), Asked {}) catch {
+        Missed { url, .. } => return "missed $url"
+        loom.Failure { message, exit, .. } => return "$exit ${loom.Screens.plain().err.renderer.plain(message)}"
+    }
+    ""
+}
+
+priv fn stubbed(first: Vec<http.StubRoute>) -> http.ClientStubConfig { http.ClientStubConfig { routes: routes([first.clone(), usual()]) } }
+
+test "the new program keeps the old one's mode, and the record is its owner's alone" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-update")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        for mode in [0o755u32, 0o700u32, 0o775u32] {
+            provide { Box, http.Client.Stub(stubbed([])) } {
+                install_in(root, "$root/bin/notes")?
+                chmod("$root/bin/notes", mode)?
+                assert updated() == ""
+                assert text_at("$root/bin/notes") == "notes v1.5.0 binary\n" && mode_at("$root/bin/notes") == mode
+                assert mode_at(record_in(root)) == 0o600 && text_at(record_in(root)).contains(sha("notes v1.5.0 binary\n"))
+                assert names_in("$root/bin") == ["notes"] && names_in("$root/.local/state/notes/installation") == ["install.json"]
+            }
+        }
+    }
+}
+
+test "a program that is a link is refused, and one reached through a linked folder is replaced in place" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-links")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        provide { Box, http.Client.Stub(stubbed([])) } {
+            install_in(root, "$root/store/notes")?
+            std.sys.Fs.make_dir_all("$root/bin")?
+            std.sys.Fs.symlink("$root/store/notes", "$root/bin/notes")?
+            put(record_in(root), record_line("$root/bin/notes", "sha256:${sha(OLD)}"))?
+            assert updated() == "1 notes at $root/bin/notes is a symbolic link, so self-update will not replace what it points to. Install it again with install.sh."
+            assert text_at("$root/store/notes") == OLD && std.sys.Fs.stat("$root/bin/notes")?.kind is .Symlink
+            assert http.ClientStubCtrl.request_count() == 0
+
+            std.sys.Fs.symlink("$root/store", "$root/linked")?
+            put(record_in(root), record_line("$root/linked/notes", "sha256:${sha(OLD)}"))?
+            assert updated() == ""
+            assert text_at("$root/store/notes") == "notes v1.5.0 binary\n" && std.sys.Fs.stat("$root/linked")?.kind is .Symlink
+        }
+    }
+}
+
+test "a link into a package manager's folders is refused with that manager's command" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-managed")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        for (owned, said) in [
+            ("$root/Cellar/notes-cli/1.4.2/bin/notes", "1 notes was installed with Homebrew, so self-update cannot replace it. Run brew upgrade notes-cli.")
+            ("$root/.cargo/bin/notes", "1 notes was installed with Cargo, so self-update cannot replace it. Run cargo install notes-cli.")
+        ] {
+            provide { Box, http.Client.Stub(stubbed([])) } {
+                install_in(root, owned)?
+                put("$root/.cargo/.crates2.json", "{\"installs\":{\"notes-cli 1.4.2 (sparse+https://index.crates.io/)\":{\"bins\":[\"notes\"]}}}")?
+                std.sys.Fs.make_dir_all("$root/bin")?
+                std.sys.Fs.remove_tree("$root/bin/notes")?
+                std.sys.Fs.symlink(owned, "$root/bin/notes")?
+                put(record_in(root), record_line("$root/bin/notes", "sha256:${sha(OLD)}"))?
+                assert updated() == said && text_at(owned) == OLD && http.ClientStubCtrl.request_count() == 0
+            }
+        }
+    }
+}
+
+test "a folder that takes no file is refused before any request" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-denied")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let records = "$root/.local/state/notes/installation"
+        for folder in ["$root/bin", records] {
+            provide { Box, http.Client.Stub(stubbed([])) } {
+                install_in(root, "$root/bin/notes")?
+                chmod(folder, 0o555)?
+                // The system lets root write anywhere.
+                let open = takes_files("$folder/x")
+                let said = updated()
+                let asked = http.ClientStubCtrl.request_count()
+                chmod(folder, 0o755)?
+                if open { return }
+                assert said == "1 notes cannot write to $folder. Run self-update as the user who installed notes."
+                assert asked == 0 && text_at("$root/bin/notes") == OLD && names_in("$root/bin") == ["notes"]
+            }
+        }
+    }
+}
+
+/// Locks a folder once the release's file is asked for, as another program could.
+layer Locking(folder: str): http.Client needs { http.Client, std.sys.Fs } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.url.ends_with(ASSET) { chmod(folder, 0o555) ?? () }
+        http.Client.open(req)?
+    }
+    ..
+}
+
+test "a write that fails later says so and leaves the old program" {
+    provide { Disk } {
+        let dir = std.r#test.TempDir.with_prefix("loom-late")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let records = "$root/.local/state/notes/installation"
+        for (folder, said, now) in [
+            ("$root/bin", "1 notes could not write the new binary to $root/bin. Free space there or check its permissions, then run self-update again.", OLD)
+            (records, "1 notes was updated to 1.5.0, but its installation record could not be written. Install it again with install.sh.", "notes v1.5.0 binary\n")
+        ] {
+            provide { Box, http.Client.Stub(stubbed([])) } {
+                install_in(root, "$root/bin/notes")?
+                let heard = provide { Locking(folder.clone()) } { updated() }
+                let open = takes_files("$folder/x")
+                chmod(folder, 0o755)?
+                if open { return }
+                assert heard == said && text_at("$root/bin/notes") == now && names_in("$root/bin") == ["notes"]
+                assert text_at(record_in(root)) == record_line("$root/bin/notes", "sha256:${sha(OLD)}")
+            }
+        }
+    }
+}
+
+test "a run cancelled before the new program is in place ends silently and changes nothing" {
+    provide { Disk, std.tasks.Tasks.Deterministic, std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.with_prefix("loom-cancel")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let program = "$root/bin/notes"
+        // The client reports a cancelled scope as its own failure, in the middle of the download.
+        provide { Box, http.Client.Stub(stubbed([http.StubRoute.err(.Get, .Url { url: "$ASSETS/v1.5.0/$ASSET" }, .Cancelled)])) } {
+            install_in(root, program)?
+            assert updated() == "130 "
+            assert text_at(program) == OLD && names_in("$root/bin") == ["notes"]
+            // Once the bytes are there, the last look at the scope comes after they are staged.
+            let facts = released_facts("1.4.2")
+            let r = ready("notes", facts, Asked {}) catch { loom.Failure { message, .. } => fail host(message) }
+            scope {
+                std.tasks.scope_token().cancel()
+                let placed = try place(r, std.bytes.of_str("new"))
+                assert placed is .Err(e) && e.exit == 130 && e.message.is_empty()
+                assert updated() == "130 "
+            }
+            assert text_at(program) == OLD && names_in("$root/bin") == ["notes"]
+            assert text_at(record_in(root)) == record_line(program, "sha256:${sha(OLD)}")
+        }
+    }
+}
+
+/// Shell words that wait, for ten seconds at most, until the file `path` is there.
+priv fn until_there(path: str) -> str { "n=0; while [ ! -e '$path' ] && [ $$n -lt 200 ]; do sleep 0.05; n=$$((n + 1)); done" }
+
+test "the refresh is a real child with no streams, in its own folder, that nobody waits for" {
+    provide { Disk, std.sys.SystemProcess } {
+        let dir = std.r#test.TempDir.with_prefix("loom-child")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        // The child answers only once `go` is there, which this test writes after `start` returned.
+        // Its session is its own when its process leads one, as the sixth field of its stat shows.
+        let script = "${until_there("go")}; read -r pid comm state ppid pgrp session rest < /proc/$$$$/stat; echo \"$$(pwd) $$((pid == session))\" > part; mv part answer"
+        provide { Refresh.Detached } {
+            assert Refresh.start("/bin/sh", ["-c", script], root)
+            assert !Refresh.start("$root/nothing-here", [], root)
+        }
+        assert !std.sys.Fs.exists("$root/answer")?
+        put("$root/go", "")?
+        let _ = std.sys.Process.run_status(std.sys.Command { args: ["-c", until_there("$root/answer")], ..std.sys.command("/bin/sh") })?
+        if std.os.target() is .Linux { assert text_at("$root/answer") == "$root 1\n" } else { assert text_at("$root/answer").starts_with(root) }
+    }
+}

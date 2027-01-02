@@ -1,0 +1,8 @@
+/// `loom`: the command graph, the parser, the plugin contract and the run.
+Package {
+    name: "loom"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "loom.style", caps: [] }, Dep { name: "loom.views", caps: [] }]
+}

@@ -1,0 +1,100 @@
+/// What the file gives each linked option: the value as the option's own words, or why it cannot take it.
+namespace loom.config
+
+priv struct Wrong { phrase: loom.Phrase, at: Option<u64> = .None }
+
+/// The text one word of an option takes. A TOML date reads as it was written.
+priv fn word_from(v: loom.formats.Value) -> Option<std.json.Value> {
+    match v {
+        .Text { text } => .Some(.Str(text.clone()))
+        .Integer { digits } => .Some(.Str(digits.clone()))
+        .Number { value } => if std.f64.is_finite(value) { .Some(.Str(loom.formats.js_number_text(value))) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn list_from(d: loom.formats.Document, v: loom.formats.Value, count: Option<u64>) -> Option<std.json.Value> {
+    let .Array { items, .. } = v else { return .None }
+    if count is .Some(n) && items.len() != n { return .None }
+    let out = std.buf.new<std.json.Value>()
+    for i in items {
+        let .Some(w) = word_from(d.value(i.node)) else { return .None }
+        out.push(w)
+    }
+    .Some(.List(out))
+}
+
+/// The value as core reads one for the option.
+priv fn shaped(o: loom.OptionNode, d: loom.formats.Document, node: u64) -> Result<std.json.Value, Vec<Wrong>> {
+    let v = d.value(node)
+    let several = o.multiple
+    match o.kind {
+        .Boolean { .. } => if v is .Bool { value } { .Ok(.Bool { value }) } else { .Err([Wrong { phrase: BOOLEAN_ISSUE.say() }]) }
+        .Count => {
+            let n: Option<f64> = match v {
+                .Number { value } => .Some(value)
+                .Integer { digits } => try std.num.parse_f64(digits)
+                _ => .None
+            }
+            if n is .Some(x) && std.f64.is_finite(x) && x >= 0.0 && x == std.f64.floor(x) { .Ok(std.json.Value.from_f64(x)) } else {
+                .Err([Wrong { phrase: COUNT_ISSUE.say() }])
+            }
+        }
+        .Text { words } if words > 1 => {
+            let found: Option<std.json.Value> = if several { groups_from(d, v, words) } else { list_from(d, v, .Some(words)) }
+            if found is .Some(x) { .Ok(x.clone()) } else {
+                .Err([Wrong { phrase: (if several { TUPLE_LIST_ISSUE.say() } else { TUPLE_ISSUE.say() }).with("arity", "$words") }])
+            }
+        }
+        _ => if several {
+            let .Array { items, .. } = v else { return .Err([Wrong { phrase: STRING_LIST_ISSUE.say() }]) }
+            if list_from(d, v, .None) is .Some(x) { return .Ok(x.clone()) }
+            let wrong: Vec<Wrong> = []
+            for i in 0..items.len() { if word_from(d.value(items[i].node)).is_none() { wrong.push(Wrong { phrase: STRING_OR_NUMBER_ISSUE.say(), at: .Some(i) }) } }
+            .Err(wrong)
+        } else if word_from(v) is .Some(x) { .Ok(x.clone()) } else { .Err([Wrong { phrase: STRING_OR_NUMBER_ISSUE.say() }]) }
+    }
+}
+
+priv fn groups_from(d: loom.formats.Document, v: loom.formats.Value, words: u64) -> Option<std.json.Value> {
+    let .Array { items, .. } = v else { return .None }
+    let out = std.buf.new<std.json.Value>()
+    for i in items {
+        let .Some(group) = list_from(d, d.value(i.node), .Some(words)) else { return .None }
+        out.push(group)
+    }
+    .Some(.List(out))
+}
+
+/// Answers each option whose path leads to a value it can take. Another value is named at `-v`, or
+/// fails the run beside the file's own problems when `strict` covers it.
+priv fn answers(inv: loom.Invocation, wanted: Vec<loom.OptionNode>, f: Loaded, strict: loom.formats.Strict) -> Vec<loom.Answer> needs { std.Log } fails { loom.Failure } {
+    let out: Vec<loom.Answer> = []
+    let problems: Vec<loom.Issue> = [loom.Issue.of(l) for l in f.problems]
+    for o in wanted {
+        let .Some(path) = linked_path(o) else { continue }
+        let .Some(node) = f.document.at_path(path) else { continue }
+        let label = "${loom.escape_controls(path)} in ${loom.escape_controls(f.file)}"
+        let covered = strict.covers_link(path)
+        match shaped(o, f.document, node) {
+            .Ok(value) => out.push(loom.Answer { option: o.name.clone(), value: value.clone(), label, strict: covered, directory: f.directory.clone() })
+            .Err(wrong) => for w in wrong {
+                let name = name_of(inv, o)
+                if covered {
+                    let about = loom.OPTION_SUBJECT_FROM.say().with("spelling", loom.escape_controls(name)).with("origin", label)
+                    if w.at is .Some(i) { about = loom.SUBJECT_AT.say().holding("subject", about).with("place", "$i") }
+                    problems.push(loom.Issue.of(w.phrase).on(about))
+                } else if w.at is .Some(i) {
+                    let place = "$i"
+                    say(IGNORED_OPTION_AT.english, [.Str("label", label), .Str("option", name), .Str("issue", w.phrase.text()), .Str("position", place)])
+                } else {
+                    say(IGNORED_OPTION.english, [.Str("label", label), .Str("option", name), .Str("issue", w.phrase.text())])
+                }
+            }
+        }
+    }
+    if problems.len() > 0 { fail loom.Failure.invalid(problems) }
+    out
+}
+
+priv fn say(text: str, fields: [std.log.Field]) needs { std.Log } { std.Log.log(.Debug, IDENTITY, text, fields) }

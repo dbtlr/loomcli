@@ -1,0 +1,184 @@
+/// Lets an operator choose how a result is written.
+///
+/// It offers `json` and `jsonl` on every result that lacks them, selects the view `--format` names,
+/// keeps the fields `--fields` names, and writes a failure as JSON when JSON was asked for.
+namespace loom.format
+
+pub const IDENTITY: str = "@loomcli/plugins/format"
+
+pub struct Settings {
+    /// A letter for `--format`, without its dash.
+    pub short: str = ""
+}
+
+pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
+    fn attach(mut g: loom.Graph) -> () {
+        g.each_command { mut c => attach_format(mut c, settings.short) }
+        loom.App.attach(mut g)
+    }
+    fn prepare(mut inv: loom.Invocation) -> () {
+        loom.App.prepare(mut inv)
+        select(mut inv)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        check_options(inv, mut issues)
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.selection is .Some(s) { refuse_fields(inv, s)? }
+        loom.App.dispatch(inv, invoke)?
+    }
+    fn encode(media_type: str, form: loom.FailureForm) -> Option<str> {
+        if media_type == loom.JSON || media_type == loom.JSON_LINES { return .Some(failure_line(form)) }
+        loom.App.encode(media_type, form)
+    }
+    ..
+}
+
+/// The views the formatter adds, which are the ones `--fields` can select from.
+priv const PROVIDED: str = "@loomcli/plugins/format/provided-views"
+
+priv fn attach_format(mut c: loom.CommandNode, short: str) {
+    let .Some(result) = c.result.clone() else {
+        // A group hides both, so an option given before its Command's name still finds its way.
+        if !c.action {
+            c.attach([format_option(["json", "jsonl"], "Select the output format.", short, true), fields_option(true)])
+        }
+        return
+    }
+    let about = if result.piped == result.default {
+        "Select the output format, ${loom.escape_controls(result.default)} by default."
+    } else {
+        "Select the output format, ${loom.escape_controls(result.default)} on a terminal and ${loom.escape_controls(result.piped)} otherwise."
+    }
+    let names = [v.name.clone() for v in result.views]
+    let provided: Vec<str> = []
+    for name in ["json", "jsonl"] {
+        if names.contains(name) { continue }
+        result.views.push(loom.ViewNode { name: name.clone(), layout: if name == "json" { .Json } else { .JsonLines } })
+        names.push(name.clone())
+        provided.push(name.clone())
+    }
+    c.result = .Some(result)
+    let own: Vec<loom.OptionNode> = [format_option(names, about, short, false)]
+    if provided.len() > 0 { own.push(fields_option(false)) }
+    c.attach(own)
+    let listed = std.json.Value.parse(std.json.encode<Vec<str>>(provided)) ?? .Null
+    c.extensions.push(loom.Extension { identity: PROVIDED.clone(), value: listed })
+}
+
+priv fn format_option(names: Vec<str>, about: str, short: str, hidden: bool) -> loom.OptionNode {
+    let schema: Option<std.json.Value> = try std.json.Value.parse("{\"type\":\"string\",\"enum\":${std.json.encode<Vec<str>>(names)}}")
+    loom.OptionNode {
+        name: "format", declared: "format", plugin: IDENTITY.clone(), kind: .Text { words: 1 }
+        description: about.clone(), short: short.clone(), control: true, hidden, validated: true, schema: loom.with_dialect(schema)
+    }
+}
+
+priv fn fields_option(hidden: bool) -> loom.OptionNode {
+    let schema: Option<std.json.Value> = try std.json.Value.parse("{\"type\":\"string\"}")
+    loom.OptionNode {
+        name: "fields", declared: "fields", plugin: IDENTITY.clone(), kind: .Text { words: 1 }, multiple: true
+        description: "Select top-level fields of json and jsonl output, as a comma list."
+        control: true, hidden, validated: true, schema: loom.with_dialect(schema)
+    }
+}
+
+/// The names `--format` accepts on the routed Command.
+priv fn names_of(inv: loom.Invocation) -> Vec<str> {
+    let .Some(c) = inv.graph.at(inv.path) else { return [] }
+    match c.result { .Some(r) => [v.name.clone() for v in r.views], .None => ["json", "jsonl"] }
+}
+
+/// `ndjson` is another word for `jsonl`, unless a view has that name itself.
+priv fn view_named(word: str, names: Vec<str>) -> Option<str> {
+    let name = if word == "ndjson" && !names.contains(word) { "jsonl" } else { word.clone() }
+    if names.contains(name) { .Some(name) } else { .None }
+}
+
+priv fn select(mut inv: loom.Invocation) {
+    let held = inv.held(IDENTITY, "format")
+    if held is .Some(h) && !inv.parsed.faulted.contains(h.name) {
+        if h.text() is .Some(word) {
+            if view_named(word, names_of(inv)) is .Some(name) {
+                if inv.view.is_empty() {
+                    // Nothing was routed to, so only the failure's encoding is left to choose.
+                    inv.encoding = if name == "json" { loom.JSON.clone() } else { loom.JSON_LINES.clone() }
+                } else {
+                    inv.view = name.clone()
+                    inv.encoding = inv.media_type()
+                }
+            }
+        }
+    }
+    let .Some(f) = inv.held(IDENTITY, "fields") else { return }
+    let fields: Vec<str> = []
+    for list in lists(f) { for name in list.split(",") { if !fields.contains(name) { fields.push(name.clone()) } } }
+    inv.selection = .Some(loom.Selection { fields, spelling: f.spelling.clone() })
+}
+
+priv fn lists(h: loom.Held) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in h.values { if v is .Word { bytes } { out.push(loom.display_word(bytes)) } }
+    out
+}
+
+priv fn check_options(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
+    if inv.held(IDENTITY, "format") is .Some(h) {
+        let names = names_of(inv)
+        let word = h.text() ?? ""
+        if view_named(word, names).is_none() {
+            let all = std.text.join([loom.escape_controls(n) for n in names], ", ")
+            issues.push(loom.Issue { received: .Some(word), accepted: names, ..loom.Issue.of(FORMAT_ISSUE.say().with("names", all)).on(subject(inv, "format")) })
+        }
+    }
+    if inv.held(IDENTITY, "fields") is .Some(h) {
+        for list in lists(h) {
+            let empty = false
+            for name in list.split(",") { if name.is_empty() { empty = true } }
+            if empty {
+                issues.push(loom.Issue.of(FIELDS_ISSUE.say()).on(subject(inv, "fields")))
+            }
+        }
+    }
+}
+
+priv fn subject(inv: loom.Invocation, declared: str) -> loom.Phrase {
+    let o = inv.option(IDENTITY, declared)
+    loom.OPTION_SUBJECT.say().with("spelling", loom.escape_controls(if o is .Some(x) { x.spelling() } else { "--$declared" }))
+}
+
+/// `a` or `a or b`. The formatter provides two views at most.
+priv fn either(names: Vec<str>) -> loom.Phrase {
+    if names.len() == 2 { EITHER.say().with("first", names[0]).with("last", names[1]) } else { loom.verbatim(std.text.join(names, "")) }
+}
+
+/// `--fields` reads the formatter's own encodings. An author's view decides its own fields.
+priv fn refuse_fields(inv: loom.Invocation, s: loom.Selection) -> () fails { loom.Failure } {
+    let provided: Vec<str> = []
+    if inv.graph.at(inv.path) is .Some(c) {
+        for e in c.extensions {
+            if e.identity == PROVIDED { provided = std.json.decode<Vec<str>>(std.json.encode<std.json.Value>(e.value)) ?? [] }
+        }
+    }
+    if provided.contains(inv.view) { return }
+    let names = [loom.escape_controls(n) for n in provided]
+    let sentence = FIELDS_WITHOUT_SELECTOR.say()
+    if inv.option(IDENTITY, "format") is .Some(o) && o.cli {
+        sentence = FIELDS_NEED_ENCODING.say().holding("choices", either(names)).with("format", loom.escape_controls("--${o.name}"))
+    }
+    let line = sentence.with("spelling", loom.escape_controls(s.spelling)).holding("views", loom.listed_phrases([loom.verbatim(n) for n in names]))
+    fail loom.Failure { exit: 2, usage: true, ..loom.Failure.saying("invalid-input", line) }
+}
+
+@derive(std.Json)
+priv struct Line { error: Form }
+
+@derive(std.Json)
+priv struct Form { code: str, exitCode: u64, message: str, hints: Vec<str> }
+
+priv fn failure_line(f: loom.FailureForm) -> str {
+    let form = Form { code: f.code.clone(), exitCode: f.exit.to_u64(), message: f.message.clone(), hints: f.hints.clone() }
+    let value = std.json.Value.parse(std.json.encode<Line>(Line { error: form })) ?? .Null
+    loom.views.jsonl_row(value)
+}

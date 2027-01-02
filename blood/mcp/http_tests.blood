@@ -1,0 +1,48 @@
+namespace loom.mcp
+
+test "a head is read only when it says one thing" {
+    let good = b"\r\nPOST /mcp?x HTTP/1.1\r\nHost: a\nContent-Length: 3\r\nX-A: 1\r\nx-a:\t\xe9 \r\n\r\nabc"
+    for cut in 0..good.len() - 3 { assert read_head(good[0..cut]) is .Partial }
+    let .Whole { head, used } = read_head(good) else { assert false; return }
+    assert used == good.len() - 3 && head.method == "POST" && head.target == "/mcp?x" && head.current
+    assert head.length == (Length.Known { bytes: 3 }) && head.headers.get("X-a") == .Some("1, é")
+    let wrong: Vec<str> = [
+        "GET /\r\n\r\n", "GET  / HTTP/1.1\r\n\r\n", "GET / HTTP/2.0\r\n\r\n", "G@T / HTTP/1.1\r\n\r\n", "GET / HTTP/1.1\r\nA : b\r\n\r\n", "GET / HTTP/1.1\r\n a: b\r\n\r\n"
+        "GET / HTTP/1.1\r\nno colon\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n"
+        "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n", "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n"
+        "POST / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n"
+    ]
+    for bad in wrong { assert read_head(std.bytes.of_str(bad)) is .Bad { status } && status == 400 }
+    assert read_head(Vec.filled<u8>(20_000, 'a')) is .Bad { status: late } && late == 431
+}
+
+test "chunks read the same however they are split, and wrong ones are refused" {
+    let whole = b"4;x=y\r\nabcd\r\nA\r\n0123456789\r\n0\r\nTrailer: x\r\n\r\nnext"
+    for cut in 0..whole.len() {
+        let c = Chunks {}
+        let body = std.bytes.Bytes.new()
+        let used = take_chunks(mut c, whole[0..cut], mut body, 100)
+        used += take_chunks(mut c, whole[used..whole.len()], mut body, 100)
+        assert c.done && !c.bad && used == whole.len() - 4 && body.to_str()? == "abcd0123456789"
+    }
+    for bad in ["x\r\n", "\r\n", "1\r\nab\r\n", "1234567890123456\r\n"] {
+        let c = Chunks {}
+        let body = std.bytes.Bytes.new()
+        let _ = take_chunks(mut c, std.bytes.of_str(bad), mut body, 100)
+        assert c.bad
+    }
+}
+
+test "an address is a port, or a host and a port" {
+    for (word, host, port, url) in [("0", "127.0.0.1", 0u16, "127.0.0.1"), ("localhost:65535", "localhost", 65535u16, "localhost"), ("[::1]:8080", "::1", 8080u16, "[::1]")] {
+        assert address_of(word) is .Some(a) && a.host == host && a.port == port && a.url_host == url && a.written == word
+    }
+    for word in [":8080", "::1:8080", "[::1]", "65536", "[nope]:80", "a b:80", "x:-1", "http://x:80", "", "[::\t1]:80", "1:2:3"] { assert address_of(word).is_none() }
+    let any = address_of("[::]:80") ?? fail std.NotFound {}
+    assert endpoint(std.sys.SocketAddr.parse_ip("::", 80)?, 81, any) == "http://[::1]:81/mcp"
+    let open = address_of("0.0.0.0:0") ?? fail std.NotFound {}
+    assert open_network(open.written).starts_with("Serving at 0.0.0.0:0, which other hosts can reach, with no authorize hook")
+    for (ip, local) in [("127.0.0.5", true), ("::1", true), ("::ffff:127.0.0.1", true), ("0.0.0.0", false), ("10.1.2.3", false), ("::", false), ("::2", false)] {
+        assert is_loopback(std.sys.SocketAddr.parse_ip(ip, 1)?) == local
+    }
+}

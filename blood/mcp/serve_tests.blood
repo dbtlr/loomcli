@@ -1,0 +1,12 @@
+namespace loom.mcp
+
+test "input split anywhere reads as the same lines" {
+    let whole = b"\xef\xbb\xbf{\"a\":1}\r\n  \n\n{\"b\":\"\xc3\xa9\"}\nlast"
+    for cut in 0..=whole.len() {
+        let l = Lines {}
+        let out = split_lines(mut l, whole[0..cut])
+        for x in split_lines(mut l, whole[cut..whole.len()]) { out.push(x.clone()) }
+        for x in last_line(mut l) { out.push(x.clone()) }
+        assert out == ["{\"a\":1}\r", "{\"b\":\"é\"}", "last"]
+    }
+}

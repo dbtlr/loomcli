@@ -1,0 +1,15 @@
+Package {
+    name: "outcomes"
+    entry: "outcomes.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.display", caps: [] }
+        Dep { name: "loom.format", caps: [] }
+        Dep { name: "loom.help", caps: [] }
+        Dep { name: "loom.manifest", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+        Dep { name: "loom.suggestions", caps: [] }
+        Dep { name: "loom.validators", caps: [] }
+        Dep { name: "loom.views", caps: [] }
+    ]
+}

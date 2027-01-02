@@ -1,0 +1,161 @@
+namespace loom.call_tests
+
+@derive(loom.Command)
+enum App { Draw(DrawArgs), Box(BoxArgs), Tail }
+
+@derive(loom.Command)
+struct DrawArgs {
+    @loom.Command(positional: true) name: str
+    @loom.Command(positional: true) more: Vec<str>
+    @loom.Command(short: "l", env: "APP_LIMIT") limit: Option<u64>
+    tag: Vec<str>
+    loud: bool
+    @loom.Command(short: "c", count: true) count: u64
+}
+
+@derive(loom.Command)
+struct BoxArgs { tag: Option<str>, command: BoxCommand }
+
+@derive(loom.Command, Copy)
+enum BoxCommand { Open, Close }
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+        let _ = g.command_mut(["tail"]) { mut c => c.passthrough = true }
+    }
+    /// A configuration file that sets every limit to 9 and every tag to two words.
+    fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
+        let out: Vec<loom.Answer> = []
+        for o in wanted {
+            if o.name == "limit" { out.push(loom.Answer { option: "limit", value: std.json.Value.from_u64(9), label: "limit in app.toml" }) }
+            if o.name == "count" { out.push(loom.Answer { option: "count", value: std.json.Value.from_u64(2), label: "count in app.toml" }) }
+        }
+        out
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Draw(a) => {
+                loom.info("drawing")?
+                loom.print("${a.name} ${a.more.len()} ${a.limit ?? 0} ${a.tag.len()} ${a.loud} ${a.count}")?
+            }
+            .Box(_) => loom.print("box")?
+            .Tail => loom.print("${inv.parsed.passthrough.len()}")?
+        }
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
+
+fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+fn called(path: Vec<str>, arguments: str, options: str, exclude: Vec<str> = []) -> loom.Reply needs { loom.App, loom.System } {
+    loom.call(loom.Call { path: path.clone(), arguments: json(arguments), options: json(options), exclude: exclude.clone() })
+}
+
+test "a call by name runs the action and keeps what it wrote" {
+    provide { World } {
+        let r = called(["draw"], r#"{"name":"a","more":["b",3]}"#, r#"{"limit":4,"tag":["x","y"],"loud":true,"count":1}"#)
+        assert r.exit == 0 && r.failure.is_none()
+        assert r.out == "a 2 4 2 true 1\n" && r.err.ends_with(" drawing\n")
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "configuration fills what nothing else did, and nothing excluded" {
+    provide { World } {
+        assert called(["draw"], r#"{"name":"a"}"#, "{}").out == "a 0 9 0 false 2\n"
+        assert called(["draw"], r#"{"name":"a"}"#, "{}", ["limit"]).out == "a 0 0 0 false 2\n"
+        std.sys.Env.Test.set("APP_LIMIT", "7")
+        let r = loom.call(loom.Call { path: ["draw"], arguments: json(r#"{"name":"a"}"#) })
+        assert r.out == "a 0 7 0 false 2\n"
+    }
+}
+
+test "a value no word spells says what the input takes" {
+    provide { World } {
+        let r = called(["draw"], r#"{"name":["a"]}"#, r#"{"loud":"yes","count":1.5,"limit":null,"tag":{}}"#)
+        let .Some(f) = r.failure else { assert false; return }
+        assert f.code == "invalid-input" && f.exit == 2
+        for line in [
+            "Argument \"name\": Use a string or a number.", "Option \"loud\": Use true or false."
+            "Option \"count\": Use a whole number of 0 or more.", "Option \"limit\": Use a string or a number."
+            "Option \"tag\": Use a string, a number, or a list of them."
+        ] { assert f.message.contains(line) }
+    }
+}
+
+test "a name nobody declared is refused" {
+    provide { World } {
+        let option = called(["draw"], "{}", r#"{"nope":1}"#).failure
+        assert option is .Some(f) && f.message == "Unknown option \"nope\". Supply the name of a declared option."
+        let argument = called(["draw"], r#"{"nope":1}"#, "{}").failure
+        assert argument is .Some(f) && f.message == "Command \"draw\" declares no argument \"nope\". Supply the name of a declared argument."
+        let command = called(["gone"], "{}", "{}").failure
+        assert command is .Some(f) && f.code == "unknown-command"
+    }
+}
+
+fn place(line: str, last: str) -> str needs { loom.Out } {
+    provide { Live } {
+        let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+        let l = loom.locate(loom.graph(), words, last)
+        let at = match l.place {
+            .Command { argument } => if argument.is_some() { "command or argument" } else { "command" }
+            .Option => "option"
+            .Value { option, lead } => "value of ${option.name} after '$lead'"
+            .Argument { argument } => "argument ${argument.name}"
+            .Passthrough => "passthrough"
+            .Nowhere => "nowhere"
+        }
+        "$at: ${l.prefix}"
+    }
+}
+
+test "an unfinished word is placed by the parser's own rules" {
+    provide { std.sys.Stdio.Capture, loom.Out.Live } {
+        assert place("", "dr") == "command: dr"
+        assert place("box", "") == "command: " && place("box --tag x", "o") == "command: o"
+        assert place("draw", "a") == "argument name: a" && place("draw a b", "c") == "argument more: c"
+        assert place("draw", "--li") == "option: --li" && place("draw", "-") == "option: -"
+        assert place("draw --limit", "4") == "value of limit after '': 4"
+        assert place("draw", "--limit=4") == "value of limit after '--limit=': 4"
+        assert place("draw", "-cl4") == "value of limit after '-cl': 4"
+        assert place("draw --limit", "--loud") == "nowhere: --loud"
+        assert place("draw --", "-x") == "argument name: -x"
+        assert place("tail --", "x") == "passthrough: x"
+        assert place("gone", "x") == "nowhere: x" && place("draw --nope", "x") == "nowhere: x"
+        assert place("draw --loud", "--loud=x") == "nowhere: --loud=x"
+    }
+}
+
+/// Only an outer run prepares the environment. Both nested calls must use the same preparation.
+layer Parent: loom.App needs { loom.App, loom.Out } {
+    fn environment(mut env: loom.Environment) -> () fails { loom.Failure } {
+        loom.App.environment(mut env)?
+        loom.print("prepared")?
+        let _ = env.add("APP_LIMIT", std.bytes.of_str("17"))
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["tail"] { return loom.App.dispatch(inv, invoke)? }
+        let failed = invoke(loom.Call { path: ["draw"] })
+        let ok = invoke(loom.Call { path: ["draw"], arguments: json(r#"{"name":"a"}"#) })
+        loom.print("${failed.exit} ${ok.exit} ${ok.out.trim()}")?
+        .Done
+    }
+    ..
+}
+
+test "nested calls inherit preparation and isolate failure and captured streams" {
+    provide { World, Parent } {
+        let r = loom.call(loom.Call { path: ["tail"] })
+        assert r.exit == 0 && r.failure.is_none() && r.err == ""
+        assert r.out == "prepared\n2 0 a 0 17 0 false 2\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && std.sys.Stdio.Capture.stderr_text()? == ""
+        assert loom.run([std.bytes.of_str("tail")]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == r.out
+    }
+}

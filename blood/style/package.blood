@@ -1,0 +1,6 @@
+/// `loom.style`: marked strings, color resolution, glyphs, and text measurement and wrapping.
+Package {
+    name: "loom.style"
+    version: "0.1.0"
+    caps: []
+}

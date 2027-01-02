@@ -1,0 +1,73 @@
+/// Unknown long options a plugin recognizes.
+namespace loom.claims_tests
+
+@derive(loom.Command)
+enum App { Find(FindArgs), List }
+
+@derive(loom.Command)
+struct FindArgs {
+    /// Keep notes whose field has this value.
+    eq: Vec<str>
+    /// Show this many.
+    limit: Option<u64>
+    @loom.Command(positional: true) words: Vec<str>
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        loom.Command.declare<App>(mut g.root)
+        g.globals.push(loom.OptionNode { name: "verbose", short: "v", kind: .Count, mark: .Verbose })
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Find(a) => loom.print("${std.text.join(a.eq, ",")} ${a.limit ?? 0} ${std.text.join(a.words, ",")} ${inv.parsed.claimed.len()}")?
+            .List => loom.print("listed")?
+        }
+        .Done
+    }
+}
+
+/// Reads any option of `find` as a filter on the field of its name.
+layer Filters: loom.App needs { loom.App } {
+    fn claim(path: [str], spelling: str, value: Option<Vec<u8>>, attached: bool) -> Option<loom.Claim> fails { loom.Failure } {
+        if path.len == 0 || path[0] != "find" { return loom.App.claim(path, spelling, value, attached)? }
+        match spelling {
+            "--loop" => .Some(loom.Claim { takes_value: false, remap: ["--loop"] })
+            "--loud" => .Some(loom.Claim { takes_value: false, remap: ["--verbose"] })
+            "--mine" => .Some(loom.Claim { takes_value: false })
+            "--secret" => fail loom.Failure { code: "no-such-field", message: "No note has a field named secret.", exit: 2, usage: true }
+            _ => .Some(loom.Claim { takes_value: true, remap: ["--eq=${spelling[2..spelling.len()]}:${loom.display_word(value ?? [])}"] })
+        }
+    }
+    ..
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Live, Filters }
+
+fn run(line: str) -> str needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let exit = loom.run([std.bytes.of_str(w) for w in line.split(" ")])
+    if exit == 0 { std.sys.Stdio.Capture.stdout_text() ?? "" } else { std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+test "a plugin reads an unknown option as another, in its place and with its value" {
+    provide { World } {
+        assert run("find --type note --limit 2 --tag=a=b x") == "type:note,tag:a=b 2 x 0\n"
+        assert run("find a --mine b") == " 0 a,b 1\n"
+        // A word after the bare `--` is no option.
+        assert run("find -- --type note") == " 0 --type,note 0\n"
+    }
+}
+
+test "what a claim gets wrong is reported under the spelling that was typed" {
+    provide { World } {
+        assert run("find --type") == "notes: Option \"--type\" requires a value. Supply a value after \"--type\".\n"
+        assert run("find --mine=x").split(". ")[0] == "notes: Boolean option \"--mine\" does not accept a value"
+        let wrong = [(run("find --loop"), "--loop"), (run("find --loud"), "--loud"), (run("list --type note"), "--type")]
+        for (said, spelling) in wrong { assert said.split(". ")[0] == "notes: Unknown option \"$spelling\"" }
+        assert run("find --secret x") == "notes: No note has a field named secret.\n"
+    }
+}

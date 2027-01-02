@@ -1,0 +1,601 @@
+/// Reads a command line against a [[Grammar]].
+///
+/// Routing reads the words before the first bare `--` from the root. An option of a group on the
+/// way is held until routing ends, then bound to the routed Command's own declaration. Reading goes
+/// on past a fault, so every global option is found wherever it sits, and only the fault of the
+/// earliest word is kept. Help can therefore answer a command line that is otherwise wrong.
+namespace loom
+
+/// What one occurrence of an option supplies.
+pub enum Supplied {
+    Word { bytes: Vec<u8> }
+    Words { all: Vec<Vec<u8>> }
+    Flag { value: bool }
+    Count { times: u64 }
+}
+
+/// Every value the words supplied for one option.
+pub struct Held {
+    pub name: str
+    pub global: bool
+    /// The spelling that last supplied it.
+    pub spelling: str
+    pub values: Vec<Supplied>
+    /// Which of `values` came from a spelling given without its value.
+    pub implied: Vec<u64>
+    /// The variable or file that supplied it; empty for the command line.
+    pub origin: str = ""
+    /// Whether `origin` is a configuration file, which every other source outranks.
+    pub configured: bool = false
+    /// Whether a value of that file the option cannot read fails the run, rather than falling back.
+    pub strict: bool = false
+    /// The folder of that file, which a relative path in it starts from; empty for every other source.
+    pub directory: str = ""
+    /// Why a source's value cannot be read; empty when it can.
+    pub refused: Phrase = Phrase {}
+    pub problems: Vec<Problem> = []
+}
+
+/// What is wrong with a prepared source, and which one when the input takes several.
+pub struct Problem { pub phrase: Phrase, pub at: Option<u64> = .None }
+
+pub struct Bound { pub name: str, pub words: Vec<Vec<u8>>, pub problems: Vec<Problem> = [] }
+
+/// A complete reading. `fault` waits for the dispatch boundary, so a plugin can answer first.
+pub struct Parsed {
+    /// The index of the routed Command in its grammar.
+    pub command: u64
+    pub options: Vec<Held> = []
+    pub arguments: Vec<Bound> = []
+    pub passthrough: Vec<Vec<u8>> = []
+    pub fault: Option<Fault> = .None
+    /// Options a faulted word named, whose value nothing may rely on.
+    pub faulted: Vec<str> = []
+    /// The plain word that routed here, when it could also have been an argument.
+    pub escapable: Option<str> = .None
+    /// The unknown options a plugin took for its own.
+    pub claimed: Vec<Claimed> = []
+    /// The words after an unknown command, in their original form.
+    pub unknown: Option<Vec<Vec<u8>>> = .None
+    /// How many words come before the unknown command, options and their values included.
+    pub unknown_at: u64 = 0
+    /// Options a call by name leaves out, which no source fills.
+    pub excluded: Vec<str> = []
+    /// Values a call by name or a strict file gave that no word could spell.
+    pub unread: Vec<Issue> = []
+    /// The inputs those values were for, which are not missing as well.
+    pub misread: Vec<str> = []
+}
+
+/// What the words before an unfinished one leave open.
+priv struct Half {
+    /// An option still waiting for its value.
+    awaiting: Option<str> = .None
+    /// Whether the routed Command read a word, so no later one names a child.
+    committed: bool = false
+    delimited: bool = false
+    /// How many plain words it read.
+    plain: u64 = 0
+}
+
+priv enum What {
+    Value { value: Supplied, attached: bool, implied: bool }
+    Unknown
+    Misplaced
+    Unexpected
+    Repeated
+    Missing { received: u64, refused: Option<str>, stopped: bool }
+}
+
+priv struct Occurrence { spelling: str, entry: Option<Entry>, what: What }
+
+priv struct Reading { found: Vec<Occurrence>, takes: u64 }
+
+priv struct Pending { at: u64, occurrence: Occurrence }
+
+priv struct State {
+    out: Parsed
+    above: Vec<u64> = []
+    pending: Vec<Pending> = []
+    positionals: Vec<Vec<u8>> = []
+    routed: bool = false
+    /// How many occurrences and plain words were read, and the order of the one being applied.
+    read: u64 = 0
+    at: u64 = 0
+    fault_at: u64 = 0
+    /// Where the first plain word no argument takes sits, when that is the kept fault.
+    extra: Option<u64> = .None
+}
+
+/// A word an operator sees: its text, with each byte that is not text written as `\xNN`.
+pub fn display_word(word: [u8]) -> str {
+    if (try std.text.from_utf8_slice(word)) is .Ok(text) { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < word.len {
+        let size = char_size(word[at..word.len])
+        if size == 0 {
+            out.push("\\x")
+            out.push(UPPER_HEX[(word[at] >> 4).to_u64()..(word[at] >> 4).to_u64() + 1])
+            out.push(UPPER_HEX[(word[at] & 15).to_u64()..(word[at] & 15).to_u64() + 1])
+            at += 1
+        } else {
+            out.push(std.text.from_utf8_slice(word[at..at + size]) ?? "")
+            at += size
+        }
+    }
+    out
+}
+
+priv const UPPER_HEX: str = "0123456789ABCDEF"
+
+/// How many bytes the character that starts `bytes` takes, or 0 when they start none.
+priv fn char_size(bytes: [u8]) -> u64 {
+    for size in 1..=4u64 {
+        if size <= bytes.len && (try std.text.from_utf8_slice(bytes[0..size])).is_ok() { return size }
+    }
+    0
+}
+
+pub fn is_delimiter(word: [u8]) -> bool { word.len == 2 && word[0] == DASH && word[1] == DASH }
+
+/// `--` and more, or `-` and a letter. So `-`, `-5` and `-.5` are plain words.
+pub fn is_option_word(word: [u8]) -> bool {
+    if word.len < 2 || word[0] != DASH { return false }
+    if word[1] == DASH { return word.len > 2 }
+    let c = word[1] | 32
+    c >= 97 && c <= 122
+}
+
+priv const DASH: u8 = 45
+priv const EQUALS: u8 = 61
+
+priv fn refuses_value(word: [u8]) -> bool { is_delimiter(word) || is_option_word(word) }
+
+priv fn find_equals(word: [u8]) -> Option<u64> {
+    for i in 0..word.len { if word[i] == EQUALS { return .Some(i) } }
+    .None
+}
+
+pub fn parse(g: Grammar, words: [Vec<u8>]) -> Parsed { read_all(g, words).0 }
+
+/// Reads the words before an unfinished one. A value that is still to come is no fault.
+priv fn parse_partial(g: Grammar, words: [Vec<u8>]) -> (Parsed, Half) {
+    let (parsed, half) = read_all(g, words)
+    // The last option waits for its value when nothing but that is wrong and no word stopped it.
+    if parsed.fault is .Some(f) {
+        let waiting = match f {
+            .MissingValue { stopped: false, .. } => true
+            .MissingGroup { refused: .None, .. } => true
+            _ => false
+        }
+        if waiting && parsed.faulted.len() == 1 {
+            half.awaiting = .Some(parsed.faulted[0].clone())
+            parsed.fault = .None
+            parsed.faulted = []
+        }
+    }
+    (parsed, half)
+}
+
+priv fn read_all(g: Grammar, words: [Vec<u8>]) -> (Parsed, Half) {
+    let s = State { out: Parsed { command: 0 } }
+    let half = Half {}
+    let start: u64 = match route(g, mut s, words) {
+        .Some(i) => i
+        .None => return (move s.out, half)
+    }
+    s.routed = true
+    bind_pending(g, mut s)
+    half.committed = start < words.len && !is_delimiter(words[start])
+    let i = start
+    while i < words.len {
+        if is_delimiter(words[i]) {
+            half.delimited = true
+            read_tail(g, mut s, words[i + 1..words.len])
+            break
+        }
+        i += 1 + read_word(g, mut s, words[i], words[i + 1..words.len])
+    }
+    half.plain = s.positionals.len()
+    finish(g, mut s)
+    (move s.out, half)
+}
+
+priv fn read_tail(g: Grammar, mut s: State, tail: [Vec<u8>]) {
+    if !g.commands[s.out.command].passthrough {
+        for word in tail { positional(g, mut s, word) }
+        return
+    }
+    for word in tail {
+        if !g.commands[s.out.command].native && (try std.text.from_utf8_slice(word)).is_err() {
+            stamp(mut s)
+            keep(mut s, .NotText)
+            s.out.passthrough = []
+            return
+        }
+        s.out.passthrough.push(word.clone())
+    }
+}
+
+/// Walks to the Command the words name. Answers the first word it did not read, or `.None` when a
+/// word names no child, which ends the reading.
+priv fn route(g: Grammar, mut s: State, words: [Vec<u8>]) -> Option<u64> {
+    let i: u64 = 0
+    while i < words.len {
+        let word: [u8] = words[i]
+        if is_delimiter(word) { break }
+        let here = s.out.command
+        let parent = g.commands[here].children.len() > 0
+        if is_option_word(word) {
+            let after = words[i + 1..words.len]
+            let reading = if parent {
+                read_option(g.commands[here].entries, s, word, after)
+            } else {
+                read_option(g.globals, s, word, after)
+            }
+            if has_unknown(reading) { break }
+            i += reading.takes + 1
+            apply(g, mut s, move reading)
+            continue
+        }
+        if !parent { break }
+        let text = std.text.from_utf8_slice(word) ?? ""
+        let next: Option<u64> = if text.is_empty() { .None } else { g.route(here, text) }
+        if next is .Some(child) {
+            let c = g.commands[here]
+            s.out.escapable = if c.slots.len() > 0 && !c.passthrough { .Some(display_word(word)) } else { .None }
+            s.above.push(here)
+            s.out.command = child
+            i += 1
+            continue
+        }
+        if g.commands[here].slots.len() > 0 { break }
+        s.out.unknown_at = i
+        unknown_command(g, mut s, word, words[i + 1..words.len])
+        return .None
+    }
+    .Some(i)
+}
+
+/// An unknown command ends routing. The options around it are still read, because help and the
+/// formatter may act on them, and the words after it are kept as they were typed.
+priv fn unknown_command(g: Grammar, mut s: State, word: [u8], rest: [Vec<u8>]) {
+    let fault: Fault = .UnknownCommand { word: display_word(word), candidates: g.candidates(s.out.command) }
+    s.routed = true
+    bind_pending(g, mut s)
+    let i: u64 = 0
+    while i < rest.len && !is_delimiter(rest[i]) {
+        if is_option_word(rest[i]) {
+            i += read_word(g, mut s, rest[i], rest[i + 1..rest.len])
+        }
+        i += 1
+    }
+    s.out.fault = .Some(move fault)
+    s.out.unknown = .Some(rest.to_vec())
+}
+
+priv fn has_unknown(r: Reading) -> bool {
+    for o in r.found { if o.what is .Unknown { return true } }
+    false
+}
+
+priv fn read_word(g: Grammar, mut s: State, word: [u8], after: [Vec<u8>]) -> u64 {
+    if !is_option_word(word) {
+        positional(g, mut s, word)
+        return 0
+    }
+    let reading = read_option(g.commands[s.out.command].entries, s, word, after)
+    let takes = reading.takes
+    apply(g, mut s, move reading)
+    takes
+}
+
+priv fn positional(g: Grammar, mut s: State, word: [u8]) {
+    stamp(mut s)
+    s.positionals.push(word.to_vec())
+    let position = s.positionals.len() - 1
+    if slot_at(g.commands[s.out.command].slots, position).is_none() && (s.out.fault.is_none() && s.extra.is_none()) {
+        s.extra = .Some(position)
+        s.fault_at = s.at
+    }
+}
+
+/// The argument a plain word fills. A variadic one takes every word from its place on.
+pub fn slot_at(slots: [Slot], position: u64) -> Option<u64> {
+    for i in 0..slots.len {
+        if i > position { break }
+        if slots[i].variadic { return .Some(i) }
+    }
+    if position < slots.len { .Some(position) } else { .None }
+}
+
+priv fn stamp(mut s: State) {
+    s.at = s.read
+    s.read += 1
+}
+
+/// Keeps a fault unless an earlier word already has one.
+priv fn keep(mut s: State, move fault: Fault) {
+    if (s.out.fault.is_some() || s.extra.is_some()) && s.at >= s.fault_at { return }
+    s.out.fault = .Some(move fault)
+    s.extra = .None
+    s.fault_at = s.at
+}
+
+priv fn supplied(s: State, e: Entry) -> bool {
+    for h in s.out.options { if h.name == e.name && h.global == e.global { return true } }
+    false
+}
+
+// ── One option word ─────────────────────────────────────────────────────────────────────────
+
+priv fn read_option(entries: [Entry], s: State, word: [u8], after: [Vec<u8>]) -> Reading {
+    if word[1] == DASH { read_long(entries, s, word, after) } else { read_letters(entries, s, word, after) }
+}
+
+priv fn one(move spelling: str, move entry: Option<Entry>, move what: What, takes: u64) -> Reading {
+    Reading { found: [Occurrence { spelling, entry, what }], takes }
+}
+
+priv fn read_long(entries: [Entry], s: State, word: [u8], after: [Vec<u8>]) -> Reading {
+    let split = find_equals(word)
+    let name = word[0..split ?? word.len]
+    let spelling = std.text.from_utf8_slice(name) ?? ""
+    let found: Option<u64> = if spelling.is_empty() { .None } else { entry_at(entries, spelling) }
+    let .Some(index) = found else { return one(display_word(name), .None, .Unknown, 0) }
+    let e = entries[index]
+    if !e.repeats() && supplied(s, e) {
+        return one(spelling, .Some(e.clone()), .Repeated, if split.is_some() { 0 } else { separate(e, after) })
+    }
+    let .Some(at) = split else { return read_bare(e, spelling, after) }
+    let what: What = if e.reads_text() && !(e.form is .Group { .. }) {
+        .Value { value: .Word { bytes: word[at + 1..word.len].to_vec() }, attached: true, implied: false }
+    } else {
+        .Unexpected
+    }
+    one(spelling, .Some(e.clone()), move what, 0)
+}
+
+/// What a spelling supplies with nothing attached, when it needs no other word.
+priv fn bare_value(e: Entry) -> Option<What> {
+    match e.form {
+        .Flag { value } => .Some(.Value { value: .Flag { value }, attached: false, implied: false })
+        .Count => .Some(.Value { value: .Count { times: 1 }, attached: false, implied: false })
+        .Implied { text, .. } => .Some(.Value { value: .Word { bytes: std.bytes.of_str(text) }, attached: false, implied: true })
+        _ => .None
+    }
+}
+
+/// How many of the words after a spelling it takes as its value.
+priv fn separate(e: Entry, after: [Vec<u8>]) -> u64 {
+    let wanted: u64 = match e.form { .Group { words, .. } => words, .Separate { .. } => 1, _ => 0 }
+    let n: u64 = 0
+    while n < wanted && n < after.len && !refuses_value(after[n]) { n += 1 }
+    n
+}
+
+priv fn read_bare(e: Entry, spelling: str, after: [Vec<u8>]) -> Reading {
+    if bare_value(e) is .Some(what) { return one(spelling.clone(), .Some(e.clone()), what.clone(), 0) }
+    let takes = separate(e, after)
+    let group: Option<u64> = match e.form { .Group { words, .. } => .Some(words), _ => .None }
+    let what: What = if takes == (group ?? 1) {
+        let value: Supplied = if group.is_some() { .Words { all: after[0..takes].to_vec() } } else { .Word { bytes: after[0].clone() } }
+        .Value { value, attached: false, implied: false }
+    } else if takes < after.len {
+        let refused: Option<str> = if group.is_some() { refused_spelling(after[takes]) } else { .None }
+        .Missing { received: takes, refused, stopped: true }
+    } else {
+        .Missing { received: takes, refused: .None, stopped: false }
+    }
+    one(spelling.clone(), .Some(e.clone()), move what, takes)
+}
+
+priv fn refused_spelling(word: [u8]) -> Option<str> {
+    if is_delimiter(word) { return .None }
+    if word[1] == DASH { return .Some(display_word(word[0..find_equals(word) ?? word.len])) }
+    .Some(display_word(word[0..2]))
+}
+
+/// A short group under the getopt rule. It stops at the first letter that takes a value or faults,
+/// so nothing after that letter is read as another option.
+priv fn read_letters(entries: [Entry], s: State, word: [u8], after: [Vec<u8>]) -> Reading {
+    let found: Vec<Occurrence> = []
+    let seen: Vec<str> = []
+    let i: u64 = 1
+    while i < word.len {
+        let size = std.num.max(char_size(word[i..word.len]), 1)
+        let spelling = "-${display_word(word[i..i + size])}"
+        let rest = word[i + size..word.len]
+        let .Some(index) = entry_at(entries, spelling) else {
+            found.push(Occurrence { spelling, entry: .None, what: .Unknown })
+            return Reading { found, takes: 0 }
+        }
+        let e = entries[index]
+        if !e.repeats() && (seen.contains(e.name) || supplied(s, e)) {
+            found.push(Occurrence { spelling, entry: .Some(e.clone()), what: .Repeated })
+            return Reading { found, takes: if rest.len == 0 { separate(e, after) } else { 0 } }
+        }
+        seen.push(e.name.clone())
+        if e.reads_text() {
+            if rest.len == 0 {
+                let last = read_bare(e, spelling, after)
+                let takes = last.takes
+                found.append_move(move last.found)
+                return Reading { found, takes }
+            }
+            let what: What = if e.form is .Group { .. } {
+                .Unexpected
+            } else {
+                let from: u64 = if rest[0] == EQUALS { 1 } else { 0 }
+                .Value { value: .Word { bytes: rest[from..rest.len].to_vec() }, attached: true, implied: false }
+            }
+            found.push(Occurrence { spelling, entry: .Some(e.clone()), what })
+            return Reading { found, takes: 0 }
+        }
+        if rest.len > 0 && rest[0] == EQUALS {
+            found.push(Occurrence { spelling, entry: .Some(e.clone()), what: .Unexpected })
+            return Reading { found, takes: 0 }
+        }
+        let what: What = match e.form {
+            .Flag { value } => .Value { value: .Flag { value }, attached: false, implied: false }
+            _ => .Value { value: .Count { times: 1 }, attached: false, implied: false }
+        }
+        found.push(Occurrence { spelling, entry: .Some(e.clone()), what })
+        i += size
+    }
+    Reading { found, takes: 0 }
+}
+
+// ── Applying what was read ──────────────────────────────────────────────────────────────────
+
+/// Applies a word's occurrences up to the first that faults. While routing goes on, an option that
+/// is not global waits for the Command it will belong to.
+priv fn apply(g: Grammar, mut s: State, move reading: Reading) {
+    for o in move reading.found {
+        stamp(mut s)
+        let local = if o.entry is .Some(e) { !e.global } else { false }
+        let value = o.what is .Value { .. }
+        if !s.routed && local {
+            s.pending.push(Pending { at: s.at, occurrence: move o })
+            if !value { return }
+        } else {
+            apply_one(g, mut s, o)
+            if !value { return }
+        }
+    }
+}
+
+priv fn apply_one(g: Grammar, mut s: State, o: Occurrence) {
+    let spelling = o.spelling.clone()
+    if o.entry is .Some(e) {
+        if !(o.what is .Value { .. }) && !s.out.faulted.contains(e.name) { s.out.faulted.push(e.name.clone()) }
+    }
+    match o.what {
+        .Value { value, implied, .. } => if o.entry is .Some(e) { supply(mut s, e, spelling, value, implied) }
+        .Unknown => { let f = unplaced(g, s, spelling); keep(mut s, move f) }
+        .Misplaced => {
+            let path = g.commands[s.out.command].path.clone()
+            keep(mut s, .Misplaced { spelling, commands: [path] })
+        }
+        .Unexpected => {
+            let refusal: Refusal = match o.entry {
+                .Some(e) => match e.form { .Group { .. } => .Group, .Count => .Count, _ => .Flag }
+                .None => .Flag
+            }
+            keep(mut s, .UnexpectedValue { spelling, refusal })
+        }
+        .Repeated => keep(mut s, .Repeated { spelling })
+        .Missing { received, refused, stopped } => {
+            let words: u64 = match o.entry {
+                .Some(e) => match e.form { .Group { words, .. } => words, _ => 1 }
+                .None => 1
+            }
+            if words > 1 {
+                keep(mut s, .MissingGroup { spelling, words, received, refused: refused.clone() })
+            } else {
+                keep(mut s, .MissingValue { spelling, stopped })
+            }
+        }
+    }
+}
+
+priv fn supply(mut s: State, e: Entry, spelling: str, value: Supplied, implied: bool) {
+    for h in mut s.out.options {
+        if h.name != e.name || h.global != e.global { continue }
+        h.spelling = spelling.clone()
+        if e.last_wins { h.values = []; h.implied = [] }
+        if implied { h.implied.push(h.values.len()) }
+        h.values.push(value.clone())
+        return
+    }
+    s.out.options.push(Held {
+        name: e.name.clone(), global: e.global, spelling: spelling.clone()
+        values: [value.clone()], implied: if implied { [0] } else { [] }
+    })
+}
+
+/// What to say about a spelling the routed Command does not hold: where it belongs, when a visible
+/// Command takes it, and otherwise that it is unknown.
+priv fn unplaced(g: Grammar, s: State, spelling: str) -> Fault {
+    let at = s.out.command
+    let below = g.takers_below(at, spelling)
+    if below.len() > 0 { return .Misplaced { spelling: spelling.clone(), commands: paths(g, below) } }
+    // The nearest group that declares the spelling decides, even when it has nobody to name.
+    for i in 0..s.above.len() {
+        let group = s.above[s.above.len() - 1 - i]
+        if entry_at(g.commands[group].entries, spelling).is_none() { continue }
+        let takers: Vec<u64> = []
+        if g.commands[group].listed && g.takes(group, spelling) { takers.push(group) }
+        for t in g.takers_below(group, spelling) { takers.push(t) }
+        if takers.len() > 0 {
+            return .NotTaken { spelling: spelling.clone(), path: g.commands[at].path.clone(), commands: paths(g, takers) }
+        }
+        break
+    }
+    let c = g.commands[at]
+    .UnknownOption { spelling: spelling.clone(), before_arguments: !c.passthrough && c.slots.len() > 0 }
+}
+
+priv fn paths(g: Grammar, commands: [u64]) -> Vec<Vec<str>> { [g.commands[i].path.clone() for i in commands] }
+
+priv fn bind_pending(g: Grammar, mut s: State) {
+    let pending = std.mem.take(mut s.pending)
+    for p in pending {
+        s.at = p.at
+        let bound = rebound(g, s, p.occurrence)
+        apply_one(g, mut s, bound)
+    }
+}
+
+/// A group's own option as the routed Command declares it. The group's declaration already decided
+/// whether the next word was the value, so one that reads its words another way is misplaced.
+priv fn rebound(g: Grammar, s: State, o: Occurrence) -> Occurrence {
+    let entries = g.commands[s.out.command].entries.view_of()
+    let spelling = o.spelling.clone()
+    let .Some(index) = entry_at(entries, spelling) else { return Occurrence { spelling, entry: .None, what: .Unknown } }
+    let e = entries[index]
+    if o.entry is .Some(held) {
+        if !e.same_class(held) { return Occurrence { spelling, entry: .Some(e.clone()), what: .Misplaced } }
+    }
+    let what: What = match o.what {
+        .Value { attached, .. } => if !e.repeats() && supplied(s, e) {
+            .Repeated
+        } else if attached {
+            o.what.clone()
+        } else {
+            bare_value(e) ?? o.what.clone()
+        }
+        _ => o.what.clone()
+    }
+    Occurrence { spelling, entry: .Some(e.clone()), what }
+}
+
+/// Turns the plain words into arguments, and an extra one into its fault.
+priv fn finish(g: Grammar, mut s: State) {
+    let c = g.commands[s.out.command]
+    if s.extra.is_some() {
+        s.out.fault = .Some(.ExtraArguments { path: c.path.clone(), accepted: c.slots.len() })
+    }
+    // Arguments after a variadic one are filled from the end, and it keeps the words between.
+    let last = s.positionals.len()
+    let variadic: Option<u64> = .None
+    for i in 0..c.slots.len() { if c.slots[i].variadic { variadic = .Some(i); break } }
+    if variadic is .Some(v) {
+        let i = c.slots.len()
+        while i > v + 1 && last > 0 {
+            i -= 1
+            last -= 1
+            s.out.arguments.push(Bound { name: c.slots[i].name.clone(), words: [s.positionals[last].clone()] })
+        }
+    }
+    for p in 0..last {
+        let .Some(at) = slot_at(c.slots, p) else { continue }
+        let word = s.positionals[p].clone()
+        let placed = false
+        for b in mut s.out.arguments {
+            if b.name == c.slots[at].name { b.words.push(word.clone()); placed = true }
+        }
+        if !placed { s.out.arguments.push(Bound { name: c.slots[at].name.clone(), words: [word] }) }
+    }
+}

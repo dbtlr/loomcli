@@ -1,0 +1,124 @@
+/// Run-wide display choices. Each plugin declares a theme or a marked option; core acts on the mark
+/// before anything prints, so a report of a bad command line honors it too.
+namespace loom.display
+
+priv const PACKAGE: str = "@loomcli/plugins"
+
+/// Loom's own colors for the core tokens, with an application's theme laid over them.
+pub layer Theme(over: loom.style.Theme): loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.theme = loom_theme().merged(over)
+    }
+    ..
+}
+
+/// Adds `--color` and `--no-color`.
+pub layer Color: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode { mark: .Color, kind: .Boolean { polarity: .Both }, ..control("color", "color", "Turn color on or off, overriding NO_COLOR.") }])
+    }
+    ..
+}
+
+/// Adds `--plain`, which turns off what a screen reader or a log cannot use.
+pub layer Plain: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode { mark: .Plain, kind: .Boolean { polarity: .Positive }, ..control("plain", "plain", "Never redraw: print progress as plain lines and ask questions line by line.") }])
+    }
+    ..
+}
+
+/// Adds `--no-input`, which turns every question off for a run. A variable in `env` that holds `false`
+/// does the same.
+pub layer Interaction(env: Vec<str>): loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode {
+            mark: .Interaction, env: env.clone(), kind: .Boolean { polarity: .Negative }
+            ..control("interaction", "input", "Ask no questions, and take every answer from options.")
+        }])
+    }
+    ..
+}
+
+/// What `--background` takes.
+priv struct Backdrop { name: str }
+
+impl loom.Value for Backdrop {
+    fn read(word: str) -> Backdrop fails { loom.Issues } {
+        if loom.style.Background.from_name(word).is_none() { fail loom.Issues.one("Supply dark or light.") }
+        Backdrop { name: word.clone() }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"string","enum":["dark","light"]}"#) }
+}
+
+@derive(loom.Command)
+priv struct BackgroundOptions {
+    /// Pick colors for this terminal background instead of detecting it.
+    background: Option<Backdrop>
+}
+
+/// Adds `--background`, which chooses between the two sides of an adaptive color.
+pub layer Background: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_global_options<BackgroundOptions>("$PACKAGE/background")
+        for o in mut g.globals {
+            if o.plugin != "$PACKAGE/background" { continue }
+            o.mark = .Background
+            o.control = true
+        }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        loom.check_options<BackgroundOptions>(inv, "$PACKAGE/background", mut issues)
+    }
+    ..
+}
+
+/// Adds `-v, --verbose` and `-q, --quiet`.
+pub layer Verbose: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([
+            loom.OptionNode { mark: .Verbose, short: "v", kind: .Count, ..control("verbose", "verbose", "Show more detail. Repeat it for more.") }
+            loom.OptionNode { mark: .Quiet, short: "q", kind: .Count, ..control("verbose", "quiet", "Hide info and success messages.") }
+        ])
+    }
+    ..
+}
+
+priv fn control(plugin: str, name: str, about: str) -> loom.OptionNode {
+    loom.OptionNode {
+        name: name.clone(), declared: name.clone(), plugin: "$PACKAGE/$plugin", kind: .Count, control: true
+        description: about.clone()
+    }
+}
+
+/// One color on a dark background and on a light one, each with its index at 256 colors.
+priv struct Pair { name: str, dark: str, dark_256: u8, light: str, light_256: u8, named: loom.style.Ansi16 }
+
+/// Loom's palette. Its entries are constants the tests read, so none can fail in an application.
+pub fn loom_theme() -> loom.style.Theme {
+    let pairs: [Pair; 6] = [
+        Pair { name: "dim", dark: "#8B93A3", dark_256: 245, light: "#5F6B7A", light_256: 243, named: .BrightBlack }
+        Pair { name: "error", dark: "#C04532", dark_256: 131, light: "#C04532", light_256: 131, named: .Red }
+        Pair { name: "highlight", dark: "#C97B36", dark_256: 172, light: "#9C5A1E", light_256: 130, named: .Yellow }
+        Pair { name: "info", dark: "#5B7DA3", dark_256: 67, light: "#4A6B91", light_256: 60, named: .Blue }
+        Pair { name: "success", dark: "#7A8F7B", dark_256: 108, light: "#4E6B50", light_256: 65, named: .Green }
+        Pair { name: "warning", dark: "#E2B93D", dark_256: 178, light: "#8A6D0E", light_256: 94, named: .BrightYellow }
+    ]
+    let t = loom.style.Theme.new()
+    for p in pairs {
+        t = t.clone().with_adaptive(p.name, side(p.dark, p.dark_256, p.named), side(p.light, p.light_256, p.named)) ?? t
+    }
+    t.clone().with("primary", loom.style.new().reset_foreground()) ?? t
+}
+
+priv fn side(hex: str, index: u8, named: loom.style.Ansi16) -> loom.style.Style {
+    let fallbacks = loom.style.Fallbacks { ansi256: .Some(index), ansi16: .Some(named) }
+    loom.style.new().hex(hex, fallbacks) ?? loom.style.new()
+}

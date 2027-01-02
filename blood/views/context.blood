@@ -1,0 +1,73 @@
+/// The destination a view renders for, and the line layout the views share.
+namespace loom.views
+
+/// What a view knows about its destination.
+pub struct Context {
+    /// Measures and wraps marked text as the destination will show it.
+    pub renderer: loom.style.Renderer
+    /// The terminal's width, or `.None` off a terminal, where nothing wraps. A view reads a width
+    /// above 65,535 as 65,535.
+    pub columns: Option<u64>
+}
+
+/// The widest terminal a view lays out for. Terminals report their width in 16 bits, and a rule or
+/// a box writes as many characters as its width.
+priv const WIDEST: u64 = 65535
+
+priv fn room_of(c: Context) -> Option<u64> {
+    if c.columns is .Some(n) { .Some(std.num.min(n, WIDEST)) } else { .None }
+}
+
+priv fn width_of(c: Context, text: str) -> u64 { c.renderer.width(text) }
+
+/// Whether text resolves to no character at all, whatever frames it holds.
+priv fn is_blank(c: Context, text: str) -> bool { c.renderer.plain(text).is_empty() }
+
+priv fn spaces(count: u64) -> str { std.text.repeat(" ", count) }
+
+priv fn dim(text: str) -> str { loom.style.new().dim().apply(text) }
+
+/// A padding frame around `text`. It fails only past a width no measured text reaches, and the
+/// text stands in unpadded there.
+priv fn padded(text: str, width: u64, align: loom.style.Alignment) -> str {
+    loom.style.pad(text, width, align) ?? text.clone()
+}
+
+/// Lines joined and ended with a line break each, or nothing for no lines.
+priv fn ended(lines: [str]) -> str {
+    let out = std.text.Builder.with_capacity(0)
+    for line in lines {
+        out.push_str(line)
+        out.push_str("\n")
+    }
+    out.finish()
+}
+
+/// A line placed under the text it continues, except a blank one, which stays bare.
+priv fn continuation(text: str, indent: str, c: Context) -> str {
+    if is_blank(c, text) { text.clone() } else { "$indent$text" }
+}
+
+/// `text` wrapped at `room` columns, and at 1 when `room` is less.
+priv fn wrap_at(text: str, room: u64, c: Context) -> str {
+    c.renderer.wrap(text, .Some(std.num.max(room, 1))) ?? text.clone()
+}
+
+/// On a terminal, marked text with its tabs expanded from the start of each input line and then
+/// wrapped at `room` columns, or left unwrapped when `room` is `.None`. Off a terminal, the text
+/// untouched.
+priv fn terminal_wrap(text: str, room: Option<u64>, c: Context) -> str {
+    if c.columns.is_none() { return text.clone() }
+    let expanded = c.renderer.expand_tabs(text)
+    if room is .Some(n) { wrap_at(expanded, n, c) } else { expanded }
+}
+
+/// Marked text as lines that each stand alone, wrapped on a terminal at its columns less `inset`,
+/// the columns placed before each line. A trailing line break adds no line.
+priv fn wrapped_lines(text: str, inset: u64, c: Context) -> Vec<str> {
+    let room: Option<u64> = if room_of(c) is .Some(n) { .Some(n - std.num.min(n, inset)) } else { .None }
+    loom.style.split_lines(terminal_wrap(text, room, c))
+}
+
+/// `glyph.line` repeated `count` times.
+priv fn line_glyphs(count: u64) -> str { std.text.repeat(loom.style.Glyph.Line.marked(), count) }

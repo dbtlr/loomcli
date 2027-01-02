@@ -1,0 +1,94 @@
+/// Every shared help page whose application is built in `graphs_tests`, run as a whole command line.
+namespace loom.help_tests
+
+layer Live(graph: loom.Graph): loom.App {
+    fn declare(mut g: loom.Graph) -> () { g = graph.clone() }
+    /// The one value rule these cases reach: a required argument nobody gave.
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        let .Some(c) = inv.graph.at(inv.path) else { return }
+        for a in c.arguments {
+            if a.need is .Required && !inv.parsed.arguments.any({ b => b.name == a.name }) {
+                issues.push(loom.Issue { message: "Argument ${loom.quoted(a.name)} requires a value. Supply a value for ${loom.quoted(a.name)}." })
+            }
+        }
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } { .Done }
+}
+
+layer World = { loom.testing.World }
+
+/// Runs each case and answers the ones that wrote something else.
+fn failures(cases: Vec<Case>, globals: str) -> Vec<str> needs { loom.App, loom.System, std.sys.Env.TestControl, std.sys.Stdio.CaptureControl } {
+    let wrong: Vec<str> = []
+    for case in cases {
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        if case.force.is_empty() { std.sys.Env.Test.unset("FORCE_COLOR") } else { std.sys.Env.Test.set("FORCE_COLOR", case.force) }
+        std.sys.Stdio.Capture.set_tty(case.columns > 0)
+        std.sys.Env.Test.set("TERM", "xterm")
+        std.sys.Env.Test.set("COLUMNS", "${case.columns}")
+        let exit = loom.run([std.bytes.of_str(if w == "''" { "" } else { w }) for w in case.line.split(" ")])
+        let out = std.sys.Stdio.Capture.stdout_text() ?? ""
+        let err = std.sys.Stdio.Capture.stderr_text() ?? ""
+        let expected = case.expected.replace("{GLOBALS}\n", globals).replace("^[", "\u{1b}")
+        let right = if case.exit == 0 { out == expected && err.is_empty() } else { err == expected && out.is_empty() }
+        if !right || exit != case.exit {
+            wrong.push("== ${case.line} at ${case.columns} (exit $exit)\n$out$err-- expected\n$expected")
+        }
+    }
+    wrong
+}
+
+test "projections prints every shared page" {
+    provide {
+        World, Live(projections()), Late, loom.display.Verbose, loom.display.Color, loom.display.Theme(loom.style.Theme.new())
+        loom.format.Plugin(loom.format.Settings { short: "o" }), Early, loom.help.Plugin(loom.help.Settings { command: true })
+    } {
+        assert std.text.join(failures(projections_cases(), PROJECTIONS_GLOBALS), "\n") == ""
+    }
+}
+
+test "projections-flat prints every shared page" {
+    provide { World, Live(flat()), FlatRest, loom.help.Plugin(loom.help.Settings {}) } {
+        assert std.text.join(failures(flat_cases(), ""), "\n") == ""
+    }
+}
+
+test "a renamed help option is spelled in every hint" {
+    provide { World, Live(kit()), KitRest, loom.help.Plugin(loom.help.Settings { name: "usage", short: "u" }) } {
+        assert std.text.join(failures(kit_cases(), KIT_GLOBALS), "\n") == ""
+    }
+}
+
+test "without the option every hint names the help Command" {
+    provide { World, Live(removed()), RemovedRest, loom.help.Plugin(loom.help.Settings { command: true, option: false }) } {
+        assert std.text.join(failures(removed_cases(), REMOVED_GLOBALS), "\n") == ""
+    }
+}
+
+test "projections wraps as the reference does on a terminal" {
+    provide {
+        World, Live(projections()), Late, loom.display.Verbose, loom.display.Color, loom.display.Theme(loom.style.Theme.new())
+        loom.format.Plugin(loom.format.Settings { short: "o" }), Early, loom.help.Plugin(loom.help.Settings { command: true })
+    } {
+        assert std.text.join(failures(projections_terminal_cases(), PROJECTIONS_GLOBALS), "\n") == ""
+    }
+}
+
+test "projections-flat wraps its facts and keeps each name whole" {
+    provide { World, Live(flat()), FlatRest, loom.help.Plugin(loom.help.Settings {}) } {
+        assert std.text.join(failures(flat_terminal_cases(), ""), "\n") == ""
+    }
+}
+
+test "kit wraps as the reference does on a terminal" {
+    provide { World, Live(kit()), KitRest, loom.help.Plugin(loom.help.Settings { name: "usage", short: "u" }) } {
+        assert std.text.join(failures(kit_terminal_cases(), ""), "\n") == ""
+    }
+}
+
+test "every fact a page can print matches the reference" {
+    provide { World, Live(wide()), loom.help.Plugin(loom.help.Settings { command: true }) } {
+        assert std.text.join(failures(wide_terminal_cases(), ""), "\n") == ""
+    }
+}

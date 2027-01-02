@@ -1,0 +1,180 @@
+/// How one word becomes a typed value, and what an operator is told when it does not.
+///
+/// A type an input reads implements [[Value]], and the derive calls that implementation by type.
+/// The graph therefore keeps what a value accepts as data and never holds a function.
+namespace loom
+
+/// What is wrong with a value. `message` never repeats the value, which may be a secret.
+///
+/// The run fills in the rest when it reads an input, so a plugin can word the issue better.
+@derive(std.Eq, std.Show)
+pub struct Issue {
+    /// The reason in English.
+    pub message: str
+    /// The same reason as Loom's own sentence, whose `id` tells one kind of issue from another. It is
+    /// empty for a reason an author wrote. An issue whose `message` was reworded since reads as written.
+    pub phrase: Phrase = Phrase {}
+    /// The input a sentence opens with, such as `Option "--limit"`; empty when `message` names it.
+    pub subject: str = ""
+    /// The subject as Loom's own sentence.
+    pub about: Phrase = Phrase {}
+    /// What was supplied. Compare it, and never print it.
+    pub received: Option<str> = .None
+    /// The only values the input takes, when it takes a fixed set.
+    pub accepted: Vec<str> = []
+}
+
+/// The line an operator reads.
+pub fn Issue.line(i: Issue) -> str { i.said().text() }
+
+/// The same line, to be said in the run's language.
+pub fn Issue.said(i: Issue) -> Phrase {
+    let reason = still(i.phrase, i.message)
+    if i.subject.is_empty() { reason } else { ISSUE_LINE.say().holding("subject", still(i.about, i.subject)).holding("issue", reason) }
+}
+
+/// The phrase, or `text` as it is when the phrase does not read that way.
+priv fn still(p: Phrase, text: str) -> Phrase { if !p.is_empty() && p.text() == text { p.clone() } else { verbatim(text) } }
+
+/// An issue with one of Loom's own reasons.
+pub fn Issue.of(reason: Phrase) -> Issue { Issue { message: reason.text(), phrase: reason.clone() } }
+
+/// Says which input the issue is about.
+pub fn Issue.on(move i: Issue, about: Phrase) -> Issue {
+    i.subject = about.text()
+    i.about = about.clone()
+    i
+}
+
+/// Every issue one word raised, in the order a reader should fix them.
+@derive(std.Show)
+pub struct Issues { pub all: Vec<Issue> }
+
+pub fn Issues.one(move message: str) -> Issues { Issues { all: [Issue { message }] } }
+
+/// One issue with one of Loom's own reasons.
+pub fn Issues.of(reason: Phrase) -> Issues { Issues { all: [Issue.of(reason)] } }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum PathKind { Any, File, Folder }
+
+/// What a path has to allow. Core asks the file system once `read` has accepted the word, because
+/// reading a value is pure.
+@derive(Copy, std.Eq, std.Show)
+pub enum PathCheck {
+    /// The word is no path.
+    None
+    /// It is a path, and nothing is asked about it.
+    Any
+    /// It exists, and the process can read it.
+    Readable { kind: PathKind }
+    /// The process can write it, or can create it in a folder it can write.
+    Writable { kind: PathKind }
+}
+
+/// What an operator reads when a path does not allow it.
+pub fn PathCheck.message(c: PathCheck) -> str { c.phrase().text() }
+
+pub fn PathCheck.phrase(c: PathCheck) -> Phrase {
+    match c {
+        .None | .Any => EXPECTED_PATH.say()
+        .Readable { kind: .File } => EXPECTED_READABLE_FILE.say()
+        .Readable { kind: .Folder } => EXPECTED_READABLE_FOLDER.say()
+        .Readable { kind: .Any } => EXPECTED_READABLE_PATH.say()
+        .Writable { kind: .File } => EXPECTED_WRITABLE_FILE.say()
+        .Writable { kind: .Folder } => EXPECTED_WRITABLE_FOLDER.say()
+        .Writable { kind: .Any } => EXPECTED_WRITABLE_PATH.say()
+    }
+}
+
+/// What `@loom.Value(..)` accepts on a variant.
+pub struct ValueAttrs {
+    /// Replaces the word made from the variant's name.
+    pub name: str = ""
+}
+
+/// A type an argument or a string option can hold.
+///
+/// An enum derives it: `@derive(loom.Value) enum Level { Quiet, Loud }` takes `quiet` or `loud` and
+/// nothing else, and every projection lists the two.
+@deriver(loom.internal.derive_value, attrs: loom.ValueAttrs, uses: [loom.internal.is_word, loom.internal.listed, loom.internal.not_listed, std.Option])
+pub trait Value {
+    /// Reads one word, or says what would have been accepted.
+    fn read(word: str) -> Self from {} fails { Issues }
+    /// Reads the bytes an operator typed. Only a type that holds native text, such as a path, states
+    /// it. Every other one reads text, and a word that is not valid UTF-8 is refused.
+    fn read_native(word: [u8]) -> Self from {} fails { Issues } { Value.read<Self>(text_of(word)?)? }
+    /// The JSON Schema of the words `read` accepts, or `.None` when it cannot be stated.
+    fn schema() -> Option<std.json.Value>
+    fn path_check() -> PathCheck { .None }
+}
+
+priv fn text_of(word: [u8]) -> str fails { Issues } {
+    let text: Option<str> = try std.text.from_utf8_slice(word)
+    text ?? fail Issues.of(UTF8_TEXT.say())
+}
+
+/// Whether a word could name a file at all.
+pub fn is_path(word: [u8]) -> bool {
+    for b in word { if b == 0 { return false } }
+    word.len > 0
+}
+
+/// A path as the operator typed it, whether or not it is valid UTF-8.
+impl Value for std.path.OsPath {
+    fn read(word: str) -> std.path.OsPath fails { Issues } { Value.read_native<std.path.OsPath>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> std.path.OsPath fails { Issues } {
+        if !is_path(word) { fail Issues.of(EXPECTED_PATH.say()) }
+        std.path.OsPath.from_bytes(word)
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"string","minLength":1}"#) }
+    fn path_check() -> PathCheck { .Any }
+}
+
+impl Value for str {
+    fn read(word: str) -> str fails { Issues } { word.clone() }
+    fn schema() -> Option<std.json.Value> { .None }
+}
+
+/// The largest whole number a JSON reader holds exactly, 2^53 - 1. No whole number is read past it.
+pub const MAX_SAFE: u64 = 9_007_199_254_740_991
+
+/// The whole number `word` spells in decimal digits, with an optional `-`.
+pub fn read_integer(word: str) -> Option<i64> {
+    let bytes: [u8] = word
+    let negative = bytes.len() > 0 && bytes[0] == '-'
+    let digits = if negative { bytes[1..] } else { bytes }
+    if digits.len() == 0 { return .None }
+    for d in digits { if d < '0' || d > '9' { return .None } }
+    let parsed: Option<u64> = try std.num.parse_u64_bytes(digits)
+    let .Some(size) = parsed else { return .None }
+    if size > MAX_SAFE { return .None }
+    .Some(if negative { 0 - size.to_i64() } else { size.to_i64() })
+}
+
+impl Value for i64 {
+    fn read(word: str) -> i64 fails { Issues } {
+        if read_integer(word) is .Some(n) { n } else { fail Issues.of(EXPECTED_INTEGER.say()) }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer"}"#) }
+}
+
+impl Value for u64 {
+    fn read(word: str) -> u64 fails { Issues } {
+        if read_integer(word) is .Some(n) && n >= 0 { n.to_u64() } else { fail Issues.of(EXPECTED_INTEGER_MIN.say().with("min", "0")) }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer","minimum":0}"#) }
+}
+
+/// The values a schema's `enum` lists, or none when it is open.
+pub fn closed_set(schema: Option<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(s) = schema else { return out }
+    let .Some(all) = s.get_view("enum") else { return out }
+    for i in 0..all.len() {
+        let .Some(v) = all.at_view(i) else { return out }
+        let .Str(text) = v else { return [] }
+        out.push(text.clone())
+    }
+    out
+}

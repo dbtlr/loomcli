@@ -1,0 +1,258 @@
+/// What `install` and `status` report, as data and as the rows a person reads.
+namespace loom.service
+
+/// The file stdout and stderr go to.
+@derive(std.Eq, std.Show)
+pub struct OutputFile { pub path: str, pub exists: bool }
+
+/// A file the application logs to. It is missing until the first record.
+@derive(std.Eq, std.Show)
+pub struct LogFile { pub path: str, pub exists: bool }
+
+/// Where the manager sends what the service prints when it has no output file.
+@derive(Copy, std.Eq, std.Show)
+pub enum Capture { Journald, Discarded }
+
+/// Where the service's log goes.
+@derive(std.Eq, std.Show)
+pub enum Logs {
+    /// The files the logging plugin writes, in the order the application declares them.
+    Files { files: Vec<LogFile> }
+    /// The application logs to no file and the service has no output.
+    Manager { capture: Capture }
+}
+
+/// When the service starts: it has, or it waits for the user's next login.
+@derive(Copy, std.Eq, std.Show)
+pub enum Start { Now, AtLogin }
+
+/// What `install` did.
+@derive(std.Eq, std.Show)
+pub struct Installed {
+    pub label: str
+    /// The unit file's path.
+    pub unit: str
+    /// The account of a system service.
+    pub account: Option<str> = .None
+    pub manager: Manager
+    /// Whether this run wrote the unit, `false` when it was unchanged.
+    pub written: bool
+    pub start: Start
+    pub running: bool
+    pub pid: Option<u64> = .None
+    /// The user's login session, when its read answered.
+    pub session: Option<Session> = .None
+    pub notes: Vec<str> = []
+    pub output: Option<OutputFile> = .None
+    /// `.None` for an application without the logging plugin.
+    pub logs: Option<Logs> = .None
+    /// The command that reports on the service.
+    pub status_command: str
+}
+
+/// What `status` read.
+@derive(std.Eq, std.Show)
+pub struct Status {
+    pub label: str
+    pub unit: str
+    /// The account the unit of a system service names.
+    pub account: Option<str> = .None
+    /// Whether a file is at the unit's path.
+    pub installed: bool
+    /// Whether the manager reports a running process.
+    pub running: bool
+    /// The manager's own word, or `activating`, `restarting`, `not installed`, `not loaded` or `unknown`.
+    pub state: str
+    pub pid: Option<u64> = .None
+    /// How often the manager started the process again.
+    pub restarts: Option<u64> = .None
+    pub last_exit_code: Option<u64> = .None
+    pub session: Option<Session> = .None
+    pub notes: Vec<str> = []
+    pub output: Option<OutputFile> = .None
+    /// `.None` for an application without the logging plugin.
+    pub logs: Option<Logs> = .None
+}
+
+/// Whether the output is there, which a folder in its place does not count as.
+priv fn output_at(path: str) -> OutputFile needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    OutputFile { path: path.clone(), exists: st is .Some(s) && s.kind is .File }
+}
+
+// ── Data ────────────────────────────────────────────────────────────────────────────────────
+
+priv fn str_value(text: str) -> std.json.Value { .Str(text.clone()) }
+
+priv fn push_text(mut out: std.json.ObjectBuilder, key: str, text: Option<str>) { if text is .Some(own) { out.push(key, str_value(own)) } }
+
+priv fn push_count(mut out: std.json.ObjectBuilder, key: str, n: Option<u64>) { if n is .Some(own) { out.push(key, std.json.Value.from_u64(own)) } }
+
+priv fn push_session(mut out: std.json.ObjectBuilder, session: Option<Session>) {
+    let .Some(s) = session else { return }
+    let inner = std.json.object()
+    inner.push("loggedIn", .Bool(s.logged_in))
+    if s.lingering is .Some(on) { inner.push("lingering", .Bool(on)) }
+    out.push("session", std.json.ObjectBuilder.finish(move inner))
+}
+
+priv fn push_notes(mut out: std.json.ObjectBuilder, notes: Vec<str>) {
+    let items = std.buf.new<std.json.Value>()
+    for n in notes { std.buf.push(mut items, str_value(n)) }
+    out.push("notes", .List(items))
+}
+
+priv fn push_output(mut out: std.json.ObjectBuilder, output: Option<OutputFile>) {
+    let .Some(o) = output else { return }
+    let inner = std.json.object()
+    inner.push("path", str_value(o.path))
+    inner.push("exists", .Bool(o.exists))
+    out.push("output", std.json.ObjectBuilder.finish(move inner))
+}
+
+priv fn push_logs(mut out: std.json.ObjectBuilder, logs: Option<Logs>) {
+    let .Some(l) = logs else { return }
+    let inner = std.json.object()
+    match l {
+        .Files { files } => {
+            let items = std.buf.new<std.json.Value>()
+            for f in files {
+                let item = std.json.object()
+                item.push("path", str_value(f.path))
+                item.push("exists", .Bool(f.exists))
+                std.buf.push(mut items, std.json.ObjectBuilder.finish(move item))
+            }
+            inner.push("kind", str_value("files"))
+            inner.push("files", .List(items))
+        }
+        .Manager { capture } => {
+            inner.push("kind", str_value("manager"))
+            inner.push("capture", str_value(if capture == .Journald { "journald" } else { "none" }))
+        }
+    }
+    out.push("logs", std.json.ObjectBuilder.finish(move inner))
+}
+
+priv fn push_members(mut out: std.json.ObjectBuilder, members: Vec<Member>) { for m in members { out.push(m.name, m.value) } }
+
+priv fn installed_value(r: Installed, members: Vec<Member>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("label", str_value(r.label))
+    out.push("unit", str_value(r.unit))
+    push_text(mut out, "account", r.account)
+    out.push("manager", str_value(r.manager.name()))
+    out.push("written", .Bool(r.written))
+    out.push("start", str_value(if r.start == .Now { "now" } else { "at-login" }))
+    out.push("running", .Bool(r.running))
+    push_count(mut out, "pid", r.pid)
+    push_session(mut out, r.session)
+    push_notes(mut out, r.notes)
+    push_output(mut out, r.output)
+    push_logs(mut out, r.logs)
+    out.push("statusCommand", str_value(r.status_command))
+    push_members(mut out, members)
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn status_value(r: Status, members: Vec<Member>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("label", str_value(r.label))
+    out.push("unit", str_value(r.unit))
+    push_text(mut out, "account", r.account)
+    out.push("installed", .Bool(r.installed))
+    out.push("running", .Bool(r.running))
+    out.push("state", str_value(r.state))
+    push_count(mut out, "pid", r.pid)
+    push_count(mut out, "restarts", r.restarts)
+    push_count(mut out, "lastExitCode", r.last_exit_code)
+    push_session(mut out, r.session)
+    push_notes(mut out, r.notes)
+    push_output(mut out, r.output)
+    push_logs(mut out, r.logs)
+    push_members(mut out, members)
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// Every name Loom gives a member, present or not.
+priv const INSTALLED_NAMES: Vec<str> = ["label", "unit", "account", "manager", "written", "start", "running", "pid", "session", "notes", "output", "logs", "statusCommand"]
+priv const STATUS_NAMES: Vec<str> = ["label", "unit", "account", "installed", "running", "state", "pid", "restarts", "lastExitCode", "session", "notes", "output", "logs"]
+
+/// The author's members without the names Loom reserves, so Loom's value stands even where it is left
+/// out. Of two with one name the later counts.
+priv fn own_members(given: Vec<Member>, reserved: Vec<str>) -> Vec<Member> {
+    let out: Vec<Member> = []
+    for m in given {
+        if reserved.contains(m.name) { continue }
+        let known = false
+        for o in mut out {
+            if o.name == m.name {
+                o.value = m.value.clone()
+                known = true
+            }
+        }
+        if !known { out.push(m.clone()) }
+    }
+    out
+}
+
+/// A result as the encodings read it.
+@derive(std.Json)
+@std.Json(transparent)
+priv struct Document { value: std.json.Value }
+
+impl loom.Row for Document {}
+
+/// Writes a result: its text where the text view was selected, and its data in any other.
+priv fn send(inv: loom.Invocation, text: str, value: std.json.Value) needs { loom.Out } fails { loom.Failure } {
+    if inv.layout() is .Text { loom.Out.write(.Out, text)? } else { loom.result<Document>(inv, Document { value: value.clone() })? }
+}
+
+// ── Text ────────────────────────────────────────────────────────────────────────────────────
+
+/// The rows both texts share, in order, and then the author's. Those print as the author gives them.
+priv fn push_rows(mut rows: Vec<(str, str)>, account: Option<str>, output: Option<OutputFile>, logs: Option<Logs>, notes: Vec<str>, members: Vec<Member>) {
+    if account is .Some(a) { rows.push(("account", loom.shown(a))) }
+    if output is .Some(o) { rows.push(("output", loom.shown_whole(if o.exists { o.path.clone() } else { "${o.path} (file missing)" }))) }
+    if logs is .Some(l) {
+        match l {
+            .Files { files } => for f in files { rows.push(("log", loom.shown_whole(if f.exists { f.path.clone() } else { "${f.path} (no records yet)" }))) }
+            .Manager { capture } => rows.push(("log", if capture == .Journald { "Service console output goes to journald." } else { "Service console output goes nowhere: launchd discards it." }))
+        }
+    }
+    for n in notes { rows.push(("note", loom.shown(n))) }
+    for m in members {
+        match m.value {
+            .Str { value } => rows.push((m.name.clone(), value.clone()))
+            .Number { .. } | .Bool { .. } => rows.push((m.name.clone(), loom.views.stringify(m.value)))
+            _ => ()
+        }
+    }
+}
+
+priv fn installed_rows(r: Installed, members: Vec<Member>) -> str {
+    let waits = r.start == .AtLogin
+    let label = loom.shown(r.label)
+    let headline = if waits { "Installed $label. It starts at the next login." } else { "Installed $label and started it${in_process(r.pid)}." }
+    let rows: Vec<(str, str)> = [("unit", loom.shown_whole("${r.unit} ${if r.written { "(written)" } else { "(unchanged)" }}"))]
+    push_rows(mut rows, r.account, r.output, r.logs, r.notes, members)
+    rows.push(("next", "Run ${loom.shown(r.status_command)}${if waits { " after logging in" } else { "" }} to check on it."))
+    "$headline\n${loom.views.aligned_rows(rows)}"
+}
+
+/// What the status says after the label.
+priv fn summary_of(r: Status) -> str {
+    if r.installed && r.state == "not loaded" && r.session is .Some(s) && !s.logged_in { return "not loaded, starts at next login" }
+    if r.state == "restarting" {
+        let facts: Vec<str> = []
+        if r.last_exit_code is .Some(code) { facts.push("exit $code") }
+        if r.restarts is .Some(count) { facts.push("restarts $count") }
+        return if facts.len() == 0 { r.state.clone() } else { "restarting (${std.text.join(facts, ", ")})" }
+    }
+    if r.running { "running${in_process(r.pid)}" } else { r.state.clone() }
+}
+
+priv fn status_rows(r: Status, members: Vec<Member>) -> str {
+    let rows: Vec<(str, str)> = [("unit", loom.shown_whole(r.unit))]
+    push_rows(mut rows, r.account, r.output, r.logs, r.notes, members)
+    "${loom.shown(r.label)}: ${loom.shown(summary_of(r))}\n${loom.views.aligned_rows(rows)}"
+}

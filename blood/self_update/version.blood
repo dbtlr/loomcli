@@ -1,0 +1,114 @@
+/// Semantic versions as this package reads them: semver.org's grammar and precedence, a tag's `v`,
+/// and the release channel a version derives.
+///
+/// Blood's `semver` package refuses a number above 64 bits, which the grammar allows and the
+/// reference compares by value, so the numbers stay decimal digits here.
+namespace loom.self_update
+
+/// A version read into the parts precedence compares.
+priv struct Version {
+    /// As written, build metadata included.
+    text: str
+    /// Major, minor and patch, as digits with no leading zero.
+    core: Vec<str>
+    /// Empty for a stable version.
+    prerelease: Vec<str>
+}
+
+/// The channel of a version with no prerelease identifier.
+priv const STABLE: str = "stable"
+
+priv fn all_digits(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    !text.is_empty()
+}
+
+/// Whether `text` is a number with no leading zero.
+priv fn is_number(text: str) -> bool { all_digits(text) && (text == "0" || !text.starts_with("0")) }
+
+/// Whether `text` is ASCII letters, digits and hyphens, at least one.
+priv fn is_word(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' { return false }
+    }
+    !text.is_empty()
+}
+
+/// Whether `text` names a release channel: one prerelease identifier, which `stable` also is.
+priv fn is_channel(text: str) -> bool { is_word(text) && (!all_digits(text) || is_number(text)) }
+
+/// The version `text` spells, or `.None` when it is not a semantic version.
+priv fn parse_version(text: str) -> Option<Version> {
+    let rest = text.clone()
+    if rest.contains("+") {
+        let at = text.find("+") ?? 0
+        let build = text[at + 1..].clone()
+        for part in build.split(".") { if !is_word(part) { return .None } }
+        rest = text[..at].clone()
+    }
+    let prerelease: Vec<str> = []
+    if rest.contains("-") {
+        let at = rest.find("-") ?? 0
+        let identifiers = rest[at + 1..].clone()
+        prerelease = identifiers.split(".")
+        for part in prerelease { if !is_channel(part) { return .None } }
+        rest = rest[..at].clone()
+    }
+    let core = rest.split(".")
+    if core.len() != 3 { return .None }
+    for part in core { if !is_number(part) { return .None } }
+    .Some(Version { text: text.clone(), core, prerelease })
+}
+
+/// A version an operator typed, with or without a leading `v`.
+priv fn version_of_argument(text: str) -> Option<Version> { parse_version(std.text.strip_prefix(text, "v") ?? text.clone()) }
+
+/// The tag of the release of `v` under `prefix`, which is empty for none.
+priv fn tag_of(prefix: str, v: Version) -> str { "${prefix}v${v.text}" }
+
+/// The version a tag names when it is exactly `prefix`, `v` and a version. Any other tag is another
+/// package's.
+priv fn version_of_tag(tag: str, prefix: str) -> Option<Version> {
+    parse_version(std.text.strip_prefix(tag, "${prefix}v") ?? "")
+}
+
+fn Version.channel(v: Version) -> str { if v.prerelease.len() == 0 { STABLE.clone() } else { v.prerelease[0].clone() } }
+
+/// Whether a copy on `channel` takes `v`: a version on its channel, or a stable one.
+fn Version.follows(v: Version, channel: str) -> bool { v.channel() == channel || v.channel() == STABLE }
+
+priv fn compare_numbers(a: str, b: str) -> Ordering {
+    let sizes = a.len().cmp(b.len())
+    if sizes is .Equal { a.cmp(b) } else { sizes }
+}
+
+/// Numbers sort below words, numbers by value and words in ASCII order.
+priv fn compare_identifiers(a: str, b: str) -> Ordering {
+    match (all_digits(a), all_digits(b)) {
+        (true, true) => compare_numbers(a, b)
+        (true, false) => .Less
+        (false, true) => .Greater
+        (false, false) => a.cmp(b)
+    }
+}
+
+/// SemVer precedence, which ignores build metadata.
+fn Version.compare(a: Version, b: Version) -> Ordering {
+    for i in 0..3 {
+        let order = compare_numbers(a.core[i], b.core[i])
+        if !(order is .Equal) { return order }
+    }
+    let (left, right) = (a.prerelease.len(), b.prerelease.len())
+    // The side with no identifiers is the release itself, which outranks its prereleases.
+    if left == 0 || right == 0 { return right.cmp(left) }
+    for i in 0..std.num.min(left, right) {
+        let order = compare_identifiers(a.prerelease[i], b.prerelease[i])
+        if !(order is .Equal) { return order }
+    }
+    left.cmp(right)
+}
+
+fn Version.outranks(a: Version, b: Version) -> bool { a.compare(b) is .Greater }
+
+fn Version.equals(a: Version, b: Version) -> bool { a.compare(b) is .Equal }

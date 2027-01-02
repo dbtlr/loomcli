@@ -1,0 +1,145 @@
+/// The one way this package starts a program and waits for it.
+namespace loom.external_commands
+
+/// A program to run at the operator's terminal. Its words reach it as they are, and no shell reads them.
+@derive(std.Eq, std.Show)
+pub struct Call {
+    /// An absolute path.
+    pub program: str
+    pub args: Vec<str>
+    /// Every variable as `NAME=value`, or `.None` to inherit this process's.
+    pub env: Option<Vec<str>>
+    /// Whether nobody else listens for the signals that end the run.
+    pub watches: bool
+}
+
+/// How a program ended.
+@derive(Copy, std.Eq, std.Show)
+pub enum Ended {
+    /// `code` is 128 and the signal's number for a program a signal ended.
+    Exited { code: u8 }
+    /// It never started.
+    Unstarted { error: std.sys.IoKind }
+    /// The run's scope was cancelled.
+    Cancelled
+    /// A signal came for the run while the program ran.
+    Signalled { number: u8 }
+}
+
+/// What the plugin asks of the system. A test provides its own, so no program starts.
+pub service Programs {
+    /// `linux`, `darwin`, or the name of another platform.
+    fn platform() -> str
+    /// Runs a program to its end on this process's own stdin, stdout and stderr. When the run is over
+    /// first, the program is sent `SIGTERM` and ends with it.
+    fn run(call: Call) -> Ended
+    /// Ends this process by a signal that came for it, so a shell loop around it stops as well.
+    fn end_by(number: u8) -> ()
+}
+
+/// The system itself.
+pub layer Programs.Live: Programs needs { std.sys.Clock, std.sys.Process, std.sys.Signals } {
+    fn platform() -> str {
+        match std.os.target() { .Linux => "linux", .MacOs => "darwin", .Windows => "win32", .Wasm => "wasm" }
+    }
+    fn run(call: Call) -> Ended { run_program(call) }
+    fn end_by(number: u8) -> () {
+        // The caller answers the same exit code when the process outlives this.
+        if (try std.sys.Process.kill(std.sys.Process.pid().to_u64(), number.to_i32())).is_err() { return }
+    }
+}
+
+/// The signals this process outlives while a program runs, because a program that handles Ctrl-C itself
+/// would else go on at the terminal beside the shell. The others keep their own action: Ctrl-\ and a
+/// closed terminal reach the program too, and taking `SIGHUP` would undo `nohup`.
+priv const TAKEN: [std.sys.Signal; 2] = [std.sys.Signal.Int, std.sys.Signal.Term]
+
+/// How long each wait lasts before signals and the run are looked at again.
+priv const WAIT_NS: u64 = 20_000_000
+
+/// How long a program has to end after `SIGTERM`, which leaves a little of the 500 ms a cancelled run has.
+priv const GRACE_NS: u64 = 400_000_000
+
+/// Why the wait for a program ended before the program did.
+@derive(Copy)
+priv enum Stop { Scope, Signal { number: u8 } }
+
+priv fn run_program(call: Call) -> Ended needs { std.sys.Clock, std.sys.Process, std.sys.Signals } {
+    if !call.watches { return launch(call, .None) }
+    // Taken before the program starts, so none ends this process and leaves the program behind.
+    let opened = try std.sys.Signals.open(TAKEN[..].to_vec())
+    match move opened {
+        .Err(_) => launch(call, .None)
+        .Ok(w) => {
+            let ended = launch(call, .Some(w))
+            if (try std.sys.Signals.close(move w)).is_err() { return ended }
+            ended
+        }
+    }
+}
+
+priv fn launch(call: Call, watcher: Option<view std.sys.SignalWatcher>) -> Ended needs { std.sys.Clock, std.sys.Process, std.sys.Signals } {
+    let command = std.sys.Command { args: call.args.clone(), env: call.env.clone(), ..std.sys.command(call.program) }
+    // It stays in this process's group, so the terminal's Ctrl-C and Ctrl-Z reach both.
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let started = try std.sys.spawn_io(command, options)
+    match move started {
+        .Ok(child) => wait_for(move child, watcher)
+        .Err(e) => .Unstarted { error: e.kind }
+    }
+}
+
+priv fn stop_asked(watcher: Option<view std.sys.SignalWatcher>) -> Option<Stop> needs { std.sys.Signals } {
+    if watcher is .Some(w) {
+        let came: Option<std.sys.Signal> = (try std.sys.Signals.try_recv(w)).ok() ?? .None
+        if came is .Some(s) { return .Some(.Signal { number: s.number().to_u8() }) }
+    }
+    if std.tasks.scope_cancelled() { .Some(.Scope) } else { .None }
+}
+
+priv fn wait_for(move child: std.sys.IoChild, watcher: Option<view std.sys.SignalWatcher>) -> Ended
+    needs { std.sys.Clock, std.sys.Process, std.sys.Signals }
+{
+    let exit: Option<std.sys.Exit> = .None
+    let stop: Option<Stop> = .None
+    while exit.is_none() && stop.is_none() {
+        exit = child.wait_within(WAIT_NS) ?? .Some(.Unknown)
+        // Ctrl-C reaches the program as well, and one that it ended was still interrupted.
+        stop = stop_asked(watcher)
+    }
+    if stop is .Some(why) {
+        if exit.is_none() { finish(mut child, mut exit, watcher) }
+        release(move child, exit.is_some())
+        return match why { .Scope => .Cancelled, .Signal { number } => .Signalled { number } }
+    }
+    release(move child, true)
+    .Exited { code: match exit ?? .Unknown { .Code { code } => code, .Signal { number } => 128 + number, .Unknown => 1 } }
+}
+
+/// Asks the program to end and gives it a moment to. One that does not go is left to itself, because a
+/// run ends in time whatever it started. A second signal ends the wait at once.
+priv fn finish(mut child: std.sys.IoChild, mut exit: Option<std.sys.Exit>, watcher: Option<view std.sys.SignalWatcher>)
+    needs { std.sys.Clock, std.sys.Process, std.sys.Signals }
+{
+    // It fails when the program has already gone, which the wait then finds.
+    let pid = child.pid()
+    if pid > 0 { std.sys.Process.kill(pid.to_u64(), std.os.SIGTERM) ?? () }
+    let began = std.sys.Clock.now()
+    while exit.is_none() && std.sys.Clock.now() - began < GRACE_NS {
+        if watcher.is_some() && stop_asked(watcher) is .Some(.Signal { .. }) { return }
+        std.sys.Clock.sleep(std.time.nanos(WAIT_NS / 4))
+        exit = child.try_wait() ?? .Some(.Unknown)
+    }
+}
+
+/// Lets go of a program, whether or not it ended.
+priv fn release(move child: std.sys.IoChild, over: bool) needs { std.sys.Process } {
+    if over { child.abort(); return }
+    match move (child.detach()) {
+        .Ok(_) => ()
+        .Err(e) => {
+            let std.sys.IoDetachError { child: kept, .. } = move e
+            kept.abort()
+        }
+    }
+}

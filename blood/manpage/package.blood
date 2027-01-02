@@ -1,0 +1,16 @@
+/// `loom.manpage`: the `manpage` Command, which writes one man page for each Command and installs
+/// them.
+Package {
+    name: "loom.manpage"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    test_deps: [Dep { name: "loom.testing", caps: [] }]
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.help", caps: [] }
+        Dep { name: "loom.installation", caps: [] }
+        Dep { name: "loom.markdown", caps: [] }
+        Dep { name: "loom.style", caps: [] }
+    ]
+}
