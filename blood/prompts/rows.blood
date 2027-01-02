@@ -1,0 +1,212 @@
+/// What a progress line draws: one row for it, the newest rows of its log, and its tasks below.
+namespace loom.prompts
+
+@derive(Copy, std.Eq, std.Show)
+pub enum State { Running, Ended, Failed, Skipped, Warned, Cancelled }
+
+/// The two cells a bar is made of.
+pub struct Bar { pub complete: str = "▰", pub incomplete: str = "▱" }
+
+/// Frames drawn in turn, one each interval, as a cli-spinners entry names them.
+pub struct Spinner { pub frames: Vec<str> = ["◐", "◓", "◑", "◒"], pub interval_ms: u64 = 80 }
+
+pub struct LineFrame {
+    pub state: State
+    /// Marked text: the label while the line runs, and its end message after.
+    pub label: str
+    pub completed: Option<f64> = .None
+    pub total: Option<f64> = .None
+    /// The spinner's current frame.
+    pub frame: str = ""
+    pub bar: Bar = Bar {}
+    pub elapsed_ms: u64 = 0
+    /// Whether the rate and the time left are drawn.
+    pub estimate: bool = false
+    pub figures: Figures = Figures {}
+    /// What the rate counts, marked text; empty for no name.
+    pub unit: str = ""
+    /// The log rows that fit, oldest first.
+    pub log: Vec<str> = []
+    pub depth: u64 = 0
+    pub tasks: Vec<LineFrame> = []
+}
+
+priv const BAR_CELLS: u64 = 10
+
+priv fn is_whole(x: f64) -> bool { x == std.f64.floor(x) && x < 1.0e15 && x > -1.0e15 }
+
+/// A number as JavaScript writes it, for the counts a person reads.
+priv fn number(x: f64) -> str {
+    if x.is_nan() { return "NaN" }
+    if is_whole(x) { return "${x.to_i64()}" }
+    let out = ""
+    std.text.push_f64_shortest(mut out, x)
+    out
+}
+
+priv fn complete_cells(completed: f64, total: f64) -> u64 {
+    if total == 0.0 { return BAR_CELLS }
+    std.num.min(std.f64.floor(10.0 * completed / total).to_u64(), BAR_CELLS)
+}
+
+priv fn counts(completed: f64, total: f64) -> str {
+    if is_whole(completed) && is_whole(total) { return "${number(completed)}/${number(total)}" }
+    if total == 0.0 { "100%" } else { "${number(std.f64.floor(100.0 * completed / total))}%" }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Elapsed time, rounded down: `2.4s`, `1m 05s` or `1h 02m`.
+priv fn elapsed_time(ms: u64) -> str {
+    if ms < 60_000 { return "${ms / 1000}.${ms % 1000 / 100}s" }
+    if ms < 3_600_000 { return "${ms / 60_000}m ${two(ms % 60_000 / 1000)}s" }
+    "${ms / 3_600_000}h ${two(ms % 3_600_000 / 60_000)}m"
+}
+
+/// The value at the precision counts are reported in, so a floor or a ceiling is not fooled by the
+/// last bits of a division.
+priv fn steady(x: f64) -> f64 { std.num.parse_f64(std.text.fmt_f64_sci(x, 11)) ?? x }
+
+priv fn rate_text(rate: f64, unit: str) -> str {
+    let named = if unit.is_empty() { "" } else { " $unit" }
+    if rate == 0.0 { return "0$named/s" }
+    let amount = if rate >= 1.0 { rate } else if rate * 60.0 >= 1.0 { rate * 60.0 } else { rate * 3600.0 }
+    let suffix = if rate >= 1.0 { "/s" } else if rate * 60.0 >= 1.0 { "/min" } else { "/h" }
+    let shown = if amount >= 10.0 { number(std.f64.floor(steady(amount))) } else { std.text.fmt_f64_fixed(std.f64.floor(steady(amount * 10.0)) / 10.0, 1) }
+    "$shown$named$suffix"
+}
+
+priv fn time_left(remaining: f64) -> str {
+    let seconds = std.num.max(std.f64.ceil(steady(remaining / 1000.0)), 1.0)
+    let minutes = std.f64.floor(seconds / 60.0 + 0.5)
+    let span = if seconds < 60.0 { "${number(seconds)}s" } else if minutes < 60.0 { "${number(minutes)}m" } else { "${number(std.f64.floor(seconds / 3600.0 + 0.5))}h" }
+    "about $span left"
+}
+
+priv fn detail(text: str) -> str { " ${dim("·")} ${dim(text)}" }
+
+/// The pieces of a row, in the order they stand after the label.
+priv struct Pieces { mark: str, style: loom.style.Style, dim: bool = false, parts: [str; 5] }
+
+priv fn pieces_of(f: LineFrame) -> Pieces {
+    let spent = elapsed_time(f.elapsed_ms)
+    let parts: [str; 5] = ["", "", detail(spent), "", ""]
+    match f.state {
+        .Running => {
+            let done = f.completed ?? 0.0
+            if f.total is .Some(total) {
+                let cells = complete_cells(done, total)
+                let full = st().highlight().apply(loom.style.escape(std.text.repeat(f.bar.complete, cells)))
+                parts[0] = " $full${dim(loom.style.escape(std.text.repeat(f.bar.incomplete, BAR_CELLS - cells)))}"
+                parts[1] = " ${counts(done, total)}"
+            } else if f.completed.is_some() {
+                parts[1] = " ${number(done)}"
+            }
+            if f.estimate && f.figures.rate is .Some(rate) {
+                parts[3] = detail(rate_text(rate, f.unit))
+                if f.figures.remaining is .Some(left) { parts[4] = detail(time_left(left)) }
+            }
+            Pieces { mark: loom.style.escape(f.frame), style: st().highlight(), parts }
+        }
+        .Ended => Pieces { mark: loom.style.Glyph.Success.marked(), style: st().success(), parts }
+        .Failed => Pieces { mark: loom.style.Glyph.Error.marked(), style: st().error(), parts }
+        .Warned => Pieces { mark: loom.style.Glyph.Warning.marked(), style: st().warning(), parts }
+        .Skipped => {
+            parts[2] = " · $spent"
+            Pieces { mark: loom.style.Glyph.Info.marked(), style: st(), dim: true, parts }
+        }
+        .Cancelled => {
+            parts[2] = " ($CANCELLED)"
+            Pieces { mark: loom.style.Glyph.SquareCenter.marked(), style: st(), dim: true, parts }
+        }
+    }
+}
+
+/// The row of a line, which a running line fits to one row: the estimate goes first, then the label
+/// clips, and then the bar, the time and the counts go.
+priv fn progress_row(f: LineFrame, fitted: bool, c: loom.views.Context) -> str {
+    let p = pieces_of(f)
+    let indent = spaces(2 * f.depth)
+    let parts = p.parts
+    if !fitted { return drawn_row(p, indent, f.label, parts) }
+    let columns = columns_of(c)
+    let gap = loom.shown(c.renderer.plain(ellipsis()))
+    let first = c.renderer.plain(f.label)
+    let label = f.label.clone()
+    if first.contains("\n") {
+        first = first.split("\n")[0].clone()
+        label = "${loom.shown(first)}$gap"
+    }
+    for i in [3u64, 4u64] {
+        if row_width(p, indent, label, parts, c) <= columns { return drawn_row(p, indent, label, parts) }
+        parts[i] = ""
+    }
+    if row_width(p, indent, label, parts, c) <= columns { return drawn_row(p, indent, label, parts) }
+    if row_width(p, indent, gap, parts, c) <= columns {
+        let room = columns - row_width(p, indent, gap, parts, c)
+        return drawn_row(p, indent, "${loom.shown(leading(first, room, c))}$gap", parts)
+    }
+    for i in [0u64, 2u64, 1u64] {
+        parts[i] = ""
+        if row_width(p, indent, gap, parts, c) <= columns { return drawn_row(p, indent, gap, parts) }
+    }
+    // Not even the mark and an ellipsis fit, so the row keeps what it can from its start.
+    let room = columns
+    let out = ""
+    let pieces = [indent.clone(), c.renderer.plain(p.mark), " ", c.renderer.plain(gap)]
+    for i in 0..pieces.len() {
+        let kept = leading(pieces[i], room, c)
+        if !kept.is_empty() { out.push(if i == 1 { p.style.apply(loom.style.escape(kept)) } else { loom.style.escape(kept) }) }
+        if kept != pieces[i] { break }
+        room = less(room, c.renderer.width(loom.style.escape(kept)))
+    }
+    if p.dim { dim(out) } else { out }
+}
+
+priv fn joined_row(p: Pieces, label: str, parts: [str; 5]) -> str {
+    "${p.style.apply(p.mark)} $label${parts[0]}${parts[1]}${parts[2]}${parts[3]}${parts[4]}"
+}
+
+priv fn drawn_row(p: Pieces, indent: str, label: str, parts: [str; 5]) -> str {
+    let row = joined_row(p, label, parts)
+    "$indent${if p.dim { dim(row) } else { row }}"
+}
+
+priv fn row_width(p: Pieces, indent: str, label: str, parts: [str; 5], c: loom.views.Context) -> u64 {
+    c.renderer.width("$indent${joined_row(p, label, parts)}")
+}
+
+/// A log entry as it is shown: no styling, no control, and its tabs expanded.
+priv fn log_text(entry: str, c: loom.views.Context) -> str {
+    let expanded = c.renderer.expand_tabs(loom.style.escape(c.renderer.plain(entry)))
+    loom.escape_controls(c.renderer.plain(expanded))
+}
+
+priv fn log_row(entry: str, depth: u64, c: loom.views.Context) -> str {
+    let columns = columns_of(c)
+    let indent = spaces(2 * (depth + 1))
+    let text = log_text(entry, c)
+    let whole = loom.style.escape("$indent$text")
+    if c.renderer.width(whole) <= columns { return whole }
+    let gap = c.renderer.plain(ellipsis())
+    let ending = c.renderer.width(loom.style.escape("$indent$gap"))
+    if ending > columns { return loom.style.escape(leading("$indent$gap", columns, c)) }
+    loom.style.escape("$indent${leading(text, columns - ending, c)}$gap")
+}
+
+/// A log kept in scrollback, each entry on its own rows under where its line was.
+priv fn kept_log(entries: Vec<str>, depth: u64, c: loom.views.Context) -> str {
+    let out = ""
+    for entry in entries { out.push("${dim(loom.style.escape("${spaces(2 * (depth + 1))}${log_text(entry, c)}"))}\n") }
+    out
+}
+
+pub fn LineFrame.render(f: LineFrame, c: loom.views.Context) -> str { rendered(f, false, c) }
+
+priv fn rendered(f: LineFrame, fitted: bool, c: loom.views.Context) -> str {
+    let one_row = fitted || f.state == .Running
+    let out = progress_row(f, one_row, c)
+    for entry in f.log { out.push("\n${dim(log_row(entry, f.depth, c))}") }
+    for task in f.tasks { out.push("\n${rendered(task, one_row, c)}") }
+    out
+}

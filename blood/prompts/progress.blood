@@ -1,0 +1,232 @@
+/// Progress lines: a spinner while the work has no known size, and a bar once it has a total.
+///
+/// On a terminal a line redraws in place and leaves one line behind. Elsewhere it writes one line as
+/// it starts and one as it ends.
+///
+/// ```blood
+/// let found = loom.prompts.progress(inv, loom.prompts.Progress { label: "Fetching records" }) { line =>
+///     let found = fetch_records()?
+///     line.end(.Some("Fetched ${found.len()} records"))?
+///     found
+/// }?
+/// ```
+namespace loom.prompts
+
+/// What a progress line shows. `label` and `unit` are marked text.
+pub struct Progress {
+    pub label: str
+    /// What the count runs to, which makes the line a bar.
+    pub total: Option<f64> = .None
+    /// This line's own, over the application's.
+    pub spinner: Option<Spinner> = .None
+    /// Shows the rate and the time left.
+    pub estimate: bool = false
+    /// What the rate counts, such as `files`.
+    pub unit: str = ""
+    /// The most log rows shown while the line runs.
+    pub log_rows: u64 = 5
+    /// The most log lines kept when the line fails, warns or is cancelled.
+    pub log_limit: u64 = 1000
+    /// Keeps the finished tasks in scrollback when the line ends well.
+    pub keep_tasks: bool = false
+}
+
+/// A change to a line. What it leaves out stays.
+pub struct Update {
+    pub completed: Option<f64> = .None
+    pub total: Option<f64> = .None
+    pub label: Option<str> = .None
+}
+
+/// A line under way. Copies name the same line, and once it is over each call does nothing.
+@derive(Copy)
+pub struct Line { priv tree: u64, priv line: u64 }
+
+/// Shows a line while `work` runs, and answers what it answers. A line `work` leaves open ends as
+/// done when it returns, as failed when it fails, and as cancelled when the operator ended the run.
+/// Two lines show at once when the work of one calls a function that shows the other. For a line under
+/// this one, use [[Line.task]].
+// Inlined, because the compiler lets a closure given to a function that forks use only what threads
+// share, and this one runs on the caller's own thread, where it may ask a question.
+@inline
+pub fn progress<T>(inv: loom.Invocation, p: Progress, work: (Line) -> T fails E) -> T needs { Terminal } fails { loom.Failure, E } {
+    let run = look(inv)
+    let style = style_of(inv)
+    let line = open_progress(run, p, style)
+    errdefer abandon(line)
+    // Without threads beside this one, a ticker would never let the work start. And a signal is only
+    // held back where the ticker is there to act on it.
+    let beside = run.surface.redraws && std.tasks.Tasks.width() > 1
+    let watch = Keyboard.watch(beside)
+    defer Keyboard.unwatch(move watch)
+    let signals = watch.fds.clone()
+    let interval = std.num.max((p.spinner.clone() ?? style.spinner).interval_ms, 1)
+    let out = scope {
+        let ticker = fork { if beside { spin_on(line, interval, signals) } }
+        defer ticker.cancel()
+        work(line)?
+    }
+    line.end()?
+    move out
+}
+
+priv fn open_progress(run: Run, p: Progress, style: Style) -> Line needs { Stage, loom.Out } {
+    let tree: u64 = 0
+    quietly() { mut s, now =>
+        fit(mut s, run.surface)
+        let (id, text) = open_tree(mut s, p, style, now)
+        tree = id
+        text
+    }
+    if !run.surface.redraws { say_start(p.label) }
+    Line { tree, line: 0 }
+}
+
+/// The line that stands for a start where nothing redraws. An end that cannot be written says so.
+priv fn say_start(text: str) -> () needs { loom.Out } { if (try loom.info(text)).is_err() { return } }
+
+/// Ends a line whose work did not. Its failure is what the run reports, so nothing here adds to it.
+priv fn abandon(l: Line) -> () needs { Stage, loom.Out } {
+    let cancelled = false
+    quietly() { mut s, _ =>
+        cancelled = s.cancelled
+        ""
+    }
+    if (try over(l, if cancelled { .Cancel } else { .Failure }, .None)).is_err() { return }
+}
+
+/// Turns the spinner until the work is over. A signal meanwhile closes every line and ends the
+/// process, because the work itself cannot be told. An open question hears the same signal, and only
+/// it can give the terminal back, so the signal is left to it.
+priv fn spin_on(l: Line, interval_ms: u64, signals: Vec<(i32, u8)>) -> () needs { Stage } {
+    while true {
+        match Stage.rest(signals, interval_ms * 1_000_000) {
+            .Cancelled => return
+            .Signal(number) => {
+                let asking = false
+                quietly() { mut s, now =>
+                    asking = s.asking
+                    if asking { "" } else { cancel_all(mut s, now) }
+                }
+                if !asking {
+                    Stage.exit(128 + number)
+                    return
+                }
+                if Stage.rest([], interval_ms * 1_000_000) == .Cancelled { return }
+            }
+            .Passed => { quietly() { mut s, now => spin(mut s, l.tree, now) } }
+        }
+    }
+}
+
+/// Opens a line under this one. Under a line that is over, it answers one that is over too.
+pub fn Line.task(l: Line, p: Progress) -> Line needs { Stage, loom.Out } {
+    let line: u64 = std.u64.MAX
+    let depth: u64 = 0
+    let plain = false
+    quietly() { mut s, now =>
+        let .Some((id, text)) = open_task(mut s, l.tree, l.line, p, now) else { return "" }
+        line = id
+        if tree_at(s, l.tree) is .Some(t) {
+            plain = s.trees[t].place.is_none()
+            depth = s.trees[t].nodes[id].depth
+        }
+        text
+    }
+    if plain { say_start(indented(p.label, depth)) }
+    Line { tree: l.tree, line }
+}
+
+/// Changes what the line shows, and draws it.
+pub fn Line.update(l: Line, u: Update) -> () needs { Stage } {
+    quietly() { mut s, now => update_line(mut s, l.tree, l.line, u, now) }
+}
+
+/// Adds marked text to the line's log. The next frame shows its newest rows.
+pub fn Line.log(l: Line, text: str) -> () needs { Stage } {
+    quietly() { mut s, _ =>
+        log_line(mut s, l.tree, l.line, text)
+        ""
+    }
+}
+
+/// Ends the line as done. `message` stands in place of its label.
+pub fn Line.end(l: Line, message: Option<str> = .None) -> () needs { Stage, loom.Out } fails { loom.Failure } { over(l, .Success, message)? }
+pub fn Line.fail(l: Line, message: Option<str> = .None) -> () needs { Stage, loom.Out } fails { loom.Failure } { over(l, .Failure, message)? }
+pub fn Line.skip(l: Line, message: Option<str> = .None) -> () needs { Stage, loom.Out } fails { loom.Failure } { over(l, .Skip, message)? }
+pub fn Line.warn(l: Line, message: Option<str> = .None) -> () needs { Stage, loom.Out } fails { loom.Failure } { over(l, .Warn, message)? }
+/// Takes the line and its tasks off the terminal, and leaves nothing behind.
+pub fn Line.clear(l: Line) -> () needs { Stage, loom.Out } fails { loom.Failure } { over(l, .Clear, .None)? }
+
+priv fn over(l: Line, how: End, message: Option<str>) -> () needs { Stage, loom.Out } fails { loom.Failure } {
+    let said: Vec<Ended> = []
+    Stage.change() { mut s, now =>
+        let (text, ended) = end_line(mut s, l.tree, l.line, how, message, now)
+        said = ended
+        text
+    }?
+    say_ended(said)?
+}
+
+priv fn say_ended(said: Vec<Ended>) -> () needs { loom.Out } fails { loom.Failure } {
+    for e in said {
+        if !e.kept.is_empty() { loom.Out.write(.Err, kept_log(e.kept, e.depth, loom.Out.screens().err))? }
+        let text = indented(e.label, e.depth)
+        match e.how {
+            .Success => loom.success(text)?
+            .Failure => loom.error(text)?
+            .Skip => loom.info(text)?
+            .Warn => loom.warn(text)?
+            .Clear | .Cancel => ()
+        }
+    }
+}
+
+/// The spinner and the bar every line of an application draws, unless its own settings name others.
+pub struct Style { pub spinner: Spinner = Spinner {}, pub bar: Bar = Bar {} }
+
+priv const STYLE: str = "@loomcli/prompts/progress-style"
+
+/// Sets how every progress line of the application looks.
+pub layer ProgressStyle(style: Style): loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.root.extensions.push(loom.Extension { identity: STYLE.clone(), value: style_value(style) })
+    }
+    ..
+}
+
+priv fn style_value(style: Style) -> std.json.Value {
+    let spinner = std.json.object()
+    spinner.push("frames", list_of(style.spinner.frames))
+    spinner.push("interval", std.json.Value.parse("${style.spinner.interval_ms}") ?? .Null)
+    let value = std.json.object()
+    value.push("spinner", std.json.ObjectBuilder.finish(move spinner))
+    value.push("bar", list_of([style.bar.complete.clone(), style.bar.incomplete.clone()]))
+    std.json.ObjectBuilder.finish(move value)
+}
+
+priv fn list_of(items: Vec<str>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for v in items { std.buf.push(mut out, .Str(v.clone())) }
+    .List(out)
+}
+
+priv fn style_of(inv: loom.Invocation) -> Style {
+    let out = Style {}
+    for e in inv.graph.root.extensions {
+        if e.identity != STYLE { continue }
+        if e.value.get_view("spinner") is .Some(spinner) {
+            out.spinner.frames = words_in((try spinner.get("frames")).ok())
+            if spinner.get_view("interval") is .Some(n) { out.spinner.interval_ms = n.as_u64() ?? 80 }
+        }
+        let bar = words_in((try e.value.get("bar")).ok())
+        if bar.len() == 2 { out.bar = Bar { complete: bar[0].clone(), incomplete: bar[1].clone() } }
+    }
+    out
+}
+
+priv fn indented(text: str, depth: u64) -> str {
+    let margin = spaces(2 * depth)
+    std.text.join(["$margin$line" for line in text.split("\n")], "\n")
+}

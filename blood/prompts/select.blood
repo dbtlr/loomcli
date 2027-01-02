@@ -1,0 +1,483 @@
+/// The questions that offer choices: one of them, or any of them, from a list or from a source.
+namespace loom.prompts
+
+/// One choice. `label` and `hint` are plain text.
+pub struct Choice<T> {
+    pub value: T
+    pub label: str
+    /// Shown under the list while the choice is highlighted.
+    pub hint: str = ""
+    /// Why it cannot be chosen; `.Some("")` reads `disabled`.
+    pub disabled: Option<str> = .None
+}
+
+pub enum Entry<T> {
+    Choice(Choice<T>)
+    /// A dimmed row between choices, which an empty text leaves blank.
+    Separator(str)
+}
+
+/// A choice whose value is its label.
+pub fn choice(value: str) -> Entry<str> { .Choice(Choice { value: value.clone(), label: value.clone() }) }
+
+/// A question with one answer out of a list. `message` is marked text of one line.
+pub struct Select<T> {
+    pub message: str
+    pub choices: Vec<Entry<T>>
+    /// Filters the choices as the operator types.
+    pub search: bool = false
+    /// The choice highlighted first.
+    pub default: Option<T> = .None
+}
+
+/// A question with any number of answers out of a list.
+pub struct Multiselect<T> {
+    pub message: str
+    pub choices: Vec<Entry<T>>
+    pub search: bool = false
+    /// The choices selected first.
+    pub default: Vec<T> = []
+    pub min: u64 = 0
+    pub max: Option<u64> = .None
+}
+
+/// The same questions over choices a source finds for each search.
+pub struct Search<T> { pub message: str, pub default: Option<T> = .None }
+pub struct SearchMany<T> { pub message: str, pub default: Vec<T> = [], pub min: u64 = 0, pub max: Option<u64> = .None }
+
+/// What a search found.
+priv enum Found<T> {
+    Here(Vec<Entry<T>>)
+    /// The operator typed on, so nobody needs the answer.
+    Superseded
+}
+
+priv struct Listing<T> {
+    message: str
+    multiple: bool
+    choices: Vec<Entry<T>>
+    search: bool
+    sourced: bool
+    min: u64
+    max: Option<u64>
+    /// What is chosen at first, and the words it was supplied as when an operator supplied it.
+    prefill: Vec<T>
+    supplied: Vec<str>
+}
+
+priv fn listing<T: std.Clone>(q: Select<T>) -> Listing<T> {
+    Listing { message: q.message.clone(), multiple: false, choices: q.choices.clone(), search: q.search, sourced: false, min: 0, max: .None, prefill: if q.default is .Some(v) { [v.clone()] } else { [] }, supplied: [] }
+}
+priv fn listing_many<T: std.Clone>(q: Multiselect<T>) -> Listing<T> {
+    Listing { message: q.message.clone(), multiple: true, choices: q.choices.clone(), search: q.search, sourced: false, min: q.min, max: q.max, prefill: q.default.clone(), supplied: [] }
+}
+priv fn sourced<T: std.Clone>(q: Search<T>) -> Listing<T> {
+    Listing { search: true, sourced: true, ..listing<T>(Select { message: q.message.clone(), choices: [], default: q.default.clone() }) }
+}
+priv fn sourced_many<T: std.Clone>(q: SearchMany<T>) -> Listing<T> {
+    Listing { search: true, sourced: true, ..listing_many<T>(Multiselect { message: q.message.clone(), choices: [], default: q.default.clone(), min: q.min, max: q.max }) }
+}
+
+/// Asks for one of the choices.
+pub fn select<T: std.Eq + std.Clone + std.Storable + std.Portable>(inv: loom.Invocation, q: Select<T>) -> T needs { Terminal } fails { loom.Failure } {
+    one(ask_plain<T>(inv, listing(q)) { _ => .Ok([]) }?)?
+}
+
+/// Asks for any of the choices, and answers them in the order they were selected.
+pub fn multiselect<T: std.Eq + std.Clone + std.Storable + std.Portable>(inv: loom.Invocation, q: Multiselect<T>) -> Vec<T> needs { Terminal } fails { loom.Failure } {
+    ask_plain<T>(inv, listing_many(q)) { _ => .Ok([]) }?
+}
+
+/// Asks for one of the choices a source finds. `source` runs beside the question with the text typed
+/// so far, so it may use only services and values that other threads can. A newer search cancels it.
+pub fn select_from<T: std.Eq + std.Clone + std.Storable + std.Portable>(inv: loom.Invocation, q: Search<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>) -> T needs { Terminal } fails { loom.Failure } {
+    one(ask_plain<T>(inv, sourced(q), source)?)?
+}
+
+pub fn multiselect_from<T: std.Eq + std.Clone + std.Storable + std.Portable>(inv: loom.Invocation, q: SearchMany<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>) -> Vec<T> needs { Terminal } fails { loom.Failure } {
+    ask_plain<T>(inv, sourced_many(q), source)?
+}
+
+/// Asks for an input of the Command: each choice holds a word, and the answer is that word as the
+/// type the input reads.
+pub fn select_as<T: loom.Value>(inv: loom.Invocation, q: Select<str>, link: Link) -> T needs { Terminal } fails { loom.Failure } {
+    one(ask_linked<T>(inv, listing(q), link) { _ => .Ok([]) }?)?
+}
+
+pub fn multiselect_as<T: loom.Value>(inv: loom.Invocation, q: Multiselect<str>, link: Link) -> Vec<T> needs { Terminal } fails { loom.Failure } {
+    ask_linked<T>(inv, listing_many(q), link) { _ => .Ok([]) }?
+}
+
+pub fn select_as_from<T: loom.Value + std.Portable>(inv: loom.Invocation, q: Search<str>, link: Link, source: (str) -> Result<Vec<Entry<str>>, loom.Failure>) -> T needs { Terminal } fails { loom.Failure } {
+    one(ask_linked<T>(inv, sourced(q), link, source)?)?
+}
+
+pub fn multiselect_as_from<T: loom.Value + std.Portable>(inv: loom.Invocation, q: SearchMany<str>, link: Link, source: (str) -> Result<Vec<Entry<str>>, loom.Failure>) -> Vec<T> needs { Terminal } fails { loom.Failure } {
+    ask_linked<T>(inv, sourced_many(q), link, source)?
+}
+
+priv fn one<T>(move all: Vec<T>) -> T fails { loom.Failure } {
+    match move all.try_pop() { .Some(v) => move v, .None => fail loom.Failure.fatal("The select question answered no value.") }
+}
+
+priv fn ask_plain<T: std.Eq + std.Clone + std.Storable + std.Portable>(inv: loom.Invocation, q: Listing<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>) -> Vec<T> needs { Terminal } fails { loom.Failure } {
+    check(q)?
+    let run = look(inv)
+    let _ = resolve(inv, run, if q.multiple { .Multiselect } else { .Select }, q.message, Link {})?
+    ask_list<T, T>(run, q, source) { move v => .Ok(move v) }?
+}
+
+priv fn ask_linked<T: loom.Value>(inv: loom.Invocation, q: Listing<str>, link: Link, source: (str) -> Result<Vec<Entry<str>>, loom.Failure>) -> Vec<T> needs { Terminal } fails { loom.Failure } {
+    check(q)?
+    let run = look(inv)
+    let linked = resolve(inv, run, if q.multiple { .Multiselect } else { .Select }, q.message, link)?
+    if linked.settled {
+        let out: Vec<T> = []
+        for w in linked.words { out.push(accepted<T>(w)?) }
+        return move out
+    }
+    let asked = q.clone()
+    if linked.supplied {
+        asked.prefill = linked.words.clone()
+        asked.supplied = linked.words.clone()
+    } else if asked.prefill.is_empty() {
+        asked.prefill = linked.declared.clone()
+    }
+    ask_list<str, T>(run, asked, source) { move v => judged<T>(v) }?
+}
+
+/// Reports a list its author cannot have meant, such as one with nothing to choose.
+priv fn check<T>(q: Listing<T>) -> () fails { loom.Failure } {
+    let kind = if q.multiple { "multiselect" } else { "select" }
+    if q.multiple && q.max is .Some(most) {
+        if q.min > most { fail misasked("The multiselect question \"${q.message}\" has min ${q.min} above max $most.", "Set min at or below max.") }
+    }
+    if q.sourced { return }
+    let free: u64 = 0
+    for e in q.choices { if e is .Choice(c) { if c.disabled.is_none() { free += 1 } } }
+    if free == 0 { fail misasked("The $kind question \"${q.message}\" has no choice that is not disabled.", "Supply at least one choice that is not disabled.") }
+    if q.multiple && free < q.min {
+        fail misasked("The multiselect question \"${q.message}\" has min ${q.min} and $free choices that are not disabled.", "Supply at least min choices that are not disabled.")
+    }
+}
+
+/// Whether the next key changes what a search looks for, which makes the one under way useless.
+priv fn types_on(key: Key) -> bool {
+    match key { .Text(_) | .Paste(_) | .Escape | .Backspace | .Delete | .Eof | .KillWord | .KillWhitespace | .KillStart | .KillEnd => true, _ => false }
+}
+
+priv fn next_types_on() -> bool needs { Stage } {
+    let found = false
+    quietly() { mut s, _ =>
+        found = !s.keys.keys.is_empty() && types_on(s.keys.keys[0].key)
+        ""
+    }
+    found
+}
+
+/// How long a search under way goes between two looks at its source.
+priv const GLANCE: u64 = 15_000_000
+
+/// Runs the source beside the question, so a key or an interrupt is never kept waiting by it. A
+/// `patient` search is one a key already waits for.
+priv fn look_up<T: std.Clone + std.Portable>(mut a: Asking, term: str, patient: bool, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>) -> Found<T> needs { Terminal } fails { loom.Failure } {
+    if !patient {
+        if !next_types_on() { let _ = fill(mut a, .Some(0))? }
+        if next_types_on() { return .Superseded }
+    }
+    let found: Option<Result<Vec<Entry<T>>, loom.Failure>> = scope {
+        let call = fork { source(term) }
+        errdefer call.cancel()
+        let wanted = true
+        while !call.is_finished() {
+            if (try fill(mut a, .Some(GLANCE))) is .Err(f) {
+                // The scope ends with the source, which may be busy for a while yet.
+                leave_early(mut a)
+                fail f.clone()
+            }
+            if wanted && !patient && next_types_on() {
+                wanted = false
+                std.tasks.scope_token().cancel()
+            }
+        }
+        let result = call.join_ok()
+        if wanted { Option.Some(move result) } else { Option.None }
+    }
+    match move found {
+        .None => .Superseded
+        .Some(.Ok(entries)) => .Here(move entries)
+        .Some(.Err(f)) => fail f
+    }
+}
+
+// ── Asking ──────────────────────────────────────────────────────────────────────────────────
+
+/// The number a value goes by, which equal values share.
+priv fn number_of<T: std.Eq + std.Clone + std.Storable + std.Portable>(mut values: Vec<T>, v: T) -> u64 {
+    for i in 0..values.len() { if values[i] == v { return i } }
+    values.push(v.clone())
+    values.len() - 1
+}
+
+priv fn rows_from<T: std.Eq + std.Clone + std.Storable + std.Portable>(mut values: Vec<T>, entries: Vec<Entry<T>>) -> Vec<ItemRow> {
+    let out: Vec<ItemRow> = []
+    for e in entries {
+        match e {
+            .Separator(text) => out.push(.Separator(text.clone()))
+            .Choice(c) => {
+                let row = ChoiceRow { label: c.label.clone(), description: c.hint.clone(), disabled: c.disabled.is_some(), reason: c.disabled.clone() ?? "" }
+                out.push(.Choice(Item { value: number_of(mut values, c.value), row }))
+            }
+        }
+    }
+    out
+}
+
+/// The chosen values as answers, or the sentence that refuses one.
+priv fn answers<T: std.Clone + std.Storable, O>(values: Vec<T>, chosen: Vec<Item>, multiple: bool, convert: (move T) -> Result<O, str>) -> Result<Vec<O>, str> {
+    let out: Vec<O> = []
+    for item in chosen {
+        match move convert(move values[item.value].clone()) {
+            .Ok(v) => out.push(move v)
+            .Err(issue) => return .Err(if multiple { choice_issue(item.row.label, issue) } else { issue })
+        }
+    }
+    .Ok(move out)
+}
+
+priv fn ask_list<T: std.Eq + std.Clone + std.Storable + std.Portable, O>(run: Run, q: Listing<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>, convert: (move T) -> Result<O, str>) -> Vec<O> needs { Terminal } fails { loom.Failure } {
+    let a = begin(run, if q.multiple { .Multiselect } else { .Select }, q.message)?
+    defer finish(move a)
+    let values: Vec<T> = []
+    let all = rows_from(mut values, q.choices)
+    let wanted: Vec<u64> = []
+    for i in 0..q.prefill.len() {
+        let n = number_of(mut values, q.prefill[i])
+        if !wanted.contains(n) { wanted.push(n) }
+    }
+    let l = List { message: q.message.clone(), multiple: q.multiple, search: q.search, sourced: q.sourced, min: q.min, max: q.max, all: all.clone(), rows: all }
+    if !run.redraws { return ask_by_number<T, O>(mut a, mut l, mut values, wanted, q, source, convert)? }
+    let fresh = true
+    if q.sourced {
+        l.rows = []
+        l.loading = true
+        show(mut a, list_frame(mut l, a.surface.rows).render(a.surface.context))?
+    } else {
+        take_rows(mut l, l.all)
+        prefill<T>(mut a, mut l, mut values, wanted, q, source)?
+        fresh = false
+        show(mut a, list_frame(mut l, a.surface.rows).render(a.surface.context))?
+    }
+    let waiting: Option<Key> = .None
+    while true {
+        if l.loading {
+            // A supplied value is looked for before any key is read, as it decides what the list opens on.
+            let patient = waiting.is_some() || (fresh && !q.supplied.is_empty())
+            match move look_up<T>(mut a, l.line.value, patient, source)? {
+                .Superseded => waiting = .None
+                .Here(entries) => {
+                    take_rows(mut l, rows_from(mut values, entries))
+                    if fresh { prefill<T>(mut a, mut l, mut values, wanted, q, source)? }
+                    fresh = false
+                    l.loading = false
+                    measure(mut a)
+                    show(mut a, list_frame(mut l, a.surface.rows).render(a.surface.context))?
+                }
+            }
+        }
+        let key = if waiting is .Some(k) { k.clone() } else { next_key(mut a)? }
+        waiting = .None
+        if l.loading && needs_rows(l, key) {
+            waiting = .Some(key)
+            continue
+        }
+        match choose(mut l, key) {
+            .Cancel => fail ended_by(mut a, 130)
+            .Changed => ()
+            .Submit(chosen) => match move answers<T, O>(values, chosen, q.multiple, convert) {
+                .Ok(out) => {
+                    answer(mut a, .Answer(std.text.join([item.row.label.clone() for item in chosen], ", ")))?
+                    return move out
+                }
+                .Err(issue) => l.issue = issue
+            }
+        }
+        measure(mut a)
+        show(mut a, list_frame(mut l, a.surface.rows).render(a.surface.context))?
+    }
+    fail ended_by(mut a, 130)
+}
+
+/// Selects or highlights what the question starts with. A supplied value the first search did not
+/// find is searched for by itself, and one that cannot be chosen is named.
+priv fn prefill<T: std.Eq + std.Clone + std.Storable + std.Portable>(mut a: Asking, mut l: List, mut values: Vec<T>, wanted: Vec<u64>, q: Listing<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>) -> () needs { Terminal } fails { loom.Failure } {
+    let missing: Vec<str> = []
+    let limited: Vec<str> = []
+    for w in wanted {
+        let word = supplied_word<T>(q, values, w)
+        let rows = l.rows.clone()
+        let at = place_of(rows, w)
+        if at.is_none() && q.sourced && !q.supplied.is_empty() {
+            if !l.loading {
+                l.loading = true
+                show(mut a, list_frame(mut l, a.surface.rows).render(a.surface.context))?
+            }
+            if look_up<T>(mut a, word, true, source)? is .Here(entries) {
+                rows = rows_from(mut values, entries)
+                at = place_of(rows, w)
+                if !l.multiple && at is .Some(i) {
+                    if item_at(rows, i) is .Some(item) {
+                        if !item.row.disabled {
+                            l.rows = rows.clone()
+                            l.line.set(word)
+                        }
+                    }
+                }
+            }
+        }
+        let item: Option<Item> = if at is .Some(i) { item_at(rows, i) } else { .None }
+        let free = if item is .Some(found) { !found.row.disabled } else { false }
+        if !free {
+            if !q.supplied.is_empty() { missing.push(word) }
+        } else if !l.multiple {
+            l.highlighted = at
+        } else if l.max.is_some() && l.selection.len() >= (l.max ?? 0) {
+            if !q.supplied.is_empty() { limited.push(word) }
+        } else if item is .Some(found) {
+            l.selection.push(found.clone())
+        }
+    }
+    l.issue = prefill_issue(missing, limited, l.max)
+}
+
+/// The first choice with a value.
+priv fn place_of(rows: Vec<ItemRow>, value: u64) -> Option<u64> {
+    for i in 0..rows.len() { if item_at(rows, i) is .Some(item) { if item.value == value { return .Some(i) } } }
+    .None
+}
+
+/// The word an operator supplied a value as; empty for an author's own default.
+priv fn supplied_word<T: std.Eq>(q: Listing<T>, values: Vec<T>, value: u64) -> str {
+    for i in 0..q.supplied.len() { if q.prefill[i] == values[value] { return q.supplied[i].clone() } }
+    ""
+}
+
+// ── By number ───────────────────────────────────────────────────────────────────────────────
+
+/// What the prefill selects among the rows, and the sentence for what it cannot.
+priv fn picked<T: std.Eq>(rows: Vec<ItemRow>, l: List, values: Vec<T>, wanted: Vec<u64>, q: Listing<T>, supplied: bool) -> (Vec<Item>, str) {
+    let out: Vec<Item> = []
+    let missing: Vec<str> = []
+    let limited: Vec<str> = []
+    for w in wanted {
+        let found: Option<Item> = .None
+        for i in selectable(rows) { if item_at(rows, i) is .Some(item) { if item.value == w && found.is_none() { found = .Some(item.clone()) } } }
+        if found is .Some(item) {
+            if l.multiple && l.max.is_some() && out.len() >= (l.max ?? 0) { limited.push(supplied_word<T>(q, values, w)) } else { out.push(item.clone()) }
+        } else {
+            missing.push(supplied_word<T>(q, values, w))
+        }
+    }
+    (out, if supplied { prefill_issue(missing, limited, l.max) } else { "" })
+}
+
+/// Prints the rows, and answers the choices a number names.
+priv fn print_rows(mut a: Asking, l: List, rows: Vec<ItemRow>) -> Vec<Item> needs { Stage } fails { loom.Failure } {
+    say_line(mut a, numbered_rows([row_frame(r, l) for r in rows]), false)?
+    let out: Vec<Item> = []
+    for i in selectable(rows) { if item_at(rows, i) is .Some(item) { out.push(item.clone()) } }
+    out
+}
+
+priv fn ask_by_number<T: std.Eq + std.Clone + std.Storable + std.Portable, O>(mut a: Asking, mut l: List, mut values: Vec<T>, wanted: Vec<u64>, q: Listing<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>, convert: (move T) -> Result<O, str>) -> Vec<O> needs { Terminal } fails { loom.Failure } {
+    say_line(mut a, "${st().bold().apply(l.message)}\n", false)?
+    if l.search { return search_by_number<T, O>(mut a, mut l, mut values, wanted, q, source, convert)? }
+    let items = print_rows(mut a, l, l.all)?
+    let (start, issue) = picked<T>(l.all, l, values, wanted, q, !q.supplied.is_empty())
+    if !issue.is_empty() { say_line(mut a, line_issue(issue), false)? }
+    let defaults: Vec<u64> = []
+    for s in start { if items.find_index({ i => i.value == s.value }) is .Some(at) { defaults.push(at + 1) } }
+    if defaults.is_empty() && !l.multiple { defaults.push(1) }
+    let hint: Option<str> = if defaults.is_empty() { .None } else { .Some(std.text.join(["$n" for n in defaults], ",")) }
+    while true {
+        say_line(mut a, line_row(if l.multiple { ENTER_NUMBERS } else { ENTER_NUMBER }, hint), true)?
+        let typed = read_line(mut a, false)?
+        let numbers = if typed.trim().is_empty() { defaults.clone() } else { numbers_in(typed) ?? [0] }
+        match numbered(items, numbers, l) {
+            .Ok(chosen) => match move answers<T, O>(values, chosen, l.multiple, convert) {
+                .Ok(out) => {
+                    a.answered = true
+                    return move out
+                }
+                .Err(issue) => say_line(mut a, line_issue(issue), false)?
+            }
+            .Err(issue) => say_line(mut a, line_issue(issue), false)?
+        }
+    }
+    fail ended_by(mut a, 130)
+}
+
+/// Searches by whole terms: each list is printed once, and the next answer picks from it or searches
+/// again.
+priv fn search_by_number<T: std.Eq + std.Clone + std.Storable + std.Portable, O>(mut a: Asking, mut l: List, mut values: Vec<T>, wanted: Vec<u64>, q: Listing<T>, source: (str) -> Result<Vec<Entry<T>>, loom.Failure>, convert: (move T) -> Result<O, str>) -> Vec<O> needs { Terminal } fails { loom.Failure } {
+    let start: Vec<Item> = []
+    if !q.sourced {
+        let (found, issue) = picked<T>(l.all, l, values, wanted, q, !q.supplied.is_empty())
+        start = found
+        if !issue.is_empty() { say_line(mut a, line_issue(issue), false)? }
+    }
+    say_line(mut a, line_row("Search", .None), true)?
+    let term = read_line(mut a, false)?
+    let seen: Vec<ItemRow> = []
+    while true {
+        let rows = matching(l.all, term)
+        if q.sourced {
+            rows = if look_up<T>(mut a, term, true, source)? is .Here(entries) { rows_from(mut values, entries) } else { [] }
+            // A value is known once any search has found it.
+            for r in rows { seen.push(r.clone()) }
+            let (found, _) = picked<T>(seen, l, values, wanted, q, false)
+            start = found
+        }
+        let items = print_rows(mut a, l, rows)?
+        if items.is_empty() {
+            say_line(mut a, line_issue(NO_SELECTABLE_CHOICE), false)?
+            say_line(mut a, line_row("Search", .None), true)?
+            term = read_line(mut a, false)?
+            continue
+        }
+        let hint: Option<str> = if !start.is_empty() {
+            .Some(std.text.join([i.row.label.clone() for i in start], ","))
+        } else if l.multiple && l.min == 0 {
+            .Some("none")
+        } else {
+            .None
+        }
+        let again = false
+        while !again {
+            say_line(mut a, line_row(REFINE_SEARCH, hint), true)?
+            let typed = read_line(mut a, false)?
+            let numbers = numbers_in(typed) ?? []
+            let chosen: Result<Vec<Item>, str> = if typed.is_empty() && hint.is_some() {
+                if l.multiple && start.len() < l.min { .Err(choose_at_least(l.min)) } else { .Ok(start.clone()) }
+            } else if !numbers.is_empty() {
+                numbered(items, numbers, l)
+            } else {
+                term = typed
+                again = true
+                .Ok([])
+            }
+            if again { continue }
+            match chosen {
+                .Ok(taken) => match move answers<T, O>(values, taken, l.multiple, convert) {
+                    .Ok(out) => {
+                        a.answered = true
+                        return move out
+                    }
+                    .Err(issue) => say_line(mut a, line_issue(issue), false)?
+                }
+                .Err(issue) => say_line(mut a, line_issue(issue), false)?
+            }
+        }
+    }
+    fail ended_by(mut a, 130)
+}

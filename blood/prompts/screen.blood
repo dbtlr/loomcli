@@ -1,0 +1,266 @@
+/// What the bottom of stderr shows: the open live regions, one under another.
+///
+/// Each function answers the bytes that take the terminal from what it shows to what it should show,
+/// and changes the model to match, so a caller writes them in the order it asked for them.
+namespace loom.prompts
+
+/// One drawn frame. The marked text is what its rows are counted in, at the width of each later
+/// erase, and the resolved text is what the terminal received.
+priv struct Frame { marked: str, text: str, serial: u64 }
+
+priv struct Slot {
+    id: u64
+    /// Whether a question draws here, which holds every other region still.
+    input: bool
+    shown: Option<Frame> = .None
+    latest: Option<Frame> = .None
+    closed: bool = false
+}
+
+pub struct Screen {
+    priv renderer: loom.style.Renderer
+    /// The terminal's own width, at which it wraps.
+    priv columns: Option<u64>
+    priv slots: Vec<Slot> = []
+    priv next: u64 = 1
+    /// Regions that closed while a question or another program held them.
+    priv waiting: Vec<u64> = []
+    /// The column the last write above the stack left the cursor at, 0 when it ended a row.
+    priv column: u64 = 0
+    /// The column the row above the stack ended at, when the stack had to open below it.
+    priv opened: Option<u64> = .None
+    priv suspended: bool = false
+    priv lent: bool = false
+    priv lent_drawn: bool = false
+}
+
+pub fn Screen.new(renderer: loom.style.Renderer, columns: Option<u64>) -> Screen {
+    Screen { renderer: renderer.clone(), columns }
+}
+
+/// Takes the terminal's width and styling as they are now.
+pub fn Screen.fit(mut s: Screen, renderer: loom.style.Renderer, columns: Option<u64>) {
+    s.renderer = renderer.clone()
+    s.columns = columns
+}
+
+/// A region that opened, which takes no rows until it draws.
+pub fn Screen.open(mut s: Screen, input: bool) -> u64 {
+    let id = s.next
+    s.next += 1
+    s.slots.push(Slot { id, input })
+    id
+}
+
+/// A region's new frame. One that is held keeps it without drawing.
+pub fn Screen.draw(mut s: Screen, id: u64, marked: str) -> str {
+    let .Some(at) = s.slots.find_index({ slot => slot.id == id }) else { return "" }
+    let frame = Frame { marked: marked.clone(), text: s.renderer.resolve(marked), serial: s.next }
+    s.next += 1
+    s.slots[at].latest = .Some(frame.clone())
+    if s.lent || (is_frozen(s) && !s.slots[at].input) { return "" }
+    let before = erase(s)
+    s.slots[at].shown = .Some(frame)
+    "$before${draw_stack(mut s)}"
+}
+
+/// A region that closed: its last frame moves into scrollback, and the regions below close the gap.
+/// One that closes while it is held leaves when it is let go, above the question's own last frame.
+pub fn Screen.close(mut s: Screen, id: u64) -> str {
+    let .Some(at) = s.slots.find_index({ slot => slot.id == id }) else { return "" }
+    let input = s.slots[at].input
+    if s.lent || (is_frozen(s) && !input) {
+        s.slots[at].closed = true
+        s.waiting.push(id)
+        return ""
+    }
+    if is_settled(s, at) {
+        let drawn = if s.slots[at].shown is .Some(f) { f.text.clone() } else { "" }
+        let _ = s.slots.try_remove(at)
+        // Nothing was drawn, so the cursor returns to where the text above ended.
+        if drawn.is_empty() { return uncover(mut s) }
+        // The last frame is already the bottom of the screen, so it stays where it is.
+        s.opened = .None
+        return if ends_line(drawn) { "" } else { "\n" }
+    }
+    let before = uncover(mut s)
+    let leaving: Vec<u64> = if input { std.mem.replace(mut s.waiting, []) } else { [] }
+    leaving.push(id)
+    let text = taken(mut s, leaving)
+    if input { catch_up(mut s) }
+    if !text.is_empty() {
+        if s.column != 0 { text = "\n$text" }
+        s.column = 0
+    }
+    "$before$text${draw_stack(mut s)}"
+}
+
+/// What to write before and after text that lands above the regions.
+pub fn Screen.around(mut s: Screen, text: str) -> (str, str) {
+    let before = if s.lent { "" } else { uncover(mut s) }
+    s.column = loom.style.next_column(visible(text), s.columns, s.column)
+    (before, draw_stack(mut s))
+}
+
+/// Text written above the regions.
+pub fn Screen.above(mut s: Screen, text: str) -> str {
+    let (before, after) = s.around(text)
+    "$before$text$after"
+}
+
+/// Hands the terminal to another program, which writes below what is shown.
+pub fn Screen.lend(mut s: Screen) -> str {
+    let shown = stack(s)
+    s.lent = true
+    s.lent_drawn = shown.is_some()
+    if shown is .Some(f) { if ends_line(f.text) { "" } else { "\n" } } else { "" }
+}
+
+/// Takes the terminal back. What the other program wrote is not ours to erase, so the regions are
+/// drawn again below it.
+pub fn Screen.reclaim(mut s: Screen) -> str {
+    if !s.lent { return "" }
+    s.lent = false
+    let waiting = std.mem.replace(mut s.waiting, [])
+    let held = taken(mut s, waiting)
+    catch_up(mut s)
+    if !s.lent_drawn && held.is_empty() && stack(s).is_none() { return "" }
+    s.opened = .None
+    s.column = 0
+    "\n$held${draw_stack(mut s)}"
+}
+
+/// Erases the regions before the process stops.
+pub fn Screen.suspend(mut s: Screen) -> str {
+    if s.lent || s.suspended { return "" }
+    let out = erase(s)
+    s.suspended = true
+    s.opened = .None
+    s.column = 0
+    out
+}
+
+/// Draws the regions again once the process goes on.
+pub fn Screen.resume(mut s: Screen) -> str {
+    if s.lent || !s.suspended { return "" }
+    s.suspended = false
+    draw_stack(mut s)
+}
+
+priv fn is_frozen(s: Screen) -> bool { s.slots.any({ slot => slot.input && !slot.closed }) }
+
+priv fn serial(f: Option<Frame>) -> u64 { if f is .Some(x) { x.serial } else { 0 } }
+priv fn is_blank(f: Option<Frame>) -> bool { if f is .Some(x) { x.text.is_empty() } else { true } }
+
+/// Whether a closing region's last frame is already the whole stack.
+priv fn is_settled(s: Screen, at: u64) -> bool {
+    if serial(s.slots[at].shown) != serial(s.slots[at].latest) || !s.waiting.is_empty() { return false }
+    for i in 0..s.slots.len() {
+        if i == at { continue }
+        if !is_blank(s.slots[i].shown) || serial(s.slots[i].latest) != serial(s.slots[i].shown) { return false }
+    }
+    true
+}
+
+/// Lets every region show the frame it last asked for.
+priv fn catch_up(mut s: Screen) { for slot in mut s.slots { slot.shown = slot.latest.clone() } }
+
+/// Removes regions, and answers their last frames as scrollback keeps them.
+priv fn taken(mut s: Screen, ids: Vec<u64>) -> str {
+    let out = ""
+    for id in ids {
+        let .Some(at) = s.slots.find_index({ slot => slot.id == id }) else { continue }
+        if s.slots[at].latest is .Some(f) {
+            out.push(f.text)
+            if !f.text.is_empty() && !ends_line(f.text) { out.push("\n") }
+        }
+        let _ = s.slots.try_remove(at)
+    }
+    out
+}
+
+/// The frames the terminal shows, each on a row of its own.
+priv fn stack(s: Screen) -> Option<Frame> {
+    if s.lent || s.suspended { return .None }
+    let out: Option<Frame> = .None
+    for slot in s.slots {
+        let .Some(f) = slot.shown else { continue }
+        if f.text.is_empty() { continue }
+        let next = f.clone()
+        if out is .Some(above) {
+            let gap = if ends_line(above.text) { "" } else { "\n" }
+            next = Frame { marked: "${above.marked}$gap${f.marked}", text: "${above.text}$gap${f.text}", serial: 0 }
+        }
+        out = .Some(next)
+    }
+    out
+}
+
+/// Returns the cursor to the stack's first row, and erases to the end of the screen.
+priv fn erase(s: Screen) -> str {
+    let .Some(f) = stack(s) else { return "" }
+    let rows = s.renderer.drawn_rows(f.marked, s.columns)
+    if rows > 0 { "\r\u{1b}[${rows}A\u{1b}[J" } else { "\r\u{1b}[J" }
+}
+
+/// Erases the stack, and returns the cursor to the end of an unfinished row above it.
+priv fn uncover(mut s: Screen) -> str {
+    let out = erase(s)
+    if s.opened is .Some(column) {
+        out.push("\u{1b}[1A\u{1b}[${column + 1}G")
+        s.column = column
+        s.opened = .None
+    }
+    out
+}
+
+priv fn draw_stack(mut s: Screen) -> str {
+    let .Some(f) = stack(s) else { return "" }
+    if s.column == 0 { return f.text.clone() }
+    s.opened = .Some(s.column)
+    s.column = 0
+    "\n${f.text}"
+}
+
+priv fn ends_line(text: str) -> bool { text.ends_with("\n") || (text.contains("\u{1b}") && visible(text).ends_with("\n")) }
+
+/// Where the terminal command that starts at `at` ends, or 0 when none does.
+priv fn command_end(b: [u8], at: u64) -> u64 {
+    if at + 1 >= b.len() { return 0 }
+    let next = b[at + 1]
+    if next == '[' {
+        let i = at + 2
+        while i < b.len() && b[i] >= '0' && b[i] <= '?' { i += 1 }
+        while i < b.len() && b[i] >= ' ' && b[i] <= '/' { i += 1 }
+        return if i < b.len() && b[i] >= '@' && b[i] <= '~' { i + 1 } else { 0 }
+    }
+    if next == ']' || next == 'P' || next == 'X' || next == '^' || next == '_' {
+        for i in at + 2..b.len() {
+            if next == ']' && b[i] == 7 { return i + 1 }
+            if b[i] != 0x1b { continue }
+            if i + 1 < b.len() && b[i + 1] == '\\' { return i + 2 }
+            break
+        }
+    }
+    if (next >= '@' && next <= 'Z') || (next >= '\\' && next <= '_') { at + 2 } else { 0 }
+}
+
+/// The text a terminal shows, without its commands.
+priv fn visible(text: str) -> str {
+    let b: [u8] = text
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < b.len() {
+        let end = if b[i] == 0x1b { command_end(b, i) } else { 0 }
+        if end == 0 {
+            i += 1
+            continue
+        }
+        out.push(text[from..i])
+        i = end
+        from = end
+    }
+    out.push(text[from..text.len()])
+    out
+}

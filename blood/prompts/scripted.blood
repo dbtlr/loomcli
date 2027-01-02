@@ -1,0 +1,94 @@
+/// A keyboard that types a script, so a test can ask an application's questions in memory.
+namespace loom.prompts
+
+/// One thing that happens while a question waits.
+pub enum Step {
+    /// One read, as the terminal sends it.
+    Keys(str)
+    Bytes(Vec<u8>)
+    /// Time passes with nothing typed.
+    Pause
+    Signal(std.sys.Signal)
+}
+
+priv struct Script {
+    steps: Vec<Step>
+    size: Size
+    terminal: bool
+    /// Each change of mode, `true` for raw.
+    modes: Vec<bool>
+    /// What an editor saves, one for each time it opens.
+    saves: Vec<Vec<u8>>
+    ran: Vec<Vec<str>>
+    stops: u64
+}
+
+pub shareable service ScriptControl {
+    fn play(steps: Vec<Step>) -> ()
+    fn resize(size: Size) -> ()
+    fn set_terminal(on: bool) -> ()
+    /// What the editor leaves in its file, the next time it opens.
+    fn save(bytes: [u8]) -> ()
+    fn modes() -> Vec<bool>
+    fn programs() -> Vec<Vec<str>>
+    fn stops() -> u64
+}
+
+/// The terminal a test types at, in place of [[Terminal]]. Provide it with `loom.testing.World`.
+pub layer Scripted = { std.tasks.PoolTasks, Keyboard.Scripted, Stage.Live, Above }
+
+pub layer Keyboard.Scripted: Keyboard, ScriptControl needs { std.sys.Fs } {
+    let state: std.sync.Shared<std.sync.Mutex<Script>> =
+        std.sync.Shared.new_mutex<Script>(Script { steps: [], size: Size { columns: .Some(80), rows: .Some(24) }, terminal: true, modes: [], saves: [], ran: [], stops: 0 })
+    fn is_terminal(fd: i32) -> bool { std.sync.Shared.with_mutex(state) { mut s => s.terminal } }
+    fn size() -> Size { std.sync.Shared.with_mutex(state) { mut s => s.size } }
+    fn open() -> Hold fails { loom.Failure } {
+        std.sync.Shared.with_mutex(state) { mut s => s.modes.push(true) }
+        Hold { fd: .None, mode: std.sys.TtyMode { words: [0; 9] }, poller: [], signals: .None }
+    }
+    fn wait(mut h: Hold, mut into: std.bytes.Bytes, timeout: Option<u64>) -> Arrived fails { loom.Failure } {
+        let next: Option<Step> = std.sync.Shared.with_mutex(state) { mut s =>
+            if timeout == .Some(0) && !s.steps.is_empty() && s.steps[0] is .Pause { Option.None } else { s.steps.try_remove(0) }
+        }
+        let .Some(step) = next else {
+            if timeout.is_some() { return .Nothing }
+            fail loom.Failure.fatal("The script has no keys left.")
+        }
+        match step {
+            .Keys(text) => into.push_str(text)
+            .Bytes(bytes) => into.push_bytes(bytes.view_of())
+            .Pause => return .Nothing
+            .Signal(signal) => return .Signal(signal)
+        }
+        .Read
+    }
+    fn cook(h: Hold) -> () { std.sync.Shared.with_mutex(state) { mut s => s.modes.push(false) } }
+    fn raw(h: Hold) -> () { std.sync.Shared.with_mutex(state) { mut s => s.modes.push(true) } }
+    fn leave(mut h: Hold) -> () { std.sync.Shared.with_mutex(state) { mut s => s.modes.push(false) } }
+    fn stop() -> () { std.sync.Shared.with_mutex(state) { mut s => s.stops += 1 } }
+    fn run(words: Vec<str>) -> std.sys.Exit fails { std.sys.IoError } {
+        let save: Option<Vec<u8>> = std.sync.Shared.with_mutex(state) { mut s =>
+            s.ran.push(words.clone())
+            s.saves.try_remove(0)
+        }
+        if save is .Some(bytes) { std.sys.Fs.write(words[words.len() - 1], bytes.clone())? }
+        .Code { code: 0 }
+    }
+    fn watch(on: bool) -> Watch { Watch { watchers: Vec.new_linear<std.sys.SignalWatcher>(), fds: [] } }
+    fn unwatch(move w: Watch) -> () { provide { std.sys.Signals.Test } { end_watch(move w) } }
+    fn close(move h: Hold) -> std.bytes.Bytes {
+        let Hold { fd, mode, poller, signals } = move h
+        // A scripted hold never opened anything.
+        match move fd { .Some(f) => { let _ = std.os.into_raw(move f) }, .None => () }
+        match move signals { .Some(w) => provide { std.sys.Signals.Test } { unwatch_one(move w) }, .None => () }
+        std.sync.Shared.with_mutex(state) { mut s => s.modes.push(false) }
+        std.bytes.Bytes.new()
+    }
+    fn play(steps: Vec<Step>) -> () { std.sync.Shared.with_mutex(state) { mut s => s.steps = steps.clone() } }
+    fn resize(size: Size) -> () { std.sync.Shared.with_mutex(state) { mut s => s.size = size } }
+    fn set_terminal(on: bool) -> () { std.sync.Shared.with_mutex(state) { mut s => s.terminal = on } }
+    fn save(bytes: [u8]) -> () { std.sync.Shared.with_mutex(state) { mut s => s.saves.push(bytes.to_vec()) } }
+    fn modes() -> Vec<bool> { std.sync.Shared.with_mutex(state) { mut s => s.modes.clone() } }
+    fn programs() -> Vec<Vec<str>> { std.sync.Shared.with_mutex(state) { mut s => s.ran.clone() } }
+    fn stops() -> u64 { std.sync.Shared.with_mutex(state) { mut s => s.stops } }
+}

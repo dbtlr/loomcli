@@ -1,0 +1,141 @@
+/// The questions whose answer is typed on one row: text, a secret, and yes or no.
+namespace loom.prompts
+
+/// A question that takes a line of text. `message` is marked text of one line.
+pub struct Text {
+    pub message: str
+    /// The answer Enter alone takes.
+    pub default: Option<str> = .None
+    pub link: Link = Link {}
+}
+
+/// A question whose answer is never shown, kept or repeated.
+pub struct Secret { pub message: str, pub link: Link = Link {} }
+
+pub struct Confirm { pub message: str, pub default: Option<bool> = .None, pub link: Link = Link {} }
+
+/// A typed question between two keys.
+priv struct Typing { kind: Kind, message: str, hint: str, line: TypedLine = TypedLine {}, issue: str = "" }
+
+/// What a key did.
+priv enum Pressed {
+    /// Nothing that shows.
+    Quiet
+    Changed
+    /// Enter, with what it submits.
+    Submit(str)
+    Cancel
+}
+
+priv fn press(mut t: Typing, key: Key) -> Pressed {
+    let empty = t.line.value.is_empty()
+    if key == .Eof && empty { return .Cancel }
+    if key == .Enter { return .Submit(if empty { t.hint.clone() } else { t.line.value.clone() }) }
+    if t.kind == .Text && empty && !t.hint.is_empty() && (key == .Tab || key == .Right) { t.line.set(t.hint) } else { t.line.edit(key) }
+    // A secret's frame never depends on how much was typed.
+    if t.kind == .Secret { .Quiet } else { .Changed }
+}
+
+priv fn typed_frame(t: Typing) -> TypedFrame {
+    let secret = t.kind == .Secret
+    TypedFrame {
+        kind: t.kind, message: t.message.clone(), issue: t.issue.clone()
+        typed: if secret { "" } else { t.line.value.clone() }, cursor: if secret { 0 } else { t.line.cursor }
+        hint: if t.kind == .Confirm { "[${legend(t.hint)}]" } else { t.hint.clone() }
+    }
+}
+
+priv fn legend(hint: str) -> str { match hint { "yes" => "Y/n", "no" => "y/N", _ => "y/n" } }
+
+/// Asks until `judge` takes an answer. It answers the value and what its line shows.
+priv fn ask_typed<T>(run: Run, kind: Kind, message: str, hint: str, judge: (str) -> Result<(T, str), str>) -> T needs { Terminal } fails { loom.Failure } {
+    let a = begin(run, kind, message)?
+    defer finish(move a)
+    let t = Typing { kind, message: message.clone(), hint: hint.clone() }
+    let row: Option<str> = match kind {
+        .Secret => .None
+        .Confirm => .Some(legend(hint))
+        _ => if hint.is_empty() { .None } else { .Some(hint.clone()) }
+    }
+    if run.redraws { show(mut a, typed_frame(t).render(a.surface.context))? }
+    while true {
+        let raw = ""
+        if run.redraws {
+            match press(mut t, next_key(mut a)?) {
+                .Quiet => continue
+                .Cancel => fail ended_by(mut a, 130)
+                .Submit(text) => raw = text
+                .Changed => {
+                    measure(mut a)
+                    show(mut a, typed_frame(t).render(a.surface.context))?
+                    continue
+                }
+            }
+        } else {
+            say_line(mut a, line_row(st().bold().apply(message), row), true)?
+            raw = read_line(mut a, kind == .Secret)?
+            if raw.is_empty() { raw = hint.clone() }
+        }
+        match move judge(raw) {
+            .Ok((value, shown)) => {
+                if kind == .Secret { discard(a) }
+                answer(mut a, if kind == .Secret { .Hidden } else { .Answer(shown) })?
+                return move value
+            }
+            .Err(issue) => if run.redraws {
+                t.issue = issue
+                show(mut a, typed_frame(t).render(a.surface.context))?
+            } else {
+                say_line(mut a, line_issue(issue), false)?
+            }
+        }
+    }
+    fail ended_by(mut a, 130)
+}
+
+/// Asks for one line of text and reads it as a `T`. The sentence `T` refuses an answer with shows
+/// under the question, which asks again.
+pub fn text<T: loom.Value>(inv: loom.Invocation, q: Text) -> T needs { Terminal } fails { loom.Failure } {
+    let run = look(inv)
+    let linked = resolve(inv, run, .Text, q.message, q.link)?
+    if linked.settled { return accepted<T>(linked.words[linked.words.len() - 1])? }
+    ask_typed<T>(run, .Text, q.message, first_hint(linked, q.default)) { raw => plainly<T>(raw) }?
+}
+
+/// The answer Enter takes: what was supplied, then the question's default, then the input's.
+priv fn first_hint(l: Linked, default: Option<str>) -> str {
+    if l.supplied { return l.words[l.words.len() - 1].clone() }
+    if default is .Some(text) { return text.clone() }
+    if l.declared.is_empty() { "" } else { l.declared[0].clone() }
+}
+
+priv fn plainly<T: loom.Value>(raw: str) -> Result<(T, str), str> {
+    match move judged<T>(raw) { .Ok(v) => .Ok((move v, raw.clone())), .Err(issue) => .Err(issue) }
+}
+
+/// Asks for a secret and reads it as a `T`. Nothing of it reaches the terminal, and a supplied one is
+/// never offered back.
+pub fn secret<T: loom.Value>(inv: loom.Invocation, q: Secret) -> T needs { Terminal } fails { loom.Failure } {
+    let run = look(inv)
+    let linked = resolve(inv, run, .Secret, q.message, q.link)?
+    if linked.settled { return accepted<T>(linked.words[linked.words.len() - 1])? }
+    ask_typed<T>(run, .Secret, q.message, "") { raw => plainly<T>(raw) }?
+}
+
+/// Asks a yes-or-no question, which `y`, `yes`, `n` and `no` answer in any case.
+pub fn confirm(inv: loom.Invocation, q: Confirm) -> bool needs { Terminal } fails { loom.Failure } {
+    let run = look(inv)
+    let linked = resolve(inv, run, .Confirm, q.message, q.link)?
+    if linked.settled { return linked.flag ?? false }
+    let start = if linked.flag.is_some() { linked.flag } else { q.default }
+    let hint = if start is .Some(yes) { if yes { "yes" } else { "no" } } else { "" }
+    ask_typed<bool>(run, .Confirm, q.message, hint) { raw => yes_or_no(raw) }?
+}
+
+priv fn yes_or_no(raw: str) -> Result<(bool, str), str> {
+    match std.text.lower(raw) {
+        "y" | "yes" => .Ok((true, "yes"))
+        "n" | "no" => .Ok((false, "no"))
+        _ => .Err(YES_OR_NO.clone())
+    }
+}

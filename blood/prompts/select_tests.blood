@@ -1,0 +1,184 @@
+/// The questions over a list against what the Rust crate wrote for the same keys.
+namespace loom.prompts
+
+priv fn words(names: [str]) -> Vec<Entry<str>> { [choice(n) for n in names] }
+
+priv fn backends() -> Select<str> {
+    Select {
+        message: "Backend"
+        choices: [
+            choice("sqlite"), Entry.Separator("Hosted"), Entry.Choice(Choice { value: "postgres", label: "PostgreSQL", hint: "needs a server" })
+            Entry.Choice(Choice { value: "neon", label: "Neon", disabled: .Some("needs an account") }), Entry.Separator("")
+            Entry.Choice(Choice { value: "mysql", label: "mysql", hint: "the other one" })
+        ]
+    }
+}
+
+priv fn tags() -> Multiselect<str> {
+    let all = words(["alpha", "beta", "gamma", "delta"])
+    all.push(.Choice(Choice { value: "blocked", label: "blocked", disabled: .Some("") }))
+    Multiselect { message: "Tags", choices: all }
+}
+
+priv fn pick(p: Place, steps: Vec<Step>, q: Select<str>) -> str needs { Bench } {
+    let inv = at(p)
+    ScriptControl.play(steps)
+    recorded(try select<str>(inv, q))
+}
+
+priv fn pick_many(p: Place, steps: Vec<Step>, q: Multiselect<str>) -> str needs { Bench } {
+    let inv = at(p)
+    ScriptControl.play(steps)
+    recorded(match try multiselect<str>(inv, q) { .Ok(all) => .Ok(std.text.join(all, ",")), .Err(f) => .Err(f) })
+}
+
+priv const DOWN: str = "\u{1b}[B"
+priv const UP: str = "\u{1b}[A"
+
+test "a select moves, skips what cannot be taken, and keeps its window on the highlight" {
+    provide { Bench } {
+        let wide = Place { columns: 80 }
+        assert pick(wide, keys([DOWN, DOWN, DOWN, UP, "\r"]), backends()) == golden("select")
+        assert pick(Place { color: true, ..wide.clone() }, keys(["$DOWN\r"]), backends()) == golden("select color")
+        assert pick(wide, keys(["\r"]), Select { default: .Some("mysql"), ..backends() }) == golden("select default")
+        assert pick(wide, keys(["zz\r\u{15}S", "Q\r"]), Select { search: true, ..backends() }) == golden("select search")
+        assert pick(wide, [.Keys("my"), .Keys("\u{1b}"), .Pause, .Keys("\r")], Select { search: true, ..backends() }) == golden("select escape clears")
+        assert pick(wide, keys(["\u{3}"]), backends()) == cancelled("select ctrl-c")
+        let twelve = Select { message: "Pick", choices: words(["c$n" for n in 1..=12]) }
+        assert pick(wide, keys(["\u{1b}[F", UP, "\u{1b}[H", "\u{e}\u{e}\u{e}\u{e}\u{e}\u{e}\u{e}", "\r"]), twelve) == golden("select window")
+    }
+}
+
+test "a multiselect keeps its order, its bounds and what an operator supplied" {
+    provide { Bench } {
+        let wide = Place { columns: 80 }
+        assert pick_many(wide, keys(["\r $DOWN\t$DOWN $DOWN$UP$UP \r"]), Multiselect { min: 1, max: .Some(2), ..tags() }) == golden("multiselect")
+        assert pick_many(Place { color: true, ..wide.clone() }, keys([" $DOWN$DOWN\r"]), Multiselect { max: .Some(1), ..tags() }) == golden("multiselect color")
+        assert pick_many(wide, keys(["\r"]), tags()) == golden("multiselect none")
+        assert pick_many(wide, keys(["\tbe\t\r"]), Multiselect { search: true, ..tags() }) == golden("multiselect search")
+        let inv = at(Place { options: [("tag", "gone"), ("tag", "beta"), ("tag", "blocked"), ("tag", "alpha"), ("tag", "beta")], ..wide.clone() })
+        ScriptControl.play(keys(["\r"]))
+        let many = try multiselect_as<str>(inv, Multiselect { max: .Some(1), ..tags() }, Link { option: "tag" })
+        assert recorded(match many { .Ok(all) => .Ok(std.text.join(all, ",")), .Err(f) => .Err(f) }) == golden("multiselect supplied")
+        let one = at(Place { options: [("pick", "neon")], ..wide })
+        ScriptControl.play(keys(["\r"]))
+        assert recorded(try select_as<str>(one, backends(), Link { option: "pick" })) == golden("select supplied")
+    }
+}
+
+test "a list fits every size of terminal" {
+    let sizes: Vec<(u64, u64)> = [(80, 1), (80, 2), (80, 3), (80, 4), (80, 5), (30, 1), (30, 2), (30, 3), (20, 6), (12, 2), (5, 1), (3, 2), (1, 1)]
+    for (columns, rows) in sizes {
+        provide { Bench } {
+            let p = Place { columns, rows }
+            assert pick(p, keys(["$DOWN\r"]), backends()) == golden("select ${columns}x$rows")
+            assert pick_many(p, keys(["\r $DOWN \r"]), Multiselect { min: 2, ..tags() }) == golden("multiselect ${columns}x$rows")
+            assert pick(p, keys(["z\r\u{3}"]), Select { search: true, ..backends() }) == cancelled("search ${columns}x$rows")
+        }
+    }
+}
+
+priv fn countries(term: str) -> Vec<Entry<str>> {
+    words([c.clone() for c in ["Chile", "China", "Cuba"] if std.text.lower(c).contains(term)])
+}
+
+test "a source answers each search beside the question" {
+    provide { Bench } {
+        let wide = Place { columns: 80 }
+        let inv = at(wide)
+        ScriptControl.play(keys(["h\r"]))
+        assert recorded(try select_from<str>(inv, Search { message: "Country" }) { term => .Ok(countries(term)) }) == golden("source")
+        let supplied = at(Place { options: [("pick", "Cuba")], ..wide.clone() })
+        ScriptControl.play(keys(["\r"]))
+        let found = try select_as_from<str>(supplied, Search { message: "Country" }, Link { option: "pick" }) { term => .Ok([choice(if term.is_empty() { "Chile" } else { term })]) }
+        assert recorded(found) == golden("source supplied")
+        let several = at(Place { options: [("tag", "b"), ("tag", "b"), ("tag", "c")], ..wide.clone() })
+        ScriptControl.play(keys(["\r"]))
+        assert multiselect_as_from<str>(several, SearchMany { message: "Tags" }, Link { option: "tag" }) { term => .Ok([choice(if term.is_empty() { "a" } else { term })]) }? == ["b", "c"]
+        let failing = at(wide)
+        ScriptControl.play(keys(["\r"]))
+        assert recorded(try select_from<str>(failing, Search { message: "Country" }) { _ => .Err(loom.Failure.fatal("Cannot read the countries.")) }) == golden("source fails")
+    }
+}
+
+test "an interrupt ends a search its source is still busy with" {
+    provide { Bench } {
+        let inv = at(Place { columns: 80 })
+        let never = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move never)
+        ScriptControl.play([.Keys("\r"), .Pause, .Keys("\u{3}")])
+        let got = try select_from<str>(inv, Search { message: "Country" }) { _ =>
+            let _ = never.wait_cancel(.None)
+            .Ok([])
+        }
+        assert got is .Err(f) && f.exit == 130
+        assert shown().ends_with("? Country · cancelled\n\u{1b}[?25h\u{1b}[?2004l")
+    }
+}
+
+@derive(std.Eq, std.Show)
+priv enum Region { Text(str), Id(u64), None }
+
+test "a choice holds any value" {
+    provide { Bench } {
+        let inv = at(Place { columns: 80 })
+        ScriptControl.play(keys(["$DOWN\r"]))
+        let q = Select<Region> { message: "Pick", choices: [
+            Entry.Choice(Choice { value: Region.Text("a"), label: "a" }), Entry.Choice(Choice { value: Region.Text("b"), label: "b", disabled: .Some("") }), Entry.Choice(Choice { value: Region.Id(2), label: "Two" })
+        ] }
+        assert select<Region>(inv, q)? == .Id(2)
+    }
+}
+
+test "choices by number, once each, in the order they were typed" {
+    provide { Bench } {
+        let plain = Place { columns: 80, env: [("ACCESSIBLE", "1")] }
+        let list = "  1. sqlite\n  Hosted\n  2. PostgreSQL · needs a server\n  Neon (needs an account)\n\n  3. mysql · the other one\n"
+        assert pick(plain, keys(["4\rneon\r 1 \r"]), backends()) == "0|sqlite|Backend\n${list}Enter a number [1]: 4\n✘ Type a number from 1 to 3.\nEnter a number [1]: neon\n✘ Type a number from 1 to 3.\nEnter a number [1]:  1 \n"
+        let row = "Enter numbers separated by commas: "
+        let four = "Tags\n  1. alpha\n  2. beta\n  3. gamma\n  4. delta\n  blocked (disabled)\n"
+        assert pick_many(plain, keys(["x\r\r1,2,3\r2, 4,2,\r"]), Multiselect { min: 1, max: .Some(2), ..tags() }) == "0|beta,delta|$four${row}x\n✘ Type numbers from 1 to 4, separated by commas.\n$row\n✘ Choose at least 1.\n${row}1,2,3\n✘ Choose at most 2.\n${row}2, 4,2,\n"
+        assert pick_many(plain, keys(["\r"]), Multiselect { default: ["alpha", "gamma"], ..tags() }) == "0|alpha,gamma|${four}Enter numbers separated by commas [1,3]: \n"
+        let inv = at(Place { options: [("pick", "neon")], ..plain })
+        ScriptControl.play(keys(["\r"]))
+        assert recorded(try select_as<str>(inv, backends(), Link { option: "pick" })) == "0|sqlite|Backend\n$list✘ Cannot select \"neon\". Choose from the list.\nEnter a number [1]: \n"
+    }
+}
+
+test "a search by whole terms prints each list once" {
+    provide { Bench } {
+        let plain = Place { columns: 80, env: [("ACCESSIBLE", "1")] }
+        let refine = "Enter a number, or text to search again"
+        let features = Select { message: "Feature", choices: words(["backups", "telemetry", "metrics", "alerts"]), search: true }
+        assert pick(plain, keys(["e\rzzz\rAL\r1\r"]), features) == "0|alerts|Feature\nSearch: e\n  1. telemetry\n  2. metrics\n  3. alerts\n$refine: zzz\n  No matches\n✘ No choice can be selected. Change the search.\nSearch: AL\n  1. alerts\n$refine: 1\n"
+        let found = "Pick\nSearch: \n  1. a\n  2. b\n"
+        let two = Multiselect { message: "Pick", choices: words(["a", "b"]), search: true }
+        assert pick_many(plain, keys(["\r\r"]), two) == "0||$found$refine [none]: \n"
+        assert pick_many(plain, keys(["\r\r"]), Multiselect { default: ["b", "a"], ..two.clone() }) == "0|b,a|$found$refine [b,a]: \n"
+        assert pick_many(plain, keys(["\r\r1\r"]), Multiselect { min: 1, ..two }) == "0|a|$found$refine: \n  1. a\n  2. b\n$refine: 1\n"
+        let inv = at(plain)
+        ScriptControl.play(keys(["\rpost\r1,\r"]))
+        let got = multiselect_from<str>(inv, SearchMany { message: "Backend" }) { term => .Ok([choice(n) for n in ["sqlite", "postgres"] if n.contains(term)]) }?
+        assert got == ["postgres"]
+        assert shown() == "Backend\nSearch: \n  1. sqlite\n  2. postgres\n$refine [none]: post\n  1. postgres\n$refine [none]: 1,\n"
+    }
+}
+
+test "no keys and no size of terminal trap a list" {
+    let typed: Vec<Key> = [.Up, .Down, .Home, .End, .Tab, .Text(" "), .Text("a"), .Text("👍"), .Backspace, .Escape, .Enter, .KillStart, .Left, .Paste("be\u{301}"), .Delete]
+    let seed: u64 = 11
+    for turn in 0..60u64 {
+        let values: Vec<str> = []
+        let all = rows_from(mut values, if turn % 2 == 0 { tags().choices } else { backends().choices })
+        let l = List { message: "日本語の質問", multiple: turn % 3 != 0, search: turn % 5 < 3, sourced: false, min: 1, max: if turn % 4 == 0 { .Some(1) } else { .None }, all: all.clone(), rows: [] }
+        take_rows(mut l, all)
+        for _ in 0..25 {
+            seed = (seed * 48_271) % 2_147_483_647
+            let _ = choose(mut l, typed[seed % typed.len()])
+            let columns = 1 + seed / 64 % 90
+            let c = loom.views.Context { renderer: loom.Screens.plain().err.renderer, columns: .Some(columns) }
+            let marked = list_frame(mut l, .Some(1 + seed / 8192 % 12)).render(c)
+            assert !marked.is_empty() || columns < 4
+        }
+    }
+}

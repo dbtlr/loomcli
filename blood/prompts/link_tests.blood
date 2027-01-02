@@ -1,0 +1,83 @@
+/// When a run cannot ask, and what stands in for the answer.
+namespace loom.prompts
+
+test "a run that cannot ask says so in the reference's words" {
+    provide { Bench } {
+        let unlinked = "1||The question \"Name\" needs an interactive terminal, and this run is not interactive. Run \"ask\" at a terminal.\n"
+        for p in [Place { terminal: false }, Place { env: [("CI", "true")] }, Place { env: [("CI", "1"), ("ACCESSIBLE", "1")] }, Place { options: [("input", "false")] }] {
+            let inv = at(p)
+            assert recorded(try text<str>(inv, Text { message: "Name" })) == unlinked
+        }
+        let hostile = at(Place { terminal: false })
+        assert recorded(try text<str>(hostile, Text { message: "Na\u{1b}[31mme\u{202e}" })) == "1||The question \"Na\\u001b[31mme\\u202e\" needs an interactive terminal, and this run is not interactive. Run \"ask\" at a terminal.\n"
+        let asked = at(Place { env: [("CI", "false")] })
+        ScriptControl.play(keys(["notes\r"]))
+        assert text<str>(asked, Text { message: "Name" })? == "notes"
+    }
+}
+
+test "a supplied input answers where nobody can be asked, and a missing one is reported" {
+    provide { Bench } {
+        let quiet = Place { terminal: false }
+        let inv = at(Place { options: [("pick", "8080"), ("tag", "a"), ("tag", "b"), ("install", "true"), ("file", "notes")], ..quiet.clone() })
+        assert text<Port>(inv, Text { message: "Port", link: Link { option: "pick" } })?.n == 8080
+        assert secret<str>(inv, Secret { message: "Port", link: Link { option: "pick" } })? == "8080"
+        assert confirm(inv, Confirm { message: "Install?", link: Link { option: "install" } })?
+        assert text<str>(inv, Text { message: "File", link: Link { argument: "file" } })? == "notes"
+        assert multiselect_as<str>(inv, Multiselect { message: "Tags", choices: words(["a"]), max: .Some(1) }, Link { option: "tag" })? == ["a", "b"]
+        assert shown().is_empty()
+        let bare = at(quiet)
+        let missing = " is required when input is not interactive. Supply"
+        assert recorded(try text<str>(bare, Text { message: "Port", link: Link { option: "pick" } })) == "2||Option \"--pick\"$missing a value.\n"
+        let many = match try multiselect_as<str>(bare, tags(), Link { option: "tag" }) { .Ok(_) => "", .Err(f) => f.message.clone() }
+        assert many == "Option \"--tag\"$missing at least one value."
+        let flag = match try confirm(bare, Confirm { message: "Install?", link: Link { option: "install" } }) { .Ok(_) => "", .Err(f) => f.message.clone() }
+        assert flag == "Option \"--install\"$missing \"--install\" or \"--no-install\"."
+        assert recorded(try text<str>(bare, Text { message: "File", link: Link { argument: "file" } })) == "2||Argument \"file\" requires a value when input is not interactive. Supply a value for \"file\".\n"
+        let files = match try multiselect_as<str>(bare, tags(), Link { argument: "files" }) { .Ok(_) => "", .Err(f) => f.message.clone() }
+        assert files == "Argument \"files\" requires at least one value when input is not interactive. Supply a value for \"files\"."
+    }
+}
+
+test "at a terminal a supplied input is the answer Enter takes" {
+    provide { Bench } {
+        let inv = at(Place { options: [("pick", "supplied")] })
+        ScriptControl.play(keys(["\r"]))
+        assert text<str>(inv, Text { message: "Name", default: .Some("default"), link: Link { option: "pick" } })? == "supplied"
+        // A secret is not offered back, so Enter alone answers nothing.
+        ScriptControl.play(keys(["\r"]))
+        std.sys.Stdio.Capture.clear_stderr()
+        assert secret<str>(inv, Secret { message: "Token", link: Link { option: "pick" } })? == ""
+        assert !shown().contains("supplied")
+        ScriptControl.play([])
+        assert text<str>(inv, Text { message: "Name", link: Link { option: "pick", skip_if_supplied: true } })? == "supplied"
+    }
+}
+
+test "an option only the host supplies is never asked for" {
+    provide { Bench } {
+        let inv = at(Place {})
+        assert recorded(try text<str>(inv, Text { message: "Profile", link: Link { option: "hidden" } })) == "2||Option \"hidden\" is required. Set \"APP_HIDDEN\" in the environment.\n"
+    }
+}
+
+test "a question its author wrote wrong fails where it is asked" {
+    provide { Bench } {
+        let inv = at(Place {})
+        let said: Vec<str> = []
+        for link in [Link { option: "nowhere" }, Link { option: "input" }, Link { option: "tag" }, Link { argument: "files" }, Link { argument: "nowhere" }] {
+            said.push(match try text<str>(inv, Text { message: "Name", link: link.clone() }) { .Ok(_) => "", .Err(f) => f.message.clone() })
+        }
+        assert said == [
+            "The question \"Name\" links option \"nowhere\", which the root Command does not declare. Link a local option of the routed Command."
+            "The question \"Name\" links global option \"input\". Link a local option of the routed Command."
+            "The question \"Name\" links option \"tag\", which is not a string option that takes one value. Link a string option or argument that takes one value."
+            "The question \"Name\" links argument \"files\", which is not a string argument that takes one value. Link a string option or argument that takes one value."
+            "The question \"Name\" links argument \"nowhere\", which the root Command does not declare. Link an argument of the routed Command."
+        ]
+        assert pick(Place {}, [], Select { message: "Mode", choices: [] }).ends_with("The select question \"Mode\" has no choice that is not disabled. Supply at least one choice that is not disabled.\n")
+        assert pick_many(Place {}, [], Multiselect { message: "Tags", choices: words(["a"]), min: 2, max: .Some(1) }).ends_with("The multiselect question \"Tags\" has min 2 above max 1. Set min at or below max.\n")
+        assert pick_many(Place {}, [], Multiselect { message: "Tags", choices: words(["a"]), min: 2 }).ends_with("The multiselect question \"Tags\" has min 2 and 1 choices that are not disabled. Supply at least min choices that are not disabled.\n")
+        assert recorded(try text<str>(inv, Text { message: "two\nlines" })).ends_with("A question message must be one nonempty line. Supply a one-line message.\n")
+    }
+}

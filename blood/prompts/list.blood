@@ -1,0 +1,210 @@
+/// A list question between two keys: its choices, the highlight, what is selected and what was typed
+/// to search. It knows a value only by a number, so it holds no value and asks for none.
+namespace loom.prompts
+
+priv struct Item { value: u64, row: ChoiceRow }
+
+priv enum ItemRow { Choice(Item), Separator(str) }
+
+priv struct List {
+    message: str
+    multiple: bool
+    /// Whether typing searches, and whether a source answers each search.
+    search: bool
+    sourced: bool
+    min: u64
+    max: Option<u64>
+    /// Every choice of a list its author wrote.
+    all: Vec<ItemRow>
+    rows: Vec<ItemRow>
+    highlighted: Option<u64> = .None
+    start: u64 = 0
+    issue: str = ""
+    selection: Vec<Item> = []
+    line: TypedLine = TypedLine {}
+    /// Whether the rows answer an older search than the one typed.
+    loading: bool = false
+}
+
+priv enum Chosen {
+    Changed
+    Submit(Vec<Item>)
+    Cancel
+}
+
+priv fn item_at(rows: Vec<ItemRow>, i: u64) -> Option<Item> {
+    if i >= rows.len() { return .None }
+    match rows[i] { .Choice(item) => .Some(item.clone()), .Separator(_) => .None }
+}
+
+/// Where the choices that can be taken are.
+priv fn selectable(rows: Vec<ItemRow>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..rows.len() { if item_at(rows, i) is .Some(item) { if !item.row.disabled { out.push(i) } } }
+    out
+}
+
+/// Takes new rows, with the highlight on the first choice.
+priv fn take_rows(mut l: List, rows: Vec<ItemRow>) {
+    l.rows = rows.clone()
+    let free = selectable(rows)
+    l.highlighted = if free.is_empty() { .None } else { .Some(free[0]) }
+    l.start = 0
+}
+
+/// The choice Enter or a toggle acts on.
+priv fn current(l: List) -> Option<Item> {
+    let .Some(at) = l.highlighted else { return .None }
+    let .Some(item) = item_at(l.rows, at) else { return .None }
+    if item.row.disabled { .None } else { .Some(item.clone()) }
+}
+
+priv fn is_toggle(l: List, key: Key) -> bool { l.multiple && (key == .Tab || (!l.search && key == .Text(" "))) }
+
+priv fn is_move(l: List, key: Key) -> bool {
+    key == .Up || key == .Down || key == .Previous || key == .Next || (!l.search && (key == .Home || key == .End))
+}
+
+/// Whether a key acts on a row, so it has to wait for the rows the search asked for.
+priv fn needs_rows(l: List, key: Key) -> bool { key == .Enter || is_toggle(l, key) || is_move(l, key) }
+
+priv fn choose(mut l: List, key: Key) -> Chosen {
+    if key == .Eof && l.line.value.is_empty() { return .Cancel }
+    if key == .Enter { return submit(mut l) }
+    if is_move(l, key) {
+        move_highlight(mut l, key)
+    } else if is_toggle(l, key) {
+        toggle(mut l)
+    } else if l.search {
+        let before = l.line.value.clone()
+        if key == .Escape { l.line = TypedLine {} } else { l.line.edit(key) }
+        if l.line.value != before {
+            l.issue = ""
+            if l.sourced { l.loading = true } else { take_rows(mut l, matching(l.all, l.line.value)) }
+        }
+    }
+    .Changed
+}
+
+priv fn submit(mut l: List) -> Chosen {
+    if l.multiple {
+        if l.selection.len() < l.min {
+            l.issue = choose_at_least(l.min)
+            return .Changed
+        }
+        return .Submit(l.selection.clone())
+    }
+    if current(l) is .Some(item) { return .Submit([item.clone()]) }
+    l.issue = NO_SELECTABLE_CHOICE.clone()
+    .Changed
+}
+
+priv fn move_highlight(mut l: List, key: Key) {
+    let free = selectable(l.rows)
+    if free.is_empty() {
+        l.highlighted = .None
+        return
+    }
+    let last = free.len() - 1
+    let at = free.find_index({ i => l.highlighted == .Some(i) })
+    let next = match key {
+        .Home => 0
+        .End => last
+        .Up | .Previous => if at is .Some(i) { less(i, 1) } else { 0 }
+        _ => if at is .Some(i) { std.num.min(i + 1, last) } else { 0 }
+    }
+    l.highlighted = .Some(free[next])
+}
+
+priv fn toggle(mut l: List) {
+    let .Some(item) = current(l) else { return }
+    if l.selection.find_index({ s => s.value == item.value }) is .Some(i) {
+        let _ = l.selection.try_remove(i)
+        l.issue = ""
+    } else if l.max.is_none() || l.selection.len() < (l.max ?? 0) {
+        l.selection.push(item.clone())
+        l.issue = ""
+    }
+}
+
+/// The choices whose label holds the term in any case. A search shows no separators.
+priv fn matching(rows: Vec<ItemRow>, term: str) -> Vec<ItemRow> {
+    if term.is_empty() { return rows.clone() }
+    let wanted = std.text.lower(term)
+    let out: Vec<ItemRow> = []
+    for i in 0..rows.len() {
+        if item_at(rows, i) is .Some(item) { if std.text.lower(item.row.label).contains(wanted) { out.push(.Choice(item.clone())) } }
+    }
+    out
+}
+
+/// The most rows of a list shown at once.
+priv const WINDOW_ROWS: u64 = 7
+
+priv fn row_frame(row: ItemRow, l: List) -> ListRow {
+    match row {
+        .Separator(text) => .Separator(text.clone())
+        .Choice(item) => .Choice(ChoiceRow { selected: l.multiple && l.selection.any({ s => s.value == item.value }), ..item.row.clone() })
+    }
+}
+
+/// The frame as it is now. It moves the window so the highlight stays in it.
+priv fn list_frame(mut l: List, height: Option<u64>) -> ListFrame {
+    let free = selectable(l.rows)
+    let count = if height is .Some(h) { std.num.clamp(less(h, 4), 1, WINDOW_ROWS) } else { WINDOW_ROWS }
+    let length = l.rows.len()
+    l.start = std.num.min(l.start, less(length, count))
+    if l.highlighted is .Some(at) {
+        if !free.is_empty() && at == free[0] { l.start = 0 }
+        if !free.is_empty() && at == free[free.len() - 1] { l.start = less(length, count) }
+        l.start = std.num.min(l.start, at)
+        if at >= l.start + count { l.start = at + 1 - count }
+    } else {
+        l.start = 0
+    }
+    let end = std.num.min(l.start + count, length)
+    ListFrame {
+        multiple: l.multiple, message: l.message.clone(), rows: [row_frame(l.rows[i], l) for i in l.start..end]
+        highlighted: if l.highlighted is .Some(at) { .Some(at - l.start) } else { .None }
+        above: l.start, below: length - end, count: l.selection.len(), max: l.max, height
+        term: if l.search { .Some(l.line.value.clone()) } else { .None }, cursor: l.line.cursor
+        loading: l.loading, issue: l.issue.clone()
+    }
+}
+
+/// What a question says of supplied values it cannot select.
+priv fn prefill_issue(missing: Vec<str>, limited: Vec<str>, max: Option<u64>) -> str {
+    let out: Vec<str> = []
+    if !missing.is_empty() { out.push(unselectable(missing)) }
+    if !limited.is_empty() { out.push(over_limit(limited, max ?? 0)) }
+    std.text.join(out, " ")
+}
+
+// ── Numbers ─────────────────────────────────────────────────────────────────────────────────
+
+/// The numbers a comma-separated answer lists, or `.None` when it is not one.
+priv fn numbers_in(text: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for part in text.split(",") {
+        let digits = std.text.trim(part.replace("\u{feff}", " "))
+        if digits.is_empty() { continue }
+        for i in 0..digits.len() { if !std.text.is_ascii_digit(digits.byte(i)) { return .None } }
+        out.push(std.num.parse_u64(digits) ?? std.u64.MAX)
+    }
+    .Some(out)
+}
+
+/// The choices some numbers name, each once and in the order they were typed.
+priv fn numbered(items: Vec<Item>, numbers: Vec<u64>, l: List) -> Result<Vec<Item>, str> {
+    let highest = items.len()
+    let out: Vec<Item> = []
+    if !l.multiple && numbers.len() != 1 { return .Err(type_one_number(highest)) }
+    for i in 0..numbers.len() {
+        let n = numbers[i]
+        if n == 0 || n > highest { return .Err(if l.multiple { type_numbers(highest) } else { type_one_number(highest) }) }
+        if !numbers.slice(0, i).contains(n) { out.push(items[n - 1].clone()) }
+    }
+    if l.multiple && out.len() < l.min { return .Err(choose_at_least(l.min)) }
+    if l.multiple && l.max is .Some(most) { if out.len() > most { return .Err(choose_at_most(most)) } }
+    .Ok(out)
+}

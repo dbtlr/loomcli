@@ -1,0 +1,9 @@
+/// `loom.prompts.pty`: a program that asks at a real terminal. `check.sh` beside it drives it.
+Package {
+    name: "loom.prompts.pty"
+    entry: "loom.prompts.pty.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.prompts", caps: [] }
+    ]
+}

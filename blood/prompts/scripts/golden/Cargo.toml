@@ -1,0 +1,19 @@
+# Records what the Rust prompts write, as the table `golden_tests.blood` reads. Run `record.sh` here
+# after a change to the Rust crate. Its own workspace, so the Rust one does not see it.
+[package]
+name = "golden"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "golden"
+path = "main.rs"
+
+[dependencies]
+loomcli-core = { path = "../../../../rust/crates/loomcli-core" }
+loomcli-prompts = { path = "../../../../rust/crates/loomcli-prompts" }
+loomcli-testing = { path = "../../../../rust/crates/loomcli-testing" }
+tokio = { version = "1", features = ["rt", "time", "test-util", "sync"] }

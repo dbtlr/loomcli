@@ -1,0 +1,53 @@
+/// The bytes that move a terminal from one stack of regions to the next.
+namespace loom.prompts
+
+priv fn screen() -> Screen { Screen.new(loom.Screens.plain().err.renderer, .Some(40)) }
+
+test "a frame replaces the one before it, and text lands above" {
+    let s = screen()
+    let a = s.open(false)
+    assert s.draw(a, "one") == "one"
+    assert s.draw(a, "two\nrows") == "\r\u{1b}[Jtwo\nrows"
+    assert s.draw(a, "three") == "\r\u{1b}[1A\u{1b}[Jthree"
+    assert s.above("line\n") == "\r\u{1b}[Jline\nthree"
+    let b = s.open(false)
+    assert s.draw(b, "second") == "\r\u{1b}[Jthree\nsecond"
+    assert s.close(a) == "\r\u{1b}[1A\u{1b}[Jthree\nsecond"
+    assert s.close(b) == "\n"
+}
+
+test "a stack below an unfinished row returns to it" {
+    let s = screen()
+    assert s.above("partial") == "partial"
+    let a = s.open(false)
+    assert s.draw(a, "frame") == "\nframe"
+    assert s.above(" more\n") == "\r\u{1b}[J\u{1b}[1A\u{1b}[8G more\nframe"
+}
+
+test "a question holds the regions around it still" {
+    let s = screen()
+    let a = s.open(false)
+    let b = s.open(false)
+    let _ = s.draw(a, "tick 0")
+    let _ = s.draw(b, "closing")
+    let q = s.open(true)
+    let _ = s.draw(q, "question")
+    assert s.draw(a, "tick 1") == "" && s.close(b) == ""
+    let _ = s.draw(q, "answered")
+    assert s.close(q) == "\r\u{1b}[2A\u{1b}[Jclosing\nanswered\ntick 1"
+}
+
+test "another program and a stop each leave the stack to be drawn again" {
+    let s = screen()
+    let a = s.open(false)
+    let _ = s.draw(a, "before")
+    assert s.lend() == "\n" && s.draw(a, "after") == "" && s.suspend() == ""
+    assert s.reclaim() == "\nafter"
+    assert s.suspend() == "\r\u{1b}[J" && s.suspend() == ""
+    assert s.resume() == "after" && s.resume() == ""
+}
+
+test "what a terminal shows leaves out its commands" {
+    assert visible("\u{1b}[1Aup") == "up" && visible("a\u{1b}Mb") == "ab" && visible("\u{1b}[?25h") == ""
+    assert visible("\u{1b}]8;;https://x\u{7}docs\u{1b}]8;;\u{1b}\\") == "docs" && visible("tail\u{1b}") == "tail\u{1b}"
+}
