@@ -1,0 +1,57 @@
+namespace loom.markdown.roff
+
+fn page(source: str, preceded: bool = false) -> str { std.text.join(details(source, preceded), "\n") }
+
+test "blocks print the reference's requests" {
+    let source = "First line\nsecond line.\n\n# Title *now*\nAfter.\n\n## Sub\n- one\n\n  more\n- # Head\n- ```\n  x\n  ```\n\n> quoted\n> # in bold\n\n---\n\n007. seven\n8) eight"
+    let expected = "First line\nsecond line.\n.SS \"Title now\"\nAfter.\n.SS \"Sub\"\n.IP \\(bu 2\none\n.PP\n.RS 2\nmore\n.RE\n.IP \\(bu 2\n\\fBHead\\fR\n.IP \\(bu 2\n.RS 2\n.RS 4\n.nf\nx\n.fi\n.RE\n.RE\n.PP\n.RS 4\nquoted\n.PP\n\\fBin bold\\fR\n.RE\n.PP\n\\-\\-\\-\n.IP 7. 3\nseven\n.IP 8) 3\neight"
+    assert page(source) == expected
+    assert page(source, true) == ".PP\n$expected"
+}
+
+test "details follow a paragraph that already opens the section after a break" {
+    assert page("Still works.", true) == ".PP\nStill works."
+}
+
+test "fonts combine, and a link prints its destination once" {
+    assert page("*em* **strong** **_both_** `code` *`x`* ***three***\n[text](url) [url](url) [ ](url) ![image](i.png) <https://a>\n.lead")
+        == "\\fIem\\fR \\fBstrong\\fR \\f(BIboth\\fR \\fBcode\\fR \\f(BIx\\fR ***three***\ntext <url> url url image <i.png> https://a\n\\&.lead"
+}
+
+test "table rows fill with the paragraph around them" {
+    assert page("intro\n| a | b |\n| c | d |\nafter\n\n| e |\n\n- item\n  | f |")
+        == "intro\n| a | b |\n| c | d |\nafter\n.PP\n| e |\n.IP \\(bu 2\nitem\n| f |"
+}
+
+test "code keeps its inner empty lines, and code with no line prints nothing" {
+    assert page("```\n\n.TH x\n\na\tb  \n\n```\n```\n\n```\n> ```\n> ```\nend")
+        == ".RS 4\n.nf\n\\&.TH x\n\\&\na\tb\n.fi\n.RE\n.PP\nend"
+    assert page("#\n\n- \n\n>") == ".IP \\(bu 2"
+}
+
+test "hostile text is ASCII and opens no request" {
+    assert page(".lead 'q' \"dq\" `bt ^c ~t \\b \\fB a-b \u{1b} café — 中\n\n# .lead 'q' \"dq\" `bt\n\n```\n.lead `bt` \u{1b}\na\tb\n```")
+        == "\\&.lead \\(aqq\\(aq \\(dqdq\\(dq \\(gabt \\(hac \\(tit \\eb \\efB a\\-b \\eu001b caf\\[u00E9] \\[u2014] \\[u4E2D]\n.SS \".lead \\(aqq\\(aq \\(dqdq\\(dq \\(gabt\"\n.RS 4\n.nf\n\\&.lead \\(gabt\\(ga \\eu001b\na\tb\n.fi\n.RE"
+}
+
+test "epilogs follow one another in one section" {
+    assert notes(["One.", "# Two", "Three.", "- four"]) == ["One.", ".SS \"Two\"", "Three.", ".IP \\(bu 2", "four"]
+    assert notes(["One.", "Two."]) == ["One.", ".PP", "Two."]
+}
+
+test "the writer escapes arguments, tabs and unbreakable spaces" {
+    assert request("TH", ["NOTES", "1", ""]) == ".TH \"NOTES\" \"1\" \"\""
+    assert request("SH", ["a \"b\""]) == ".SH \"a \\(dqb\\(dq\""
+    assert escape("a\tb\u{10400}") == "a b\\[u10400]" && escape("a\tb", .NoFill) == "a\tb"
+    assert escape("\u{85}\u{2028}\0") == "\\eu0085\\eu2028\\eu0000"
+    assert escape_unbroken("a b") == "a\\ b"
+    assert in_font("", .Bold) == "" && in_font("x", .BoldItalic) == "\\f(BIx\\fR"
+}
+
+test "runs in one font join" {
+    let runs = [
+        Run { text: "a", font: .Bold }, Run { text: "", font: .Italic }, Run { text: "b", font: .Bold }
+        Run { text: "c", font: .Regular },
+    ]
+    assert write_runs(runs) == "\\fBab\\fRc"
+}
