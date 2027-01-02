@@ -1,4 +1,4 @@
-/// One startup file under two paths, and a folder whose path no startup line can hold.
+/// One startup file under two paths.
 namespace loom.completion
 
 test "a startup file reached by two paths keeps its one line" {
@@ -22,18 +22,5 @@ test "a startup file reached by two paths keeps its one line" {
         assert text_at("$home/dot/.zshrc") == "set -o vi\n${startup_line(.Zsh, "kit", "$home/data/kit/completion/zsh/_loom_kit")}\n"
         let _ = said("completion uninstall zsh")
         assert text_at("$home/dot/.zshrc") == "set -o vi\n"
-    }
-}
-
-test "a folder whose path holds a line break is refused before anything is written" {
-    provide { Memory, Live(kit()), Plugin } {
-        at_home("/home/me")
-        put("/home/me/.bashrc", "set -o vi\n")?
-        for broken in ["/home/me/da\nta", "/home/me/da\rta"] {
-            std.sys.Env.Test.set("XDG_DATA_HOME", broken)
-            let refused = said("completion install bash")
-            assert refused.starts_with("1 The path ") && refused.ends_with(" holds a line break, so kit cannot write the startup line that loads it. Use a folder without one.\n")
-            assert text_at("/home/me/.bashrc") == "set -o vi\n" && !std.sys.Fs.exists("$RECORDS/completion.bash.json")?
-        }
     }
 }

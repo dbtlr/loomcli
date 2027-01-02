@@ -18,6 +18,5 @@ test "two changes to one file under two paths both land" {
         assert text_at("$root/dot/rc").contains("new\n")
         let _ = undone(r, Uninstall {})?
         assert !text_at("$root/dot/rc").contains("new")
-        assert (try r.install(Install { lines: [Line { path: "$root/rc", line: "a\nb" }] })) is .Err(.Defect { .. })
     }
 }

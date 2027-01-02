@@ -15,9 +15,6 @@ priv fn scripts_in_the_way(name: str, verb: str, shell: str) -> str {
 priv fn startup_not_a_file(name: str, startup: str) -> str {
     "${path_of(startup)} is not a file, so ${named(name)} cannot add its startup line. Remove it, then run ${named(name)} completion install again."
 }
-priv fn script_breaks_line(name: str, script: str) -> str {
-    "The path ${path_of(script)} holds a line break, so ${named(name)} cannot write the startup line that loads it. Use a folder without one."
-}
 priv fn not_on_windows(name: str, printer: str) -> str {
     let n = named(name)
     "$n completion installs bash, zsh, fish, pwsh, and nu completion on Linux and macOS. Print the script with $n completion $printer and load it yourself."

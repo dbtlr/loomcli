@@ -243,7 +243,7 @@ test "a default may nest without limit" {
     for _ in 0..1000 { text.push("$${A:-") }
     text.push("x")
     for _ in 0..1000 { text.push("}") }
-    assert expand(text, .Unquoted, 1_000_000) { _ => .None } == .Some("x")
+    assert expand(text, .Unquoted) { _ => .None } == "x"
 }
 
 test "no dotenv text traps" (seed: u64, mut t: std.Tape) {

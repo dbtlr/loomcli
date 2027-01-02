@@ -83,7 +83,6 @@ priv fn plan_lines(request: Install, recorded: Vec<Line>, mut refused: Vec<Refus
     let out: Vec<LineAction> = []
     let there: Vec<Line> = []
     for listed in request.lines {
-        if !is_line_text(listed.line) { fail .Defect { sentence: "A startup line has to be one line of text." } }
         there.push(Line { path: real_path(listed.path)?, line: listed.line.clone() })
         let prior: Option<str> = .None
         for r in recorded { if r.path == listed.path { prior = .Some(r.line.clone()) } }
