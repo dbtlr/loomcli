@@ -51,13 +51,14 @@ pub fn content(mut c: loom.CommandNode, f: Facts, amount: str) {
     let needed: loom.Need = if amount == "one" { .Required } else { .Optional }
     let most: Option<u64> = if a.max >= 0 { .Some(a.max.to_u64()) } else { .None }
     let least: Option<u64> = if a.min >= 0 { .Some(a.min.to_u64()) } else { .None }
+    let schema: Option<std.json.Value> = try std.json.Value.parse(r#"{"minLength":1,"type":"string"}"#)
     if a.positional {
         c.arguments.push(loom.ArgumentNode {
             name: f.name.clone(), description: f.doc.clone(), need: needed, variadic: several
-            content: true, stdin: a.stdin, min: least, max: most
+            content: true, stdin: a.stdin, min: least, max: most, schema
         })
     } else {
-        c.options.push(loom.OptionNode { need: needed, multiple: several, min: least, max: most, ..option(f, .Content { stdin: a.stdin }) })
+        c.options.push(loom.OptionNode { need: needed, multiple: several, min: least, max: most, schema, ..option(f, .Content { stdin: a.stdin }) })
     }
 }
 
@@ -170,7 +171,18 @@ pub fn read_contents(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) ->
         let place = if p.at is .Some(n) { " at $n" } else { "" }
         issues.all.push(loom.Issue { message: p.message.clone(), subject: "${called(inv, f)}$place" })
     }
-    [loom.Content.of_word(w) for w in words_of(inv, f)]
+    let words = words_of(inv, f)
+    if words.len() == 0 && problems.len() == 0 && f.attrs.min > 0 { no_sources(inv, f, f.attrs.min.to_u64(), mut issues) }
+    [loom.Content.of_word(w) for w in words]
+}
+
+/// Reports an input nobody named a source for.
+priv fn no_sources(inv: loom.Invocation, f: Facts, least: u64, mut issues: loom.Issues) {
+    if !f.attrs.positional && inv.option(inv.reader, f.name) is .Some(o) && !o.cli {
+        missing(inv, f, mut issues)
+        return
+    }
+    issues.all.push(loom.Issue { message: loom.too_few_sources(least), subject: called(inv, f) })
 }
 
 pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
@@ -179,8 +191,9 @@ pub fn read_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> 
 }
 
 pub fn need_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<loom.Content> {
+    let before = issues.all.len()
     let found = read_content(inv, f, mut issues)
-    if found.is_none() { missing(inv, f, mut issues) }
+    if found.is_none() && issues.all.len() == before { no_sources(inv, f, 1, mut issues) }
     found
 }
 

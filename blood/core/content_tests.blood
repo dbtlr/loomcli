@@ -61,7 +61,7 @@ test "a source that cannot be read says which one and why" {
         assert code == 2 && said == "app: Argument \"files\" at 1: Expected a readable file that exists.\n"
         assert run("files -").1 == "app: Argument \"file\": This input accepts file paths only. Use ./- for a file named -.\n"
         std.sys.Stdio.Capture.set_tty(true)
-        assert run("one").1 == "app: Option \"--file\" is required. Supply a value.\n"
+        assert run("one").1 == "app: Option \"--file\": Expected at least 1 readable source.\n"
         assert run("one -f -").1 == "app: Option \"--file\": Expected piped or redirected stdin.\n"
     }
 }

@@ -63,11 +63,13 @@ test "a sentence about a call by name uses names, and says who can supply a valu
 test "a call by name has no stdin, whatever the host's own holds" {
     provide { World } {
         std.sys.Stdio.Capture.feed_text("the host's own")
-        for options in ["{}", "{\"file\":\"-\"}"] {
-            let r = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null })
-            assert r.exit == 2 && r.out == ""
-        }
+        assert read_by_name("{}") == "app: Option \"file\": Expected at least 1 readable source.\n"
+        assert read_by_name("{\"file\":\"-\"}") == "app: Option \"file\": Expected piped or redirected stdin.\n"
     }
+}
+
+fn read_by_name(options: str) -> str needs { loom.App, loom.Host } {
+    loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null }).err
 }
 
 test "a call's log lines stay in the call, or follow the run around it" {
