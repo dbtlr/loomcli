@@ -28,9 +28,10 @@ pub struct CommandAttrs {
     /// The words an option reads when nothing supplies it.
     pub default: str = ""
     /// On a `loom.Content` field: whether piped input is a source, and how many sources it takes.
+    /// A negative number states no limit.
     pub stdin: bool = false
-    pub min: i64 = 0
-    pub max: i64 = 0
+    pub min: i64 = -1
+    pub max: i64 = -1
     /// On a `u64` field: how many times the option was given.
     pub count: bool = false
     /// On a `bool` field: `both` adds `--no-name`, and `negative` takes that spelling alone.

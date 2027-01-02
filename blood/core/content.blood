@@ -44,7 +44,7 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio 
         if !a.content { continue }
         let words: Vec<Vec<u8>> = []
         for b in inv.parsed.arguments { if b.name == a.name { words = b.words.clone() } }
-        let least = if a.need == .Required { std.num.max(a.min, 1) } else { a.min }
+        let least = if a.need == .Required { std.num.max(a.min ?? 0, 1) } else { a.min ?? 0 }
         let problems = sources(mut words, Wanted { stdin: a.stdin, several: a.variadic, min: least, max: a.max })
         let bound = Bound { name: a.name.clone(), words, problems }
         let kept: Vec<Bound> = [b.clone() for b in inv.parsed.arguments if b.name != a.name]
@@ -62,7 +62,7 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio 
             at = .Some(i)
             for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
         }
-        let least = if o.need == .Required { std.num.max(o.min, 1) } else { o.min }
+        let least = if o.need == .Required { std.num.max(o.min ?? 0, 1) } else { o.min ?? 0 }
         let problems = sources(mut words, Wanted { stdin, several: o.multiple, min: least, max: o.max })
         if words.len() == 0 && problems.len() == 0 { continue }
         let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]

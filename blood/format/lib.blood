@@ -71,7 +71,7 @@ priv fn format_option(names: Vec<str>, about: str, short: str, hidden: bool) -> 
     let schema: Option<std.json.Value> = try std.json.Value.parse("{\"type\":\"string\",\"enum\":${std.json.encode<Vec<str>>(names)}}")
     loom.OptionNode {
         name: "format", declared: "format", plugin: IDENTITY.clone(), kind: .Text { words: 1 }
-        description: about.clone(), short: short.clone(), control: true, hidden, validated: true, schema
+        description: about.clone(), short: short.clone(), control: true, hidden, validated: true, schema: loom.with_dialect(schema)
     }
 }
 
@@ -80,7 +80,7 @@ priv fn fields_option(hidden: bool) -> loom.OptionNode {
     loom.OptionNode {
         name: "fields", declared: "fields", plugin: IDENTITY.clone(), kind: .Text { words: 1 }, multiple: true
         description: "Select top-level fields of json and jsonl output, as a comma list."
-        control: true, hidden, validated: true, schema
+        control: true, hidden, validated: true, schema: loom.with_dialect(schema)
     }
 }
 

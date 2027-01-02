@@ -51,8 +51,8 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
     let polarity = std.meta.attr_str(attrs, "polarity", "")?
     if !(polarity.is_empty() || polarity == "both" || polarity == "negative") { fail refuse(name, "`polarity` is `both` or `negative`") }
     let stdin = std.meta.attr_bool(attrs, "stdin")?
-    let least = std.meta.attr_int(attrs, "min", 0)?
-    let most = std.meta.attr_int(attrs, "max", 0)?
+    let least = std.meta.attr_int(attrs, "min", -1)?
+    let most = std.meta.attr_int(attrs, "max", -1)?
     let min = std.meta.push_expr(mut b, .LitI64 { value: least })
     let max = std.meta.push_expr(mut b, .LitI64 { value: most })
     quote {

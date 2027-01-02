@@ -47,8 +47,8 @@ pub struct OptionNode {
     pub need: Need = .Optional
     pub multiple: bool = false
     pub last_wins: bool = false
-    /// How many sources a content option takes.
-    pub min: u64 = 0
+    /// How many sources a content option takes. `.None` states no limit.
+    pub min: Option<u64> = .None
     pub max: Option<u64> = .None
     pub default: Option<std.json.Value> = .None
     pub implied: Option<str> = .None
@@ -77,7 +77,7 @@ pub struct ArgumentNode {
     /// Whether the argument reads the contents its words name.
     pub content: bool = false
     pub stdin: bool = false
-    pub min: u64 = 0
+    pub min: Option<u64> = .None
     pub max: Option<u64> = .None
     pub default: Option<std.json.Value> = .None
     /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
@@ -129,6 +129,9 @@ pub struct ResultNode {
     pub piped: str
 }
 
+/// What a Command reads from stdin, apart from any input that can name it.
+pub struct StdinNode { pub description: str = "", pub required: bool = false }
+
 pub struct CommandNode {
     /// Its canonical name; empty for the root.
     pub name: str
@@ -144,11 +147,16 @@ pub struct CommandNode {
     /// Whether it runs. A Command without an action only holds its children.
     pub action: bool = false
     pub passthrough: bool = false
+    pub passthrough_description: str = ""
+    pub stdin: Option<StdinNode> = .None
     pub needs_terminal: bool = false
     pub extensions: Vec<Extension> = []
     pub plugin: str = ""
     pub children: Vec<CommandNode> = []
 }
+
+/// The configuration file an application reads, and its JSON Schema when that is known.
+pub struct ConfigurationNode { pub schema: Option<std.json.Value> = .None }
 
 pub struct Graph {
     pub name: str
@@ -156,6 +164,8 @@ pub struct Graph {
     pub root: CommandNode
     /// The options every Command accepts, the application's own first.
     pub globals: Vec<OptionNode> = []
+    /// Set by the plugin that reads a configuration file.
+    pub configuration: Option<ConfigurationNode> = .None
     /// What the semantic tokens of marked text show as. One theme applies; a later one adds to it.
     pub theme: loom.style.Theme = loom.style.Theme.new()
     pub rendering: loom.style.Policy = .{}
@@ -227,4 +237,19 @@ priv fn command_at(c: CommandNode, path: [str]) -> Option<view CommandNode> {
         if c.children[i].name == path[0] { return command_at(c.children[i], path[1..path.len()]) }
     }
     .None
+}
+
+/// The JSON Schema dialect every published schema names.
+pub const DIALECT: str = "https://json-schema.org/draft/2020-12/schema"
+
+/// A schema as the graph publishes it, which names its dialect first.
+pub fn with_dialect(schema: Option<std.json.Value>) -> Option<std.json.Value> {
+    let .Some(given) = schema else { return .None }
+    let .Object { keys, values } = given else { return .Some(given.clone()) }
+    let out = std.json.object()
+    out.push("$$schema", .Str(DIALECT.clone()))
+    for i in 0..std.buf.len(keys) {
+        if std.buf.get(keys, i) != "$$schema" { out.push(std.buf.get(keys, i), std.buf.get(values, i)) }
+    }
+    .Some(std.json.ObjectBuilder.finish(move out))
 }

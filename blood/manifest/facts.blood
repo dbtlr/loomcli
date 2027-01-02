@@ -1,0 +1,111 @@
+/// What a Command tells an agent beyond its declaration. The author and any plugin attach these,
+/// and the manifest lists every one in the order it was attached.
+namespace loom.manifest
+
+/// The identity of a [[Facts]] value among a Command's extensions.
+pub const COMMAND: str = "@loomcli/plugins/manifest/command"
+
+/// One invocation. `command` holds the words after the application's name.
+@derive(std.Json)
+pub struct Example { pub command: str, @std.Json(omit_empty) pub note: Option<str> = .None }
+
+/// A failure a Command can raise. One code has one exit code and one meaning in an application.
+@derive(std.Json, std.Eq)
+pub struct DeclaredFailure { pub code: str, pub exitCode: u64, pub meaning: str }
+
+@derive(std.Json)
+pub struct Facts {
+    /// Markdown.
+    @std.Json(omit_empty) pub details: Option<str> = .None
+    @std.Json(omit_empty) pub examples: Vec<Example> = []
+    @std.Json(omit_empty) pub failures: Vec<DeclaredFailure> = []
+}
+
+/// Facts as a value to push onto a Command's `extensions`. A Command may hold several.
+pub fn extension(facts: Facts) -> loom.Extension {
+    loom.Extension { identity: COMMAND.clone(), value: std.json.Value.parse(std.json.encode<Facts>(facts)) ?? .Null }
+}
+
+/// Every value attached to a Command. A wrong one is its author's mistake, and fails the manifest.
+pub fn facts_of(c: loom.CommandNode) -> Vec<Facts> fails { loom.Failure } {
+    let out: Vec<Facts> = []
+    for e in c.extensions {
+        if e.identity != COMMAND { continue }
+        let facts = std.json.decode<Facts>(std.json.encode<std.json.Value>(e.value)) catch {
+            std.json.Bad { .. } => fail defect("The value of \"$COMMAND\" on ${subject(c)} is not manifest facts. Build it with loom.manifest.extension.")
+        }
+        if fault_of(facts) is .Some(why) { fail defect("The manifest facts on ${subject(c)} cannot be listed. $why") }
+        out.push(move facts)
+    }
+    out
+}
+
+priv fn defect(move message: str) -> loom.Failure { loom.Failure.new("internal", loom.style.escape(message)) }
+
+priv fn subject(c: loom.CommandNode) -> str {
+    if c.name.is_empty() { "the root Command" } else { "Command ${loom.quoted(c.name)}" }
+}
+
+priv const LINE: str = "Supply one line that holds a character other than whitespace."
+
+priv fn fault_of(f: Facts) -> Option<str> {
+    if f.details is .Some(text) && !has_content(text) {
+        return .Some("Supply Markdown that holds a character other than whitespace.")
+    }
+    for e in f.examples {
+        if !is_line(e.command) { return .Some(LINE.clone()) }
+        if e.note is .Some(note) && !is_line(note) { return .Some(LINE.clone()) }
+    }
+    for d in f.failures {
+        let code = loom.escape_controls(d.code)
+        if !is_failure_code(d.code) {
+            return .Some("Failure declares failure code \"$code\". Declare a kebab-case code of lowercase letters and digits, such as \"registry-down\".")
+        }
+        if d.exitCode < 1 || d.exitCode > 125 {
+            return .Some("Failure \"$code\" declares exit code ${d.exitCode}. Declare an exit code from 1 to 125.")
+        }
+        if !is_line(d.meaning) { return .Some(LINE.clone()) }
+    }
+    .None
+}
+
+/// Whitespace as the reference's runtime defines it, which adds U+FEFF and leaves out U+0085.
+priv fn is_space(u: u32) -> bool {
+    (u >= 9 && u <= 13) || u == 32 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a)
+        || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+}
+
+priv fn is_break(u: u32) -> bool { (u >= 10 && u <= 13) || u == 0x85 || u == 0x2028 || u == 0x2029 }
+
+priv fn has_content(text: str) -> bool {
+    for c in text.chars() { if !is_space(c) { return true } }
+    false
+}
+
+priv fn is_line(text: str) -> bool {
+    for c in text.chars() { if is_break(c) { return false } }
+    has_content(text)
+}
+
+priv fn is_failure_code(code: str) -> bool {
+    for word in code.split("-") {
+        if word.is_empty() { return false }
+        for c in word.chars() {
+            let u: u32 = c
+            if !((u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) { return false }
+        }
+    }
+    true
+}
+
+/// Author text on one line, with each line break it holds read as one space.
+priv fn single_line(text: str) -> str {
+    let out = ""
+    let after_return = false
+    for c in text.chars() {
+        let u: u32 = c
+        if !is_break(u) { std.text.push_char(mut out, c) } else if !(u == 10 && after_return) { out.push(" ") }
+        after_return = u == 13
+    }
+    out
+}

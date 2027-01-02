@@ -33,7 +33,7 @@ pub fn rule(mut c: loom.CommandNode, kind: str, names: str) {
 }
 
 priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need, several: bool) {
-    let schema = loom.Value.schema<T>()
+    let schema = loom.with_dialect(loom.Value.schema<T>())
     if f.attrs.positional {
         c.arguments.push(loom.ArgumentNode {
             name: f.name.clone(), description: f.doc.clone(), need, variadic: several, schema
@@ -49,8 +49,8 @@ pub fn content(mut c: loom.CommandNode, f: Facts, amount: str) {
     let several = amount == "many"
     let a = f.attrs
     let needed: loom.Need = if amount == "one" { .Required } else { .Optional }
-    let most: Option<u64> = if a.max > 0 { .Some(a.max.to_u64()) } else { .None }
-    let least = if a.min > 0 { a.min.to_u64() } else { 0 }
+    let most: Option<u64> = if a.max >= 0 { .Some(a.max.to_u64()) } else { .None }
+    let least: Option<u64> = if a.min >= 0 { .Some(a.min.to_u64()) } else { .None }
     if a.positional {
         c.arguments.push(loom.ArgumentNode {
             name: f.name.clone(), description: f.doc.clone(), need: needed, variadic: several

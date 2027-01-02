@@ -1,0 +1,284 @@
+namespace loom.manifest_tests
+
+/// The schema a validation library publishes: its dialect first, then its own members.
+fn schema(members: str) -> Option<std.json.Value> {
+    try std.json.Value.parse("{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",$members}")
+}
+
+fn option(name: str, about: str) -> loom.OptionNode {
+    loom.OptionNode { name: name.clone(), kind: .Text { words: 1 }, description: about.clone() }
+}
+
+fn switch(name: str, about: str, polarity: loom.Polarity) -> loom.OptionNode {
+    loom.OptionNode { kind: .Boolean { polarity }, ..option(name, about) }
+}
+
+/// A result with the formatter's views and options.
+fn formatted(mut c: loom.CommandNode, kind: loom.ResultKind, piped: str, about: str) {
+    c.result = .Some(loom.ResultNode {
+        kind, default: "text", piped: piped.clone()
+        views: [loom.ViewNode { name: "text" }, loom.ViewNode { name: "json", layout: .Json }, loom.ViewNode { name: "jsonl", layout: .JsonLines }]
+    })
+    c.options.push(loom.OptionNode { control: true, schema: schema("\"type\":\"string\",\"enum\":[\"text\",\"json\",\"jsonl\"]"), ..option("format", about) })
+    c.options.push(loom.OptionNode {
+        control: true, multiple: true, schema: schema("\"type\":\"string\"")
+        ..option("fields", "Select top-level fields of json and jsonl output, as a comma list.")
+    })
+}
+
+fn unknown_agent() -> loom.Extension {
+    loom.manifest.extension(loom.manifest.Facts { failures: [loom.manifest.DeclaredFailure {
+        code: "unknown-agent", exitCode: 65, meaning: "The roster holds no agent by that name."
+    }] })
+}
+
+fn details(text: str) -> loom.Extension { loom.manifest.extension(loom.manifest.Facts { details: .Some(text.clone()) }) }
+fn example(command: str) -> loom.Extension {
+    loom.manifest.extension(loom.manifest.Facts { examples: [loom.manifest.Example { command: command.clone() }] })
+}
+
+fn mcp() -> loom.CommandNode {
+    let agent = "\"type\":\"string\",\"enum\":[\"claude\",\"codex\"]"
+    let install = loom.CommandNode {
+        name: "install", description: "Register this application's MCP server with your coding agents.", action: true
+        options: [
+            loom.OptionNode { schema: schema(agent), ..option("agent", "The agent to register with: claude or codex. Every agent that starts when left out.") }
+            switch("force", "Replace a registration of this name that mcp install did not make.", .Positive)
+        ]
+    }
+    let uninstall = loom.CommandNode {
+        name: "uninstall", description: "Remove this application's MCP server from your coding agents.", action: true
+        options: [loom.OptionNode { schema: schema(agent), ..option("agent", "The agent to remove it from: claude or codex. Every agent it is registered with when left out.") }]
+    }
+    let config = loom.CommandNode { name: "config", description: "Print a client configuration that starts this application's MCP server.", action: true }
+    loom.CommandNode {
+        name: "mcp", description: "Serve this application's tools to an MCP client.", action: true
+        options: [loom.OptionNode {
+            control: true, schema: schema("\"type\":\"string\"")
+            ..option("http", "Serve over HTTP at this address instead of stdin and stdout: a port, or host:port. A port alone listens on 127.0.0.1, and port 0 takes any free port.")
+        }]
+        children: [install, uninstall, config]
+    }
+}
+
+fn assign() -> loom.CommandNode {
+    loom.CommandNode {
+        name: "assign", description: "Assign tasks to an agent.", action: true, extensions: [unknown_agent(), unknown_agent()]
+        groups: [loom.OptionGroup { kind: .Exclusive, members: ["urgent", "priority"] }]
+        options: [
+            loom.OptionNode { need: .Required, ..option("agent", "The agent who takes the tasks.") }
+            loom.OptionNode { need: .Required, multiple: true, schema: schema("\"type\":\"string\",\"minLength\":1"), ..option("task", "A task to assign. Repeat it for several.") }
+            loom.OptionNode {
+                schema: schema("\"type\":\"integer\",\"minimum\":0,\"maximum\":8"), default: .Some(.Str("2"))
+                ..option("priority", "Set the priority, from 0 to 8.")
+            }
+            switch("urgent", "Mark the tasks urgent.", .Positive)
+            switch("level", "Leave the level out of the answer.", .Negative)
+            switch("notify", "Announce the assignment on stderr.", .Positive)
+        ]
+    }
+}
+
+fn agents() -> loom.CommandNode {
+    let show = loom.CommandNode {
+        name: "show", description: "Show one agent.", action: true
+        arguments: [loom.ArgumentNode { name: "name", description: "The agent to show." }]
+        extensions: [details("Names are lowercase."), unknown_agent(), details("Prints the agent, its role, and its open tasks."), example("show ada")]
+    }
+    formatted(mut show, .Value, "text", "Select the output format, text by default.")
+    let list = loom.CommandNode {
+        name: "list", aliases: ["ls"], description: "List the agents, or those in one role.", action: true
+        arguments: [loom.ArgumentNode { name: "role", need: .Optional, description: "The role to keep. Omit it for every agent." }]
+    }
+    formatted(mut list, .Rows, "jsonl", "Select the output format, text on a terminal and jsonl otherwise.")
+    let roster = loom.CommandNode { name: "roster", description: "List the agents.", action: true, deprecated: "Use list instead." }
+    formatted(mut roster, .Rows, "text", "Select the output format, text by default.")
+    let brief = loom.CommandNode {
+        name: "brief", description: "Print a brief for the team.", action: true
+        options: [loom.OptionNode {
+            kind: .Content { stdin: true }, short: "f", need: .Required, schema: content_schema()
+            ..option("file", "The brief to print. Omit it to read piped text.")
+        }]
+    }
+    let count = loom.CommandNode {
+        name: "count", description: "Count the agents in one role, or every agent.", action: true
+        arguments: [loom.ArgumentNode { name: "role", need: .Optional, description: "The role to count. Omit it for every agent." }]
+    }
+    let role = loom.CommandNode { name: "role", description: "Report on roles.", children: [move count] }
+    loom.CommandNode {
+        name: "", description: "Assign work to a small roster of agents.", action: true
+        extensions: [example("show ada"), example("list builder")]
+        children: [
+            mcp(), move show, move list, move roster
+            loom.CommandNode { name: "dump", description: "Print the roster as one JSON line.", action: true, hidden: true }
+            assign(), move brief
+            loom.CommandNode { name: "team", description: "Report on the team.", children: [move role] }
+        ]
+    }
+}
+
+fn content_schema() -> Option<std.json.Value> { try std.json.Value.parse("{\"minLength\":1,\"type\":\"string\"}") }
+
+layer Agents: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "agents"
+        g.root = agents()
+        g.globals.push(loom.OptionNode { short: "h", control: true, ..switch("help", "Show this help.", .Positive) })
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        loom.print("ran")?
+        .Done
+    }
+}
+
+layer World = { loom.testing.World }
+
+struct Ran { exit: u8, out: str, err: str }
+
+fn run(line: str) -> Ran needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+    let exit = loom.run(words)
+    Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+fn prints(line: str, command: str) -> bool needs { loom.App, loom.Host, std.sys.Stdio.CaptureControl } {
+    let r = run(line)
+    r.exit == 0 && r.err.is_empty() && r.out == "$ENVELOPE$command\n}\n"
+}
+
+test "each Command prints the bytes of its shared case" {
+    provide { World, Agents, loom.manifest.Plugin(loom.manifest.Settings { short: "M" }), loom.display.Color, loom.display.Verbose } {
+        assert prints("--manifest", ROOT)
+        assert prints("-M", ROOT)
+        assert prints("show --manifest", SHOW)
+        assert prints("list --manifest", LIST)
+        assert prints("ls --manifest", LIST)
+        assert prints("roster --manifest", ROSTER)
+        assert prints("assign --manifest", ASSIGN)
+        assert prints("team --manifest", TEAM)
+        assert prints("team role count --manifest", TEAM_ROLE_COUNT)
+        assert prints("dump --manifest", DUMP_HIDDEN)
+    }
+}
+
+test "forced color changes no byte" {
+    provide { World, Agents, loom.manifest.Plugin(loom.manifest.Settings { short: "M" }), loom.display.Color, loom.display.Verbose } {
+        std.sys.Env.Test.set("FORCE_COLOR", "1")
+        assert prints("--manifest", ROOT)
+    }
+}
+
+test "a held fault prints the manifest and an unknown command does not" {
+    provide { World, Agents, loom.manifest.Plugin(loom.manifest.Settings { short: "M" }), loom.display.Color, loom.display.Verbose } {
+        assert prints("show --bogus --manifest", SHOW)
+        assert prints("assign --priority 9 --manifest", ASSIGN)
+        assert prints("show --manifest --format json", SHOW)
+        let r = run("typo --manifest")
+        assert r.exit == 2 && r.out == ""
+        assert r.err == "agents: Unknown command \"typo\". Use one of: mcp, show, list, assign, brief, team.\n"
+        assert run("dump").out == "ran\n"
+        assert run("show ada -- --manifest").exit == 2
+    }
+}
+
+test "a renamed option answers to its new name alone" {
+    provide { World, Agents, loom.manifest.Plugin(loom.manifest.Settings { name: "describe" }) } {
+        let r = run("dump --describe")
+        assert r.exit == 0 && r.out.contains("\"long\": \"--describe\"") && r.out.contains("\"short\": null")
+        assert run("dump --manifest").err.starts_with("agents: Unknown option \"--manifest\".")
+    }
+}
+
+fn graph(root: loom.CommandNode) -> loom.Graph { loom.Graph { name: "app", root: root.clone() } }
+
+test "a content argument, a configuration schema and a requirement print as their shared cases" {
+    let g = loom.Graph {
+        configuration: .Some(loom.ConfigurationNode { schema: schema("\"type\":\"object\",\"properties\":{\"shape\":{\"type\":\"string\"},\"$$schema\":{\"type\":\"string\"}}") })
+        ..graph(loom.CommandNode {
+            name: "", action: true
+            arguments: [loom.ArgumentNode {
+                name: "sources", description: "The files and piped text to read. Use - to place stdin.", variadic: true
+                content: true, stdin: true, schema: content_schema()
+            }]
+            options: [loom.OptionNode {
+                short: "S", env: ["PROJECTIONS_FLAT_SHAPE"], default: .Some(.Str("lines"))
+                schema: schema("\"type\":\"string\",\"enum\":[\"lines\",\"words\"]"), ..option("shape", "What to read the sources as.")
+            }]
+        })
+    }
+    let text = loom.manifest.document(g, [])?
+    assert text.contains(FLAT_CONFIGURATION) && text.contains(FLAT_ARGUMENTS)
+    let shows = loom.CommandNode {
+        name: "", options: [option("log-group", ""), option("label", ""), loom.OptionNode { hidden: true, ..option("secret", "") }]
+        groups: [
+            loom.OptionGroup { kind: .Requires, members: ["log-group", "label"] }
+            loom.OptionGroup { kind: .Exclusive, members: ["label", "secret"] }
+        ]
+    }
+    let listed = loom.manifest.document(graph(shows), [])?
+    assert listed.contains(REQUIRES) && !listed.contains("secret")
+}
+
+test "stdin, passthrough and the remaining facts of an input" {
+    let text = loom.manifest.document(graph(loom.CommandNode {
+        name: "", description: "One\r\ntwo\nthree", passthrough: true, passthrough_description: "The program\nto run."
+        stdin: .Some(loom.StdinNode { description: "Text.", required: true })
+        arguments: [loom.ArgumentNode { name: "file", content: true, need: .Optional, min: .Some(1), max: .Some(3) }]
+        options: [loom.OptionNode {
+            kind: .Text { words: 2 }, need: .RequiredWhenNonInteractive, last_wins: true, env_allow_empty: true, env_delimiter: ","
+            implied: .Some(""), visible_aliases: ["pair"], aliases: ["secret"], short: "p", short_only: true, mark: .Background
+            ..option("range", "")
+        }]
+    }), [])?
+    for part in [
+        "\"version\": \"0.0.0\"", "\"description\": \"One two three\""
+        "\"stdin\": {\n      \"description\": \"Text.\",\n      \"required\": true\n    },\n    \"passthrough\": {\n      \"description\": \"The program to run.\"\n    }"
+        "\"stdin\": false,\n        \"min\": 1,\n        \"max\": 3,\n        \"name\": \"file\",\n        \"description\": null,\n        \"required\": true"
+        "\"long\": null,\n        \"short\": \"-p\",\n        \"aliases\": [\n          \"pair\"\n        ]"
+        "\"requiredWhen\": \"non-interactive\",\n        \"multiple\": false,\n        \"arity\": 2,\n        \"lastWins\": true"
+        "\"envDelimiter\": \",\",\n        \"envAllowEmpty\": true,\n        \"default\": null,\n        \"implied\": \"\",\n        \"background\": true"
+    ] { assert text.contains(part) }
+    assert !text.contains("secret")
+}
+
+test "numbers and control characters take the reference's form" {
+    let value = std.json.Value.parse("[1.0,-0,1e21,1e-7,0.10,100,-3,{\"a\":2.50}]")?
+    let text = loom.manifest.document(graph(loom.CommandNode {
+        name: "", description: "\u{1b}\u{7f}\u{9b}\u{a0}\u{e000}\u{8}\u{2028}x"
+        options: [loom.OptionNode { default: .Some(value), ..option("n", "") }]
+    }), [])?
+    let compact = text.replace("\n", "").replace(" ", "")
+    assert compact.contains("\"default\":{\"value\":[1,0,1e+21,1e-7,0.1,100,-3,{\"a\":2.5}]}")
+    let shown = loom.Screens.plain().out.renderer.resolve(text)
+    assert shown.contains("\"description\": \"\\u001b\\u007f\\u009b\u{a0}\u{e000}\\b x\"")
+}
+
+fn failing(name: str, code: str, exit: u64, meaning: str) -> loom.CommandNode {
+    loom.CommandNode { name: name.clone(), hidden: true, extensions: [loom.manifest.extension(loom.manifest.Facts {
+        failures: [loom.manifest.DeclaredFailure { code: code.clone(), exitCode: exit, meaning: meaning.clone() }]
+    })] }
+}
+
+fn refusal(children: Vec<loom.CommandNode>) -> str {
+    match try loom.manifest.document(graph(loom.CommandNode { name: "", children: children.clone() }), []) {
+        .Ok(text) => text
+        .Err(f) => f.message.clone()
+    }
+}
+
+test "declared exit codes share rows in ascending order, hidden Commands included" {
+    let text = refusal([failing("a", "late", 70, "M"), failing("b", "down", 65, "M"), failing("c", "gone", 65, "M"), failing("d", "usage", 2, "M")])
+    assert text.contains("inputs\",\n    \"65\": \"Declared failures: down, gone\",\n    \"70\": \"Declared failures: late\",\n    \"129\"")
+    assert !text.contains("usage\"")
+}
+
+test "a failure code means one thing" {
+    assert refusal([failing("a", "down", 65, "M"), failing("b", "down", 66, "M")])
+        == "Failure \"down\" is declared with exit code 65 on Command \"a\" and exit code 66 on Command \"b\". Declare one exit code and one meaning for each failure code."
+    assert refusal([failing("a", "down", 65, "M"), failing("b", "down", 65, "N")]).contains("meaning \"M\" on Command \"a\" and meaning \"N\" on Command \"b\"")
+    assert refusal([failing("a", "Down", 65, "M")]).contains("Declare a kebab-case code")
+    assert refusal([failing("a", "down", 126, "M")]).contains("Declare an exit code from 1 to 125.")
+    assert refusal([failing("a", "down", 65, "M\nN")]).contains("Supply one line")
+}
