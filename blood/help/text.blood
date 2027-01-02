@@ -1,0 +1,82 @@
+/// The character classes and single-line forms of the text a page prints.
+namespace loom.help
+
+/// Whitespace as the reference's runtime defines it, which adds U+FEFF and leaves out U+0085.
+priv fn is_space(u: u32) -> bool {
+    (u >= 9 && u <= 13) || u == 32 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a)
+        || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+}
+
+priv fn is_break(u: u32) -> bool { (u >= 10 && u <= 13) || u == 0x85 || u == 0x2028 || u == 0x2029 }
+
+priv fn has_content(text: str) -> bool {
+    for c in text.chars() { if !is_space(c) { return true } }
+    false
+}
+
+/// One line that holds a character other than whitespace.
+priv fn is_line(text: str) -> bool {
+    for c in text.chars() { if is_break(c) { return false } }
+    has_content(text)
+}
+
+/// One or more characters, none of them whitespace.
+priv fn is_word(text: str) -> bool {
+    for c in text.chars() { if is_space(c) || is_break(c) { return false } }
+    !text.is_empty()
+}
+
+/// Author text on one line, with each line break it holds read as one space.
+priv fn single_line(text: str) -> str {
+    let out = ""
+    let after_return = false
+    for c in text.chars() {
+        let u: u32 = c
+        if !is_break(u) { std.text.push_char(mut out, c) } else if !(u == 10 && after_return) { out.push(" ") }
+        after_return = u == 13
+    }
+    out
+}
+
+/// A value on one line, with each line break it holds as its JSON escape.
+priv fn one_line(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        match u {
+            10 => out.push("\\n")
+            11 => out.push("\\u000b")
+            12 => out.push("\\f")
+            13 => out.push("\\r")
+            0x85 => out.push("\\u0085")
+            0x2028 => out.push("\\u2028")
+            0x2029 => out.push("\\u2029")
+            _ => std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// The text without whitespace at either end.
+priv fn trimmed(text: str) -> str {
+    let out = ""
+    let held = ""
+    for c in text.chars() {
+        if is_space(c) {
+            if !out.is_empty() { std.text.push_char(mut held, c) }
+        } else {
+            out.push(std.mem.take(mut held))
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// How many spaces a cell's text starts after.
+priv fn leading_spaces(text: str) -> u64 {
+    let count: u64 = 0
+    for c in text.chars() { if is_space(c) { count += 1 } else { break } }
+    count
+}
+
+priv fn spaces(count: i64) -> str { if count > 0 { std.text.repeat(" ", count.to_u64()) } else { "" } }

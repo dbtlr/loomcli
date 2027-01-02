@@ -1,0 +1,67 @@
+/// The facts authors attach, the graph the plugin adds, and the rules the shared cases do not reach.
+namespace loom.help_tests
+
+fn plain() -> loom.views.Context { loom.Screens.plain().out }
+
+/// The page of a root that holds one option.
+fn page_with(o: loom.OptionNode) -> str fails { loom.Failure } {
+    let g = loom.Graph { name: "app", root: loom.CommandNode { name: "", action: true, options: [o.clone()] } }
+    loom.help.page(g, [], .Extended, plain())?
+}
+
+test "facts survive the graph, and only what was said is stored" {
+    let facts = loom.help.CommandFacts { details: "Read *this*.", examples: [example("go")], command_sections: [["A", "B"]] }
+    let stored = facts.extension()
+    assert stored.identity == "@loomcli/plugins/help/command"
+    assert stored.value.encode() == r#"{"commandSections":[["A","B"]],"details":"Read *this*.","examples":[{"command":"go"}]}"#
+    assert loom.help.InputFacts { opens_help: true }.extension().value.encode() == r#"{"opensHelp":true}"#
+    let read = loom.help.command_facts(loom.CommandNode { name: "x", extensions: [stored] })?
+    assert read.details == "Read *this*." && read.examples[0].command == "go" && read.section.is_empty()
+    assert loom.help.command_facts(loom.CommandNode { name: "x" })?.details == ""
+}
+
+test "a fact help cannot print fails the page and names its node" {
+    let wrong = loom.OptionNode { extensions: placeholder("two words"), ..option("size", "") }
+    let .Err(f) = try page_with(wrong) else { assert false; return }
+    assert f.code == "internal" && f.exit == 1
+    assert f.message == "The value of \"@loomcli/plugins/help/input\" on option \"size\" cannot be shown. Supply one word with no whitespace."
+    let paths: Vec<Vec<str>> = [["a", "b", "c"], ["a\nb"], [" "]]
+    for path in paths {
+        let o = loom.OptionNode { extensions: [loom.help.InputFacts { section: path.clone() }.extension()], ..option("size", "") }
+        assert (try page_with(o)).is_err()
+    }
+    let foreign = loom.Extension { identity: loom.help.INPUT.clone(), value: std.json.Value.Str { value: "x" } }
+    assert (try page_with(loom.OptionNode { extensions: [foreign], ..option("size", "") })).is_err()
+}
+
+test "a schema that is no short closed set prints no values" {
+    for schema in [
+        r#"{"enum":[]}"#, r#"{"enum":["a",1]}"#, r#"{"enum":["a"],"minLength":2}"#, r#"{"enum":["a"],"const":"a"}"#
+        r#"{"anyOf":[{"enum":["a"]},{"type":"string"}]}"#, r#"{"type":"integer"}"#, "true"
+    ] {
+        let value: Option<std.json.Value> = try std.json.Value.parse(schema)
+        assert !page_with(loom.OptionNode { schema: value, ..option("size", "") })?.contains("One of")
+    }
+    let titled: Option<std.json.Value> = try std.json.Value.parse(r#"{"title":"T","$schema":"s","const":"only"}"#)
+    assert page_with(loom.OptionNode { schema: titled, ..option("size", "") })?.contains("One of: only.")
+}
+
+test "the manifest receives details and examples, and nothing else of help" {
+    let facts = loom.help.CommandFacts { details: "D.", epilog: "E.", examples: [example("go")] }
+    let root = loom.CommandNode { name: "", extensions: [facts.extension()], children: [loom.CommandNode { name: "x", extensions: [section(["S"]).extension()] }] }
+    let g = provide { Live(loom.Graph { name: "app", root }), loom.help.Plugin(loom.help.Settings {}), loom.Out.Live, std.sys.Stdio.Capture } { loom.graph() }
+    let shared = [e.value.encode() for e in g.root.extensions if e.identity == "@loomcli/plugins/manifest/command"]
+    assert shared == [r#"{"details":"D.","examples":[{"command":"go"}]}"#]
+    assert g.root.children[0].extensions.len() == 1
+}
+
+test "a word that is not text is refused, and an unknown command has no page" {
+    provide { World, Live(removed()), loom.help.Plugin(loom.help.Settings { command: true }) } {
+        assert loom.run([std.bytes.of_str("help"), [0xff]]) == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "removed: Argument \"command\": Supply valid UTF-8 text.\nRun \"removed help --help\" to see the usage.\n"
+        std.sys.Stdio.Capture.clear_stderr()
+        assert loom.run([std.bytes.of_str("nope"), std.bytes.of_str("--help")]) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.ends_with("\nRun \"removed --help\" to see the usage.\n")
+    }
+}

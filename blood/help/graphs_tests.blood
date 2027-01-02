@@ -1,0 +1,349 @@
+/// The graphs of the shared conformance applications, built by hand, so these tests need none of
+/// the plugins and derives those applications use.
+namespace loom.help_tests
+
+fn option(name: str, about: str) -> loom.OptionNode {
+    loom.OptionNode { name: name.clone(), kind: .Text { words: 1 }, description: about.clone() }
+}
+
+fn switch(name: str, about: str) -> loom.OptionNode {
+    loom.OptionNode { kind: .Boolean { polarity: .Positive }, ..option(name, about) }
+}
+
+fn run_wide(name: str, short: str, about: str) -> loom.OptionNode {
+    loom.OptionNode { short: short.clone(), control: true, plugin: "test", declared: name.clone(), ..switch(name, about) }
+}
+
+fn leaf(name: str, about: str) -> loom.CommandNode {
+    loom.CommandNode { name: name.clone(), description: about.clone(), action: true }
+}
+
+fn group(name: str, about: str, children: Vec<loom.CommandNode>) -> loom.CommandNode {
+    loom.CommandNode { name: name.clone(), description: about.clone(), children: children.clone() }
+}
+
+fn argument(name: str, about: str, need: loom.Need) -> loom.ArgumentNode {
+    loom.ArgumentNode { name: name.clone(), description: about.clone(), need }
+}
+
+fn one_of(names: str) -> Option<std.json.Value> {
+    try std.json.Value.parse("{\"type\":\"string\",\"enum\":${std.json.encode<Vec<str>>(names.split(" "))}}")
+}
+
+fn text(value: str) -> Option<std.json.Value> { .Some(std.json.Value.Str { value: value.clone() }) }
+
+fn section(path: Vec<str>) -> loom.help.CommandFacts { loom.help.CommandFacts { section: path.clone() } }
+
+fn example(command: str) -> loom.help.Example { loom.help.Example { command: command.clone() } }
+
+fn placeholder(name: str) -> Vec<loom.Extension> { [loom.help.InputFacts { placeholder: name.clone() }.extension()] }
+
+fn rows(names: str, piped: str) -> Option<loom.ResultNode> {
+    let all = names.split(" ")
+    .Some(loom.ResultNode { kind: .Rows, default: all[0].clone(), piped: piped.clone(), views: [loom.ViewNode { name: n.clone() } for n in all] })
+}
+
+/// Adds a plugin's Commands where the reference lists them: after other plugins' and before the
+/// application's own.
+fn install(mut g: loom.Graph, commands: Vec<loom.CommandNode>) {
+    let all: Vec<loom.CommandNode> = [c.clone() for c in g.root.children if !c.plugin.is_empty()]
+    for c in commands { all.push(loom.CommandNode { plugin: "test", ..c.clone() }) }
+    for c in g.root.children { if c.plugin.is_empty() { all.push(c.clone()) } }
+    g.root.children = all
+}
+
+// ── projections ─────────────────────────────────────────────────────────────────────────────
+
+const SHOW_DETAILS: str = "Show prints one entry as JSON.
+
+- A **name** selects an entry, such as `alpha`.
+- An unknown name fails, such as `zeta`.
+
+Each entry is *JSON*; see [the format](https://www.json.org/json-en.html)."
+
+/// The layout options `show`, `read` and `pick` share.
+fn add_layout(mut c: loom.CommandNode) {
+    c.options.push(switch("compact", "Print the JSON on one line."))
+    c.options.push(loom.OptionNode { default: text("2"), ..option("indent", "Indent nested JSON by this many spaces, from 0 to 8.") })
+    assert loom.help.describe_option(mut c, "indent", loom.help.InputFacts { placeholder: "spaces" })
+    c.groups.push(loom.OptionGroup { kind: .Exclusive, members: ["compact", "indent"] })
+}
+
+fn projections() -> loom.Graph {
+    let read: Vec<str> = ["Entry commands", "Read"]
+    let show = loom.CommandNode {
+        arguments: [argument("name", "The entry to print.", .Required)]
+        extensions: [loom.help.CommandFacts {
+            details: SHOW_DETAILS.clone(), examples: [example("show alpha"), example("show alpha --compact")], section: read.clone()
+        }.extension()]
+        ..leaf("show", "Print one entry.")
+    }
+    add_layout(mut show)
+    let list = loom.CommandNode {
+        aliases: ["ls"], arguments: [argument("prefix", "Keep the names that start with it.", .Optional)]
+        extensions: [section(read).extension()], ..leaf("list", "List the entry names.")
+    }
+    let pick = loom.CommandNode {
+        options: [loom.OptionNode { short: "F", need: .Required, multiple: true, ..option("field", "An entry to keep. Repeat it for several.") }]
+        extensions: [section(["Entry commands", "Change"]).extension()], ..leaf("pick", "Print the named entries as one object.")
+    }
+    add_layout(mut pick)
+    let inner = loom.CommandNode {
+        arguments: [argument("name", "A name to print instead.", .Optional)]
+        extensions: [loom.help.CommandFacts { examples: [example("tree branch leaf alpha")] }.extension()]
+        ..leaf("leaf", "Print the leaf of the tree.")
+    }
+    let tree = group("tree", "Hold a branch.", [group("branch", "Hold the leaf.", [inner])])
+    tree.extensions.push(section(read).extension())
+    let former = loom.CommandNode { name: "read", deprecated: "Use show instead.", ..show.clone() }
+    former.extensions = [section(read).extension()]
+    let peek = loom.CommandNode { hidden: true, result: rows("list table", "jsonl"), ..leaf("peek", "List the entries as rows.") }
+    let facts = loom.help.CommandFacts {
+        command_sections: [["Entry commands", "Read"], ["Entry commands", "Change"], ["Commands"]]
+        details: "With no subcommand, projections lists every entry as a record."
+        examples: [example("-s notes.txt"), example("show alpha")]
+    }
+    loom.Graph { name: "projections", root: loom.CommandNode {
+        options: [loom.OptionNode {
+            kind: .Content { stdin: true }, short: "s", need: .Required, extensions: placeholder("path")
+            ..option("source", "The text to read. Omit it to read piped text.")
+        }]
+        result: rows("records", "records"), children: [show, list, pick, tree, former, peek], extensions: [facts.extension()]
+        ..leaf("", "Project one command graph onto every surface.")
+    } }
+}
+
+/// What the plugins that come first in `projections` add.
+layer Early: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(run_wide("version", "V", "Print the version."))
+        g.globals.push(run_wide("manifest", "M", "Print this command's manifest as JSON."))
+        g.globals.push(run_wide("about", "a", "Describe the selected command and exit."))
+        install(mut g, [leaf("ping", "Answer with a short report.")])
+    }
+    ..
+}
+
+/// The Commands of its last three plugins.
+layer Late: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        install(mut g, [completion(), mcp(), manpage()])
+    }
+    ..
+}
+
+fn completion() -> loom.CommandNode {
+    let shells = "bash zsh fish pwsh nu"
+    let install = leaf("install", "Install completion for your shell.")
+    install.arguments.push(loom.ArgumentNode { schema: one_of(shells), ..argument("shell", "The shell: bash, zsh, fish, pwsh, or nu. Your login shell when left out.", .Optional) })
+    let uninstall = leaf("uninstall", "Remove completion from your shell.")
+    uninstall.arguments.push(loom.ArgumentNode { schema: one_of(shells), ..argument("shell", "The shell: bash, zsh, fish, pwsh, or nu. Every installed shell when left out.", .Optional) })
+    group("completion", "Print or install a shell completion script.", [
+        leaf("bash", "Print the Bash completion script."), leaf("zsh", "Print the Zsh completion script.")
+        leaf("fish", "Print the Fish completion script."), leaf("nu", "Print the Nushell completion script.")
+        leaf("powershell", "Print the PowerShell completion script."), install
+        leaf("update", "Bring installed completion up to date with this version."), uninstall
+    ])
+}
+
+fn mcp() -> loom.CommandNode {
+    let install = leaf("install", "Register this application's MCP server with your coding agents.")
+    install.options.push(loom.OptionNode { schema: one_of("claude codex"), ..option("agent", "The agent to register with: claude or codex. Every agent that starts when left out.") })
+    install.options.push(switch("force", "Replace a registration of this name that mcp install did not make."))
+    let uninstall = leaf("uninstall", "Remove this application's MCP server from your coding agents.")
+    uninstall.options.push(loom.OptionNode { schema: one_of("claude codex"), ..option("agent", "The agent to remove it from: claude or codex. Every agent it is registered with when left out.") })
+    loom.CommandNode {
+        options: [option("http", "Serve over HTTP at this address instead of stdin and stdout: a port, or host:port. A port alone listens on 127.0.0.1, and port 0 takes any free port.")]
+        children: [install, uninstall, leaf("config", "Print a client configuration that starts this application's MCP server.")]
+        ..leaf("mcp", "Serve this application's tools to an MCP client.")
+    }
+}
+
+fn manpage() -> loom.CommandNode {
+    let generate = leaf("generate", "Write the man pages to a folder.")
+    generate.options.push(loom.OptionNode { need: .Required, extensions: placeholder("folder"), ..option("out", "The folder to write the man pages in. It is created when missing.") })
+    group("manpage", "Write or install the man pages.", [
+        generate, leaf("install", "Install the man pages in your home folder.")
+        leaf("update", "Bring installed man pages up to date with this version."), leaf("uninstall", "Remove the installed man pages.")
+    ])
+}
+
+// ── projections-flat, kit and removed ───────────────────────────────────────────────────────
+
+fn flat() -> loom.Graph {
+    let config = loom.Extension { identity: "@loomcli/plugins/config/input", value: std.json.Value.parse(r#"{"path":"shape"}"#) ?? .Null }
+    let shape = loom.OptionNode {
+        short: "S", default: text("lines"), env: ["PROJECTIONS_FLAT_SHAPE"], schema: one_of("lines words")
+        extensions: [config, loom.help.InputFacts { section: ["Reading", "Shape"] }.extension()], ..option("shape", "What to read the sources as.")
+    }
+    let sources = loom.ArgumentNode {
+        variadic: true, content: true, stdin: true, ..argument("sources", "The files and piped text to read. Use - to place stdin.", .Required)
+    }
+    let facts = loom.help.CommandFacts {
+        details: "Use - to place stdin among the sources.", examples: [example("one.txt -")], option_sections: [["Reading", "Shape"]]
+    }
+    loom.Graph { name: "projections-flat", root: loom.CommandNode {
+        arguments: [sources], options: [shape], extensions: [facts.extension()], ..leaf("", "Read text sources at the root.")
+    } }
+}
+
+layer FlatRest: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(run_wide("version", "V", "Print the version."))
+        g.globals.push(run_wide("manifest", "M", "Print this command's manifest as JSON."))
+        g.globals.push(loom.OptionNode { short: "c", ..option("config", "Read configuration from this file alone.") })
+        g.globals.push(loom.OptionNode { kind: .Boolean { polarity: .Negative }, ..switch("config", "Read no configuration file.") })
+        install(mut g, [completion()])
+    }
+    ..
+}
+
+fn kit() -> loom.Graph {
+    let pack = loom.CommandNode {
+        options: [loom.OptionNode { short: "h", ..option("host", "Name the host.") }]
+        extensions: [loom.help.CommandFacts { details: "Packs every tool.", examples: [example("pack -h attic")] }.extension()]
+        ..leaf("pack", "Pack a kit.")
+    }
+    let connect = loom.CommandNode {
+        options: [
+            loom.OptionNode { cli: false, need: .Required, env: ["KIT_PROFILE"], ..option("profile", "Choose a connection profile.") }
+            switch("remote", "Use the remote service.")
+            loom.OptionNode { cli: false, env: ["KIT_REGION"], ..option("region", "Select the remote region.") }
+        ]
+        groups: [loom.OptionGroup { kind: .Requires, members: ["remote", "region"] }]
+        ..leaf("connect", "Show the selected profile.")
+    }
+    loom.Graph {
+        name: "kit", root: group("", "Pack and send kits.", [connect, pack])
+        globals: [option("audit", "Name the auditor."), loom.OptionNode { short: "a", env: ["KIT_CONFIG"], ..option("config", "Choose a build profile.") }]
+    }
+}
+
+layer KitRest: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(run_wide("manifest", "", "Print this command's manifest as JSON."))
+        g.globals.push(loom.OptionNode { short: "r", env: ["KIT_AUDIT"], ..switch("trace", "Record what the run did.") })
+        g.globals.push(loom.OptionNode { default: text("info"), schema: one_of("info debug"), ..option("detail", "Choose how much to record.") })
+        g.globals.push(loom.OptionNode { short: "t", last_wins: true, ..option("style", "Choose how to write the record.") })
+        g.globals.push(loom.OptionNode { kind: .Boolean { polarity: .Both }, aliases: ["approve"], ..option("sign", "Sign the record.") })
+        g.globals.push(loom.OptionNode { multiple: true, aliases: ["label"], ..option("tag", "Tag the record.") })
+        g.globals.push(loom.OptionNode { kind: .Count, short: "y", visible_aliases: ["passes"], ..option("tally", "Count the passes.") })
+        let send = loom.CommandNode { options: [option("layout", "Read the address from this file.")], ..leaf("send", "Send the audit report.") }
+        let report = loom.CommandNode {
+            options: [option("layout", "Read the report's layout from this file."), loom.OptionNode { short: "f", ..switch("force", "Print even when nothing changed.") }]
+            children: [send, leaf("list", "List the audit entries.")], ..leaf("report", "Print the audit report.")
+        }
+        install(mut g, [completion(), report])
+    }
+    ..
+}
+
+fn removed() -> loom.Graph {
+    let stamp = option("stamp", "Label this run.")
+    let list = loom.CommandNode { options: [option("fields", "Search these fields.")], ..leaf("list", "List the notes.") }
+    add_format(mut list, "list json jsonl")
+    list.options.push(stamp.clone())
+    let export = loom.CommandNode {
+        options: [switch("json", "Print JSON."), stamp]
+        groups: [loom.OptionGroup { kind: .OneRequired, members: ["json"] }], ..leaf("export", "Export the notes.")
+    }
+    let open = loom.CommandNode { arguments: [argument("name", "", .Required)], ..leaf("open", "Open a box.") }
+    loom.Graph {
+        name: "removed", root: group("", "Show what removing an option leaves.", [list, export, group("box", "Keep notes in a box.", [open])])
+        globals: [loom.OptionNode { env: ["STAMPS_MODE"], ..option("mode", "Choose the application mode.") }]
+    }
+}
+
+fn add_format(mut c: loom.CommandNode, names: str) {
+    c.options.push(loom.OptionNode { schema: one_of(names), ..option("format", "Select the output format, list by default.") })
+}
+
+layer RemovedRest: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(run_wide("manifest", "", "Print this command's manifest as JSON."))
+        g.globals.push(loom.OptionNode { kind: .Count, ..option("trace", "Show each step.") })
+        install(mut g, [loom.CommandNode { options: [option("stamp", "Label this run.")], ..leaf("stamps", "Show what the plugin reads.") }])
+    }
+    ..
+}
+
+// ── wide ────────────────────────────────────────────────────────────────────────────────────
+
+/// Every fact a page can print, which no shared application has together. Its expected pages come
+/// from the Rust implementation.
+fn wide() -> loom.Graph {
+    let read = loom.CommandNode {
+        visible_aliases: ["cat"]
+        arguments: [
+            loom.ArgumentNode { content: true, ..argument("file", "One file.", .Required) }
+            loom.ArgumentNode { content: true, variadic: true, min: 1, max: .Some(3), ..argument("files", "More files.", .Required) }
+        ]
+        options: [
+            loom.OptionNode { kind: .Content { stdin: false }, need: .Required, ..option("body", "The body.") }
+            loom.OptionNode { kind: .Content { stdin: false }, ..option("extra", "") }
+            loom.OptionNode { kind: .Content { stdin: true }, need: .Required, multiple: true, min: 2, max: .Some(1000), ..option("parts", "Parts.") }
+        ]
+        groups: [loom.OptionGroup { kind: .RequiredTogether, members: ["parts", "extra"] }]
+        ..leaf("read", "Read files.")
+    }
+    let low = loom.CommandNode { extensions: [section(["y", "inner part"]).extension()], ..leaf("low", "") }
+    let sub = loom.CommandNode { extensions: [section(["y"]).extension()], ..leaf("sub", "In y.") }
+    let both = group("group", "Hold both.", [wide_send(), read, sub, low])
+    both.extensions.push(loom.help.CommandFacts {
+        epilog: "Group epilog.", section: ["Z"], command_sections: [["Missing"], ["commands"], ["Y", "Nope"], ["Y"]]
+    }.extension())
+    let root = group("", "", [both])
+    root.extensions.push(loom.help.CommandFacts { epilog: "Root epilog.\n\nTwo parts." }.extension())
+    loom.Graph { name: "wide", root, globals: [loom.OptionNode { short: "l", ..switch("loud", "Be loud.") }] }
+}
+
+fn wide_send() -> loom.CommandNode {
+    let list = std.json.Value.parse(r#"["a","b c"]"#) ?? .Null
+    let fields = std.json.Value.parse(r#"["a","b"]"#) ?? .Null
+    let kinds = std.json.Value.parse(r#"{"anyOf":[{"enum":["a b","","c,d"],"type":"string"},{"const":"plain"},{"enum":["q\"q","plain","é"]}]}"#) ?? .Null
+    let config = loom.Extension { identity: "@loomcli/plugins/config/input", value: std.json.Value.parse(r#"{"path":"limits.bytes"}"#) ?? .Null }
+    let facts = loom.help.CommandFacts {
+        details: "# Title\n\nA paragraph that is long enough to wrap on a narrow terminal.\n\n1. one\n2. two with more words to wrap\n\n> quoted\n\n```\ncode\there\n```"
+        epilog: "See **more** at `send help`."
+        examples: [loom.help.Example { command: "send a\tb", note: "Sends a tab, which the note explains at some length." }, example("send x")]
+    }
+    let c = loom.CommandNode {
+        aliases: ["s"], visible_aliases: ["post", "mail"], deprecated: "Use push\ninstead.", needs_terminal: true
+        stdin: .Some(loom.StdinNode { description: "The text to\nsend.", required: true })
+        passthrough: true, passthrough_description: "Words for the program.", extensions: [facts.extension()]
+        arguments: [
+            argument("to", "Who reads it.", .RequiredWhenNonInteractive)
+            loom.ArgumentNode { variadic: true, default: .Some(list), ..argument("rest", "", .Optional) }
+        ]
+        options: [
+            loom.OptionNode { kind: .Text { words: 2 }, multiple: true, need: .Required, ..option("box", "Two words.") }
+            loom.OptionNode { kind: .Text { words: 2 }, short: "z", env: ["SIZE", "BOX_SIZE"], env_delimiter: "x", ..option("size", "A size.") }
+            loom.OptionNode { implied: .Some("auto\nmatic"), ..option("control", "Implied.") }
+            loom.OptionNode { implied: .Some("now"), short: "w", short_only: true, ..option("when", "Short implied.") }
+            loom.OptionNode { multiple: true, env: ["FIELDS"], env_delimiter: ",", default: .Some(fields), visible_aliases: ["column", "col"], ..option("field", "Fields.\tTabbed.") }
+            loom.OptionNode { schema: .Some(kinds), ..option("kind", "") }
+            loom.OptionNode { schema: one_of("1 2 3 4 5 6 7 8 9"), ..option("many", "Too many to list.") }
+            loom.OptionNode { schema: one_of("x"), ..option("said", "") }
+            loom.OptionNode { env: ["SECRET"], ..option("quiet-bind", "Hides.") }
+            loom.OptionNode { need: .RequiredWhenNonInteractive, env: ["B"], extensions: [config], ..option("bound", "") }
+            loom.OptionNode { kind: .Boolean { polarity: .Negative }, env: ["OFF"], visible_aliases: ["nope"], ..option("off", "Negative.") }
+            loom.OptionNode { deprecated: "Use\nnew.", short: "O", short_only: true, ..switch("old", "") }
+            loom.OptionNode { hidden: true, ..switch("gone", "Hidden.") }
+            option("pipe", "With \u{1b}[31mansi\u{1b}[0m and \u{e000} marks.")
+        ]
+        groups: [
+            loom.OptionGroup { kind: .Exclusive, members: ["pipe", "size", "control"] }, loom.OptionGroup { kind: .RequiredTogether, members: ["pipe", "kind"] }
+            loom.OptionGroup { kind: .Requires, members: ["when", "field", "kind", "said"] }, loom.OptionGroup { kind: .Exclusive, members: ["gone", "off"] }
+        ]
+        ..leaf("send", "Send the text.\nIt goes\r\nto every reader.")
+    }
+    assert loom.help.describe_argument(mut c, "rest", loom.help.ArgumentFacts { accepts: "Any reader." })
+    assert loom.help.describe_option(mut c, "said", loom.help.InputFacts { placeholder: "word", accepts: "Whatever you like.", section: ["options"] })
+    assert loom.help.describe_option(mut c, "quiet-bind", loom.help.InputFacts { hide_bindings: true, section: ["Öther straße"] })
+    c
+}

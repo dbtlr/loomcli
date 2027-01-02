@@ -1,0 +1,159 @@
+/// What an author tells help beyond the declaration: details and examples, the word for a value,
+/// and the sections a page is divided into. Push [[CommandFacts.extension]] and its siblings onto
+/// the node they describe. The last value on a node counts.
+namespace loom.help
+
+/// The identities these facts travel under, which another projection may read.
+pub const COMMAND: str = "@loomcli/plugins/help/command"
+pub const INPUT: str = "@loomcli/plugins/help/input"
+pub const ARGUMENT: str = "@loomcli/plugins/help/argument"
+
+/// One invocation. `command` holds the words after the application's name.
+@derive(std.Json)
+pub struct Example { pub command: str, pub note: str = "" }
+
+/// Facts of a Command, or of the application on its root. A section is one or two headings.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CommandFacts {
+    /// The order of the sections that list this Command's children.
+    pub command_sections: Vec<Vec<str>> = []
+    /// Markdown the extended page prints under the description.
+    pub details: str = ""
+    /// Markdown that ends this page and every page below it.
+    pub epilog: str = ""
+    pub examples: Vec<Example> = []
+    /// Marks the Command that prints help. Only a help plugin sets it.
+    pub opens_help: bool = false
+    /// The order of the option sections on this page.
+    pub option_sections: Vec<Vec<str>> = []
+    /// Where the page above lists this Command.
+    pub section: Vec<str> = []
+}
+
+/// Facts of an option.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct InputFacts {
+    /// A sentence for the values it accepts, in place of the list its type gives.
+    pub accepts: str = ""
+    /// Leaves its variables and its configuration key off the page.
+    pub hide_bindings: bool = false
+    /// Marks the option that prints help. Only a help plugin sets it.
+    pub opens_help: bool = false
+    /// The word its value prints as, such as `path`.
+    pub placeholder: str = ""
+    pub section: Vec<str> = []
+}
+
+/// Facts of an argument, whose own name is its placeholder.
+@derive(std.Json)
+pub struct ArgumentFacts { pub accepts: str = "" }
+
+pub fn CommandFacts.extension(f: CommandFacts) -> loom.Extension { stored(COMMAND, std.json.encode<CommandFacts>(f)) }
+pub fn InputFacts.extension(f: InputFacts) -> loom.Extension { stored(INPUT, std.json.encode<InputFacts>(f)) }
+pub fn ArgumentFacts.extension(f: ArgumentFacts) -> loom.Extension { stored(ARGUMENT, std.json.encode<ArgumentFacts>(f)) }
+
+/// Gives facts to the option `name` of a Command, and answers whether the Command has it.
+pub fn describe_option(mut c: loom.CommandNode, name: str, facts: InputFacts) -> bool {
+    for o in mut c.options {
+        if o.name != name { continue }
+        o.extensions.push(facts.extension())
+        return true
+    }
+    false
+}
+
+/// Gives facts to the argument `name` of a Command, and answers whether the Command has it.
+pub fn describe_argument(mut c: loom.CommandNode, name: str, facts: ArgumentFacts) -> bool {
+    for a in mut c.arguments {
+        if a.name != name { continue }
+        a.extensions.push(facts.extension())
+        return true
+    }
+    false
+}
+
+pub fn command_facts(c: loom.CommandNode) -> CommandFacts fails { loom.Failure } {
+    let who = if c.name.is_empty() { "the root Command" } else { "Command ${loom.quoted(c.name)}" }
+    let f = held<CommandFacts>(c.extensions, COMMAND, who)? ?? CommandFacts {}
+    for path in f.command_sections { check(path_fault(path), COMMAND, who)? }
+    for text in [f.details.clone(), f.epilog.clone()] {
+        if !text.is_empty() && !has_content(text) { check("Supply Markdown that holds a character other than whitespace.", COMMAND, who)? }
+    }
+    for e in f.examples { if !is_line(e.command) || !(e.note.is_empty() || is_line(e.note)) { check(LINE, COMMAND, who)? } }
+    for path in f.option_sections { check(path_fault(path), COMMAND, who)? }
+    if f.section.len() > 0 { check(path_fault(f.section), COMMAND, who)? }
+    f
+}
+
+pub fn input_facts(o: loom.OptionNode) -> InputFacts fails { loom.Failure } {
+    let who = "option ${loom.quoted(o.name)}"
+    let f = held<InputFacts>(o.extensions, INPUT, who)? ?? InputFacts {}
+    if !f.accepts.is_empty() && !is_line(f.accepts) { check(LINE, INPUT, who)? }
+    if !f.placeholder.is_empty() && !is_word(f.placeholder) { check("Supply one word with no whitespace.", INPUT, who)? }
+    if f.section.len() > 0 { check(path_fault(f.section), INPUT, who)? }
+    f
+}
+
+pub fn argument_facts(a: loom.ArgumentNode) -> ArgumentFacts fails { loom.Failure } {
+    let who = "argument ${loom.quoted(a.name)}"
+    let f = held<ArgumentFacts>(a.extensions, ARGUMENT, who)? ?? ArgumentFacts {}
+    if !f.accepts.is_empty() && !is_line(f.accepts) { check(LINE, ARGUMENT, who)? }
+    f
+}
+
+priv const LINE: str = "Supply one line that holds a character other than whitespace."
+
+/// What is wrong with a section's headings; empty when nothing is.
+priv fn path_fault(path: [str]) -> str {
+    if path.len() == 0 || path.len() > 2 { return "Supply a section path of one or two headings." }
+    for heading in path { if !is_line(heading) { return LINE.clone() } }
+    ""
+}
+
+/// A wrong fact is its author's mistake, and the page that would show it says so.
+priv fn check(fault: str, identity: str, who: str) -> () fails { loom.Failure } {
+    if !fault.is_empty() { fail defect("The value of ${loom.quoted(identity)} on $who cannot be shown. $fault") }
+}
+
+priv fn defect(message: str) -> loom.Failure { loom.Failure.new("internal", loom.style.escape(message)) }
+
+priv fn held<T: std.Json>(all: [loom.Extension], identity: str, who: str) -> Option<T> fails { loom.Failure } {
+    let .Some(value) = extension_value(all, identity) else { return .None }
+    let found: Option<T> = try std.json.decode<T>(std.json.encode<std.json.Value>(value))
+    if found.is_none() { fail defect("The value of ${loom.quoted(identity)} on $who is not help's. Build it with loom.help.") }
+    found
+}
+
+/// The last value a node holds under an identity.
+priv fn extension_value(all: [loom.Extension], identity: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = .None
+    for e in all { if e.identity == identity { found = .Some(e.value.clone()) } }
+    found
+}
+
+priv fn stored(identity: str, text: str) -> loom.Extension {
+    loom.Extension { identity: identity.clone(), value: compact(std.json.Value.parse(text) ?? .Null) }
+}
+
+/// The value without the members that say nothing, as the reference stores it.
+priv fn compact(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let out = std.json.object()
+            for i in 0..keys.len() {
+                let empty = match values.get(i) {
+                    .Str { value } => value.is_empty()
+                    .Bool { value } => !value
+                    .List { items } => items.len() == 0
+                    _ => false
+                }
+                if !empty { out.push(keys.get(i), compact(values.get(i))) }
+            }
+            out.finish()
+        }
+        .List { items } => .List { items: [compact(item) for item in items.view_of()].items }
+        _ => v.clone()
+    }
+}

@@ -1,0 +1,1059 @@
+/// The shared help cases, copied from `conformance/expected/`. `{GLOBALS}` stands for the list of
+/// global options one application repeats on each page, and `^[` for an escape character.
+namespace loom.help_tests
+
+const PROJECTIONS_GLOBALS: str = r#"GLOBAL OPTIONS
+  -h, --help        Show this help.
+  -V, --version     Print the version.
+  -M, --manifest    Print this command's manifest as JSON.
+  -a, --about       Describe the selected command and exit.
+      --[no-]color  Turn color on or off, overriding NO_COLOR.
+  -v, --verbose...  Show more detail. Repeat it for more.
+  -q, --quiet       Hide info and success messages.
+"#
+
+const KIT_GLOBALS: str = r#"GLOBAL OPTIONS
+      --audit <audit>    Name the auditor.
+  -a, --config <config>  Choose a build profile.  (env: KIT_CONFIG)
+  -u, --usage            Show this help.
+      --manifest         Print this command's manifest as JSON.
+  -r, --trace            Record what the run did.  (env: KIT_AUDIT)
+      --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)
+  -t, --style <style>    Choose how to write the record.
+      --[no-]sign        Sign the record.
+      --tag <tag>        Tag the record.  (repeatable)
+  -y, --tally...         Count the passes.  (alias: --passes)
+"#
+
+const REMOVED_GLOBALS: str = r#"GLOBAL OPTIONS
+      --mode <mode>  Choose the application mode.  (env: STAMPS_MODE)
+      --manifest     Print this command's manifest as JSON.
+      --trace...     Show each step.
+"#
+
+const PROJECTIONS_HELP_ROOT_LONG: str = r#"projections · Project one command graph onto every surface.
+
+  With no subcommand, projections lists every entry as a record.
+
+USAGE
+  projections [options]
+  projections <command> [options]
+
+ENTRY COMMANDS
+  READ
+    show            Print one entry.
+    list            List the entry names.
+    tree <command>  Hold a branch.
+    read            Print one entry.  (deprecated: Use show instead.)
+  CHANGE
+    pick  Print the named entries as one object.
+
+COMMANDS
+  help                  Show help for a command.
+  ping                  Answer with a short report.
+  completion <command>  Print or install a shell completion script.
+  mcp [command]         Serve this application's tools to an MCP client.
+  manpage <command>     Write or install the man pages.
+
+OPTIONS
+  -s, --source <path>    The text to read. Omit it to read piped text.  (file or piped stdin, - selects stdin; required)
+  -o, --format <format>  Select the output format, records by default. One of: records, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+{GLOBALS}
+
+EXAMPLES
+  $ projections -s notes.txt
+  $ projections show alpha
+
+Run projections <command> --help for command details.
+"#
+
+const PROJECTIONS_HELP_ROOT_SHORT: str = r#"projections · Project one command graph onto every surface.
+
+USAGE
+  projections [options]
+  projections <command> [options]
+
+ENTRY COMMANDS
+  READ
+    show            Print one entry.
+    list            List the entry names.
+    tree <command>  Hold a branch.
+    read            Print one entry.  (deprecated: Use show instead.)
+  CHANGE
+    pick  Print the named entries as one object.
+
+COMMANDS
+  help                  Show help for a command.
+  ping                  Answer with a short report.
+  completion <command>  Print or install a shell completion script.
+  mcp [command]         Serve this application's tools to an MCP client.
+  manpage <command>     Write or install the man pages.
+
+OPTIONS
+  -s, --source <path>    The text to read. Omit it to read piped text.  (file or piped stdin, - selects stdin; required)
+  -o, --format <format>  Select the output format, records by default. One of: records, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+{GLOBALS}
+
+Run projections <command> -h for command details.
+Run projections --help for details and examples.
+"#
+
+const PROJECTIONS_HELP_COMMAND_SHOW: str = r#"projections show · Print one entry.
+
+  Show prints one entry as JSON.
+
+  ● A name selects an entry, such as `alpha`.
+  ● An unknown name fails, such as `zeta`.
+
+  Each entry is JSON; see the format (https://www.json.org/json-en.html).
+
+USAGE
+  projections show <name> [options]
+
+ARGUMENTS
+  name  The entry to print.
+
+OPTIONS
+      --compact          Print the JSON on one line.
+      --indent <spaces>  Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+
+{GLOBALS}
+
+  Use at most one of --compact and --indent.
+
+EXAMPLES
+  $ projections show alpha
+  $ projections show alpha --compact
+"#
+
+const PROJECTIONS_HELP_COMMAND_LIST: str = r#"projections list · List the entry names.
+
+USAGE
+  projections list [prefix] [options]
+
+ARGUMENTS
+  prefix  Keep the names that start with it.
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_PICK: str = r#"projections pick · Print the named entries as one object.
+
+USAGE
+  projections pick --field <field>... [options]
+
+OPTIONS
+  -F, --field <field>    An entry to keep. Repeat it for several.  (required; repeatable)
+      --compact          Print the JSON on one line.
+      --indent <spaces>  Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+
+{GLOBALS}
+
+  Use at most one of --compact and --indent.
+"#
+
+const PROJECTIONS_HELP_COMMAND_TREE: str = r#"projections tree · Hold a branch.
+
+USAGE
+  projections tree <command> [options]
+
+COMMANDS
+  branch <command>  Hold the leaf.
+
+{GLOBALS}
+
+Run projections tree <command> --help for command details.
+"#
+
+const PROJECTIONS_HELP_COMMAND_TREE_BRANCH: str = r#"projections tree branch · Hold the leaf.
+
+USAGE
+  projections tree branch <command> [options]
+
+COMMANDS
+  leaf  Print the leaf of the tree.
+
+{GLOBALS}
+
+Run projections tree branch <command> --help for command details.
+"#
+
+const PROJECTIONS_HELP_COMMAND_TREE_BRANCH_LEAF: str = r#"projections tree branch leaf · Print the leaf of the tree.
+
+USAGE
+  projections tree branch leaf [name] [options]
+
+ARGUMENTS
+  name  A name to print instead.
+
+{GLOBALS}
+
+EXAMPLES
+  $ projections tree branch leaf alpha
+"#
+
+const PROJECTIONS_HELP_COMMAND_READ_DEPRECATED: str = r#"projections read · Print one entry.
+  Deprecated: Use show instead.
+
+USAGE
+  projections read <name> [options]
+
+ARGUMENTS
+  name  The entry to print.
+
+OPTIONS
+      --compact          Print the JSON on one line.
+      --indent <spaces>  Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+
+{GLOBALS}
+
+  Use at most one of --compact and --indent.
+"#
+
+const PROJECTIONS_HELP_COMMAND_PEEK_HIDDEN: str = r#"projections peek · List the entries as rows.
+
+USAGE
+  projections peek [options]
+
+OPTIONS
+  -o, --format <format>  Select the output format, list on a terminal and jsonl otherwise. One of: list, table, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_PING: str = r#"projections ping · Answer with a short report.
+
+USAGE
+  projections ping [options]
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_COMPLETION: str = r#"projections completion · Print or install a shell completion script.
+
+USAGE
+  projections completion <command> [options]
+
+COMMANDS
+  bash        Print the Bash completion script.
+  zsh         Print the Zsh completion script.
+  fish        Print the Fish completion script.
+  nu          Print the Nushell completion script.
+  powershell  Print the PowerShell completion script.
+  install     Install completion for your shell.
+  update      Bring installed completion up to date with this version.
+  uninstall   Remove completion from your shell.
+
+{GLOBALS}
+
+Run projections completion <command> --help for command details.
+"#
+
+const PROJECTIONS_HELP_COMMAND_COMPLETION_BASH: str = r#"projections completion bash · Print the Bash completion script.
+
+USAGE
+  projections completion bash [options]
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_MCP: str = r#"projections mcp · Serve this application's tools to an MCP client.
+
+USAGE
+  projections mcp [options]
+  projections mcp <command> [options]
+
+COMMANDS
+  install    Register this application's MCP server with your coding agents.
+  uninstall  Remove this application's MCP server from your coding agents.
+  config     Print a client configuration that starts this application's MCP server.
+
+OPTIONS
+      --http <http>  Serve over HTTP at this address instead of stdin and stdout: a port, or host:port. A port alone listens on 127.0.0.1, and port 0 takes any free port.
+
+{GLOBALS}
+
+Run projections mcp <command> --help for command details.
+"#
+
+const PROJECTIONS_HELP_COMMAND_MCP_CONFIG: str = r#"projections mcp config · Print a client configuration that starts this application's MCP server.
+
+USAGE
+  projections mcp config [options]
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_MANPAGE: str = r#"projections manpage · Write or install the man pages.
+
+USAGE
+  projections manpage <command> [options]
+
+COMMANDS
+  generate   Write the man pages to a folder.
+  install    Install the man pages in your home folder.
+  update     Bring installed man pages up to date with this version.
+  uninstall  Remove the installed man pages.
+
+{GLOBALS}
+
+Run projections manpage <command> --help for command details.
+"#
+
+const PROJECTIONS_HELP_COMMAND_MANPAGE_GENERATE: str = r#"projections manpage generate · Write the man pages to a folder.
+
+USAGE
+  projections manpage generate --out <folder> [options]
+
+OPTIONS
+      --out <folder>  The folder to write the man pages in. It is created when missing.  (required)
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_HELP: str = r#"projections help · Show help for a command.
+
+USAGE
+  projections help [command...] [options]
+
+ARGUMENTS
+  command  The command to show help for, as you would type it. The application itself when left out.
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMMAND_UNKNOWN: str = r#"projections: Unknown command "typo". Use one of: help, ping, completion, mcp, manpage, show, list, pick, tree.
+Run "projections help --help" to see the usage.
+"#
+
+const PROJECTIONS_HELP_COMMAND_UNKNOWN_NEAR: str = r#"projections: Unknown command "shwo". Use one of: help, ping, completion, mcp, manpage, show, list, pick, tree.
+Run "projections help --help" to see the usage.
+"#
+
+const PROJECTIONS_HELP_COMMAND_UNKNOWN_NESTED: str = r#"projections: Unknown command "brnach". Use one of: branch.
+Run "projections help --help" to see the usage.
+"#
+
+const PROJECTIONS_HELP_SHOW_SHORT: str = r#"projections show · Print one entry.
+
+USAGE
+  projections show <name> [options]
+
+ARGUMENTS
+  name  The entry to print.
+
+OPTIONS
+      --compact          Print the JSON on one line.
+      --indent <spaces>  Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+
+{GLOBALS}
+
+  Use at most one of --compact and --indent.
+
+Run projections show --help for details and examples.
+"#
+
+const PROJECTIONS_HELP_TREE_SHORT: str = r#"projections tree · Hold a branch.
+
+USAGE
+  projections tree <command> [options]
+
+COMMANDS
+  branch <command>  Hold the leaf.
+
+{GLOBALS}
+
+Run projections tree <command> -h for command details.
+"#
+
+const PROJECTIONS_HELP_TREE_BRANCH_LEAF_SHORT: str = r#"projections tree branch leaf · Print the leaf of the tree.
+
+USAGE
+  projections tree branch leaf [name] [options]
+
+ARGUMENTS
+  name  A name to print instead.
+
+{GLOBALS}
+
+Run projections tree branch leaf --help for details and examples.
+"#
+
+const PROJECTIONS_HELP_COMPLETION_ZSH_SHORT: str = r#"projections completion zsh · Print the Zsh completion script.
+
+USAGE
+  projections completion zsh [options]
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMPLETION_INSTALL_LONG: str = r#"projections completion install · Install completion for your shell.
+
+USAGE
+  projections completion install [shell] [options]
+
+ARGUMENTS
+  shell  The shell: bash, zsh, fish, pwsh, or nu. Your login shell when left out. One of: bash, zsh, fish, pwsh, nu.
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMPLETION_UNINSTALL_LONG: str = r#"projections completion uninstall · Remove completion from your shell.
+
+USAGE
+  projections completion uninstall [shell] [options]
+
+ARGUMENTS
+  shell  The shell: bash, zsh, fish, pwsh, or nu. Every installed shell when left out. One of: bash, zsh, fish, pwsh, nu.
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COMPLETION_UPDATE_LONG: str = r#"projections completion update · Bring installed completion up to date with this version.
+
+USAGE
+  projections completion update [options]
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_MCP_SHORT: str = r#"projections mcp · Serve this application's tools to an MCP client.
+
+USAGE
+  projections mcp [options]
+  projections mcp <command> [options]
+
+COMMANDS
+  install    Register this application's MCP server with your coding agents.
+  uninstall  Remove this application's MCP server from your coding agents.
+  config     Print a client configuration that starts this application's MCP server.
+
+OPTIONS
+      --http <http>  Serve over HTTP at this address instead of stdin and stdout: a port, or host:port. A port alone listens on 127.0.0.1, and port 0 takes any free port.
+
+{GLOBALS}
+
+Run projections mcp <command> -h for command details.
+"#
+
+const PROJECTIONS_HELP_MCP_INSTALL_LONG: str = r#"projections mcp install · Register this application's MCP server with your coding agents.
+
+USAGE
+  projections mcp install [options]
+
+OPTIONS
+      --agent <agent>  The agent to register with: claude or codex. Every agent that starts when left out. One of: claude, codex.
+      --force          Replace a registration of this name that mcp install did not make.
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_MCP_UNINSTALL_LONG: str = r#"projections mcp uninstall · Remove this application's MCP server from your coding agents.
+
+USAGE
+  projections mcp uninstall [options]
+
+OPTIONS
+      --agent <agent>  The agent to remove it from: claude or codex. Every agent it is registered with when left out. One of: claude, codex.
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_MANPAGE_INSTALL_LONG: str = r#"projections manpage install · Install the man pages in your home folder.
+
+USAGE
+  projections manpage install [options]
+
+{GLOBALS}
+"#
+
+const PROJECTIONS_HELP_COLOR_FORCED: str = r#"^[[33;1mprojections^[[39;22m ^[[90m·^[[39m Project one command graph onto every surface.
+
+  With no subcommand, projections lists every entry as a record.
+
+^[[90mUSAGE^[[39m
+  ^[[33mprojections^[[39m ^[[90;3m[options]^[[39;23m
+  ^[[33mprojections^[[39m ^[[90;3m<command>^[[39;23m ^[[90;3m[options]^[[39;23m
+
+^[[90mENTRY COMMANDS^[[39m
+  ^[[90mREAD^[[39m
+    ^[[33mshow^[[39m            Print one entry.
+    ^[[33mlist^[[39m            List the entry names.
+    ^[[33mtree^[[39m ^[[90;3m<command>^[[39;23m  Hold a branch.
+    ^[[33mread^[[39m            Print one entry.  ^[[90m(^[[93mdeprecated: Use show instead.^[[90m)^[[39m
+  ^[[90mCHANGE^[[39m
+    ^[[33mpick^[[39m  Print the named entries as one object.
+
+^[[90mCOMMANDS^[[39m
+  ^[[33mhelp^[[39m                  Show help for a command.
+  ^[[33mping^[[39m                  Answer with a short report.
+  ^[[33mcompletion^[[39m ^[[90;3m<command>^[[39;23m  Print or install a shell completion script.
+  ^[[33mmcp^[[39m ^[[90;3m[command]^[[39;23m         Serve this application's tools to an MCP client.
+  ^[[33mmanpage^[[39m ^[[90;3m<command>^[[39;23m     Write or install the man pages.
+
+^[[90mOPTIONS^[[39m
+  ^[[33m-s^[[90m,^[[39m ^[[33m--source^[[39m ^[[90;3m<path>^[[39;23m    The text to read. Omit it to read piped text.  ^[[90m(file or piped stdin, - selects stdin;^[[39m ^[[90mrequired)^[[39m
+  ^[[33m-o^[[90m,^[[39m ^[[33m--format^[[39m ^[[90;3m<format>^[[39;23m  Select the output format, records by default. One of: records, json, jsonl.
+      ^[[33m--fields^[[39m ^[[90;3m<fields>^[[39;23m  Select top-level fields of json and jsonl output, as a comma list.  ^[[90m(repeatable)^[[39m
+
+^[[90mGLOBAL OPTIONS^[[39m
+  ^[[33m-h^[[90m,^[[39m ^[[33m--help^[[39m        Show this help.
+  ^[[33m-V^[[90m,^[[39m ^[[33m--version^[[39m     Print the version.
+  ^[[33m-M^[[90m,^[[39m ^[[33m--manifest^[[39m    Print this command's manifest as JSON.
+  ^[[33m-a^[[90m,^[[39m ^[[33m--about^[[39m       Describe the selected command and exit.
+      ^[[33m--[no-]color^[[39m  Turn color on or off, overriding NO_COLOR.
+  ^[[33m-v^[[90m,^[[39m ^[[33m--verbose^[[90;3m...^[[39;23m  Show more detail. Repeat it for more.
+  ^[[33m-q^[[90m,^[[39m ^[[33m--quiet^[[39m       Hide info and success messages.
+
+^[[90mEXAMPLES^[[39m
+  ^[[90m$^[[39m ^[[33mprojections^[[39m -s notes.txt
+  ^[[90m$^[[39m ^[[33mprojections^[[39m show alpha
+
+^[[90mRun^[[39m ^[[33mprojections^[[39m ^[[90;3m<command>^[[39;23m ^[[33m--help^[[39m ^[[90mfor command details.^[[39m
+"#
+
+const PROJECTIONS_HELP_COLOR_FORCED_SHOW: str = r#"^[[33;1mprojections show^[[39;22m ^[[90m·^[[39m Print one entry.
+
+  Show prints one entry as JSON.
+
+  ^[[90m●^[[39m A ^[[1mname^[[22m selects an entry, such as ^[[33m`alpha`^[[39m.
+  ^[[90m●^[[39m An unknown name fails, such as ^[[33m`zeta`^[[39m.
+
+  Each entry is ^[[3mJSON^[[23m; see the format ^[[90m(https://www.json.org/json-en.html)^[[39m.
+
+^[[90mUSAGE^[[39m
+  ^[[33mprojections show^[[39m ^[[90;3m<name>^[[39;23m ^[[90;3m[options]^[[39;23m
+
+^[[90mARGUMENTS^[[39m
+  ^[[90;3mname^[[39;23m  The entry to print.
+
+^[[90mOPTIONS^[[39m
+      ^[[33m--compact^[[39m          Print the JSON on one line.
+      ^[[33m--indent^[[39m ^[[90;3m<spaces>^[[39;23m  Indent nested JSON by this many spaces, from 0 to 8.  ^[[90m(default: 2)^[[39m
+
+^[[90mGLOBAL OPTIONS^[[39m
+  ^[[33m-h^[[90m,^[[39m ^[[33m--help^[[39m        Show this help.
+  ^[[33m-V^[[90m,^[[39m ^[[33m--version^[[39m     Print the version.
+  ^[[33m-M^[[90m,^[[39m ^[[33m--manifest^[[39m    Print this command's manifest as JSON.
+  ^[[33m-a^[[90m,^[[39m ^[[33m--about^[[39m       Describe the selected command and exit.
+      ^[[33m--[no-]color^[[39m  Turn color on or off, overriding NO_COLOR.
+  ^[[33m-v^[[90m,^[[39m ^[[33m--verbose^[[90;3m...^[[39;23m  Show more detail. Repeat it for more.
+  ^[[33m-q^[[90m,^[[39m ^[[33m--quiet^[[39m       Hide info and success messages.
+
+  Use at most one of --compact and --indent.
+
+^[[90mEXAMPLES^[[39m
+  ^[[90m$^[[39m ^[[33mprojections^[[39m show alpha
+  ^[[90m$^[[39m ^[[33mprojections^[[39m show alpha --compact
+"#
+
+const PROJECTIONS_COLOR_FORCED_HELP: str = r#"^[[33;1mprojections^[[39;22m ^[[90m·^[[39m Project one command graph onto every surface.
+
+^[[90mUSAGE^[[39m
+  ^[[33mprojections^[[39m ^[[90;3m[options]^[[39;23m
+  ^[[33mprojections^[[39m ^[[90;3m<command>^[[39;23m ^[[90;3m[options]^[[39;23m
+
+^[[90mENTRY COMMANDS^[[39m
+  ^[[90mREAD^[[39m
+    ^[[33mshow^[[39m            Print one entry.
+    ^[[33mlist^[[39m            List the entry names.
+    ^[[33mtree^[[39m ^[[90;3m<command>^[[39;23m  Hold a branch.
+    ^[[33mread^[[39m            Print one entry.  ^[[90m(^[[93mdeprecated: Use show instead.^[[90m)^[[39m
+  ^[[90mCHANGE^[[39m
+    ^[[33mpick^[[39m  Print the named entries as one object.
+
+^[[90mCOMMANDS^[[39m
+  ^[[33mhelp^[[39m                  Show help for a command.
+  ^[[33mping^[[39m                  Answer with a short report.
+  ^[[33mcompletion^[[39m ^[[90;3m<command>^[[39;23m  Print or install a shell completion script.
+  ^[[33mmcp^[[39m ^[[90;3m[command]^[[39;23m         Serve this application's tools to an MCP client.
+  ^[[33mmanpage^[[39m ^[[90;3m<command>^[[39;23m     Write or install the man pages.
+
+^[[90mOPTIONS^[[39m
+  ^[[33m-s^[[90m,^[[39m ^[[33m--source^[[39m ^[[90;3m<path>^[[39;23m    The text to read. Omit it to read piped text.  ^[[90m(file or piped stdin, - selects stdin;^[[39m ^[[90mrequired)^[[39m
+  ^[[33m-o^[[90m,^[[39m ^[[33m--format^[[39m ^[[90;3m<format>^[[39;23m  Select the output format, records by default. One of: records, json, jsonl.
+      ^[[33m--fields^[[39m ^[[90;3m<fields>^[[39;23m  Select top-level fields of json and jsonl output, as a comma list.  ^[[90m(repeatable)^[[39m
+
+^[[90mGLOBAL OPTIONS^[[39m
+  ^[[33m-h^[[90m,^[[39m ^[[33m--help^[[39m        Show this help.
+  ^[[33m-V^[[90m,^[[39m ^[[33m--version^[[39m     Print the version.
+  ^[[33m-M^[[90m,^[[39m ^[[33m--manifest^[[39m    Print this command's manifest as JSON.
+  ^[[33m-a^[[90m,^[[39m ^[[33m--about^[[39m       Describe the selected command and exit.
+      ^[[33m--[no-]color^[[39m  Turn color on or off, overriding NO_COLOR.
+  ^[[33m-v^[[90m,^[[39m ^[[33m--verbose^[[90;3m...^[[39;23m  Show more detail. Repeat it for more.
+  ^[[33m-q^[[90m,^[[39m ^[[33m--quiet^[[39m       Hide info and success messages.
+
+^[[90mRun^[[39m ^[[33mprojections^[[39m ^[[90;3m<command>^[[39;23m ^[[33m-h^[[39m ^[[90mfor command details.^[[39m
+^[[90mRun^[[39m ^[[33mprojections^[[39m ^[[33m--help^[[39m ^[[90mfor details and examples.^[[39m
+"#
+
+const PROJECTIONS_COLOR_FORCED_USAGE_FAILURE: str = r#"projections: Unknown command "typo". Use one of: help, ping, completion, mcp, manpage, show, list, pick, tree.
+Run "projections --help" to see the usage.
+"#
+
+const PROJECTIONS_COLOR_FLAG_WITH_VALUE: str = r#"projections: Boolean option "--color" does not accept a value. Supply the flag alone.
+Run "projections --help" to see the usage.
+"#
+
+const PROJECTIONS_COLOR_HELP_WITH_COLOR_FLAG: str = r#"^[[33mprojections^[[39m ^[[90m·^[[39m Project one command graph onto every surface.
+
+  With no subcommand, projections lists every entry as a record.
+
+^[[90mUSAGE^[[39m
+  ^[[33mprojections^[[39m ^[[90m[options]^[[39m
+  ^[[33mprojections^[[39m ^[[90m<command>^[[39m ^[[90m[options]^[[39m
+
+^[[90mENTRY COMMANDS^[[39m
+  ^[[90mREAD^[[39m
+    ^[[33mshow^[[39m            Print one entry.
+    ^[[33mlist^[[39m            List the entry names.
+    ^[[33mtree^[[39m ^[[90m<command>^[[39m  Hold a branch.
+    ^[[33mread^[[39m            Print one entry.  ^[[90m(^[[93mdeprecated: Use show instead.^[[90m)^[[39m
+  ^[[90mCHANGE^[[39m
+    ^[[33mpick^[[39m  Print the named entries as one object.
+
+^[[90mCOMMANDS^[[39m
+  ^[[33mhelp^[[39m                  Show help for a command.
+  ^[[33mping^[[39m                  Answer with a short report.
+  ^[[33mcompletion^[[39m ^[[90m<command>^[[39m  Print or install a shell completion script.
+  ^[[33mmcp^[[39m ^[[90m[command]^[[39m         Serve this application's tools to an MCP client.
+  ^[[33mmanpage^[[39m ^[[90m<command>^[[39m     Write or install the man pages.
+
+^[[90mOPTIONS^[[39m
+  ^[[33m-s^[[90m,^[[39m ^[[33m--source^[[39m ^[[90m<path>^[[39m    The text to read. Omit it to read piped text.  ^[[90m(file or piped stdin, - selects stdin;^[[39m ^[[90mrequired)^[[39m
+  ^[[33m-o^[[90m,^[[39m ^[[33m--format^[[39m ^[[90m<format>^[[39m  Select the output format, records by default. One of: records, json, jsonl.
+      ^[[33m--fields^[[39m ^[[90m<fields>^[[39m  Select top-level fields of json and jsonl output, as a comma list.  ^[[90m(repeatable)^[[39m
+
+^[[90mGLOBAL OPTIONS^[[39m
+  ^[[33m-h^[[90m,^[[39m ^[[33m--help^[[39m        Show this help.
+  ^[[33m-V^[[90m,^[[39m ^[[33m--version^[[39m     Print the version.
+  ^[[33m-M^[[90m,^[[39m ^[[33m--manifest^[[39m    Print this command's manifest as JSON.
+  ^[[33m-a^[[90m,^[[39m ^[[33m--about^[[39m       Describe the selected command and exit.
+      ^[[33m--[no-]color^[[39m  Turn color on or off, overriding NO_COLOR.
+  ^[[33m-v^[[90m,^[[39m ^[[33m--verbose^[[90m...^[[39m  Show more detail. Repeat it for more.
+  ^[[33m-q^[[90m,^[[39m ^[[33m--quiet^[[39m       Hide info and success messages.
+
+^[[90mEXAMPLES^[[39m
+  ^[[90m$^[[39m ^[[33mprojections^[[39m -s notes.txt
+  ^[[90m$^[[39m ^[[33mprojections^[[39m show alpha
+
+^[[90mRun^[[39m ^[[33mprojections^[[39m ^[[90m<command>^[[39m ^[[33m--help^[[39m ^[[90mfor command details.^[[39m
+"#
+
+const PROJECTIONS_FLAT_HELP_LONG: str = r#"projections-flat · Read text sources at the root.
+
+  Use - to place stdin among the sources.
+
+USAGE
+  projections-flat [sources...] [options]
+  projections-flat <command> [options]
+
+COMMANDS
+  completion <command>  Print or install a shell completion script.
+
+ARGUMENTS
+  sources  The files and piped text to read. Use - to place stdin.  (files and piped stdin, - places stdin)
+  --       Read every later word as an argument, even a command name.
+
+READING
+  SHAPE
+    -S, --shape <shape>  What to read the sources as. One of: lines, words.  (default: lines; env: PROJECTIONS_FLAT_SHAPE; config: shape)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -V, --version          Print the version.
+  -M, --manifest         Print this command's manifest as JSON.
+  -c, --config <config>  Read configuration from this file alone.
+      --no-config        Read no configuration file.
+
+EXAMPLES
+  $ projections-flat one.txt -
+
+Run projections-flat <command> --help for command details.
+"#
+
+const PROJECTIONS_FLAT_HELP_SHORT: str = r#"projections-flat · Read text sources at the root.
+
+USAGE
+  projections-flat [sources...] [options]
+  projections-flat <command> [options]
+
+COMMANDS
+  completion <command>  Print or install a shell completion script.
+
+ARGUMENTS
+  sources  The files and piped text to read. Use - to place stdin.  (files and piped stdin, - places stdin)
+  --       Read every later word as an argument, even a command name.
+
+READING
+  SHAPE
+    -S, --shape <shape>  What to read the sources as. One of: lines, words.  (default: lines; env: PROJECTIONS_FLAT_SHAPE; config: shape)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -V, --version          Print the version.
+  -M, --manifest         Print this command's manifest as JSON.
+  -c, --config <config>  Read configuration from this file alone.
+      --no-config        Read no configuration file.
+
+Run projections-flat <command> -h for command details.
+Run projections-flat --help for details and examples.
+"#
+
+const PROJECTIONS_FLAT_HELP_COLOR_FORCED: str = r#"^[[1mprojections-flat^[[22m · Read text sources at the root.
+
+  Use - to place stdin among the sources.
+
+USAGE
+  projections-flat ^[[3m[sources...]^[[23m ^[[3m[options]^[[23m
+  projections-flat ^[[3m<command>^[[23m ^[[3m[options]^[[23m
+
+COMMANDS
+  completion ^[[3m<command>^[[23m  Print or install a shell completion script.
+
+ARGUMENTS
+  ^[[3msources^[[23m  The files and piped text to read. Use - to place stdin.  (files and piped stdin, - places stdin)
+  --       Read every later word as an argument, even a command name.
+
+READING
+  SHAPE
+    -S, --shape ^[[3m<shape>^[[23m  What to read the sources as. One of: lines, words.  (default: lines; env: PROJECTIONS_FLAT_SHAPE; config: shape)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -V, --version          Print the version.
+  -M, --manifest         Print this command's manifest as JSON.
+  -c, --config ^[[3m<config>^[[23m  Read configuration from this file alone.
+      --no-config        Read no configuration file.
+
+EXAMPLES
+  $ projections-flat one.txt -
+
+Run projections-flat ^[[3m<command>^[[23m --help for command details.
+"#
+
+const OPTION_EDITS_HOST_HELP: str = r#"kit connect · Show the selected profile.
+
+USAGE
+  kit connect [options]
+
+OPTIONS
+      --remote  Use the remote service.
+
+{GLOBALS}
+"#
+
+const OPTION_EDITS_UNKNOWN_COMMAND: str = r#"kit: Unknown command "nope". Use one of: completion, report, connect, pack.
+Run "kit --usage" to see the usage.
+"#
+
+const OPTION_EDITS_HELP_PACK: str = r#"kit pack · Pack a kit.
+
+  Packs every tool.
+
+USAGE
+  kit pack [options]
+
+OPTIONS
+  -h, --host <host>  Name the host.
+
+{GLOBALS}
+
+EXAMPLES
+  $ kit pack -h attic
+"#
+
+const OPTION_EDITS_HELP_REPORT: str = r#"kit report · Print the audit report.
+
+USAGE
+  kit report [options]
+  kit report <command> [options]
+
+COMMANDS
+  send  Send the audit report.
+  list  List the audit entries.
+
+OPTIONS
+      --layout <layout>  Read the report's layout from this file.
+  -f, --force            Print even when nothing changed.
+
+{GLOBALS}
+
+Run kit report <command> --usage for command details.
+"#
+
+const OPTION_EDITS_HELP_SEND: str = r#"kit report send · Send the audit report.
+
+USAGE
+  kit report send [options]
+
+OPTIONS
+      --layout <layout>  Read the address from this file.
+
+{GLOBALS}
+"#
+
+const OPTION_EDITS_HELP_COMPACT: str = r#"kit pack · Pack a kit.
+
+USAGE
+  kit pack [options]
+
+OPTIONS
+  -h, --host <host>  Name the host.
+
+{GLOBALS}
+
+Run kit pack --usage for details and examples.
+"#
+
+const OPTION_EDITS_USAGE_ERROR_HINT: str = r#"kit: Option "--host" requires a value. Supply a value after "--host".
+Run "kit pack --usage" to see the usage.
+"#
+
+const OPTION_EDITS_GROUP_HINT_COMPACT: str = r#"kit report · Print the audit report.
+
+USAGE
+  kit report [options]
+  kit report <command> [options]
+
+COMMANDS
+  send  Send the audit report.
+  list  List the audit entries.
+
+OPTIONS
+      --layout <layout>  Read the report's layout from this file.
+  -f, --force            Print even when nothing changed.
+
+{GLOBALS}
+
+Run kit report <command> -u for command details.
+"#
+
+const REMOVED_OPTIONS_HELP: str = r#"removed · Show what removing an option leaves.
+
+USAGE
+  removed <command> [options]
+
+COMMANDS
+  help           Show help for a command.
+  stamps         Show what the plugin reads.
+  list           List the notes.
+  export         Export the notes.
+  box <command>  Keep notes in a box.
+
+{GLOBALS}
+
+Run removed help <command> for command details.
+"#
+
+const REMOVED_OPTIONS_HELP_LIST: str = r#"removed list · List the notes.
+
+USAGE
+  removed list [options]
+
+OPTIONS
+      --fields <fields>  Search these fields.
+      --format <format>  Select the output format, list by default. One of: list, json, jsonl.
+      --stamp <stamp>    Label this run.
+
+{GLOBALS}
+"#
+
+const REMOVED_OPTIONS_HELP_BOX: str = r#"removed box · Keep notes in a box.
+
+USAGE
+  removed box <command> [options]
+
+COMMANDS
+  open  Open a box.
+
+{GLOBALS}
+
+Run removed help box <command> for command details.
+"#
+
+const REMOVED_OPTIONS_HELP_EXPORT: str = r#"removed export · Export the notes.
+
+USAGE
+  removed export [options]
+
+OPTIONS
+      --json           Print JSON.
+      --stamp <stamp>  Label this run.
+
+{GLOBALS}
+
+  Supply --json.
+"#
+
+const REMOVED_OPTIONS_HELP_STAMPS: str = r#"removed stamps · Show what the plugin reads.
+
+USAGE
+  removed stamps [options]
+
+OPTIONS
+      --stamp <stamp>  Label this run.
+
+{GLOBALS}
+"#
+
+const REMOVED_OPTIONS_HELP_OPTION: str = r#"removed: Unknown option "--help". Supply a declared option; prefix a hyphenated path with "./".
+Run "removed help list" to see the usage.
+"#
+
+const REMOVED_OPTIONS_HELP_LETTER: str = r#"removed: Unknown option "-h". Supply a declared option; prefix a hyphenated path with "./".
+Run "removed help list" to see the usage.
+"#
+
+const REMOVED_OPTIONS_HINT_ROOT: str = r#"removed: Unknown command "nope". Use one of: help, stamps, list, export, box.
+Run "removed help" to see the usage.
+"#
+
+const REMOVED_OPTIONS_HINT_LIST: str = r#"removed: Unknown option "--bogus". Supply a declared option; prefix a hyphenated path with "./".
+Run "removed help list" to see the usage.
+"#
+
+const REMOVED_OPTIONS_HINT_BOX: str = r#"removed: Command "box" requires a subcommand. Use one of: open.
+Run "removed help box" to see the usage.
+"#
+
+const REMOVED_OPTIONS_HINT_ARGUMENT: str = r#"removed: Argument "name" requires a value. Supply a value for "name".
+Run "removed help box open" to see the usage.
+"#
+
+const REMOVED_OPTIONS_HINT_HELP: str = r#"removed: Unknown option "--bogus". Supply a declared option, or pass it as an argument after "--".
+Run "removed help" to see the usage.
+"#
+
+/// One command line, what it writes, and how it exits. `columns` is the width of a terminal, or 0 for a pipe.
+struct Case { line: str, expected: str, exit: u8, force: str = "", columns: u64 = 0 }
+
+fn projections_cases() -> Vec<Case> {
+    [
+        Case { line: "--help", expected: PROJECTIONS_HELP_ROOT_LONG, exit: 0 }
+        Case { line: "-h", expected: PROJECTIONS_HELP_ROOT_SHORT, exit: 0 }
+        Case { line: "help", expected: PROJECTIONS_HELP_ROOT_LONG, exit: 0 }
+        Case { line: "help show", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "help list", expected: PROJECTIONS_HELP_COMMAND_LIST, exit: 0 }
+        Case { line: "help ls", expected: PROJECTIONS_HELP_COMMAND_LIST, exit: 0 }
+        Case { line: "help pick", expected: PROJECTIONS_HELP_COMMAND_PICK, exit: 0 }
+        Case { line: "help tree", expected: PROJECTIONS_HELP_COMMAND_TREE, exit: 0 }
+        Case { line: "help tree branch", expected: PROJECTIONS_HELP_COMMAND_TREE_BRANCH, exit: 0 }
+        Case { line: "help tree branch leaf", expected: PROJECTIONS_HELP_COMMAND_TREE_BRANCH_LEAF, exit: 0 }
+        Case { line: "help read", expected: PROJECTIONS_HELP_COMMAND_READ_DEPRECATED, exit: 0 }
+        Case { line: "help peek", expected: PROJECTIONS_HELP_COMMAND_PEEK_HIDDEN, exit: 0 }
+        Case { line: "help ping", expected: PROJECTIONS_HELP_COMMAND_PING, exit: 0 }
+        Case { line: "help completion", expected: PROJECTIONS_HELP_COMMAND_COMPLETION, exit: 0 }
+        Case { line: "help completion bash", expected: PROJECTIONS_HELP_COMMAND_COMPLETION_BASH, exit: 0 }
+        Case { line: "help mcp", expected: PROJECTIONS_HELP_COMMAND_MCP, exit: 0 }
+        Case { line: "help mcp config", expected: PROJECTIONS_HELP_COMMAND_MCP_CONFIG, exit: 0 }
+        Case { line: "help manpage", expected: PROJECTIONS_HELP_COMMAND_MANPAGE, exit: 0 }
+        Case { line: "help manpage generate", expected: PROJECTIONS_HELP_COMMAND_MANPAGE_GENERATE, exit: 0 }
+        Case { line: "help help", expected: PROJECTIONS_HELP_COMMAND_HELP, exit: 0 }
+        Case { line: "help typo", expected: PROJECTIONS_HELP_COMMAND_UNKNOWN, exit: 2 }
+        Case { line: "help shwo", expected: PROJECTIONS_HELP_COMMAND_UNKNOWN_NEAR, exit: 2 }
+        Case { line: "help tree brnach", expected: PROJECTIONS_HELP_COMMAND_UNKNOWN_NESTED, exit: 2 }
+        Case { line: "help show --help", expected: PROJECTIONS_HELP_COMMAND_HELP, exit: 0 }
+        Case { line: "show --help", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "show -h", expected: PROJECTIONS_HELP_SHOW_SHORT, exit: 0 }
+        Case { line: "list --help", expected: PROJECTIONS_HELP_COMMAND_LIST, exit: 0 }
+        Case { line: "list -h", expected: PROJECTIONS_HELP_COMMAND_LIST, exit: 0 }
+        Case { line: "ls --help", expected: PROJECTIONS_HELP_COMMAND_LIST, exit: 0 }
+        Case { line: "pick --help", expected: PROJECTIONS_HELP_COMMAND_PICK, exit: 0 }
+        Case { line: "pick -h", expected: PROJECTIONS_HELP_COMMAND_PICK, exit: 0 }
+        Case { line: "tree --help", expected: PROJECTIONS_HELP_COMMAND_TREE, exit: 0 }
+        Case { line: "tree -h", expected: PROJECTIONS_HELP_TREE_SHORT, exit: 0 }
+        Case { line: "tree branch --help", expected: PROJECTIONS_HELP_COMMAND_TREE_BRANCH, exit: 0 }
+        Case { line: "tree branch leaf --help", expected: PROJECTIONS_HELP_COMMAND_TREE_BRANCH_LEAF, exit: 0 }
+        Case { line: "tree branch leaf -h", expected: PROJECTIONS_HELP_TREE_BRANCH_LEAF_SHORT, exit: 0 }
+        Case { line: "read --help", expected: PROJECTIONS_HELP_COMMAND_READ_DEPRECATED, exit: 0 }
+        Case { line: "read -h", expected: PROJECTIONS_HELP_COMMAND_READ_DEPRECATED, exit: 0 }
+        Case { line: "peek --help", expected: PROJECTIONS_HELP_COMMAND_PEEK_HIDDEN, exit: 0 }
+        Case { line: "peek -h", expected: PROJECTIONS_HELP_COMMAND_PEEK_HIDDEN, exit: 0 }
+        Case { line: "ping --help", expected: PROJECTIONS_HELP_COMMAND_PING, exit: 0 }
+        Case { line: "ping -h", expected: PROJECTIONS_HELP_COMMAND_PING, exit: 0 }
+        Case { line: "completion --help", expected: PROJECTIONS_HELP_COMMAND_COMPLETION, exit: 0 }
+        Case { line: "completion bash --help", expected: PROJECTIONS_HELP_COMMAND_COMPLETION_BASH, exit: 0 }
+        Case { line: "completion zsh -h", expected: PROJECTIONS_HELP_COMPLETION_ZSH_SHORT, exit: 0 }
+        Case { line: "completion install --help", expected: PROJECTIONS_HELP_COMPLETION_INSTALL_LONG, exit: 0 }
+        Case { line: "completion uninstall --help", expected: PROJECTIONS_HELP_COMPLETION_UNINSTALL_LONG, exit: 0 }
+        Case { line: "completion update --help", expected: PROJECTIONS_HELP_COMPLETION_UPDATE_LONG, exit: 0 }
+        Case { line: "mcp --help", expected: PROJECTIONS_HELP_COMMAND_MCP, exit: 0 }
+        Case { line: "mcp -h", expected: PROJECTIONS_HELP_MCP_SHORT, exit: 0 }
+        Case { line: "mcp config --help", expected: PROJECTIONS_HELP_COMMAND_MCP_CONFIG, exit: 0 }
+        Case { line: "mcp install --help", expected: PROJECTIONS_HELP_MCP_INSTALL_LONG, exit: 0 }
+        Case { line: "mcp uninstall --help", expected: PROJECTIONS_HELP_MCP_UNINSTALL_LONG, exit: 0 }
+        Case { line: "manpage --help", expected: PROJECTIONS_HELP_COMMAND_MANPAGE, exit: 0 }
+        Case { line: "manpage generate --help", expected: PROJECTIONS_HELP_COMMAND_MANPAGE_GENERATE, exit: 0 }
+        Case { line: "manpage generate -h", expected: PROJECTIONS_HELP_COMMAND_MANPAGE_GENERATE, exit: 0 }
+        Case { line: "manpage install --help", expected: PROJECTIONS_HELP_MANPAGE_INSTALL_LONG, exit: 0 }
+        Case { line: "show --compact --help", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "show --bogus --help", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "show --bogus -h", expected: PROJECTIONS_HELP_SHOW_SHORT, exit: 0 }
+        Case { line: "show a b --help", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "show --indent 2 --indent 2 --help", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "pick --field '' --help", expected: PROJECTIONS_HELP_COMMAND_PICK, exit: 0 }
+        Case { line: "--help show", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "--help -o json", expected: PROJECTIONS_HELP_ROOT_LONG, exit: 0 }
+        Case { line: "--help", expected: PROJECTIONS_HELP_COLOR_FORCED, exit: 0, force: "1" }
+        Case { line: "show --help", expected: PROJECTIONS_HELP_COLOR_FORCED_SHOW, exit: 0, force: "3" }
+        Case { line: "--help", expected: PROJECTIONS_HELP_ROOT_LONG, exit: 0 }
+        Case { line: "show alpha --compact --indent 4 --help", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "pick -F alpha --indent 9 --help", expected: PROJECTIONS_HELP_COMMAND_PICK, exit: 0 }
+        Case { line: "show --help --indent", expected: PROJECTIONS_HELP_COMMAND_SHOW, exit: 0 }
+        Case { line: "-h", expected: PROJECTIONS_COLOR_FORCED_HELP, exit: 0, force: "1" }
+        Case { line: "-h", expected: PROJECTIONS_COLOR_FORCED_HELP, exit: 0, force: "2" }
+        Case { line: "-h", expected: PROJECTIONS_COLOR_FORCED_HELP, exit: 0, force: "3" }
+        Case { line: "typo", expected: PROJECTIONS_COLOR_FORCED_USAGE_FAILURE, exit: 2, force: "1" }
+        Case { line: "--color=always", expected: PROJECTIONS_COLOR_FLAG_WITH_VALUE, exit: 2 }
+        Case { line: "--help --color", expected: PROJECTIONS_COLOR_HELP_WITH_COLOR_FLAG, exit: 0 }
+        Case { line: "completion install --bogus --help", expected: PROJECTIONS_HELP_COMPLETION_INSTALL_LONG, exit: 0 }
+    ]
+}
+
+fn flat_cases() -> Vec<Case> {
+    [
+        Case { line: "--help", expected: PROJECTIONS_FLAT_HELP_LONG, exit: 0 }
+        Case { line: "-h", expected: PROJECTIONS_FLAT_HELP_SHORT, exit: 0 }
+        Case { line: "--help one.txt", expected: PROJECTIONS_FLAT_HELP_LONG, exit: 0 }
+        Case { line: "--help nope.txt", expected: PROJECTIONS_FLAT_HELP_LONG, exit: 0 }
+        Case { line: "--bogus --help", expected: PROJECTIONS_FLAT_HELP_LONG, exit: 0 }
+        Case { line: "--shape chars --help", expected: PROJECTIONS_FLAT_HELP_LONG, exit: 0 }
+        Case { line: "--help", expected: PROJECTIONS_FLAT_HELP_COLOR_FORCED, exit: 0, force: "1" }
+    ]
+}
+
+fn kit_cases() -> Vec<Case> {
+    [
+        Case { line: "connect --usage", expected: OPTION_EDITS_HOST_HELP, exit: 0 }
+        Case { line: "--audit Ada --trace nope", expected: OPTION_EDITS_UNKNOWN_COMMAND, exit: 2 }
+        Case { line: "pack --usage", expected: OPTION_EDITS_HELP_PACK, exit: 0 }
+        Case { line: "report --usage", expected: OPTION_EDITS_HELP_REPORT, exit: 0 }
+        Case { line: "report send --usage", expected: OPTION_EDITS_HELP_SEND, exit: 0 }
+        Case { line: "pack -u", expected: OPTION_EDITS_HELP_COMPACT, exit: 0 }
+        Case { line: "pack --host", expected: OPTION_EDITS_USAGE_ERROR_HINT, exit: 2 }
+        Case { line: "report -u", expected: OPTION_EDITS_GROUP_HINT_COMPACT, exit: 0 }
+    ]
+}
+
+fn removed_cases() -> Vec<Case> {
+    [
+        Case { line: "help", expected: REMOVED_OPTIONS_HELP, exit: 0 }
+        Case { line: "help list", expected: REMOVED_OPTIONS_HELP_LIST, exit: 0 }
+        Case { line: "help box", expected: REMOVED_OPTIONS_HELP_BOX, exit: 0 }
+        Case { line: "help export", expected: REMOVED_OPTIONS_HELP_EXPORT, exit: 0 }
+        Case { line: "help stamps", expected: REMOVED_OPTIONS_HELP_STAMPS, exit: 0 }
+        Case { line: "list --help", expected: REMOVED_OPTIONS_HELP_OPTION, exit: 2 }
+        Case { line: "list -h", expected: REMOVED_OPTIONS_HELP_LETTER, exit: 2 }
+        Case { line: "nope", expected: REMOVED_OPTIONS_HINT_ROOT, exit: 2 }
+        Case { line: "list --bogus", expected: REMOVED_OPTIONS_HINT_LIST, exit: 2 }
+        Case { line: "box", expected: REMOVED_OPTIONS_HINT_BOX, exit: 2 }
+        Case { line: "box open", expected: REMOVED_OPTIONS_HINT_ARGUMENT, exit: 2 }
+        Case { line: "help --bogus", expected: REMOVED_OPTIONS_HINT_HELP, exit: 2 }
+    ]
+}

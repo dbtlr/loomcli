@@ -1,0 +1,254 @@
+/// The page of one Command, made from the graph and the facts on it and from nothing else.
+///
+/// It is a list of blocks with one blank line between them, and a block with nothing to say is left
+/// out. Every name and sentence is escaped before it is styled or measured.
+namespace loom.help
+
+/// Which page a spelling asks for.
+@derive(Copy, std.Eq, std.Show)
+pub enum Variant {
+    /// For a reader who needs the syntax: no details and no examples.
+    Compact
+    Extended
+}
+
+/// The page of the Command at `path` as marked text, ending in one line break. It fails when a fact
+/// on the graph is not one help can read.
+pub fn page(g: loom.Graph, path: [str], variant: Variant, c: loom.views.Context) -> str fails { loom.Failure } {
+    let .Some(command) = g.at(path) else { fail defect("No Command is at ${loom.quoted(std.text.join(path.to_vec(), " "))}.") }
+    let facts = command_facts(command)?
+    let children = [child.clone() for child in command.children if !child.hidden]
+    let locals = read_options(command.options)?
+    let details = if facts.details.is_empty() { [] } else { markdown(facts.details, c) }
+    let examples = example_lines(g.name, facts.examples, c)
+    let extended = variant is .Extended
+    let omitted = !extended && (details.len() > 0 || examples.len() > 0)
+    let blocks: Vec<Vec<str>> = [masthead(words(g.name, path), command, c)]
+    if extended { blocks.push(details) }
+    blocks.push(usage(words(g.name, path), command, locals, children.len() > 0))
+    blocks.append_move(command_blocks(facts.command_sections, children, c)?)
+    blocks.push(argument_lines(command, children.len() > 0, c)?)
+    blocks.push(stdin_lines(command, words(g.name, path), c))
+    blocks.append_move(option_blocks(facts.option_sections, locals, read_options(g.globals)?, g.root.children.len() == 0, c))
+    blocks.push(group_lines(command, c))
+    if extended { blocks.push(examples) }
+    if help_route(g)? is .Some(route) { blocks.push(hint_lines(route, g.name, path, children.len() > 0, omitted, extended, c)) }
+    for epilog in epilogs(g, path)? { blocks.push(markdown(epilog, c)) }
+    let text = std.text.join([std.text.join(b, "\n") for b in blocks if b.len() > 0], "\n\n")
+    // A tab in text that never wraps still advances from its line's start.
+    "${if c.columns.is_some() { c.renderer.expand_tabs(text) } else { text }}\n"
+}
+
+/// The application's name and the Commands below it, as one types them.
+priv fn words(name: str, path: [str]) -> str {
+    let all: Vec<str> = [name.clone()]
+    for p in path { all.push(p.clone()) }
+    std.text.join(all, " ")
+}
+
+/// Details and epilogs as the page prints them.
+priv fn markdown(source: str, c: loom.views.Context) -> Vec<str> { loom.markdown.render(source, c.renderer, c.columns) }
+
+// ── The masthead and the usage ──────────────────────────────────────────────────────────────
+
+priv fn masthead(path: str, command: loom.CommandNode, c: loom.views.Context) -> Vec<str> {
+    let name = loom.style.new().highlight().bold().apply(loom.style.escape(path))
+    let out: Vec<str> = if command.description.is_empty() {
+        [name]
+    } else {
+        prose(primary(single_line(command.description)), .Some(2), "$name ${dim("·")} ", c)
+    }
+    let aliases = command.visible_aliases
+    if aliases.len() > 0 {
+        let label = if aliases.len() == 1 { "Alias: " } else { "Aliases: " }
+        out.append_move(labeled(label, std.text.join(aliases, ", "), loom.style.new().dim(), c))
+    }
+    if command.needs_terminal {
+        out.append_move(labeled("Needs a terminal: ", "stdin and stderr, outside CI.", loom.style.new().dim(), c))
+    }
+    if !command.deprecated.is_empty() {
+        out.append_move(labeled("Deprecated: ", single_line(command.deprecated), loom.style.new().warning(), c))
+    }
+    out
+}
+
+/// A labeled line of the masthead, whose text wraps after the label in one style.
+priv fn labeled(label: str, message: str, style: loom.style.Style, c: loom.views.Context) -> Vec<str> {
+    let text = loom.style.escape(message)
+    let .Some(columns) = columns_of(c) else { return ["$ROW_INDENT${style.apply("$label$text")}"] }
+    let base = width_of(c, ROW_INDENT)
+    let hung = hang_lines(text, Hang { base, columns, lead: base + width_of(c, label) }, c)
+    let out: Vec<str> = ["$ROW_INDENT${style.apply("$label${hung.first}")}"]
+    for line in hung.rest { out.push(continuation(style.apply(line), spaces(hung.indent), c)) }
+    out
+}
+
+priv fn usage(path: str, command: loom.CommandNode, options: Vec<ReadOption>, any_child: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    if command.action {
+        let parts: Vec<str> = [highlight(path)]
+        for a in command.arguments { parts.push(argument_form(a)) }
+        for o in options { if named_in_usage(o.node) { parts.push(option_form(o)) } }
+        parts.push(word("[options]"))
+        if command.passthrough { parts.push(word("[-- <args>...]")) }
+        let producer = if command.stdin is .Some(s) { s.required } else { false }
+        out.push("$ROW_INDENT${if producer { "${word("<producer>")} | " } else { "" }}${std.text.join(parts, " ")}")
+    }
+    if any_child || (!command.action && command.children.len() > 0) {
+        out.push("$ROW_INDENT${highlight(path)} ${word("<command>")} ${word("[options]")}")
+    }
+    if out.len() == 0 { return [] }
+    let lines: Vec<str> = [dim("USAGE")]
+    lines.append_move(out)
+    lines
+}
+
+// ── The rows ────────────────────────────────────────────────────────────────────────────────
+
+priv fn or_default(section: Vec<str>, heading: str) -> Vec<str> {
+    if section.len() > 0 { section.clone() } else { [heading.clone()] }
+}
+
+priv fn command_blocks(order: Vec<Vec<str>>, children: Vec<loom.CommandNode>, c: loom.views.Context) -> Vec<Vec<str>> fails { loom.Failure } {
+    let members: Vec<Member> = []
+    for child in children {
+        let suffix = if child.children.len() == 0 { "" } else { " ${word(if child.action { "[command]" } else { "<command>" })}" }
+        members.push(Member {
+            section: or_default(command_facts(child)?.section, "COMMANDS")
+            row: Row { left: "${highlight(child.name)}$suffix", right: right_cell(child.description, "", command_row_facts(child), c) }
+        })
+    }
+    section_blocks(order, members, c)
+}
+
+priv fn argument_lines(command: loom.CommandNode, any_child: bool, c: loom.views.Context) -> Vec<str> fails { loom.Failure } {
+    let rows: Vec<Row> = []
+    for a in command.arguments {
+        let accepts = accepted(argument_facts(a)?.accepts, a.schema)
+        rows.push(Row { left: word(a.name), right: right_cell(a.description, accepts, argument_row_facts(a), c) })
+    }
+    if command.passthrough {
+        rows.push(Row { left: "-- ${word("<args>...")}", right: right_cell(command.passthrough_description, "", [], c) })
+    } else if any_child && command.arguments.len() > 0 {
+        rows.push(Row { left: "--", right: right_cell(CHILD_NAME_ESCAPE, "", [], c) })
+    }
+    if rows.len() == 0 { return [] }
+    let out: Vec<str> = [dim("ARGUMENTS")]
+    out.append_move(column_lines(rows, ROW_INDENT, c))
+    out
+}
+
+priv fn stdin_lines(command: loom.CommandNode, path: str, c: loom.views.Context) -> Vec<str> {
+    let .Some(input) = command.stdin else { return [] }
+    let out: Vec<str> = [dim("INPUT")]
+    if !input.description.is_empty() { out.append_move(prose(primary(single_line(input.description)), .None, ROW_INDENT, c)) }
+    out.append_move(prose(primary(if input.required { STDIN_REQUIRED } else { STDIN_OPTIONAL }), .None, ROW_INDENT, c))
+    out.push("$ROW_INDENT${primary("Example: <producer> | ${loom.escape_controls(path)}")}")
+    out
+}
+
+/// An application with no Commands below its root has one list of options.
+priv fn option_blocks(order: Vec<Vec<str>>, locals: Vec<ReadOption>, globals: Vec<ReadOption>, folds: bool, c: loom.views.Context) -> Vec<Vec<str>> {
+    let members: Vec<Member> = [option_member(o, "OPTIONS", c) for o in locals]
+    for o in globals { members.push(option_member(o, if folds { "OPTIONS" } else { "GLOBAL OPTIONS" }, c)) }
+    section_blocks(order, members, c)
+}
+
+priv fn option_member(o: ReadOption, heading: str, c: loom.views.Context) -> Member {
+    let accepts = if takes_value(o.node) { accepted(o.facts.accepts, o.node.schema) } else { "" }
+    Member {
+        section: or_default(o.facts.section, heading)
+        row: Row { left: option_cell(o), right: right_cell(o.node.description, accepts, option_row_facts(o), c) }
+    }
+}
+
+/// A rule prints only when the page shows every option it names.
+priv fn group_lines(command: loom.CommandNode, c: loom.views.Context) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in command.groups {
+        let names: Vec<str> = []
+        let accepts_stdin = false
+        for m in g.members {
+            for o in command.options {
+                if o.name != m || !is_visible(o) { continue }
+                names.push(o.spelling())
+                if o.kind is .Content { stdin: true } { accepts_stdin = true }
+                break
+            }
+        }
+        if names.len() == 0 || names.len() != g.members.len() { continue }
+        out.append_move(prose(primary(group_sentence(g.kind, names, accepts_stdin)), .None, ROW_INDENT, c))
+    }
+    out
+}
+
+/// An example's command line stays whole. Its note wraps.
+priv fn example_lines(name: str, examples: Vec<Example>, c: loom.views.Context) -> Vec<str> {
+    if examples.len() == 0 { return [] }
+    let out: Vec<str> = [dim("EXAMPLES")]
+    for e in examples {
+        out.push("$ROW_INDENT${dim("$$")} ${highlight(name)} ${primary(e.command)}")
+        if !e.note.is_empty() { out.append_move(prose(dim(e.note), .None, "$ROW_INDENT$ROW_INDENT", c)) }
+    }
+    out
+}
+
+/// What the page ends with: the Command's own epilog, then each one above it, the root's last.
+priv fn epilogs(g: loom.Graph, path: [str]) -> Vec<str> fails { loom.Failure } {
+    let out: Vec<str> = []
+    for i in 0..=path.len() {
+        let .Some(command) = g.at(path[0..path.len() - i]) else { continue }
+        let epilog = command_facts(command)?.epilog
+        if !epilog.is_empty() { out.push(epilog) }
+    }
+    out
+}
+
+// ── The hints ───────────────────────────────────────────────────────────────────────────────
+
+/// How a reader asks for another page.
+priv enum Route {
+    Option { compact: str, extended: str }
+    Command { name: str }
+}
+
+priv fn option_route(o: loom.OptionNode) -> Route {
+    let extended = o.spelling()
+    .Option { compact: if o.short.is_empty() { extended.clone() } else { "-${o.short}" }, extended }
+}
+
+/// The marked help option when the command line can spell it, then the marked Command, then an
+/// unmarked `--help` another plugin declares. With none of them the page prints no hint.
+priv fn help_route(g: loom.Graph) -> Option<Route> fails { loom.Failure } {
+    let named: Option<Route> = .None
+    let marked = false
+    for o in g.globals {
+        if input_facts(o)?.opens_help {
+            if !marked && o.cli { return .Some(option_route(o)) }
+            marked = true
+        } else if named.is_none() && o.cli && o.name == "help" && o.kind is .Boolean { .. } {
+            named = .Some(option_route(o))
+        }
+    }
+    for child in g.root.children {
+        if !child.hidden && command_facts(child)?.opens_help { return .Some(.Command { name: child.name.clone() }) }
+    }
+    named
+}
+
+priv fn hint_lines(route: Route, name: str, path: [str], any_child: bool, omitted: bool, extended: bool, c: loom.views.Context) -> Vec<str> {
+    let (here, child_tail, tail) = match route {
+        .Option { compact, extended: long } => (
+            highlight(words(name, path)), " ${highlight(if extended { long } else { compact })}", " ${highlight(long)}"
+        )
+        .Command { name: help } => (highlight(words("$name $help", path)), "", "")
+    }
+    let out: Vec<str> = []
+    if any_child { out.append_move(hint("$here ${word("<command>")}$child_tail", "for command details.", c)) }
+    if omitted { out.append_move(hint("$here$tail", "for details and examples.", c)) }
+    out
+}
+
+priv fn hint(command: str, tail: str, c: loom.views.Context) -> Vec<str> {
+    prose(run_hint(if c.columns.is_some() { loom.style.nowrap(command) } else { command.clone() }, tail), .None, "", c)
+}

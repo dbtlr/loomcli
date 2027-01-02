@@ -47,6 +47,9 @@ pub struct OptionNode {
     pub need: Need = .Optional
     pub multiple: bool = false
     pub last_wins: bool = false
+    /// How many sources a content option takes.
+    pub min: u64 = 0
+    pub max: Option<u64> = .None
     pub default: Option<std.json.Value> = .None
     pub implied: Option<str> = .None
     /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
@@ -126,6 +129,9 @@ pub struct ResultNode {
     pub piped: str
 }
 
+/// What a Command reads from stdin, apart from any input that can name it.
+pub struct StdinNode { pub description: str = "", pub required: bool = false }
+
 pub struct CommandNode {
     /// Its canonical name; empty for the root.
     pub name: str
@@ -141,6 +147,8 @@ pub struct CommandNode {
     /// Whether it runs. A Command without an action only holds its children.
     pub action: bool = false
     pub passthrough: bool = false
+    pub passthrough_description: str = ""
+    pub stdin: Option<StdinNode> = .None
     pub needs_terminal: bool = false
     pub extensions: Vec<Extension> = []
     pub plugin: str = ""
