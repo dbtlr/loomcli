@@ -5,6 +5,7 @@
   :root[data-theme='dark'] {
     --surface-raised: #272840;
     --code-well: #11121e;
+    --code-edge: #595a80;
 
     --sl-color-white: var(--ink-title);
     --sl-color-gray-1: var(--ink-title);
@@ -52,7 +53,25 @@
 
     /* The code has a stronger edge than its title bar. */
     .expressive-code pre {
-      border-color: #595a80;
+      border-color: var(--code-edge);
+    }
+
+    /* Draw the transcript edge inside the panel so switching themes keeps the same line widths. */
+    .comparison figure {
+      background: #252541;
+      color: var(--ink-body);
+      border: 0;
+      outline: 1px solid var(--code-edge);
+      outline-offset: -1px;
+    }
+
+    .comparison figcaption {
+      border-color: var(--code-edge);
+      color: var(--ink-title);
+    }
+
+    pre.preview {
+      background: var(--code-well);
     }
 
     [data-project-language] :is(summary, .choices) {

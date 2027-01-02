@@ -25,8 +25,9 @@ function colors(page: Page, selectors: string[], property = 'color') {
 // The expected colors come from the tables in DESIGN.md. The request color is the approved Ink one.
 test('the documentation pages wear Ink', async ({ page }) => {
   await useTheme(page, 'dark');
-  await page.goto(recipe);
-  const fills = ['body', 'header.header', '.sidebar-pane', '.sidebar [aria-current=page]', 'pre'];
+  await page.goto('/typescript/getting-started/');
+  const code = '.expressive-code pre';
+  const fills = ['body', 'header.header', '.sidebar-pane', '.sidebar [aria-current=page]', code];
   expect(await colors(page, fills, 'background-color')).toEqual([
     'rgb(25, 25, 41)',
     'rgb(32, 32, 52)',
@@ -41,7 +42,7 @@ test('the documentation pages wear Ink', async ({ page }) => {
     'rgb(146, 225, 205)',
     'rgb(171, 241, 222)',
   ]);
-  const lines = ['#docs-search', '[data-project-language] summary', 'pre'];
+  const lines = ['#docs-search', '[data-project-language] summary', code];
   expect(await colors(page, lines, 'border-bottom-color')).toEqual([
     'rgb(117, 121, 133)',
     'rgb(117, 121, 133)',
