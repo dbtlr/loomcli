@@ -6,7 +6,8 @@
 namespace loom
 
 /// How long the work gets once a signal asked it to end. Work that is still busy by then is cut off
-/// where it stands, and so is all work once a second signal arrives.
+/// where it stands, and so is all work once a second signal arrives. Work inside [[lend_terminal]] is
+/// waited for instead.
 @derive(Copy)
 pub struct Unwind { pub timeout_ms: u64 = 500 }
 
@@ -63,7 +64,7 @@ priv fn watched(words: Vec<Vec<u8>>, token: std.tasks.CancelToken, e: Ending, u:
     exit
 }
 
-priv fn watch(token: std.tasks.CancelToken, e: Ending, timeout_ms: u64) needs { std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+priv fn watch(token: std.tasks.CancelToken, e: Ending, timeout_ms: u64) needs { Out, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let opened = try std.sys.Signals.open(ENDING[..].to_vec())
     match move opened {
         .Err(_) => ()
@@ -85,7 +86,7 @@ priv fn end_at_once(w: std.sys.SignalWatcher, e: Ending) needs { std.sys.Signals
 
 /// Waits for the first signal, and then for the run to end, for its time to pass or for a second one.
 priv fn attend(w: std.sys.SignalWatcher, token: std.tasks.CancelToken, e: Ending, timeout_ms: u64)
-    needs { std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError }
+    needs { Out, std.sys.Signals, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError }
 {
     // A wait on a poller ends when the scope it is in does. `Signals.wait` would go on.
     let p = std.sys.Poll.open()?
@@ -108,9 +109,9 @@ priv fn attend(w: std.sys.SignalWatcher, token: std.tasks.CancelToken, e: Ending
     let second = s == .Quit
     while !second && !e.over.load(.Acquire) {
         let now = std.sys.Clock.now()
-        if now >= end { break }
+        if now >= end && !Out.is_lent() { break }
         // This scope is cancelled already, so the wait ends within 20 ms and sees that the run is over.
-        let _ = std.sys.Poll.wait(mut p, mut ready, .Some(end - now))?
+        let _ = std.sys.Poll.wait(mut p, mut ready, .Some(if now < end { end - now } else { 20_000_000 }))?
         second = std.sys.Signals.try_recv(w)?.is_some()
     }
     if !e.over.load(.Acquire) { std.sys.Process.exit(128 + number) }

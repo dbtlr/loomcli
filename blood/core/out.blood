@@ -31,9 +31,21 @@ pub shareable service Out {
     /// Keeps a line for stderr until the run reports how it ended.
     fn hold(text: str) -> ()
     fn take_held() -> str
+    /// Counts a program that has the terminal, or one that gave it back. Use [[lend_terminal]].
+    fn lend(begins: bool) -> () { () }
+    fn is_lent() -> bool { false }
 }
 
-priv struct Writing { screens: Screens, captured: Vec<Captured>, held: str }
+/// Runs `work`, which waits for a program that has the operator's terminal. A signal still cancels the
+/// run, and the run then lasts until `work` is done rather than for the time [[Unwind]] gives, so the
+/// program is not left at the terminal beside the operator's shell. A second signal ends it at once.
+pub fn lend_terminal<T>(work: || -> T fails E) -> T needs { Out } fails E {
+    Out.lend(true)
+    defer Out.lend(false)
+    work()?
+}
+
+priv struct Writing { screens: Screens, captured: Vec<Captured>, held: str, lent: u64 = 0 }
 
 /// A destination that shows no color and is no terminal, which is what a run starts from.
 pub fn Screens.plain() -> Screens { Screens { out: plain_context(), err: plain_context() } }
@@ -58,6 +70,10 @@ pub layer Out.Live: Out needs { std.sys.Stdio } {
     }
     fn hold(text: str) -> () { std.sync.Shared.with_mutex(state) { mut w => w.held.push(text) } }
     fn take_held() -> str { std.sync.Shared.with_mutex(state) { mut w => std.mem.take(mut w.held) } }
+    fn lend(begins: bool) -> () {
+        std.sync.Shared.with_mutex(state) { mut w => w.lent = if begins { w.lent + 1 } else { w.lent - std.num.min(w.lent, 1) } }
+    }
+    fn is_lent() -> bool { std.sync.Shared.with_mutex(state) { mut w => w.lent > 0 } }
     fn write(to: Stream, text: str) -> () fails { Failure } {
         let shown: Option<str> = std.sync.Shared.with_mutex(state) { mut w => shown_by(mut w, to, text) }
         let .Some(ready) = shown else { return }

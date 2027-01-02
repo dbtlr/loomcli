@@ -1,0 +1,15 @@
+/// Who has the operator's terminal.
+namespace loom
+
+priv fn fails_lent() needs { Out } fails { Failure } { lend_terminal<()>() { fail Failure.fatal("no") }? }
+
+test "the terminal is lent until the outermost work is done, however it ends" {
+    provide { std.sys.Stdio.Capture, Out.Live } {
+        let inside = lend_terminal<bool>() {
+            let inner = lend_terminal<bool>() { Out.is_lent() }
+            inner && Out.is_lent()
+        }
+        assert inside && !Out.is_lent()
+        assert (try fails_lent()).is_err() && !Out.is_lent()
+    }
+}
