@@ -42,9 +42,18 @@ pub struct Rows<T> {
     priv book: Phrasebook
 }
 
+/// Refuses a view the Command does not declare, which would show nothing and read as success.
+priv fn known_view(inv: Invocation) -> () fails { Failure } {
+    let .Some(c) = inv.graph.at(inv.path) else { return }
+    let .Some(r) = c.result else { return }
+    if r.views.any({ v => v.name == inv.view }) { return }
+    fail Failure.new("internal", "${subject(inv.path)} declares no view named ${quoted(inv.view)}. Select one of: ${listed([v.name.clone() for v in r.views])}.")
+}
+
 /// Writes one value as the Command's result.
 pub fn result<T: std.Json + Row>(inv: Invocation, value: T) -> () needs { Out } fails { Failure } {
     let c = Out.screens().out
+    known_view(inv)?
     let layout = inv.layout()
     if layout is .Text {
         Out.write(.Out, Row.text(value, inv.view, c))?
@@ -62,6 +71,7 @@ pub fn result<T: std.Json + Row>(inv: Invocation, value: T) -> () needs { Out } 
 
 /// Writes the rows `body` pushes as the Command's result.
 pub fn rows<T: std.Json + Row>(inv: Invocation, body: (mut Rows<T>) -> () fails E) -> () needs { Out } fails { Failure, E } {
+    known_view(inv)?
     let r: Rows<T> = Rows {
         view: inv.view.clone(), layout: inv.layout(), selection: inv.selection.clone()
         context: Out.screens().out, held: [], yielded: 0, written: 0, warned: false, book: inv.graph.book.clone()

@@ -66,7 +66,10 @@ pub fn Edit.removed(move e: Edit) -> Edit {
 pub layer Edits(edits: Vec<Edit>): App needs { App } {
     fn declare(mut g: Graph) -> () {
         App.declare(mut g)
-        for e in edits { apply_edit(mut g, e) }
+        // What goes, goes first. Then every rename happens at once, so two options can swap names.
+        for e in edits { if e.gone { apply_edit(mut g, e) } }
+        for e in edits { if !e.gone { apply_edit(mut g, e) } }
+        g.each_command { mut c => settle_members(mut c.groups) }
     }
     ..
 }
@@ -95,7 +98,17 @@ priv fn apply_edit(mut g: Graph, e: Edit) {
 /// Edits one Command's own options, for an application that shares a set and wants less of it.
 pub fn CommandNode.edit(mut c: CommandNode, e: Edit) -> bool {
     let faults: Vec<str> = []
-    edit_options(mut c.options, mut c.groups, e, mut faults) && faults.len() == 0
+    let found = edit_options(mut c.options, mut c.groups, e, mut faults)
+    settle_members(mut c.groups)
+    c.faults.append_move(move faults)
+    found
+}
+
+/// What a rule calls an option that an edit renamed, until every edit is made.
+priv const RENAMED: str = "\0"
+
+priv fn settle_members(mut groups: Vec<OptionGroup>) {
+    for g in mut groups { for m in mut g.members { if m.starts_with(RENAMED) { m = m[RENAMED.len()..m.len()].clone() } } }
 }
 
 priv fn edit_options(mut options: Vec<OptionNode>, mut groups: Vec<OptionGroup>, e: Edit, mut faults: Vec<str>) -> bool {
@@ -104,13 +117,15 @@ priv fn edit_options(mut options: Vec<OptionNode>, mut groups: Vec<OptionGroup>,
     let .Some(at) = found else { return false }
     let old = options[at].name.clone()
     if e.gone {
+        // Nothing could supply it any more, so every run would fail.
+        if options[at].need != .Optional { faults.push("Option ${quoted(old)} is required, so it cannot be removed. Leave it, or give it a value with a variable and take it off the command line.") }
         let _ = options.remove(at) catch { NotFound {} => return false }
         drop_member(mut groups, old, mut faults)
         return true
     }
     if e.name is .Some(n) {
         options[at].name = n.clone()
-        for g in mut groups { for m in mut g.members { if m == old { m = n.clone() } } }
+        for g in mut groups { for m in mut g.members { if m == old { m = "$RENAMED$n" } } }
     }
     if e.short is .Some(s) { options[at].short = s.clone() }
     if e.aliases is .Some(a) { options[at].aliases = a.clone() }
@@ -157,7 +172,21 @@ priv fn declared_by<T: Command>(plugin: str) -> CommandNode {
 }
 
 /// Adds `T`'s options to every Command, as `plugin`'s.
-pub fn Graph.add_global_options<T: Command>(mut g: Graph, plugin: str) { g.add_globals(declared_by<T>(plugin).options) }
+pub fn Graph.add_global_options<T: Command>(mut g: Graph, plugin: str) {
+    let c = declared_by<T>(plugin)
+    own_faults(mut g, c, plugin)
+    let lead = if plugin.is_empty() { "The application's" } else { "Plugin ${quoted(plugin)}'s" }
+    if c.groups.len() > 0 { g.faults.push("$lead global options have a rule over several of them, which only a Command's own options can. Check it in the action.") }
+    if c.arguments.len() > 0 || c.passthrough || c.stdin.is_some() || c.options.any({ o => o.kind is .Content { .. } }) {
+        g.faults.push("$lead global options read arguments, files or piped input, which only a Command can. Declare those on the Command.")
+    }
+    g.add_globals(c.options)
+}
+
+/// What the types of a plugin's own options got wrong.
+priv fn own_faults(mut g: Graph, c: CommandNode, plugin: str) {
+    for f in c.faults { g.faults.push("${if plugin.is_empty() { "The application" } else { "Plugin ${quoted(plugin)}" }} $f") }
+}
 
 /// Adds `T`'s Commands to the root, as `plugin`'s. Read them with [[own_options]].
 pub fn Graph.add_plugin_commands<T: Command>(mut g: Graph, plugin: str) {
@@ -181,6 +210,7 @@ pub fn Invocation.is_command_of(inv: Invocation, plugin: str) -> bool {
 /// Adds `T`'s options and rules to each Command that runs, other than another plugin's.
 pub fn Graph.attach_options<T: Command>(mut g: Graph, plugin: str) {
     let own = declared_by<T>(plugin)
+    own_faults(mut g, own, plugin)
     g.each_command { mut c =>
         if c.action && (c.plugin.is_empty() || c.plugin == plugin) {
             c.attach(own.options)

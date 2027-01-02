@@ -57,6 +57,13 @@ priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need,
 /// Several words each time. `amount` is `one`, `maybe` or `many`, as the field's type says.
 pub fn group<T: loom.Words>(mut c: loom.CommandNode, f: Facts, amount: str) {
     let needed: loom.Need = if f.attrs.default.is_empty() && (amount == "one" || f.attrs.required) { .Required } else { .Optional }
+    if !f.attrs.default.is_empty() {
+        let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in f.attrs.default.split(" ") if !w.is_empty()]
+        let wrong: Vec<loom.Misread> = []
+        if words.len() != loom.Words.count<T>() || loom.Words.read<T>(words, mut wrong).is_none() {
+            c.faults.push("gives ${loom.quoted(f.name)} a default that its own type does not read. Correct one of the two.")
+        }
+    }
     c.options.push(loom.OptionNode {
         need: needed, multiple: amount == "many", schema: loom.with_dialect(loom.Words.schema<T>()), path_checks: checks_of(loom.Words.path_checks<T>())
         ..option(f, .Text { words: loom.Words.count<T>() })
@@ -116,7 +123,12 @@ pub fn child(f: Facts) -> loom.CommandNode {
 
 pub fn runs(mut c: loom.CommandNode) { c.action = true }
 /// A group holds Commands and runs nothing, whatever a shared set beside them declared.
-pub fn holds(mut c: loom.CommandNode) { c.action = false }
+pub fn holds(mut c: loom.CommandNode) {
+    c.action = false
+    for o in c.options {
+        if o.need != .Optional { c.faults.push("holds Commands and requires option ${loom.quoted(o.name)}, which the Command below may not take. Make it optional, or declare it on each Command that needs it.") }
+    }
+}
 pub fn adopt(mut c: loom.CommandNode, move below: loom.CommandNode) { c.children.push(move below) }
 
 /// Whether the word at `depth` of the routed path is `name`. An empty `name` asks whether the path
@@ -143,6 +155,8 @@ priv fn words_of(inv: loom.Invocation, f: Facts) -> Vec<Vec<u8>> {
     if f.attrs.positional {
         for a in inv.parsed.arguments { if a.name == f.name { out = a.words.clone() } }
     } else if held(inv, f.name) is .Some(i) {
+        // A file that gives an empty list gives no default.
+        if inv.parsed.options[i].configured && inv.parsed.options[i].values.len() == 0 { return [] }
         out = inv.parsed.options[i].all_words()
     }
     if out.len() == 0 && !f.attrs.default.is_empty() { out.push(std.bytes.of_str(f.attrs.default)) }
@@ -154,9 +168,7 @@ priv fn called(inv: loom.Invocation, f: Facts, place: str) -> loom.Phrase {
     let whole = if f.attrs.positional {
         loom.ARGUMENT_SUBJECT.say().with("name", loom.escape_controls(f.name))
     } else if held(inv, f.name) is .Some(i) {
-        let h = inv.parsed.options[i].clone()
-        h.spelling = spelling_of(inv, f)
-        h.about()
+        loom.option_subject(spelling_of(inv, f), inv.parsed.options[i].origin)
     } else {
         loom.OPTION_SUBJECT.say().with("spelling", loom.escape_controls(spelling_of(inv, f)))
     }
@@ -170,17 +182,17 @@ priv fn spelling_of(inv: loom.Invocation, f: Facts) -> str {
 
 /// Reads the word at `at` of an input.
 priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], at: u64, mut issues: loom.Issues, place: str = "") -> Option<T> {
-    let about = called(inv, f, place)
     match move (try loom.Value.read_native<T>(word)) {
         .Ok(v) => {
             if refused_path(inv, f, at) is .Some(reason) {
-                issues.all.push(loom.Issue { received: .Some(loom.display_word(word)), ..loom.Issue.of(reason).on(about) })
+                issues.all.push(loom.Issue { received: .Some(loom.display_word(word)), ..loom.Issue.of(reason).on(called(inv, f, place)) })
                 return .None
             }
             .Some(move v)
         }
         .Err(found) => {
             let accepted = loom.closed_set(loom.Value.schema<T>())
+            let about = called(inv, f, place)
             for i in found.all {
                 issues.all.push(loom.Issue { subject: about.text(), about: about.clone(), received: .Some(loom.display_word(word)), accepted: accepted.clone(), ..i.clone() })
             }
@@ -203,10 +215,9 @@ priv fn occurrence<T: loom.Words>(inv: loom.Invocation, f: Facts, words: Vec<Vec
     let n = loom.Words.count<T>()
     let out = loom.Words.read<T>([words[from + i].clone() for i in 0..n], mut wrong)
     for i in 0..n {
-        let about = called(inv, f, "$place$i")
-        for w in wrong { if w.at == i { issues.all.push(w.issue.clone().on(about)) } }
+        for w in wrong { if w.at == i { issues.all.push(w.issue.clone().on(called(inv, f, "$place$i"))) } }
         if !wrong.any({ w => w.at == i }) && refused_path(inv, f, from + i) is .Some(reason) {
-            issues.all.push(loom.Issue { received: .Some(loom.display_word(words[from + i])), ..loom.Issue.of(reason).on(about) })
+            issues.all.push(loom.Issue { received: .Some(loom.display_word(words[from + i])), ..loom.Issue.of(reason).on(called(inv, f, "$place$i")) })
         }
     }
     move out
@@ -335,6 +346,9 @@ priv fn is_refused(inv: loom.Invocation, f: Facts) -> bool {
 
 /// Reports an input nobody supplied. `words` is how many a value of it takes.
 priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues, words: u64 = 1) {
+    // One that was given a value no word could spell is reported for that.
+    let name = if f.attrs.positional { f.name.clone() } else if inv.option(inv.reader, f.name) is .Some(o) { o.name.clone() } else { f.name.clone() }
+    if inv.parsed.misread.contains(name) { return }
     let a = f.attrs
     if a.positional {
         let sentence = if a.asked { loom.REQUIRED_ARGUMENT_ASKED } else if a.required { loom.REQUIRED_ARGUMENTS } else { loom.REQUIRED_ARGUMENT }
@@ -372,11 +386,23 @@ pub fn read_many<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom
     out
 }
 
+/// Reads the inputs a field's own type declares, and goes on past what is wrong with them.
+pub fn nested<T: loom.Command>(inv: loom.Invocation, depth: u64, mut issues: loom.Issues) -> Option<T> {
+    match move (try loom.Command.read<T>(inv, depth)) {
+        .Ok(v) => .Some(move v)
+        .Err(found) => {
+            for i in found.all { issues.all.push(i.clone()) }
+            .None
+        }
+    }
+}
+
 /// Ends a reading that raised an issue, so nothing is built from a value that did not read.
 pub fn settle(issues: loom.Issues) -> () fails { loom.Issues } {
     if issues.all.len() > 0 { fail loom.Issues { all: issues.all.clone() } }
 }
 
 pub fn take<T>(move value: Option<T>) -> T fails { loom.Issues } {
-    match move value { .Some(v) => move v, .None => fail lost() }
+    // The reason is among the run's issues already.
+    match move value { .Some(v) => move v, .None => fail loom.Issues { all: [] } }
 }

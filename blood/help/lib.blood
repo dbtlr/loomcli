@@ -44,7 +44,8 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
     }
     fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
         let out: Vec<str> = []
-        if f.usage { if usage_hint(inv, settings.command) is .Some(hint) { out.push(inv.say(hint)) } }
+        // A program that called by name has no command line to read a page for.
+        if f.usage && !inv.by_name { if usage_hint(inv, settings.command) is .Some(hint) { out.push(inv.say(hint)) } }
         out.append_move(loom.App.hints(f, inv))
         out
     }

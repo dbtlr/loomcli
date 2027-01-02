@@ -116,6 +116,14 @@ priv fn is_content(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     match std.meta.ty_node(s, ty) { .Named { def, .. } => std.meta.def_info(s, def).path == "loom.Content", _ => false }
 }
 
+/// Whether an enum of Commands has one that runs when no child is named.
+priv fn has_root(s: std.meta.Schema, ty: std.meta.Ty) -> bool fails { std.meta.Refused } {
+    let .Named { def, .. } = std.meta.ty_node(s, ty) else { return false }
+    let .Enum { variants, .. } = std.meta.def_info(s, def).shape else { return false }
+    for v in variants { if std.meta.attr_bool(v.attrs, "root")? { return true } }
+    false
+}
+
 priv fn is_group(s: std.meta.Schema, ty: std.meta.Ty) -> bool { std.meta.ty_node(s, ty) is .Tuple { .. } }
 
 /// Refuses an attribute that says nothing about a field of this shape.
@@ -131,6 +139,12 @@ priv fn judge(f: std.meta.Field, shape: Shape) fails { std.meta.Refused } {
     if shape is .Groups && !std.meta.attr_str(f.attrs, "env", "")?.is_empty() { fail refuse(f.name, "a variable cannot hold several groups of words") }
     if std.meta.attr_bool(f.attrs, "allow_empty")? && !(shape is .Required | .Optional) { fail refuse(f.name, "`allow_empty` is for an option with one value of one word") }
     if std.meta.attr_bool(f.attrs, "asked")? && !(shape is .Optional) { fail refuse(f.name, "`asked` is for an `Option`, which the action fills by asking") }
+    let content = shape is .Content | .MaybeContent | .Contents
+    if !content && (std.meta.attr_int(f.attrs, "min", -1)? >= 0 || std.meta.attr_int(f.attrs, "max", -1)? >= 0) { fail refuse(f.name, "`min` and `max` count the sources of a `loom.Content`") }
+    if !content && std.meta.attr_bool(f.attrs, "stdin")? { fail refuse(f.name, "`stdin` is for a `loom.Content`") }
+    if std.meta.attr_bool(f.attrs, "required")? && !(shape is .Many | .Contents | .Groups) { fail refuse(f.name, "`required` is for a `Vec`; a field that is no `Option` is required already") }
+    if !std.meta.attr_str(f.attrs, "default", "")?.is_empty() && !(shape is .Required | .Optional | .Many | .Group | .MaybeGroup) { fail refuse(f.name, "`default` is for an input that reads words") }
+    if !std.meta.attr_str(f.attrs, "polarity", "")?.is_empty() && !(shape is .Flag) { fail refuse(f.name, "`polarity` is for a `bool`") }
     if (shape is .Group | .MaybeGroup | .Groups) && std.meta.attr_bool(f.attrs, "positional")? { fail refuse(f.name, "an argument takes one word; use one field for each") }
 }
 
@@ -184,11 +198,17 @@ priv fn moved(value: std.meta.Expr) -> std.meta.CallArg { std.meta.CallArg { con
 priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
     let stmts: Vec<std.meta.Expr> = []
     let group = false
+    let tail = false
     for f in fields {
         let (shape, ty) = shape_of(s, f)?
+        if shape is .Tail {
+            if tail { fail refuse(f.name, "one field takes the words after `--`") }
+            tail = true
+        }
         let c = std.meta.param(mut b, 0)
         if shape is .Commands {
             if group { fail refuse(f.name, "a Command has one set of Commands below it") }
+            if has_root(s, ty)? { fail refuse(f.name, "one of its variants is `root`, and this Command only holds others; declare these options on the type that variant holds") }
             group = true
             stmts.push(own(mut b, s, "declare", ty, [std.meta.inout_arg(c)]))
             continue
@@ -256,8 +276,9 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
         let local = std.meta.numbered("l_f", i)
         if shape is .Commands | .Set {
             let depth = std.meta.param(mut b, 1)
-            let inner = own(mut b, s, "read", ty, [std.meta.read_arg(inv), std.meta.read_arg(depth)])
-            steps.push(.Let { name: local.clone(), ty: f.ty, value: propagate(mut b, inner) })
+            let issues = std.meta.local(mut b, "l_issues")
+            let inner = call(mut b, s, "nested", .Some(ty), [std.meta.read_arg(inv), std.meta.read_arg(depth), std.meta.inout_arg(issues)])?
+            steps.push(.Let { name: local.clone(), ty: std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }), value: inner })
             continue
         }
         let what = facts(mut b, f.name, f.doc, f.attrs)?
@@ -288,7 +309,7 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
         let f = fields[i]
         let (shape, ty) = shape_of(s, f)?
         let value = std.meta.local(mut b, std.meta.numbered("l_f", i))
-        if shape is .Required | .Content | .Group | .Piped {
+        if shape is .Required | .Content | .Group | .Piped | .Commands | .Set {
             let name = std.meta.numbered("l_v", i)
             let got = call(mut b, s, "take", .Some(ty), [moved(value)])?
             steps.push(.Let { name: name.clone(), ty: f.ty, value: propagate(mut b, got) })

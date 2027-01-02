@@ -65,7 +65,8 @@ pub shareable service Out {
     fn next_progress() -> Option<Progress> { .None }
 }
 
-priv struct Writing { screens: Screens, captured: Vec<Captured>, held: str, watched: bool }
+/// `held` has one text for the run and one for each capture inside it, so a call says only its own.
+priv struct Writing { screens: Screens, captured: Vec<Captured>, held: Vec<str>, watched: bool }
 
 /// A destination that shows no color and is no terminal, which is what a run starts from.
 pub fn Screens.plain() -> Screens { Screens { out: plain_context(), err: plain_context() } }
@@ -76,7 +77,7 @@ priv fn plain_context() -> loom.views.Context {
 
 pub layer Out.Live: Out needs { std.sys.Stdio } {
     let state: std.sync.Shared<std.sync.Mutex<Writing>> =
-        std.sync.Shared.new_mutex<Writing>(Writing { screens: Screens.plain(), captured: [], held: "", watched: false })
+        std.sync.Shared.new_mutex<Writing>(Writing { screens: Screens.plain(), captured: [], held: [""], watched: false })
     // `.None` ends one watched call, and the channel serves the next.
     let said: std.sync.Channel<Option<Progress>> = std.sync.Channel.unbounded<Option<Progress>>()
     defer drop_said(move said)
@@ -84,22 +85,26 @@ pub layer Out.Live: Out needs { std.sys.Stdio } {
         std.sync.Shared.with_mutex(state) { mut w => w.screens = screens.clone() }
     }
     fn screens() -> Screens { std.sync.Shared.with_mutex(state) { mut w => w.screens.clone() } }
-    fn capture() -> () { std.sync.Shared.with_mutex(state) { mut w => w.captured.push(Captured {}) } }
+    fn capture() -> () { std.sync.Shared.with_mutex(state) { mut w =>
+        w.captured.push(Captured {})
+        w.held.push("")
+    } }
     fn release() -> Captured {
         std.sync.Shared.with_mutex(state) { mut w =>
+            if w.held.len() > 1 { let _ = w.held.pop() ?? "" }
             let last: Option<Captured> = try w.captured.pop()
             last ?? Captured {}
         }
     }
-    fn hold(text: str) -> () { std.sync.Shared.with_mutex(state) { mut w => w.held.push(text) } }
-    fn take_held() -> str { std.sync.Shared.with_mutex(state) { mut w => std.mem.take(mut w.held) } }
+    fn hold(text: str) -> () { std.sync.Shared.with_mutex(state) { mut w => w.held[w.held.len() - 1].push(text) } }
+    fn take_held() -> str { std.sync.Shared.with_mutex(state) { mut w => std.mem.take(mut w.held[w.held.len() - 1]) } }
     fn log(text: str) -> () fails { Failure } {
         let line: Option<str> = std.sync.Shared.with_mutex(state) { mut w =>
             if w.screens.logs is .Some(l) { .Some(l.context.renderer.resolve(text)) } else { shown_by(mut w, .Err, text) }
         }
         let .Some(ready) = line else { return }
         if ready.is_empty() { return }
-        std.sys.Stdio.write_err_bytes_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail closed() }
+        std.sys.Stdio.write_err_bytes_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail broken() }
     }
     fn progress(p: Progress) -> () {
         let watched = std.sync.Shared.with_mutex(state) { mut w => w.watched }
@@ -118,8 +123,8 @@ pub layer Out.Live: Out needs { std.sys.Stdio } {
         let .Some(ready) = shown else { return }
         if ready.is_empty() { return }
         match to {
-            .Out => std.sys.Stdio.write_out_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail closed() }
-            .Err => std.sys.Stdio.write_err_bytes_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail closed() }
+            .Out => std.sys.Stdio.write_out_no_sigpipe(ready) catch { std.sys.IoError { kind, .. } => fail if kind is .BrokenPipe { closed() } else { broken() } }
+            .Err => std.sys.Stdio.write_err_bytes_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail broken() }
         }
     }
 }
@@ -138,7 +143,11 @@ priv fn shown_by(mut w: Writing, to: Stream, text: str) -> Option<str> {
     .Some(match to { .Out => w.screens.out.renderer.resolve(text), .Err => w.screens.err.renderer.resolve(text) })
 }
 
+/// A reader that closed stdout has what it wanted, as in `app list | head -1`, so the run ends quietly.
 priv fn closed() -> Failure { Failure { code: "closed-pipe", message: "", exit: 141 } }
+
+/// A destination that takes no more, such as a file on a full disk. What was written is not whole.
+priv fn broken() -> Failure { Failure.saying("broken-destination", BROKEN_DESTINATION.say()) }
 
 /// Writes one line of a Command's output. A message that ends its own line gets no second break.
 pub fn print(text: str) -> () needs { Out } fails { Failure } {

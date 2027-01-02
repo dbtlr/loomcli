@@ -88,7 +88,6 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - Reading piped input does not end when the run is cancelled, so Ctrl-C there waits out the 500 ms.
 - A log that a first run under `sudo` creates belongs to root, and the operator's later runs cannot append to it. Logging has no `user` and `group` settings. `std` can neither read nor change a file's owner.
 - A log file variable that names a file in a folder nobody may write to is found out at the first record, not at the start.
-- An empty list in a configuration file does not replace an option's default.
 - The installation library logs for several plugins and under none of their names, so its records name no plugin.
 - A `ZDOTDIR` that is not valid UTF-8 is refused, where the reference prints the line to add.
 - `pwsh` counts as installed when any execute bit is set on it, whoever it is for.

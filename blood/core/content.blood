@@ -65,7 +65,7 @@ priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs } {
             for v in h.values { if v is .Word { bytes } { words.push(bytes.clone()) } }
         }
         let least = if o.need == .Required { std.num.max(o.min ?? 0, 1) } else { o.min ?? 0 }
-        let problems = sources(mut words, Wanted { stdin, piped, named: inv.by_name, several: o.multiple, min: least, max: o.max }, from)
+        let problems = sources(mut words, Wanted { stdin: stdin && o.cli, piped, named: inv.by_name, several: o.multiple, min: least, max: o.max }, from)
         if words.len() == 0 && problems.len() == 0 { continue }
         let values: Vec<Supplied> = [.Word { bytes: w.clone() } for w in words]
         if at is .Some(i) {

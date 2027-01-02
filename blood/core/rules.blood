@@ -47,6 +47,8 @@ priv fn judge_command(g: Graph, c: CommandNode, path: Vec<str>, mut faults: Vec<
     judge_scope(c.options, g.globals, place_of_path(path), mut faults)
     for o in c.options { judge_option(g, o, place_of_path(path), mut faults) }
     judge_groups(c, here, mut faults)
+    judge_result(c, here, mut faults)
+    if !runs { for child in c.children { judge_shared(c, child, path, mut faults) } }
     let taken: Vec<str> = []
     for child in c.children {
         for name in joined_names_of(child) {
@@ -85,7 +87,7 @@ priv fn judge_arguments(c: CommandNode, here: str, mut faults: Vec<str>) {
     }
     let claims: Vec<str> = []
     for a in c.arguments { if a.content && a.stdin { claims.push("argument ${quoted(a.name)}") } }
-    for o in c.options { if o.kind is .Content { stdin: true } && o.cli { claims.push("option ${quoted(o.spelling())}") } }
+    for o in c.options { if o.kind is .Content { stdin: true } { claims.push("option ${quoted(o.spelling())}") } }
     if c.stdin.is_some() { claims.push("its own stdin") }
     if claims.len() > 1 { faults.push("$here reads piped input into ${joined_names(claims)}, and there is one stream. Leave it to one of them.") }
 }
@@ -137,8 +139,43 @@ priv fn judge_option(g: Graph, o: OptionNode, place: str, mut faults: Vec<str>) 
     if several && o.env.len() > 0 && o.env_delimiter.is_empty() { faults.push("$lead takes several values, and its variable holds one text. Say what separates them with \"delimiter\".") }
 }
 
+priv fn judge_result(c: CommandNode, here: str, mut faults: Vec<str>) {
+    let .Some(r) = c.result else { return }
+    let names = [v.name.clone() for v in r.views]
+    for (name, what) in [(r.default.clone(), "at a terminal"), (r.piped.clone(), "in a pipe")] {
+        if !names.contains(name) { faults.push("$here shows its result $what in the view ${quoted(name)}, which it does not declare. Name one of: ${listed(names)}.") }
+    }
+    for i in 0..names.len() { for k in i + 1..names.len() { if names[i] == names[k] { faults.push("$here declares the view ${quoted(names[i])} twice. Rename one.") } } }
+}
+
+/// A group reads its own option from the Command below it, by name. One that reads other words there
+/// would refuse what that Command accepts.
+priv fn judge_shared(group: CommandNode, below: CommandNode, path: Vec<str>, mut faults: Vec<str>) {
+    let there = path.clone()
+    there.push(below.name.clone())
+    for o in group.options {
+        for other in below.options {
+            // A plugin reads what it attached by name, on the Command it is on.
+            if other.name != o.name || o.attached || other.attached || reads_alike(o, other) { continue }
+            faults.push("Option ${quoted(o.name)} reads other values on ${place_of_path(path)} than on ${place_of_path(there)}, and both stand for one option on the command line. Give both the same type.")
+        }
+    }
+    if !below.action { for child in below.children { judge_shared(group, child, there, mut faults) } }
+}
+
+priv fn reads_alike(a: OptionNode, b: OptionNode) -> bool {
+    let (x, y) = (schema_text(a), schema_text(b))
+    a.kind == b.kind && a.multiple == b.multiple && x == y
+}
+
+priv fn schema_text(o: OptionNode) -> str { if o.schema is .Some(s) { s.encode() } else { "" } }
+
 priv fn judge_groups(c: CommandNode, here: str, mut faults: Vec<str>) {
     for group in c.groups {
+        if group.members.len() == 0 || group.members.len() == 1 && group.kind != .OneRequired { faults.push("$here has a rule over fewer than two options. Name at least two.") }
+        for m in group.members {
+            if group.kind == .Exclusive && c.options.any({ o => o.name == m && o.need == .Required }) { faults.push("$here requires option ${quoted(m)} and has a rule that it excludes others, which could then never be used. Make it optional, or drop the rule.") }
+        }
         for i in 0..group.members.len() {
             let m = group.members[i]
             if !c.options.any({ o => o.name == m }) { faults.push("$here has a rule over option ${quoted(m)}, which it does not declare. Name one of its own options.") }

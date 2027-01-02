@@ -243,11 +243,15 @@ priv fn run_as(words: [Vec<u8>], unwinds: bool) -> u8 needs { App, System } {
     inv.env = env
     if move prepared is .Err(f) { return report(inv, f) }
     let withdrawn = settle(mut inv, Out.screens().terminal)
-    match move (try execute(grammar, mut inv, withdrawn)) {
-        .Ok(.Done) => 0
-        .Ok(.Answered { exit }) => exit
-        .Err(f) => report(inv, f)
-    }
+    settled_exit(inv, try execute(grammar, mut inv, withdrawn))
+}
+
+/// The exit code of a run that is over, once what it held back or failed with is written.
+priv fn settled_exit(inv: Invocation, done: Result<Outcome, Failure>) -> u8 needs { App, Out } {
+    let exit: u8 = match done { .Ok(.Done) => 0, .Ok(.Answered { exit: own }) => own, .Err(f) => return report(inv, f) }
+    let held = Out.take_held()
+    if held.is_empty() { return exit }
+    match (try Out.write(.Err, held)) { .Ok(_) => exit, .Err(f) => f.exit }
 }
 
 /// Fills the inputs from every source and settles the view. Answers the options a higher source beat.
@@ -373,12 +377,11 @@ priv fn choices(g: Graph, words: [Vec<u8>]) -> (Option<loom.style.ColorChoice>, 
     let color: Option<loom.style.ColorChoice> = .None
     for o in g.globals {
         if o.mark != .Color { continue }
-        let longs = o.longs()
+        let longs = o.long_forms()
         for w in words {
             if is_delimiter(w) { break }
             let word = display_word(w)
-            if !longs.contains(word) { continue }
-            color = .Some(if word.starts_with("--no-") { .Never } else { .Always })
+            for l in longs { if l.word == word { color = .Some(if l.on { .Always } else { .Never }) } }
         }
     }
     let p = parse(Grammar.of(g), words)
@@ -389,7 +392,12 @@ priv fn choices(g: Graph, words: [Vec<u8>]) -> (Option<loom.style.ColorChoice>, 
 priv fn marked_count(g: Graph, p: Parsed, mark: Mark, most: i64) -> i64 {
     for o in g.globals {
         if o.mark != mark { continue }
-        for h in p.options { if h.name == o.name && h.global { return std.num.min(h.values.len().to_i64(), most) } }
+        for h in p.options {
+            if h.name != o.name || !h.global { continue }
+            let times: u64 = 0
+            for v in h.values { times = times.saturating_add(if v is .Count { times: n } { n } else { 1 }) }
+            return std.num.min(times, most.to_u64()).to_i64()
+        }
     }
     0
 }
@@ -406,8 +414,10 @@ priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> O
     if needs_terminal(inv) && !inv.at_terminal { fail Failure.no_terminal(inv) }
     let issues = input_issues(inv)
     // An option that lost a value is read again, because it may be required.
-    if fall_back(mut inv, issues) {
+    while fall_back(mut inv, issues) {
         inv.refused_paths = []
+        // Piped input stands in for a file nobody named after all.
+        prepare_contents(mut inv)
         check_paths(mut inv)
         issues = input_issues(inv)
     }

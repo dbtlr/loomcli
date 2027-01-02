@@ -91,6 +91,7 @@ priv const TAKES_TUPLE: Sentence = Sentence { id: "invocation.takesTuple", engli
 priv const TAKES_TUPLES: Sentence = Sentence { id: "invocation.takesTuple.multiple", english: "Use a list of {arity} strings or numbers, or a list of such lists." }
 
 // Results.
+priv const BROKEN_DESTINATION: Sentence = Sentence { id: "output.brokenDestination", english: "Could not write invocation output." }
 priv const INCOMPLETE_OUTPUT: Sentence = Sentence { id: "output.incompleteOutput", english: "Output is incomplete: {command} stopped after {yielded} rows, {written} written." }
 priv const UNKNOWN_FIELDS: Sentence = Sentence { id: "format.unknownFields", english: "Option \"{spelling}\" names {unknown}, which the output does not hold. The output holds {available}." }
 priv const NO_FIELDS_HELD: Sentence = Sentence { id: "format.noFieldsHeld", english: "Option \"{spelling}\" names {unknown}, but the output holds no fields." }
@@ -132,7 +133,7 @@ pub const SUBJECT_AT: Sentence = Sentence { id: "wording.subjectAt", english: "{
 /// Every sentence core says, which a phrasebook for core is checked against.
 pub fn sentences() -> Vec<Sentence> {
     [
-        TERMINAL_UNAVAILABLE, REQUIRED_ARGUMENT_ASKED, REQUIRED_OPTION_ASKED, REQUIRED_OPTION_WORDS, REQUIRED_OPTION_SETS, STDIN_SUBJECT
+        BROKEN_DESTINATION, TERMINAL_UNAVAILABLE, REQUIRED_ARGUMENT_ASKED, REQUIRED_OPTION_ASKED, REQUIRED_OPTION_WORDS, REQUIRED_OPTION_SETS, STDIN_SUBJECT
         UNKNOWN_COMMAND, UNKNOWN_COMMAND_NONE, MISSING_COMMAND, MISSING_COMMAND_NONE, MISSING_SUBCOMMAND,
         MISSING_SUBCOMMAND_NONE, PASS_AS_ARGUMENT, UNKNOWN_OPTION, UNKNOWN_OPTION_BEFORE_ARGUMENTS,
         UNKNOWN_OPTION_NAME, MISPLACED_OPTION, MISPLACED_OPTION_SEVERAL, OPTION_NOT_TAKEN, MISSING_VALUE,

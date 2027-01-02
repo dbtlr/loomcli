@@ -73,3 +73,50 @@ test "a default is read by its own type before anything runs" {
         "Command \"show\" gives \"depth\" an implied value that its own type does not read. Correct one of the two."
     ]
 }
+
+test "a result names views that are there, and a rule can be kept" {
+    let show = CommandNode { result: .Some(ResultNode { kind: .Rows, default: "lsit", piped: "list", views: [ViewNode { name: "list" }] }), ..runs("show") }
+    assert faults_of(show) == ["Command \"show\" shows its result at a terminal in the view \"lsit\", which it does not declare. Name one of: list."]
+    let needed = OptionNode { need: .Required, ..ruled("a") }
+    let never = CommandNode { options: [needed, ruled("b")], groups: [OptionGroup { kind: .Exclusive, members: ["a", "b"] }, OptionGroup { kind: .Requires, members: [] }], ..runs("show") }
+    assert faults_of(never) == [
+        "Command \"show\" requires option \"a\" and has a rule that it excludes others, which could then never be used. Make it optional, or drop the rule."
+        "Command \"show\" has a rule over fewer than two options. Name at least two."
+    ]
+}
+
+@derive(Command)
+priv struct Sized { size: Option<u64>, command: Below }
+
+@derive(Command)
+priv enum Below { Get(GetArgs), Put(Needy) }
+
+@derive(Command)
+priv struct GetArgs { size: Option<str> }
+
+@derive(Command)
+priv struct Token { token: str }
+
+@derive(Command)
+priv struct Needy { shared: Token }
+
+@derive(Command)
+priv struct Gated { shared: Token, command: Plain }
+
+@derive(Command, Copy)
+priv enum Plain { Get }
+
+@derive(Command, Copy)
+priv struct Pair { @loom.Command(default: "800 wide") size: (u64, u64), @loom.Command(default: "1") edge: (u64, u64) }
+
+test "a group shares a name only with an option that reads the same, and requires nothing itself" {
+    let sized = CommandNode { name: "sized" }
+    Command.declare<Sized>(mut sized)
+    assert faults_of(sized) == ["Option \"size\" reads other values on Command \"sized\" than on Command \"sized get\", and both stand for one option on the command line. Give both the same type."]
+    let gated = CommandNode { name: "gated" }
+    Command.declare<Gated>(mut gated)
+    assert faults_of(gated) == ["Command \"gated\" holds Commands and requires option \"token\", which the Command below may not take. Make it optional, or declare it on each Command that needs it."]
+    let pair = runs("show")
+    Command.declare<Pair>(mut pair)
+    assert faults_of(pair) == ["Command \"show\" gives \"size\" a default that its own type does not read. Correct one of the two.", "Command \"show\" gives \"edge\" a default that its own type does not read. Correct one of the two."]
+}

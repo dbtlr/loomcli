@@ -1,0 +1,185 @@
+/// What an operator meets off the main path: a full disk, several wrong values at once, and sources that
+/// disagree.
+namespace loom.edges_tests
+
+@derive(loom.Command)
+enum App { Mix(MixArgs), Hook(HookArgs), Box(BoxArgs), Read(ReadArgs), Count, Part, Boom }
+
+@derive(loom.Command, Copy)
+struct Shared {
+    /// How deep.
+    depth: Option<u64>
+}
+
+@derive(loom.Command)
+@loom.Command(one_required: "width json yaml")
+struct MixArgs {
+    /// How wide.
+    width: Option<u64>
+    shared: Shared
+    /// How high.
+    height: Option<u64>
+    json: bool
+    yaml: bool
+    /// Tags to keep.
+    @loom.Command(default: "all") tag: Vec<str>
+}
+
+@derive(loom.Command, Copy)
+struct HookArgs {
+    /// Do not verify.
+    @loom.Command(polarity: "both", alias: "no-verify") skip_verify: bool
+}
+
+@derive(loom.Command, Copy)
+struct BoxArgs {
+    /// The size.
+    @loom.Command(env: "BOX", delimiter: "x") size: (u64, u64)
+}
+
+@derive(loom.Command)
+struct ReadArgs {
+    /// What to read.
+    @loom.Command(host_only: true, env: "FROM", stdin: true) from: Option<loom.Content>
+    /// Who asks.
+    @loom.Command(env: "WHO") name: str
+}
+
+/// Answers from a file whose values a test chooses.
+layer Live(values: Vec<(str, str)>): loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "app"
+        loom.Command.declare<App>(mut g.root)
+        g.globals.push(loom.OptionNode { name: "verbose", short: "v", kind: .Count, mark: .Verbose })
+        for name in ["part", "count"] {
+            let _ = g.command_mut([name.clone()]) { mut c => c.result = .Some(loom.ResultNode { kind: .Rows, default: "list", piped: "list", views: [loom.ViewNode { name: "list" }] }) }
+        }
+    }
+    fn configure(inv: loom.Invocation, wanted: Vec<loom.OptionNode>) -> Vec<loom.Answer> fails { loom.Failure } {
+        let out: Vec<loom.Answer> = []
+        for o in wanted {
+            for (name, value) in values { if name == o.name { out.push(loom.Answer { option: name.clone(), value: std.json.Value.parse(value) ?? .Null, label: "$name in app.toml" }) } }
+        }
+        out
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Mix(a) => loom.print("${a.width ?? 0} ${a.shared.depth ?? 0} ${a.height ?? 0} ${a.json} ${std.text.join(a.tag, ",")}")?
+            .Hook(a) => loom.print("${a.skip_verify}")?
+            .Box(a) => loom.print("${a.size.0}x${a.size.1}")?
+            .Read(a) => loom.print("${a.name} ${a.from.is_some()}")?
+            .Count => loom.print("${loom.Out.screens().verbosity}")?
+            // It goes on after the rows stopped early.
+            .Part => { let _ = try stops(inv) }
+            .Boom => fail loom.Failure.new("boom", "It broke.")
+        }
+        .Done
+    }
+}
+
+fn stops(inv: loom.Invocation) -> () needs { loom.Out } fails { loom.Failure } {
+    loom.rows<loom.Written<u64>>(inv) { mut out =>
+        out.push(loom.Written { data: 1, text: "one\n" })?
+        fail loom.Failure.new("gone", "The source went away.")
+    }?
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines }
+
+fn run(line: str) -> str needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let exit = loom.run([std.bytes.of_str(w) for w in line.split(" ")])
+    "$exit ${std.sys.Stdio.Capture.stdout_text() ?? ""}${std.sys.Stdio.Capture.stderr_text() ?? ""}"
+}
+
+/// A destination that refuses each write, and says why.
+layer Refuses(kind: std.sys.IoKind, out: bool): std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out_no_sigpipe(s: [u8]) fails { std.sys.IoError } { if out { fail std.sys.IoError { path: "", kind } } else { std.sys.Stdio.write_out_no_sigpipe(s)? } }
+    ..
+}
+
+test "a full disk fails the run and says so, and a reader that left ends it quietly" {
+    provide { World } {
+        provide { Refuses(.Other { code: 28 }, true), loom.Out.Live, loom.LogLines, Live([]) } { assert run("hook") == "1 Could not write invocation output.\n" }
+        provide { Refuses(.BrokenPipe, true), loom.Out.Live, loom.LogLines, Live([]) } { assert run("hook") == "141 " }
+    }
+}
+
+test "a two-way flag reads each spelling by what it says, whatever its name starts with" {
+    provide { World, Live([]) } {
+        for (line, on) in [("--skip-verify", true), ("--no-skip-verify", false), ("--no-verify", true), ("--no-no-verify", false)] { assert run("hook $line") == "0 $on\n" }
+    }
+}
+
+test "every wrong value is reported at once, a shared set's in its place" {
+    provide { World, Live([]) } {
+        let said = run("mix --height c --depth b --width a")
+        assert said == "2 app: Option \"--width\": Expected a whole number of at least 0.\napp: Option \"--depth\": Expected a whole number of at least 0.\napp: Option \"--height\": Expected a whole number of at least 0.\n"
+    }
+}
+
+test "a file's wrong values are all passed over, and what it says counts as supplied" {
+    provide { World, Live([("width", "\"a\""), ("depth", "\"b\""), ("json", "false")]) } { assert run("mix") == "0 0 0 0 false all\n" }
+    provide { World, Live([("width", "{}"), ("json", "true"), ("tag", "[]")]) } {
+        assert run("mix") == "0 0 0 0 true \n"
+        assert run("mix -v").contains("Ignored option \"--width\" from width in app.toml: Use a string or a number.")
+    }
+}
+
+test "a variable that fills a pair wrongly is reported once" {
+    provide { World, Live([]) } {
+        std.sys.Env.Test.set("BOX", "1x2x3")
+        assert run("box") == "2 app: Option \"--size\" (from BOX): Use 2 values separated by \"x\".\n"
+    }
+}
+
+test "piped input never fills an option the command line cannot spell" {
+    provide { World, Live([]) } { assert run("read --name a") == "0 a false\n" }
+}
+
+test "a line held for the end of a run is written by that run alone" {
+    provide { World, Live([]) } {
+        let held = "Output is incomplete: Command \"part\" stopped after 1 rows, 1 written."
+        assert run("part") == "0 one\n$held\n"
+        let called = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["part"] })
+        assert called.exit == 0 && called.err == "$held\n"
+        assert run("boom") == "1 It broke.\n"
+    }
+}
+
+fn named(options: str) -> loom.Reply needs { loom.App, loom.System } {
+    let env = loom.Environment.new()
+    let _ = env.add("WHO", std.bytes.of_str("env"))
+    loom.call(loom.graph(), env, loom.Call { path: ["read"], options: std.json.Value.parse(options) ?? .Null })
+}
+
+test "a call by name counts as the command line does, and a wrong value is one problem" {
+    provide { World, Live([]) } {
+        let g = loom.graph()
+        for n in 0..3 { assert loom.call(g, loom.Environment.new(), loom.Call { path: ["count"], options: std.json.Value.parse("{\"verbose\":$n}") ?? .Null }).out == "$n\n" }
+        let wrong = named("{\"name\":null}")
+        assert wrong.exit == 2 && wrong.err == "app: Option \"name\": Use a string or a number.\n"
+    }
+}
+
+test "a view nobody declared is no empty success" {
+    provide { World, Live([]) } {
+        // The action goes on after the failure, so what it must not do is print a result.
+        let r = loom.call(loom.graph(), loom.Environment.new(), loom.Call { path: ["part"], view: "nope" })
+        assert r.out == ""
+        let inv = loom.Invocation { graph: loom.graph(), path: ["part"], parsed: loom.Parsed { command: 0 }, view: "nope" }
+        let .Err(f) = (try stops(inv)) else { assert false; return }
+        assert f.message == "Command \"part\" declares no view named \"nope\". Select one of: list."
+    }
+}
+
+test "every one of many values is read" {
+    provide { World, Live([]) } {
+        let words: Vec<Vec<u8>> = [std.bytes.of_str("mix"), std.bytes.of_str("--json")]
+        // Work that grew with the square of their number would run into the test's own time limit.
+        for i in 0..20_000 { words.push(std.bytes.of_str("--tag=$i")) }
+        assert loom.run(words) == 0 && (std.sys.Stdio.Capture.stdout_text() ?? "").ends_with(",19998,19999\n")
+    }
+}

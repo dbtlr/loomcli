@@ -61,8 +61,10 @@ pub struct Parsed {
     pub unknown_at: u64 = 0
     /// Options a call by name leaves out, which no source fills.
     pub excluded: Vec<str> = []
-    /// Values a call by name gave that no word could spell.
+    /// Values a call by name or a strict file gave that no word could spell.
     pub unread: Vec<Issue> = []
+    /// The inputs those values were for, which are not missing as well.
+    pub misread: Vec<str> = []
 }
 
 /// What the words before an unfinished one leave open.

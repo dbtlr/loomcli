@@ -249,23 +249,28 @@ priv fn each_below(mut c: CommandNode, change: (mut CommandNode) -> ()) {
 }
 
 /// The long spellings an option answers to, its own before its aliases.
-pub fn OptionNode.longs(o: OptionNode) -> Vec<str> {
+pub fn OptionNode.longs(o: OptionNode) -> Vec<str> { [l.word.clone() for l in o.long_forms()] }
+
+/// A long spelling, and what it says of a flag: `--no-color` turns `color` off, whatever its name is.
+pub struct LongForm { pub word: str, pub on: bool }
+
+pub fn OptionNode.long_forms(o: OptionNode) -> Vec<LongForm> {
     if o.short_only { return [] }
-    let out: Vec<str> = []
+    let out: Vec<LongForm> = []
     for name in [o.name.clone()] { push_longs(mut out, name, o.kind) }
     for name in o.aliases { push_longs(mut out, name, o.kind) }
     for name in o.visible_aliases { push_longs(mut out, name, o.kind) }
     out
 }
 
-priv fn push_longs(mut out: Vec<str>, name: str, kind: OptionKind) {
+priv fn push_longs(mut out: Vec<LongForm>, name: str, kind: OptionKind) {
     let polarity: Polarity = match kind { .Boolean { polarity } => polarity, _ => .Positive }
-    if !(polarity is .Negative) { push_new(mut out, "--$name") }
-    if !(polarity is .Positive) { push_new(mut out, "--no-$name") }
+    if !(polarity is .Negative) { push_new(mut out, "--$name", true) }
+    if !(polarity is .Positive) { push_new(mut out, "--no-$name", false) }
 }
 
-priv fn push_new(mut out: Vec<str>, move word: str) {
-    if !out.contains(word) { out.push(move word) }
+priv fn push_new(mut out: Vec<LongForm>, move word: str, on: bool) {
+    if !out.any({ l => l.word == word }) { out.push(LongForm { word, on }) }
 }
 
 /// The child a word routes to, by its name or one of its aliases.

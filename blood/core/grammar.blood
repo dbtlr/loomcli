@@ -97,11 +97,9 @@ priv fn push_entries(mut entries: Vec<Entry>, o: OptionNode, global: bool) {
         .Boolean { polarity } => .Flag { value: !(polarity is .Negative) }
         .Count => .Count
     }
-    for spelling in o.longs() {
+    for l in o.long_forms() {
         // A negative spelling of a two-way option is the one form whose value differs.
-        let negative = o.kind == .Boolean { polarity: .Both } && spelling.starts_with("--no-")
-            && !(o.name.starts_with("no-") && spelling == "--${o.name}")
-        push_entry(mut entries, spelling, o, global, if negative { .Flag { value: false } } else { form.clone() })
+        push_entry(mut entries, l.word, o, global, if o.kind == (OptionKind.Boolean { polarity: .Both }) { .Flag { value: l.on } } else { form.clone() })
     }
     if !o.short.is_empty() { push_entry(mut entries, "-${o.short}", o, global, form) }
 }

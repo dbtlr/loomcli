@@ -76,7 +76,7 @@ pub struct CommandAttrs {
         loom.internal.read_content, loom.internal.read_contents, loom.internal.need_content, loom.internal.rule
         loom.internal.group, loom.internal.read_group, loom.internal.need_group, loom.internal.read_groups
         loom.internal.tail, loom.internal.read_tail, loom.internal.stdin, loom.internal.read_stdin, loom.internal.need_stdin
-        loom.internal.at_terminal
+        loom.internal.at_terminal, loom.internal.nested
         loom.internal.read_flag, loom.internal.read_required, loom.internal.read_optional, loom.internal.read_many
         loom.internal.settle, loom.internal.take, loom.internal.routes, loom.internal.lost, loom.internal.next
         loom.Issues, loom.CommandNode, std.Option
@@ -101,6 +101,7 @@ pub fn check<T: Command>(inv: Invocation, mut issues: Vec<Issue>) {
 /// The inputs of the routed Command, typed.
 pub fn read<T: Command>(inv: Invocation) -> T fails { Failure } {
     Command.read<T>(inv, 0) catch {
-        Issues { all } => fail Failure.invalid(all)
+        // `check` reports what does not read before an action runs, so an empty list means it did not.
+        Issues { all } => fail if all.len() > 0 { Failure.invalid(all) } else { Failure.new("internal", "An input did not read. Call \"loom.check\" from the application's own \"check\".") }
     }
 }

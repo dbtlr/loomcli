@@ -132,10 +132,12 @@ pub fn OptionNode.spelling(o: OptionNode) -> str {
 pub fn Held.subject(h: Held) -> str { h.about().text() }
 
 /// The same subject, to be said in the run's language.
-pub fn Held.about(h: Held) -> Phrase {
-    let spelling = escape_controls(h.spelling)
-    if h.origin.is_empty() { return OPTION_SUBJECT.say().with("spelling", spelling) }
-    OPTION_SUBJECT_FROM.say().with("spelling", spelling).with("origin", escape_controls(h.origin))
+pub fn Held.about(h: Held) -> Phrase { option_subject(h.spelling, h.origin) }
+
+/// An option as a sentence about its value opens, with the variable or file the value came from.
+pub fn option_subject(spelling: str, origin: str) -> Phrase {
+    if origin.is_empty() { return OPTION_SUBJECT.say().with("spelling", escape_controls(spelling)) }
+    OPTION_SUBJECT_FROM.say().with("spelling", escape_controls(spelling)).with("origin", escape_controls(origin))
 }
 
 /// The values a variable held that its option cannot read.
@@ -151,7 +153,7 @@ priv fn refused_values(inv: Invocation, mut issues: Vec<Issue>) {
 pub struct Answer { pub option: str, pub value: std.json.Value, pub label: str, pub strict: bool = false, pub directory: str = "" }
 
 /// Asks the configuration plugin about every option that is still empty.
-priv fn fill_from_configuration(mut inv: Invocation) needs { App } fails { Failure } {
+priv fn fill_from_configuration(mut inv: Invocation) needs { App, std.Log } fails { Failure } {
     let wanted: Vec<(OptionNode, bool)> = [(o.clone(), true) for o in inv.graph.globals]
     if inv.graph.at(inv.path) is .Some(c) { for o in c.options { wanted.push((o.clone(), false)) } }
     let empty: Vec<(OptionNode, bool)> = []
@@ -164,10 +166,28 @@ priv fn fill_from_configuration(mut inv: Invocation) needs { App } fails { Failu
     for a in App.configure(inv, [o.clone() for (o, _) in empty])? {
         for (o, global) in empty {
             if o.name != a.option { continue }
-            let p = Parsed { command: 0 }
-            lower_option(mut p, o, global, inv.name_of(o), a.value)
-            for h in p.options { inv.parsed.options.push(Held { origin: a.label.clone(), configured: true, strict: a.strict, directory: a.directory.clone(), ..h.clone() }) }
+            let h = Held {
+                name: o.name.clone(), global, spelling: inv.name_of(o), values: [], implied: []
+                origin: a.label.clone(), configured: true, strict: a.strict, directory: a.directory.clone()
+            }
+            // What a file says counts as supplied, `false`, `0` and an empty list included.
+            match lowered(h.clone(), o, a.value) {
+                .Ok(own) => inv.parsed.options.push(own.clone())
+                .Err(i) => if a.strict {
+                    inv.parsed.unread.push(i.clone())
+                    inv.parsed.misread.push(o.name.clone())
+                } else { ignored(h, "", i) }
+            }
         }
+    }
+}
+
+/// Says at `-v` that a file's value was passed over. `place` is where it stands among several.
+priv fn ignored(h: Held, place: str, i: Issue) -> () needs { std.Log } {
+    if place.is_empty() {
+        std.Log.debug(IGNORED_FILL.english, [.Str("option", h.spelling), .Str("label", h.origin), .Str("issue", i.message)])
+    } else {
+        std.Log.debug(IGNORED_FILL_AT.english, [.Str("option", h.spelling), .Str("position", place), .Str("label", h.origin), .Str("issue", i.message)])
     }
 }
 
@@ -186,16 +206,7 @@ priv fn fall_back(mut inv: Invocation, issues: Vec<Issue>) -> bool needs { std.L
             continue
         }
         let lead = h.subject().len()
-        if i.subject.len() > lead {
-            let place = i.subject[lead + " at ".len()..i.subject.len()].clone()
-            std.Log.debug(IGNORED_FILL_AT.english, [
-                .Str("option", h.spelling), .Str("position", place), .Str("label", h.origin), .Str("issue", i.message)
-            ])
-        } else {
-            std.Log.debug(IGNORED_FILL.english, [
-                .Str("option", h.spelling), .Str("label", h.origin), .Str("issue", i.message)
-            ])
-        }
+        ignored(h, if i.subject.len() > lead { i.subject[lead + " at ".len()..i.subject.len()].clone() } else { "" }, i)
     }
     let took = kept.len() < inv.parsed.options.len()
     inv.parsed.options = kept
