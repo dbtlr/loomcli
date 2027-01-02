@@ -1,0 +1,278 @@
+/// The notice that a newer version exists: when it shows, what it says, and the refresh it starts.
+namespace loom.self_update
+
+priv const HOUR: i64 = 3_600_000_000_000
+priv const ADDED: str = "Added note 12."
+priv const NOTICE: str = "notes 1.5.1 is available on the stable channel. Run notes self-update to update from 1.5.0."
+
+/// The cache line for a lookup `hours` before the run.
+priv fn cached(hours: i64, latest: str) -> str {
+    "{\"format\":1,\"checked\":\"${iso_time(std.time.Timestamp { ns: NOW - hours * HOUR })}\",\"repository\":\"acme/notes\",\"channel\":\"stable\",\"latest\":$latest}\n"
+}
+
+/// `notes add` at a wide terminal, run by 1.5.0 with this cache; an empty one is absent.
+priv fn added(cache: str) -> Scene {
+    Scene {
+        line: "add", facts: released_facts("1.5.0"), terminal: true, env: [("COLUMNS", "400")]
+        files: if cache.is_empty() { [] } else { [(CACHE.clone(), cache.clone())] }
+    }
+}
+
+/// The refresh the fixture records for the scene's program.
+priv fn one_refresh(s: Seen) -> bool { s.started.len() == 1 && s.started[0] == "/home/me/.cache/notes: $BIN self-update --refresh-notice" }
+
+test "a fresh cache that names a newer version shows one line after the run's own output" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(added(cached(1, "\"1.5.1\"")))) } { play()? }
+        assert s.exit == 0 && s.out == "" && s.lines == [ADDED.clone(), NOTICE.clone()]
+        assert s.started.len() == 0 && s.requests.len() == 0 && s.cache == cached(1, "\"1.5.1\"")
+    }
+}
+
+test "a cache that names nothing newer shows nothing" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for latest in ["\"1.5.0\"", "\"1.4.9\"", "\"1.5.0-next.1\"", "null"] {
+            let s = provide { Plugin(stage(added(cached(1, latest)))) } { play()? }
+            assert s.exit == 0 && s.lines == [ADDED.clone()] && s.started.len() == 0
+        }
+    }
+}
+
+test "a cache a day old still shows its version, is marked checked, and starts one refresh" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let ages: Vec<(i64, bool)> = [(23, false), (24, true), (-1, true)]
+        for (hours, due) in ages {
+            let s = provide { Plugin(stage(added(cached(hours, "\"1.5.1\"")))) } { play()? }
+            assert s.exit == 0 && s.lines == [ADDED.clone(), NOTICE.clone()]
+            assert one_refresh(s) == due
+            assert s.cache == cached(if due { 0 } else { hours }, "\"1.5.1\"")
+            // The run itself asks the network nothing.
+            assert s.requests.len() == 0
+        }
+    }
+}
+
+test "a cache that is missing, broken or for another copy shows nothing and is looked up again" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let good = cached(1, "\"1.5.1\"")
+        for cache in [
+            "", "{", "[]", good.replace("\"format\":1", "\"format\":2"), good.replace("acme/notes", "acme/other")
+            good.replace("stable", "next"), cached(1, "1"), cached(1, "\"v1.5.1\""), good.replace("}\n", ",\"tagPrefix\":\"sync/\"}\n")
+        ] {
+            let s = provide { Plugin(stage(added(cache))) } { play()? }
+            assert s.exit == 0 && s.lines == [ADDED.clone()] && one_refresh(s) && s.cache == cached(0, "null")
+        }
+    }
+}
+
+test "the cache belongs to one tag prefix" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let facts = Facts { tag_prefix: "notes/", ..released_facts("1.5.0") }
+        let prefixed = cached(1, "\"1.5.1\"").replace("}\n", ",\"tagPrefix\":\"notes/\"}\n")
+        let own = provide { Plugin(stage(Scene { facts: facts.clone(), ..added(prefixed) })) } { play()? }
+        assert own.lines == [ADDED.clone(), NOTICE.clone()] && own.started.len() == 0
+        let bare = provide { Plugin(stage(Scene { facts, ..added(cached(1, "\"1.5.1\"")) })) } { play()? }
+        assert bare.lines == [ADDED.clone()] && one_refresh(bare)
+        assert bare.cache == cached(0, "null").replace("}\n", ",\"tagPrefix\":\"notes/\"}\n")
+    }
+}
+
+test "each rule that keeps the notice away also starts nothing, and -vv names the first one" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let old = cached(48, "\"1.5.1\"")
+        let wide = ("COLUMNS", "400")
+        let base = Scene { line: "add -vv", ..added(old) }
+        for (scene, why) in [
+            (Scene { env: [wide.clone(), ("NO_UPDATE_NOTIFIER", "1"), ("CI", "1")], ..base.clone() }, "NO_UPDATE_NOTIFIER is set.")
+            (Scene { env: [wide.clone(), ("NOTES_QUIET", "1")], notice_env: "NOTES_QUIET", ..base.clone() }, "NOTES_QUIET is set.")
+            (Scene { terminal: false, ..base.clone() }, "stdout is not a terminal.")
+            (Scene { env: [wide.clone(), ("CI", "true")], ..base.clone() }, "CI is set.")
+            (Scene { facts: Facts {}, ..base.clone() }, "notes is not a release build.")
+            (Scene { record: "", ..base.clone() }, "notes has no installation record and does not run from a Homebrew Cellar or a Cargo installation root.")
+            (Scene { record: record_line(BIN, "sha256:${sha(OLD)}").replace("\"script\"", "\"npm\""), ..base.clone() }, "notes was installed by npm, and its facts give no upgrade command.")
+        ] {
+            let s = provide { Plugin(stage(scene)) } { play()? }
+            assert s.exit == 0 && s.lines.len() == 2 && s.lines[1] == "Skipped the update check: $why"
+            assert s.started.len() == 0 && s.cache == old
+        }
+    }
+}
+
+test "a variable that is empty, and CI=false, keep nothing away" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let env: Vec<(str, str)> = [("COLUMNS", "400"), ("NO_UPDATE_NOTIFIER", ""), ("CI", "false")]
+        let s = provide { Plugin(stage(Scene { env, ..added(cached(1, "\"1.5.1\"")) })) } { play()? }
+        assert s.lines == [ADDED.clone(), NOTICE.clone()]
+    }
+}
+
+test "an action that failed, and an application that turned notices off, show nothing" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let old = cached(48, "\"1.5.1\"")
+        let failed = provide { Plugin(stage(Scene { line: "fail", ..added(old) })) } { play()? }
+        assert failed.exit == 1 && failed.lines == ["The note could not be added."] && failed.started.len() == 0
+        let off = provide { Plugin(stage(Scene { notices: false, ..added(old) })) } { play()? }
+        assert off.exit == 0 && off.lines == [ADDED.clone()] && off.started.len() == 0
+        let updated = provide { Plugin(stage(Scene { line: "self-update 1.5.0", ..added(old) })) } { play()? }
+        assert updated.lines == ["notes 1.5.0 is already installed."] && updated.started.len() == 0
+    }
+}
+
+test "a cache that cannot be written, and a refresh that cannot start, change nothing an operator sees" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let blocked = Scene { files: [("/home/me/.cache", "a file in the way")], ..added("") }
+        let s = provide { Plugin(stage(blocked)) } { play()? }
+        assert s.exit == 0 && s.lines == [ADDED.clone()] && s.started.len() == 0
+        let stuck = provide { Plugin(stage(Scene { starts: false, line: "add -v", ..added("") })) } { play()? }
+        assert stuck.exit == 0 && stuck.cache == cached(0, "null")
+        for l in stuck.lines { assert !l.starts_with("Started a refresh") }
+        let homeless = Scene { line: "add -vv", env: [("COLUMNS", "400"), ("HOME", "home"), ("XDG_STATE_HOME", "/home/me/.local/state")], ..added("") }
+        let lost = provide { Plugin(stage(homeless)) } { play()? }
+        assert lost.exit == 0 && lost.lines[1] == "Skipped the update check: HOME is not an absolute path."
+    }
+}
+
+test "-v tells what the notice read and started" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(Scene { line: "add -v", ..added(cached(48, "\"1.5.1\"")) })) } { play()? }
+        assert s.lines == [ADDED.clone(), "Read the update check from $CACHE.", NOTICE.clone(), "File written. path=$CACHE", "Started a refresh of the update check."]
+        let odd = provide { Plugin(stage(Scene { line: "add -vv", ..added("{") })) } { play()? }
+        assert odd.lines[1] == "Ignored $CACHE: it is not an update cache this version reads."
+    }
+}
+
+test "--refresh-notice writes the newest version on the channel, or null" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let found = provide { Plugin(stage(Scene { line: "self-update --refresh-notice", record: "", facts: Facts { asset: .None, ..released_facts("1.4.2") } })) } { play()? }
+        assert found.exit == 0 && found.out == "" && found.err == "" && found.cache == cached(0, "\"1.5.0\"")
+        assert found.requests == ["$ACME/releases/latest"]
+        let releases = "$ACME/releases"
+        let none = provide { Plugin(stage(Scene { line: "self-update --refresh-notice", github: [redirect("$releases/latest", releases), page(releases, 200, "")] })) } { play()? }
+        assert none.exit == 0 && none.cache == cached(0, "null")
+    }
+}
+
+test "--refresh-notice that fails leaves the cache and says what to do" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let old = cached(0, "null")
+        let line = "self-update --refresh-notice"
+        let down = Scene { line: line.clone(), files: [(CACHE.clone(), old.clone())], github: [page("$ACME/releases/latest", 503, "")] }
+        let s = provide { Plugin(stage(down)) } { play()? }
+        assert s.exit == 1 && s.cache == old
+        assert s.err == "notes could not download $ACME/releases/latest (503). Run self-update again later.\n"
+        let source = provide { Plugin(stage(Scene { line: line.clone(), facts: Facts {} })) } { play()? }
+        assert source.exit == 1 && source.err == "notes has no release facts, so it cannot check for updates. Install a release build of notes, then try again.\n"
+        let homeless = provide { Plugin(stage(Scene { line: line.clone(), env: [("HOME", "home")] })) } { play()? }
+        assert homeless.exit == 1 && homeless.err == "notes cannot find its cache directory because HOME is not an absolute path. Set HOME to an absolute path.\n"
+        let blocked = provide { Plugin(stage(Scene { line, files: [("/home/me/.cache", "a file in the way")] })) } { play()? }
+        assert blocked.exit == 1 && blocked.err == "notes could not write its update cache to /home/me/.cache/notes. Free space there or check its permissions, then run self-update --refresh-notice again.\n"
+    }
+}
+
+test "a copy in a Homebrew Cellar is told of brew" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cellar = "/opt/homebrew/Cellar/notes-cli/1.5.0/bin/notes"
+        let scene = Scene { program: cellar.clone(), files: [(cellar.clone(), "x"), (CACHE.clone(), cached(1, "\"1.5.1\""))], ..added("") }
+        let s = provide { Plugin(stage(scene)) } { play()? }
+        assert s.lines[1] == "notes 1.5.1 is available on the stable channel. Run brew upgrade notes-cli to update from 1.5.0."
+    }
+}
+
+priv const CRATE: str = "https://index.crates.io/no/te/notes-cli"
+
+/// A copy `cargo install` built from crates.io, with no release facts, which finds `index` there.
+priv fn from_cargo(line: str, version: str, index: http.StubRoute, cache: str) -> Scene {
+    let owned = "/home/me/.cargo/bin/notes"
+    let files: Vec<(str, str)> = [(owned.clone(), "built"), cargo_list("notes-cli $version (registry+https://github.com/rust-lang/crates.io-index)")]
+    if !cache.is_empty() { files.push((CACHE.clone(), cache.clone())) }
+    Scene { line: line.clone(), facts: Facts {}, program: owned, files, github: [index.clone()], ..added("") }
+}
+
+priv fn index_of(versions: Vec<(str, bool)>) -> http.StubRoute {
+    let body = ""
+    for (v, yanked) in versions { body.push("{\"name\":\"notes-cli\",\"vers\":\"$v\",\"deps\":[],\"yanked\":$yanked}\n") }
+    page(CRATE, 200, body)
+}
+
+priv fn crate_cache(channel: str, latest: str) -> str {
+    "{\"format\":1,\"checked\":\"2026-08-18T12:00:00.000Z\",\"crate\":\"notes-cli\",\"channel\":\"$channel\",\"latest\":$latest}\n"
+}
+
+test "a copy Cargo installed from crates.io looks in its index, past yanked versions" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let line = "self-update --refresh-notice"
+        let all: Vec<(str, bool)> = [("1.10.0", false), ("1.9.0", false), ("1.11.0", true), ("2.0.0-next.2", false), ("2.0.0-beta.1", false)]
+        let stable = provide { Plugin(stage(from_cargo(line, "1.5.0", index_of(all), ""))) } { play()? }
+        assert stable.exit == 0 && stable.err == "" && stable.requests == [CRATE.clone()] && stable.cache == crate_cache("stable", "\"1.10.0\"")
+        let next = provide { Plugin(stage(from_cargo(line, "2.0.0-next.1", index_of(all), ""))) } { play()? }
+        assert next.cache == crate_cache("next", "\"2.0.0-next.2\"")
+        for index in [page(CRATE, 404, ""), index_of([("1.6.0", true)])] {
+            let none = provide { Plugin(stage(from_cargo(line, "1.5.0", index, ""))) } { play()? }
+            assert none.exit == 0 && none.cache == crate_cache("stable", "null")
+        }
+        let told = provide { Plugin(stage(from_cargo("add", "1.5.0", index_of([]), crate_cache("stable", "\"1.5.1\"")))) } { play()? }
+        assert told.lines[1] == "notes 1.5.1 is available on the stable channel. Run cargo install notes-cli@1.5.1 to update from 1.5.0."
+        assert told.started.len() == 0
+    }
+}
+
+/// What an author's own layer does to the option.
+layer Closed: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let _ = g.command_mut(["self-update"]) { mut c => for o in mut c.options { if o.declared == "refresh-notice" { o.cli = false } } }
+    }
+    ..
+}
+
+layer Renamed: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let _ = g.command_mut(["self-update"]) { mut c => for o in mut c.options { if o.declared == "refresh-notice" { o.name = "look-again" } } }
+    }
+    ..
+}
+
+test "the refresh uses the name the application gave the option, and without one nothing is marked" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let old = cached(48, "\"1.5.1\"")
+        let closed = provide { Plugin(stage(added(old))), Closed } { play()? }
+        assert closed.lines == [ADDED.clone(), NOTICE.clone()] && closed.started.len() == 0 && closed.cache == old
+        let renamed = provide { Plugin(stage(added(old))), Renamed } { play()? }
+        assert renamed.started.len() == 1 && renamed.started[0].ends_with(" self-update --look-again")
+        let child = provide { Plugin(stage(Scene { line: "self-update --look-again" })), Renamed } { play()? }
+        assert child.exit == 0 && child.cache == cached(0, "\"1.5.0\"")
+    }
+}
+
+test "a variable that is no variable name is the author's mistake" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(Scene { notice_env: "2FAST", ..added("") })) } { play()? }
+        assert s.exit == 1 && s.lines == [NOTICE_ENV.clone()]
+    }
+}
+
+/// A terminal on stdout alone, as when stderr goes to a file.
+layer OnlyOut: std.sys.Stdio needs { std.sys.Stdio } {
+    fn is_tty(fd: i32) -> bool { fd == 1 }
+    ..
+}
+
+/// The quiet option, which no plugin of this port declares yet.
+layer Quiet: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_globals([loom.OptionNode { name: "quiet", short: "q", kind: .Count, mark: .Quiet }])
+    }
+    ..
+}
+
+test "a run whose stderr is no terminal shows nothing, and -q hides the line but not the refresh" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let old = cached(48, "\"1.5.1\"")
+        let half = provide { Plugin(stage(Scene { line: "add -vv", ..added(old) })), OnlyOut } { play()? }
+        assert half.lines[1] == "Skipped the update check: stderr is not a terminal." && half.started.len() == 0 && half.cache == old
+        let quiet = provide { Plugin(stage(Scene { line: "add -q", ..added(old) })), Quiet } { play()? }
+        assert quiet.exit == 0 && quiet.err == "" && one_refresh(quiet)
+    }
+}

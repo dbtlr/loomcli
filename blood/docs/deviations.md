@@ -28,6 +28,9 @@ binds: blood
 | Help | A fact with the wrong shape, such as an example with no command, fails when the page is asked for. The reference rejects it at the declaration. | Facts are plain data on the graph until something reads them. |
 | Plugins | An application edits a plugin's options with the layer `loom.Edits`, listed last, rather than on the plugin's value. | A plugin is a layer, so it has no value to call a method on. |
 | Plugins | A wrong edit, such as one that names no option, ends every run with its sentence and exit code 1. | There is no Developer Diagnostic with a source location yet, which is listed under Gaps. |
+| Self-update | The application's `main` supplies the HTTPS client and a TLS backend. The package itself lists the host access that Blood's `http` package asks for, which is the one exception to `caps: []`. | Blood refuses a dependency whose access exceeds the package's own, and its libraries never choose a TLS backend. |
+| Self-update | A page of text may hold 16 MiB and a program 1 GiB. More reads as no response. | A response without end would use all memory, and an allocation failure in Blood ends the process. |
+| Self-update | Checking that a folder can be written creates an empty file there and removes it, under `--check` too. | Asking the system directly, with `access(2)`, needs native code in Blood. |
 
 ## Gaps
 

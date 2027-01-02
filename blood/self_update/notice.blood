@@ -1,0 +1,152 @@
+/// The notice that a newer version exists, after an action at a terminal.
+///
+/// GUARANTEE: it never delays or fails the run. It reads what an earlier lookup left in the cache, and
+/// a cache older than a day is refreshed by a copy of the program that the run does not wait for.
+namespace loom.self_update
+
+/// Starts the refresh of the cache. The default starts a real program.
+pub shareable service Refresh default Refresh.Detached {
+    /// Starts `program` with `args` in `folder`, apart from this run, and answers whether it started.
+    fn start(program: str, args: Vec<str>, folder: str) -> bool
+}
+
+/// A child in a session of its own with no terminal and no streams, which outlives this run.
+pub layer Refresh.Detached: Refresh needs { std.sys.Process } {
+    fn start(program: str, args: Vec<str>, folder: str) -> bool {
+        let command = std.sys.Command { args: args.clone(), cwd: folder.clone(), ..std.sys.command(program) }
+        let apart = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+        let child = std.sys.spawn_io(command, apart) catch { std.sys.IoError { .. } => return false }
+        match move (child.detach()) {
+            .Ok(_) => true
+            .Err(e) => {
+                let std.sys.IoDetachError { child: kept, .. } = move e
+                kept.abort()
+                false
+            }
+        }
+    }
+}
+
+/// The variable any operator sets to turn notices off.
+priv const OPERATOR_OPT_OUT: str = "NO_UPDATE_NOTIFIER"
+
+priv fn is_set(inv: loom.Invocation, name: str) -> bool { if inv.env.get(name) is .Some(v) { v.len() > 0 } else { false } }
+
+/// `CI=false` is an operator saying that the run is not CI.
+priv fn under_ci(inv: loom.Invocation) -> bool { is_set(inv, "CI") && inv.env.text("CI") != .Some("false") }
+
+/// A skipped check, as the line `-vv` shows.
+priv struct Skip { message: str, name: str = "", value: str = "" }
+
+/// Why this run shows no notice whatever the cache says, in the reference's order.
+priv fn ineligible(inv: loom.Invocation, s: Settings) -> Option<Skip> needs { std.sys.Stdio } {
+    let set = "Skipped the update check: {variable} is set."
+    if is_set(inv, OPERATOR_OPT_OUT) { return .Some(Skip { message: set, name: "variable", value: OPERATOR_OPT_OUT.clone() }) }
+    if !s.notice_env.is_empty() && is_set(inv, s.notice_env) { return .Some(Skip { message: set, name: "variable", value: s.notice_env.clone() }) }
+    if !std.sys.Stdio.is_tty(1) { return .Some(Skip { message: "Skipped the update check: stdout is not a terminal." }) }
+    if !std.sys.Stdio.is_tty(2) { return .Some(Skip { message: "Skipped the update check: stderr is not a terminal." }) }
+    if under_ci(inv) { return .Some(Skip { message: "Skipped the update check: CI is set." }) }
+    if is_own_command(inv) { return .Some(Skip { message: "Skipped the update check: self-update is running." }) }
+    .None
+}
+
+priv fn skip(s: Skip) needs { std.Log } {
+    if s.name.is_empty() { std.Log.trace(s.message) } else { std.Log.trace(s.message, [.Str(s.name, s.value)]) }
+}
+
+/// Where this copy looks for a newer version, and the version it runs. One that Cargo installed from
+/// crates.io looks there, whatever its build states. Any other has to be a release.
+priv fn lookup_of(release: Option<Release>, installed: Option<Installed>) -> Option<(Lookup, str)> {
+    if installed is .Some(i) && i.crates_io() is .Some(c) {
+        let .Some(v) = parse_version(c.version) else { return .None }
+        return .Some((Lookup { origin: .CratesIo { crate: c.name.clone() }, channel: v.channel() }, c.version.clone()))
+    }
+    let .Some(r) = release else { return .None }
+    .Some((Lookup { origin: .GitHub { source: r.source.clone() }, channel: r.channel.clone() }, r.version.clone()))
+}
+
+/// The words that make this program refresh its cache, under the spelling the application left the
+/// option, or `.None` when it left none.
+priv fn refresh_words(g: loom.Graph) -> Option<Vec<str>> {
+    let .Some(c) = g.at([COMMAND]) else { return .None }
+    for o in c.options {
+        if o.plugin == IDENTITY && o.declared == REFRESH && o.cli { return .Some([COMMAND.clone(), o.spelling()]) }
+    }
+    .None
+}
+
+/// Shows the notice, and starts a refresh when the cache is stale.
+priv fn notify(inv: loom.Invocation, s: Settings) needs { loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, Refresh } {
+    if ineligible(inv, s) is .Some(why) { return skip(why) }
+    let name = inv.graph.name
+    let release = s.facts.release()
+    let installed = installation(name, release)
+    let .Some((lookup, version)) = lookup_of(release, installed) else {
+        return skip(Skip { message: "Skipped the update check: {name} is not a release build.", name: "name", value: name.clone() })
+    }
+    let .Some(how) = installed else {
+        return skip(Skip { message: "Skipped the update check: {name} has no installation record and does not run from a Homebrew Cellar or a Cargo installation root.", name: "name", value: name.clone() })
+    }
+    let running = parse_version(version)
+    let own = how is .Script { .. }
+    let .Some(now_at) = running else { return no_command(name, how) }
+    if !own && how.upgrade(.None) is .None { return no_command(name, how) }
+    let folder = match (try application_folder(name, .Cache)) {
+        .Ok(.Some(f)) => f.clone()
+        .Ok(.None) => return skip(Skip { message: "Skipped the update check: {variable} is not an absolute path.", name: "variable", value: "HOME" })
+        .Err(_) => return
+    }
+    let path = std.path.join(folder, CACHE_FILE)
+    let now = std.sys.Clock.wall()
+    let reading = match read_cache(path, lookup, now) {
+        .Read { reading } => {
+            std.Log.debug("Read the update check from {path}.", [.Str("path", path)])
+            reading.clone()
+        }
+        .Ignored => {
+            std.Log.trace("Ignored {path}: it is not an update cache this version reads.", [.Str("path", path)])
+            Reading {}
+        }
+        .Missing => Reading {}
+    }
+    if reading.latest is .Some(latest) && parse_version(latest) is .Some(newer) && newer.outranks(now_at) {
+        let command = if own { "$name $COMMAND" } else { how.upgrade(.Some(latest.clone())) ?? "" }
+        // Core's own output contract reports a stream that cannot be written.
+        let line = notice_line(Notice { name: name.clone(), newer: latest.clone(), channel: lookup.channel.clone(), running: version, command })
+        loom.info(line) ?? ()
+    }
+    if !reading.fresh { refresh_later(inv.graph, lookup, folder, now, reading.latest) }
+}
+
+priv fn no_command(name: str, how: Installed) needs { std.Log } {
+    std.Log.trace("Skipped the update check: {name} was installed by {method}, and its facts give no upgrade command.", [.Str("name", name), .Str("method", how.method())])
+}
+
+/// Marks the cache as checked and then starts the lookup, so a network that is slow or down costs one
+/// lookup a day. A run that cannot start one leaves the mark alone.
+priv fn refresh_later(g: loom.Graph, lookup: Lookup, folder: str, now: std.time.Timestamp, latest: Option<str>) needs { std.Log, std.sys.Fs, std.sys.Process, Refresh } {
+    let .Some(words) = refresh_words(g) else { return }
+    let program = std.sys.Process.self_path() ?? return
+    if (try write_cache(folder, cache_line(lookup, now, latest))).is_err() { return }
+    if Refresh.start(program, words, folder) { std.Log.debug("Started a refresh of the update check.") }
+}
+
+/// `self-update --refresh-notice`: looks up the newest version where the notice would and writes the
+/// cache. A lookup that fails leaves the cache as it was.
+priv fn refresh(inv: loom.Invocation, s: Settings) needs { http.Client, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Missed, loom.Failure } {
+    let name = inv.graph.name
+    let release = s.facts.release()
+    let .Some((lookup, _)) = lookup_of(release, installation(name, release)) else { fail loom.Failure.fatal(no_release_facts(name)) }
+    let .Some(folder) = application_folder(name, .Cache)? else { fail loom.Failure.fatal(cache_unresolved(name, "HOME")) }
+    let latest: Option<str> = match lookup.origin {
+        .GitHub { source } => if latest_release(source, lookup.channel)? is .Some(found) { .Some(found.version.text.clone()) } else { .None }
+        .CratesIo { crate } => if latest_crate(crate, lookup.channel)? is .Some(v) { .Some(v.text.clone()) } else { .None }
+    }
+    let _ = write_cache(folder, cache_line(lookup, std.sys.Clock.wall(), latest)) catch {
+        std.sys.IoError { .. } => fail loom.Failure.fatal(cache_write(name, folder, own_spelling(inv)))
+    }
+}
+
+priv fn own_spelling(inv: loom.Invocation) -> Option<str> {
+    if inv.option(IDENTITY, REFRESH) is .Some(o) && o.cli { .Some(o.spelling()) } else { .None }
+}

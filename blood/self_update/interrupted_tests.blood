@@ -1,0 +1,165 @@
+/// Updates stopped before and after each file system step, by a power cut and by a kill.
+///
+/// A power cut drops or keeps each name and tears each file that was not flushed, from 16 seeds at
+/// each step. A kill loses nothing that was done. Either way the operator has to be left with a whole
+/// program, the old one or the new one.
+namespace loom.self_update
+
+priv const NEW: str = "notes v1.5.0 binary\n"
+
+/// The program's path over a process that can start nothing.
+layer AtBin: std.sys.Process needs { std.sys.Process } {
+    fn self_path() -> str fails { std.sys.IoError } { BIN.clone() }
+    ..
+}
+
+/// Says nothing, so a helper can supply it.
+layer Silent: loom.Out {
+    fn settle(_: loom.Screens) -> () { () }
+    fn screens() -> loom.Screens { loom.Screens.plain() }
+    fn write(_: loom.Stream, _text: str) -> () fails { loom.Failure } { () }
+    fn capture() -> () { () }
+    fn release() -> loom.Captured { loom.Captured {} }
+    fn hold(_: str) -> () { () }
+    fn take_held() -> str { "" }
+}
+
+priv fn host(why: str) -> std.sys.IoError { std.sys.io(.Invalid, why) }
+
+/// One whole update, from its checks to its record.
+priv fn update_once() needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    provide {
+        std.sys.Env.Test, std.Log.Null, Silent, AtBin, AfterReplace.Nothing
+        http.Client.Stub(http.ClientStubConfig { routes: usual() })
+    } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        update("notes", released_facts("1.4.2"), Asked {}) catch {
+            Missed { url, .. } => fail host(url)
+            loom.Failure { message, .. } => fail host(message)
+        }
+    }
+}
+
+priv fn digest_line(text: str) -> str { record_line(BIN, "sha256:${sha(text)}") }
+
+/// Whether the program and its record are each whole: the old one or the new one.
+priv fn both_whole() -> bool needs { std.sys.Fs } {
+    let (program, record) = (text_at(BIN), text_at(RECORD))
+    (program == OLD || program == NEW) && (record == digest_line(OLD) || record == digest_line(NEW))
+        // A new record never stands beside the old program, because its rename was flushed first.
+        && !(program == OLD && record == digest_line(NEW))
+}
+
+/// An update stopped anywhere. Running it again finishes it and clears what it left, except when the
+/// stop fell between the program and its record, where the reference refuses until the installer runs.
+layer Stopped: std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Process } {
+    fn setup() fails { std.sys.IoError } {
+        put(BIN, OLD)?
+        put(RECORD, digest_line(OLD))?
+    }
+    fn run() fails { std.sys.IoError } { update_once()? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        if !both_whole() { return false }
+        let between = text_at(BIN) == NEW && text_at(RECORD) == digest_line(OLD)
+        let again = try update_once()
+        if between { return again.is_err() && both_whole() && text_at(BIN) == NEW }
+        again.is_ok() && text_at(BIN) == NEW && text_at(RECORD) == digest_line(NEW)
+            && names_in("/home/me/.local/bin") == ["notes"] && names_in("/home/me/.local/state/notes/installation") == ["install.json"]
+    }
+}
+
+test "a power cut at any step leaves the old program or the new one, whole" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Process.Test, Stopped } { std.sim.sim_fs_cut_sweep()? }
+    assert sweep.baseline()
+    assert sweep.first_bad() == (0, false)
+    assert sweep.edges() > 12
+}
+
+/// Stops the update before and after each step with the disk as it stood, and answers how many steps
+/// there were and the first stop that did not hold.
+priv fn killed_everywhere() -> (u64, Option<(u64, bool)>) needs { std.sim.Disk, std.sim.CutSweepTarget } fails { std.sys.IoError } {
+    let edges: u64 = 0
+    let bad: Option<(u64, bool)> = .None
+    loop (at: u64 = 0) {
+        if at > edges { break }
+        for before in [true, false] {
+            let _ = std.sim.Disk.run(.Reset)?
+            std.sim.CutSweepTarget.setup()?
+            let _ = std.sim.Disk.run(.Cut { at, before })?
+            let ran = try std.sim.CutSweepTarget.run()
+            if at == 0 {
+                if ran is .Err(e) { fail e.clone() }
+                if std.sim.Disk.run(.CutState)? is .Cut { edges: n, .. } { edges = n }
+            }
+            let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+            let held = (try std.sim.CutSweepTarget.verify()) is .Ok(ok) && ok
+            if !held && bad is .None { bad = .Some((at, before)) }
+        }
+        continue(at + 1)
+    }
+    (edges, bad)
+}
+
+test "a kill at any step leaves the old program or the new one, whole" {
+    let (edges, bad) = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Process.Test, Stopped } { killed_everywhere()? }
+    assert bad is .None
+    assert edges > 12
+}
+
+/// A run that is stopped before its bytes are checked, or whose bytes are wrong, writes nothing at all
+/// but the empty file that asks whether each folder takes one.
+test "bytes with the wrong digest never reach the disk" {
+    provide { std.sys.MemFs, Watched, std.sys.Env.Test, std.Log.Null, Silent, std.sys.Process.Test, AtBin, AfterReplace.Nothing
+        http.Client.Stub(http.ClientStubConfig { routes: corrupt("${sha("x")}  $ASSET\n", NEW) }) } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        put(BIN, OLD)?
+        put(RECORD, digest_line(OLD))?
+        let said = ""
+        update("notes", released_facts("1.4.2"), Asked {}) catch {
+            Missed { url, .. } => { said = url.clone() }
+            loom.Failure { message, .. } => { said = message.clone() }
+        }
+        assert said.contains("does not match") && text_at(BIN) == OLD
+    }
+}
+
+/// Fails the test when a run writes the new program's bytes anywhere.
+layer Watched: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        assert bytes.len() == 0
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+/// Cannot flush the program's folder, as a failing disk cannot.
+layer Unflushed: std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if dir.to_str_lossy().ends_with("/bin") { fail std.sys.io_of(std.os.EIO, "/home/me/.local/bin") }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+test "a folder that cannot be flushed after the rename still gets a record of the program it holds" {
+    provide { std.sys.MemFs, Unflushed, std.sys.Process.Test } {
+        put(BIN, OLD)?
+        put(RECORD, digest_line(OLD))?
+        update_once()?
+        assert text_at(BIN) == NEW && text_at(RECORD) == digest_line(NEW)
+    }
+}
+
+test "a body with no end is refused at the limit, and no response stays open" {
+    let url = "$ACME/endless"
+    provide { std.Log.Null, http.Client.Stub(http.ClientStubConfig { routes: [page(url, 200, "123456")], chunk_size: 2 }) } {
+        let heard: Vec<Why> = []
+        for most in [6u64, 5u64, 0u64] {
+            let _ = walk(url, .Some(most)) { _ => false } catch {
+                Missed { why, .. } => { heard.push(why); continue }
+                loom.Failure { message, .. } => fail host(message)
+            }
+        }
+        assert heard == [.NoResponse, .NoResponse] && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

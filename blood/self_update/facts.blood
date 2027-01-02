@@ -1,0 +1,38 @@
+/// What the build knows about the running copy.
+///
+/// Blood has no source for these yet, so an application states them.
+namespace loom.self_update
+
+/// A copy counts as a release only when `build` is `.Distributed` and it states a version and a
+/// repository. Any other copy neither updates itself nor shows a notice.
+pub struct Facts {
+    pub build: loom.version.Build = .Source
+    /// A semantic version, without a leading `v`.
+    pub version: str = ""
+    /// The GitHub repository that publishes the releases, as `owner/name`.
+    pub repository: str = ""
+    /// `.None` derives it from the version: its first prerelease identifier, or `stable`.
+    pub channel: Option<str> = .None
+    /// The release's file for this platform, such as `notes-linux-x64`. A copy without one cannot
+    /// replace itself.
+    pub asset: Option<str> = .None
+    /// The text before `v<version>` in the tag of each release, such as `notes/`, in a repository that
+    /// releases several packages.
+    pub tag_prefix: str = ""
+}
+
+priv struct Release {
+    version: str
+    channel: str
+    asset: Option<str>
+    source: Source
+}
+
+fn Facts.release(f: Facts) -> Option<Release> {
+    if !(f.build is .Distributed) || f.version.is_empty() || f.repository.is_empty() { return .None }
+    let derived = if parse_version(f.version) is .Some(v) { v.channel() } else { STABLE.clone() }
+    .Some(Release {
+        version: f.version.clone(), channel: f.channel.clone() ?? derived, asset: f.asset.clone()
+        source: Source { repository: f.repository.clone(), tag_prefix: f.tag_prefix.clone() }
+    })
+}

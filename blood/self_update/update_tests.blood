@@ -1,0 +1,336 @@
+/// The `self-update` Command: what it requests, prints and replaces, and everything it refuses.
+namespace loom.self_update
+
+test "a stable copy updates to the latest release, records it and runs the author's work" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(Scene {
+            files: [
+                ("/home/me/.local/bin/.notes.0123456789abcdef.loom-staging", "left")
+                ("/home/me/.local/bin/.other.0123456789abcdef.loom-staging", "another program's")
+                ("/home/me/.local/state/notes/installation/.install.json.0123456789abcdef.loom-staging", "left")
+            ]
+        })) } { play()? }
+        assert s.exit == 0
+        assert s.lines == ["Downloading notes-linux-x64 from v1.5.0 of acme/notes.", "Updated notes from 1.4.2 to 1.5.0."]
+        assert s.out == "notes 1.4.2 1.5.0 $BIN\n"
+        assert s.binary == "notes v1.5.0 binary\n"
+        assert s.record == "{\"format\":1,\"method\":\"script\",\"path\":\"$BIN\",\"digest\":\"sha256:${sha("notes v1.5.0 binary\n")}\"}\n"
+        assert s.beside == [".other.0123456789abcdef.loom-staging", "notes"]
+        assert s.requests == [
+            "https://github.com/acme/notes/releases/latest"
+            "https://github.com/acme/notes/releases/download/v1.5.0/SHA256SUMS"
+            "https://release-assets.example/v1.5.0/SHA256SUMS"
+            "https://github.com/acme/notes/releases/download/v1.5.0/notes-linux-x64"
+            "https://release-assets.example/v1.5.0/notes-linux-x64"
+        ]
+        assert s.started.len() == 0
+    }
+}
+
+/// A feed that holds another channel, a tag that is no version, and a tag with no release.
+priv fn channels(tags: Vec<str>) -> Vec<http.StubRoute> {
+    let end = feed(ACME, "?after=${tags[tags.len() - 1]}", [])
+    routes([[latest(ACME, "v1.5.0"), feed(ACME, "", tags), end], release("v1.6.0"), release("v1.6.0-next.2"), release("v1.6.0-beta.1"), release("v1.5.0")])
+}
+
+test "a prerelease copy follows its channel past a tag with no release onto a higher stable one" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let tags: Vec<str> = ["v1.7.0-next.1", "v1.6.0-beta.1", "nightly", "v1.6.0", "v1.6.0-next.2", "v1.5.0"]
+        let s = provide { Plugin(stage(Scene { facts: released_facts("1.6.0-next.1"), github: channels(tags) })) } { play()? }
+        assert s.exit == 0 && s.lines[1] == "Updated notes from 1.6.0-next.1 to 1.6.0."
+        assert s.requests.slice(0, 3) == [
+            "$ACME/releases.atom", "$ACME/releases/download/v1.7.0-next.1/SHA256SUMS", "$ACME/releases/download/v1.6.0/SHA256SUMS"
+        ]
+    }
+}
+
+test "a channel an operator names is the one the run follows" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let next = provide { Plugin(stage(Scene { line: "self-update --channel next", github: channels(["v1.6.0-next.2", "v1.5.0"]) })) } { play()? }
+        assert next.exit == 0 && next.lines[1] == "Updated notes from 1.4.2 to 1.6.0-next.2."
+        // The sums that proved the release exists are not requested again.
+        assert next.requests == [
+            "$ACME/releases.atom", "$ACME/releases/download/v1.6.0-next.2/SHA256SUMS", "$ASSETS/v1.6.0-next.2/SHA256SUMS"
+            "$ACME/releases/download/v1.6.0-next.2/$ASSET", "$ASSETS/v1.6.0-next.2/$ASSET"
+        ]
+        let stable = provide { Plugin(stage(Scene { line: "self-update --channel stable", facts: released_facts("1.6.0-next.1") })) } { play()? }
+        assert stable.exit == 0 && stable.untouched()
+        assert stable.lines == ["notes 1.6.0-next.1 is newer than the newest release on the stable channel, 1.5.0. Name that version to install it: notes self-update 1.5.0."]
+        let numbered = provide { Plugin(stage(Scene { line: "self-update --channel 1", github: routes([[feed(ACME, "", ["v2.0.0-1"])], release("v2.0.0-1")]) })) } { play()? }
+        assert numbered.exit == 0 && numbered.binary == "notes v2.0.0-1 binary\n"
+    }
+}
+
+test "a channel with no release says so" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let line = "notes found no release on the stable channel of acme/notes. Name a version to install, such as notes self-update 1.4.0.\n"
+        let releases = "$ACME/releases"
+        let none = provide { Plugin(stage(Scene { github: [redirect("$releases/latest", releases), page(releases, 200, "<html>")] })) } { play()? }
+        assert none.exit == 1 && none.err == line && none.untouched()
+        for target in ["$releases/tag/v1.6.0-next.2", "https://example.com/elsewhere"] {
+            let other = provide { Plugin(stage(Scene { github: [redirect("$releases/latest", target)] })) } { play()? }
+            assert other.err == line && other.requests.len() == 1
+        }
+        let rc = provide { Plugin(stage(Scene { line: "self-update --channel rc", github: channels(["v1.6.0-beta.1"]) })) } { play()? }
+        assert rc.exit == 1 && rc.err == line.replace("stable", "rc") && rc.untouched()
+    }
+}
+
+test "a named version installs in either direction, with or without its v" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for named in ["1.4.0", "v1.4.0"] {
+            let s = provide { Plugin(stage(Scene { line: "self-update $named" })) } { play()? }
+            assert s.exit == 0 && s.lines[1] == "Updated notes from 1.4.2 to 1.4.0." && s.binary == "notes v1.4.0 binary\n"
+            assert s.requests[0] == "$ACME/releases/download/v1.4.0/SHA256SUMS"
+        }
+    }
+}
+
+test "the running version, newest or named, replaces nothing" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let newest = provide { Plugin(stage(Scene { github: routes([[latest(ACME, "v1.4.2+linux")], release("v1.4.2+linux")]) })) } { play()? }
+        assert newest.exit == 0 && newest.lines == ["notes 1.4.2 is the newest release on the stable channel."] && newest.untouched()
+        let named = provide { Plugin(stage(Scene { line: "self-update 1.4.2" })) } { play()? }
+        assert named.exit == 0 && named.lines == ["notes 1.4.2 is already installed."] && named.untouched()
+        assert named.requests.len() == 0
+    }
+}
+
+test "--check reports what would happen, downloads no program and writes nothing" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for (line, said) in [
+            ("self-update --check", "notes can update from 1.4.2 to 1.5.0 on the stable channel.")
+            ("self-update --check 1.4.0", "notes can install 1.4.0 in place of 1.4.2.")
+            ("self-update --check 1.4.2", "notes 1.4.2 is already installed.")
+        ] {
+            let s = provide { Plugin(stage(Scene { line: line.clone() })) } { play()? }
+            assert s.exit == 0 && s.lines.len() == 1 && s.lines[0] == said && s.untouched()
+            assert s.requests[s.requests.len() - 1].ends_with("/SHA256SUMS")
+            for r in s.requests { assert !r.ends_with(ASSET) }
+        }
+        let same = provide { Plugin(stage(Scene { line: "self-update --check", github: routes([[latest(ACME, "v1.4.2")], release("v1.4.2")]) })) } { play()? }
+        assert same.exit == 0 && same.lines == ["notes 1.4.2 is the newest release on the stable channel."]
+        assert same.requests[same.requests.len() - 1] == "$ASSETS/v1.4.2/SHA256SUMS"
+    }
+}
+
+test "a repository matches in any case, and a renamed one is followed once" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let facts = Facts { repository: "Acme/Notes", ..released_facts("1.6.0-next.1") }
+        let upper = "https://github.com/Acme/Notes"
+        let github = routes([[page("$upper/releases.atom", 200, "<link href=\"$ACME/releases/tag/v1.6.0-next.2\"/><link href=\"https://github.com/other/repo/releases/tag/v9.0.0\"/>")]
+            hosted(upper, "v1.6.0-next.2", "SHA256SUMS", "${sha("new")}  $ASSET\n"), hosted(upper, "v1.6.0-next.2", ASSET, "new")])
+        let cased = provide { Plugin(stage(Scene { facts, github })) } { play()? }
+        assert cased.exit == 0 && cased.binary == "new"
+        for r in cased.requests { assert !r.contains("v9.0.0") }
+
+        let moved = "https://github.com/acme/notes2"
+        let new_home = routes([
+            [redirect("$ACME/releases/latest", "$moved/releases/latest"), latest(moved, "v1.5.0")]
+            [redirect("$ACME/releases.atom", "$moved/releases.atom"), feed(moved, "", ["v1.6.0-next.2"])]
+            release_with(moved, "v1.5.0", ASSET, "${sha("a")}  $ASSET\n", "a"), release_with(moved, "v1.6.0-next.2", ASSET, "${sha("b")}  $ASSET\n", "b")
+        ])
+        for version in ["1.4.2", "1.6.0-next.1"] {
+            let s = provide { Plugin(stage(Scene { facts: released_facts(version), github: new_home.clone() })) } { play()? }
+            assert s.exit == 0 && s.lines[0].ends_with(" of acme/notes2.")
+            for i in 1..s.requests.len() { assert !s.requests[i].starts_with("$ACME/") }
+        }
+    }
+}
+
+test "inputs that conflict or do not read are usage errors, and ask nothing" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for (line, said) in [
+            ("self-update --channel next 1.4.0", "notes: Option \"--channel\" cannot be given with a version. Leave out --channel, or the version.\n")
+            ("self-update 1.x", "notes: Argument \"version\": Supply a semantic version, such as 1.4.0.\n")
+            ("self-update é", "notes: Argument \"version\": Supply a semantic version, such as 1.4.0.\n")
+            ("self-update --channel né", "notes: Option \"--channel\": Supply stable or a prerelease identifier, such as next.\n")
+            ("self-update --channel 01", "notes: Option \"--channel\": Supply stable or a prerelease identifier, such as next.\n")
+            ("self-update --refresh-notice --check", "notes: Option \"--refresh-notice\" cannot be given with other inputs. Leave out the other inputs.\n")
+            ("self-update --refresh-notice 1.4.0", "notes: Option \"--refresh-notice\" cannot be given with other inputs. Leave out the other inputs.\n")
+        ] {
+            let s = provide { Plugin(stage(Scene { line: line.clone() })) } { play()? }
+            assert s.exit == 2 && s.err == said && s.untouched() && s.requests.len() == 0
+        }
+    }
+}
+
+priv const NOT_BUILT: str = "notes was not built as a release binary, so it cannot update itself. Update it the way you installed it.\n"
+priv const OTHER: str = "notes was installed some other way, so self-update cannot replace it. Update it the way you installed it.\n"
+priv const NO_HOME: str = "notes cannot find its installation record because HOME is not an absolute path. Set HOME to an absolute path, then run self-update again.\n"
+
+priv fn record_with(method: str, digest: str) -> str { record_line(BIN, "sha256:${sha(digest)}").replace("\"script\"", "\"$method\"") }
+
+test "a copy that may not be replaced is refused before any request, in the reference's order" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let homeless: Vec<(str, str)> = [("HOME", "home")]
+        for (scene, said) in [
+            (Scene { facts: Facts { build: .Source, ..released_facts("1.4.2") } }, NOT_BUILT)
+            (Scene { facts: Facts { asset: .None, ..released_facts("1.4.2") } }, NOT_BUILT)
+            (Scene { facts: released_facts("1.4") }, NOT_BUILT)
+            (Scene { env: homeless.clone() }, NO_HOME)
+            (Scene { env: homeless, record: record_with("npm", OLD) }, NO_HOME)
+            (Scene { record: "" }, OTHER)
+            (Scene { record: record_with("npm", OLD) }, OTHER)
+            (Scene { record: "{" }, OTHER)
+            (Scene { record: record_line("/home/me/elsewhere", "sha256:${sha(OLD)}") }, OTHER)
+            (Scene { record: record_with("script", "another build") }, "notes at $BIN changed since it was installed, so self-update will not replace it. Install it again with install.sh.\n")
+        ] {
+            for line in ["self-update", "self-update --check", "self-update 1.4.0"] {
+                let s = provide { Plugin(stage(Scene { line: line.clone(), ..scene.clone() })) } { play()? }
+                assert s.exit == 1 && s.err == said && s.out == ""
+                assert s.requests.len() == 0 && s.binary == OLD && s.beside == ["notes"]
+            }
+        }
+    }
+}
+
+priv fn cargo_list(key: str) -> (str, str) { ("/home/me/.cargo/.crates2.json", "{\"installs\":{\"$key\":{\"bins\":[\"notes\"]},\"other 1.0.0 (x)\":{\"bins\":[\"other\"]}}}") }
+
+test "a program a package manager owns is refused with the manager's own command" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cellar = "/opt/homebrew/Cellar/notes-cli/1.4.2/bin/notes"
+        for line in ["self-update", "self-update 1.4.2", "self-update --check"] {
+            // No release facts are needed to refuse.
+            let s = provide { Plugin(stage(Scene { line: line.clone(), facts: Facts {}, program: cellar.clone(), files: [(cellar.clone(), "brewed")] })) } { play()? }
+            assert s.exit == 1 && s.err == "notes was installed with Homebrew, so self-update cannot replace it. Run brew upgrade notes-cli.\n"
+            assert s.requests.len() == 0
+        }
+        let crates_io = "notes-cli 1.4.2 (sparse+https://index.crates.io/)"
+        let owned = "/home/me/.cargo/bin/notes"
+        for (key, line, version, step) in [
+            (crates_io.clone(), "self-update", "1.4.2", "Run cargo install notes-cli.")
+            (crates_io.clone(), "self-update v1.4.4", "1.4.2", "Run cargo install notes-cli@1.4.4.")
+            (crates_io.clone(), "self-update --channel stable", "1.5.0-next.1", "Run cargo install notes-cli.")
+            (crates_io.clone(), "self-update --channel next", "1.4.2", "Update it with Cargo.")
+            (crates_io.clone(), "self-update", "1.5.0-next.1", "Update it with Cargo.")
+            ("notes-cli 1.4.2 (git+https://example.com/notes#123abc)", "self-update v1.4.4", "1.4.2", "Update it with Cargo.")
+            ("notes;rm 1.4.2 (sparse+https://index.crates.io/)", "self-update", "1.4.2", "Update it with Cargo.")
+            ("--help 1.4.2 (sparse+https://index.crates.io/)", "self-update", "1.4.2", "Update it with Cargo.")
+        ] {
+            let s = provide { Plugin(stage(Scene { line: line.clone(), facts: released_facts(version), program: owned.clone(), files: [(owned.clone(), "built"), cargo_list(key)] })) } { play()? }
+            assert s.exit == 1 && s.err == "notes was installed with Cargo, so self-update cannot replace it. $step\n"
+            assert s.requests.len() == 0
+        }
+    }
+}
+
+/// A 1.5.0 whose asset holds `body`, listed as `sums`.
+priv fn corrupt(sums: str, body: str) -> Vec<http.StubRoute> { routes([[latest(ACME, "v1.5.0")], release_with(ACME, "v1.5.0", ASSET, sums, body)]) }
+
+/// The usual repository with these routes answering first.
+priv fn broken(first: Vec<http.StubRoute>) -> Vec<http.StubRoute> { routes([first.clone(), usual()]) }
+
+/// An address that redirects to itself `times` times and then to `to`.
+priv fn hops(from: str, times: u64, to: str) -> Vec<http.StubRoute> {
+    let out: Vec<http.StubRoute> = []
+    let at = from.clone()
+    for i in 1..times + 1 {
+        let next = "$from?hop=$i"
+        out.push(redirect(at, next))
+        at = next
+    }
+    out.push(redirect(at, to))
+    out
+}
+
+/// A body whose response declares `length` bytes.
+priv fn declared(url: str, length: str, body: str) -> http.StubRoute {
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Length", length) ?? ()
+    http.StubRoute.ok(.Get, .Url { url: url.clone() }, 200, headers, std.bytes.of_str(body))
+}
+
+priv fn cut(url: str) -> http.StubRoute {
+    http.StubRoute { method: .Some(.Get), matcher: .Url { url: url.clone() }, reply: .BodyErr { prefix: std.bytes.of_str("notes"), kind: .BodyRead { detail: "ended" } } }
+}
+
+test "every download that fails leaves the program, its record and no file beside them" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let asset = "$ACME/releases/download/v1.5.0/$ASSET"
+        let host = "$ASSETS/v1.5.0/$ASSET"
+        let sums = "$ACME/releases/download/v1.5.0/SHA256SUMS"
+        let good = binary("v1.5.0")
+        let later = "Run self-update again later."
+        for (line, github, said) in [
+            ("self-update", corrupt("${sha("x")}  $ASSET\n", good), "$ASSET from v1.5.0 of acme/notes does not match its SHA256SUMS digest. $later")
+            ("self-update", corrupt("${sha("x")}  other\n", good), "Release v1.5.0 of acme/notes has no $ASSET in its SHA256SUMS. Install a release that lists it, or ask its maintainers to publish one.")
+            ("self-update --check", corrupt("${sha("x")}  other\n", good), "Release v1.5.0 of acme/notes has no $ASSET in its SHA256SUMS. Install a release that lists it, or ask its maintainers to publish one.")
+            ("self-update", corrupt("${sha(good)}  $ASSET\n${sha("x")} *$ASSET\n", good), "Release v1.5.0 of acme/notes lists $ASSET twice in its SHA256SUMS with different digests. Run self-update again once the release is fixed.")
+            ("self-update 9.9.9", usual(), "notes could not download $ACME/releases/download/v9.9.9/SHA256SUMS (404). Check that release v9.9.9 exists, then run self-update again.")
+            ("self-update 1.4.0", broken([page("$ASSETS/v1.4.0/SHA256SUMS", 503, "")]), "notes could not download $ACME/releases/download/v1.4.0/SHA256SUMS (503). $later")
+            ("self-update", broken([page(asset, 404, "")]), "notes could not download $asset (404). $later")
+            ("self-update", broken([page(host, 503, "")]), "notes could not download $asset (503). $later")
+            ("self-update", broken([cut(host)]), "notes could not download $asset (no response). $later")
+            ("self-update", broken([cut("$ASSETS/v1.5.0/SHA256SUMS")]), "notes could not download $sums (no response). $later")
+            ("self-update", broken([declared(host, "9000", good)]), "notes could not download $asset (no response). $later")
+            ("self-update", broken([declared(host, "5", good)]), "notes could not download $asset (no response). $later")
+            ("self-update", broken([http.StubRoute.err(.Get, .Url { url: "$ACME/releases/latest" }, .Connect { detail: "refused" })]), "notes could not download $ACME/releases/latest (no response). $later")
+            ("self-update", broken([redirect(host, "http://release-assets.example/v1.5.0/$ASSET")]), "notes was redirected away from HTTPS while downloading $asset. $later")
+            ("self-update", broken([redirect(asset, "file:///etc/passwd")]), "notes was redirected away from HTTPS while downloading $asset. $later")
+            ("self-update", broken(hops(asset, 20, host)), "notes was redirected too many times while downloading $asset. $later")
+            ("self-update", broken(hops("$ACME/releases/latest", 20, "$ACME/releases/tag/v1.5.0")), "notes was redirected too many times while downloading $ACME/releases/latest. $later")
+            ("self-update --channel next", broken([cut("$ACME/releases.atom")]), "notes could not download $ACME/releases.atom (no response). $later")
+            ("self-update --channel next", broken([feed(ACME, "", ["v1.7.0-next.1", "v1.5.0"]), page("$ACME/releases/download/v1.7.0-next.1/SHA256SUMS", 503, "")]), "notes could not download $ACME/releases/download/v1.7.0-next.1/SHA256SUMS (503). $later")
+        ] {
+            let s = provide { Plugin(stage(Scene { line: line.clone(), github: github.clone() })) } { play()? }
+            assert s.exit == 1 && s.untouched()
+            assert s.lines[s.lines.len() - 1] == said
+        }
+    }
+}
+
+test "twenty redirects are followed, and none to an address that is not HTTPS is requested" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let asset = "$ACME/releases/download/v1.5.0/$ASSET"
+        let s = provide { Plugin(stage(Scene { github: broken(hops(asset, 18, "$ASSETS/v1.5.0/$ASSET")) })) } { play()? }
+        assert s.exit == 0 && s.binary == "notes v1.5.0 binary\n"
+        let most = provide { Plugin(stage(Scene { github: broken(hops(asset, 19, "$ASSETS/v1.5.0/$ASSET")) })) } { play()? }
+        assert most.exit == 0
+        let plain = provide { Plugin(stage(Scene { github: broken([redirect(asset, "http://release-assets.example/x")]) })) } { play()? }
+        for r in plain.requests { assert r.starts_with("https://") }
+    }
+}
+
+test "a signed address is never printed, in a sentence or at -vv" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let asset = "$ACME/releases/download/v1.5.0/$ASSET"
+        let signed = "$ASSETS/v1.5.0/$ASSET?X-Amz-Signature=abc&token=def"
+        let good = provide { Plugin(stage(Scene { line: "self-update -vv", github: broken([redirect(asset, signed), page(signed, 200, binary("v1.5.0"))]) })) } { play()? }
+        assert good.exit == 0 && good.requests[4] == signed
+        assert good.lines.contains("Requested $ASSETS/v1.5.0/$ASSET.")
+        let bad = provide { Plugin(stage(Scene { line: "self-update -vv", github: broken([redirect(asset, signed), page(signed, 403, "")]) })) } { play()? }
+        assert bad.lines[bad.lines.len() - 1] == "notes could not download $asset (403). Run self-update again later."
+        // The client refuses an address that carries a password, so none is sent or shown.
+        let password = provide { Plugin(stage(Scene { line: "self-update -vv", github: broken([redirect(asset, "https://user:pass@release-assets.example/v1.5.0/$ASSET")]) })) } { play()? }
+        assert password.exit == 1 && password.untouched()
+        for s in [good, bad, password] {
+            for secret in ["X-Amz", "abc", "token", "pass"] { assert !s.err.contains(secret) }
+        }
+    }
+}
+
+test "-v tells each step, and work that fails comes after the update stands" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let s = provide { Plugin(stage(Scene { line: "self-update -v", broken_hook: true })) } { play()? }
+        assert s.exit == 1
+        assert s.lines == [
+            "Resolved v1.5.0 on the stable channel."
+            "Downloading notes-linux-x64 from v1.5.0 of acme/notes."
+            "Verified notes-linux-x64 against SHA256SUMS."
+            "Binary replaced. from=1.4.2 path=$BIN to=1.5.0"
+            "File written. path=$RECORD"
+            "Updated notes from 1.4.2 to 1.5.0."
+            "The service did not restart."
+        ]
+        assert s.binary == "notes v1.5.0 binary\n" && s.record == record_line(BIN, "sha256:${sha(s.binary)}")
+    }
+}
+
+test "what a sentence repeats is escaped" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let odd = "/home/me/.local/bin/no\u{1b}tes"
+        let s = provide { Plugin(stage(Scene { program: odd.clone(), files: [(odd.clone(), "edited")], record: record_line(odd, "sha256:${sha(OLD)}") })) } { play()? }
+        assert s.exit == 1 && s.err.contains("no\\u001btes changed since") && !s.err.contains("\u{1b}")
+    }
+}

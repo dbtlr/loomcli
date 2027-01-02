@@ -26,7 +26,7 @@ Never work around the language to copy a TypeScript or Rust shape. Find the Bloo
 - **The bytes are the product.** Operator output matches `../conformance/expected/` exactly. The Rust port under `../rust/crates/` is the closest source to read, and its sentences are the reference's.
 - **Operator-reachable code fails, it never traps.** Guard indexing, slicing and arithmetic on anything an operator supplies. A word may not be UTF-8.
 - **A message never repeats an input value**, which may be a secret, and escapes every name it does repeat.
-- **Packages hold no host access.** Every package here is `caps: []`, and `test_caps` names what its tests replace. A layer or function names the `std.sys.*` service it uses in `needs`, and the application's `main` supplies it. Never add `allow_ffi`.
+- **Packages hold no host access.** Every package here is `caps: []`, except `loom.self_update`, whose `http` dependency asks for more, and `test_caps` names what its tests replace. A layer or function names the `std.sys.*` service it uses in `needs`, and the application's `main` supplies it. Never add `allow_ffi`.
 - **Use `std` and Blood's packages first.** Write our own only where theirs cannot match the expected bytes, and say why in a comment.
 - **Comments and docs are plain.** `///` states the contract. A `//` comment explains a constraint the code cannot show.
 
