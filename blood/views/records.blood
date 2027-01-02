@@ -34,17 +34,17 @@ pub fn Records.row(r: Records, row: std.json.Value, index: u64, c: Context) -> s
     if index == 0 { block } else { "\n$block" }
 }
 
-/// What prints after the last of `count` rows: `2 records`.
-pub fn Records.tail(_r: Records, count: u64, _c: Context) -> str {
-    let summary = dim(if count == 1 { "1 record" } else { "$count records" })
+/// What prints after the last of `count` rows: `2 records`, or `said` in its place.
+pub fn Records.tail(_r: Records, count: u64, _c: Context, said: str = "") -> str {
+    let summary = dim(if !said.is_empty() { said } else if count == 1 { "1 record" } else { "$count records" })
     if count == 0 { "$summary\n" } else { "\n$summary\n" }
 }
 
-/// Every row at once, with the head and the tail.
-pub fn Records.render(r: Records, rows: [std.json.Value], c: Context) -> str {
+/// Every row at once, with the head and the tail. `said` is the tail's own words, as in [[Records.tail]].
+pub fn Records.render(r: Records, rows: [std.json.Value], c: Context, said: str = "") -> str {
     let out = r.head(c)
     for i in 0..rows.len() { out.push(r.row(rows[i], i, c)) }
-    out.push(r.tail(rows.len(), c))
+    out.push(r.tail(rows.len(), c, said))
     out
 }
 

@@ -33,6 +33,7 @@ pub fn call(g: Graph, env: Environment, c: Call) -> Reply needs { App, System } 
     let inv = Invocation { graph: g.clone(), path: grammar.commands[parsed.command].path.clone(), parsed, env: env.clone(), by_name: true }
     let before = Out.screens()
     let quiet = Screens.plain()
+    quiet.book = g.book.clone()
     quiet.verbosity = marked_count(g, inv.parsed, .Verbose, 2) - marked_count(g, inv.parsed, .Quiet, 1)
     Out.settle(quiet)
     Out.capture()
@@ -97,7 +98,7 @@ priv fn lower(g: Graph, grammar: Grammar, c: Call) -> Parsed {
             }
             let words = if a.variadic { tokens(std.buf.get(values, i)) } else { one_token(std.buf.get(values, i)) }
             if words is .Some(w) { if w.len() > 0 { p.arguments.push(Bound { name, words: w.clone() }) } } else {
-                p.unread.push(Issue { subject: "Argument ${quoted(a.name)}", message: if a.variadic { TAKES_LIST.clone() } else { TAKES_SCALAR.clone() } })
+                p.unread.push(Issue.of(takes_words(a.variadic)).on(ARGUMENT_SUBJECT.say().with("name", escape_controls(a.name))))
             }
         }
     }
@@ -108,26 +109,25 @@ priv fn lower(g: Graph, grammar: Grammar, c: Call) -> Parsed {
     p
 }
 
-priv const TAKES_LIST: str = "Use a string, a number, or a list of them."
-priv const TAKES_SCALAR: str = "Use a string or a number."
+priv fn takes_words(several: bool) -> Phrase { if several { TAKES_LIST.say() } else { TAKES_SCALAR.say() } }
 
 priv fn lower_option(mut p: Parsed, o: OptionNode, global: bool, v: std.json.Value) {
     let h = Held { name: o.name.clone(), global, spelling: o.spelling(), values: [], implied: [] }
-    let wrong = ""
+    let wrong = Phrase {}
     match o.kind {
         .Boolean { polarity } => if v is .Bool { value } {
             // A value no spelling states is the option left out.
             if value && !(polarity is .Negative) || !value && !(polarity is .Positive) { h.values.push(.Flag { value }) }
-        } else { wrong = "Use true or false." }
+        } else { wrong = TAKES_BOOLEAN.say() }
         .Count => match whole(v) {
             .Some(n) => if n > 0 { h.values.push(.Count { times: n }) }
-            .None => { wrong = "Use a whole number of 0 or more." }
+            .None => { wrong = TAKES_COUNT.say() }
         }
         .Text { words } => if words > 1 {
             if word_group(v, words) is .Some(all) { h.values.push(.Words { all }) } else if o.multiple && word_groups(v, words) is .Some(many) {
                 for all in many { h.values.push(.Words { all: all.clone() }) }
             } else {
-                wrong = if o.multiple { "Use a list of $words strings or numbers, or a list of such lists." } else { "Use a list of $words strings or numbers." }
+                wrong = (if o.multiple { TAKES_TUPLES.say() } else { TAKES_TUPLE.say() }).with("arity", "$words")
             }
         } else if o.implied is .Some(text) && v is .Bool { value: true } {
             h.values.push(.Word { bytes: std.bytes.of_str(text) })
@@ -136,15 +136,15 @@ priv fn lower_option(mut p: Parsed, o: OptionNode, global: bool, v: std.json.Val
             for w in all { h.values.push(.Word { bytes: w.clone() }) }
         } else {
             wrong = if o.implied.is_some() {
-                if o.multiple { "Use a string, a number, true, or a list of strings and numbers." } else { "Use a string, a number, or true." }
-            } else if o.multiple { TAKES_LIST.clone() } else { TAKES_SCALAR.clone() }
+                if o.multiple { TAKES_LIST_OR_IMPLIED.say() } else { TAKES_IMPLIED.say() }
+            } else { takes_words(o.multiple) }
         }
         .Content { .. } => if (if o.multiple { tokens(v) } else { one_token(v) }) is .Some(all) {
             for w in all { h.values.push(.Word { bytes: w.clone() }) }
-        } else { wrong = if o.multiple { TAKES_LIST.clone() } else { TAKES_SCALAR.clone() } }
+        } else { wrong = takes_words(o.multiple) }
     }
     if !wrong.is_empty() {
-        p.unread.push(Issue { subject: h.subject(), message: wrong })
+        p.unread.push(Issue.of(wrong).on(h.about()))
         p.faulted.push(o.name.clone())
     } else if h.values.len() > 0 {
         p.options.push(h)

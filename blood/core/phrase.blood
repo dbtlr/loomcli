@@ -1,0 +1,155 @@
+/// Loom's own sentences as data, so an application can say them in the operator's language.
+///
+/// A [[Sentence]] holds its id and its English text in one place, and the `{name}` placeholders in
+/// that text are the values it takes. Code says one with its values as a [[Phrase]]. What an operator
+/// reads is said through the [[Phrasebook]] on the graph, and what a program reads stays English.
+///
+/// An id is the reference's message module and export, such as `failures.unknownOption`. Where one
+/// export chooses between wordings, each wording adds a part, as in `failures.unexpectedArguments.one`.
+namespace loom
+
+/// One sentence Loom can say. `{{` and `}}` in a text stand for braces.
+@derive(std.Eq, std.Show)
+pub struct Sentence { pub id: str, pub english: str }
+
+/// A sentence with its values. Without an id it is text that reads the same in every language.
+@derive(std.Eq, std.Show)
+pub struct Phrase {
+    pub id: str = ""
+    pub english: str = ""
+    pub values: Vec<Placed> = []
+}
+
+/// The value of one placeholder, escaped for the kind of text that repeats it.
+@derive(std.Eq, std.Show)
+pub struct Placed { pub name: str, pub value: Phrase }
+
+/// The sentence with no value yet.
+pub fn Sentence.say(s: Sentence) -> Phrase { Phrase { id: s.id.clone(), english: s.english.clone() } }
+
+/// Fills a placeholder with text, which the caller has escaped.
+pub fn Phrase.with(move p: Phrase, name: str, text: str) -> Phrase { p.holding(name, verbatim(text)) }
+
+/// Fills a placeholder with another phrase, which is said in the same language.
+pub fn Phrase.holding(move p: Phrase, name: str, value: Phrase) -> Phrase {
+    p.values.push(Placed { name: name.clone(), value: value.clone() })
+    p
+}
+
+/// Text that reads the same in every language, such as what an author wrote.
+pub fn verbatim(text: str) -> Phrase { Phrase { english: text.clone() } }
+
+pub fn Phrase.is_empty(p: Phrase) -> bool { p.english.is_empty() }
+
+/// The phrase in English.
+pub fn Phrase.text(p: Phrase) -> str { Phrasebook {}.say(p) }
+
+/// What an application says in place of one sentence.
+@derive(std.Eq, std.Show)
+pub struct Wording {
+    pub id: str
+    pub text: str
+    /// The English text it stands for, by which a log line finds it.
+    pub english: str = ""
+}
+
+/// The sentences of the run's language. An id it lacks is said in English.
+@derive(std.Eq, std.Show)
+pub struct Phrasebook { pub wordings: Vec<Wording> = [] }
+
+/// A part of a sentence's text: words, or the name of a placeholder.
+@derive(std.Eq, std.Show)
+pub enum Piece { Words { text: str }, Place { name: str } }
+
+/// The phrase in the book's language. Each phrase inside it falls back to English on its own.
+pub fn Phrasebook.say(b: Phrasebook, p: Phrase) -> str { b.compose(p) { words => words.clone() } }
+
+/// The phrase with `show` applied to the words of its own text, for one whose values are already styled.
+pub fn Phrasebook.compose(b: Phrasebook, p: Phrase, show: str -> str) -> str {
+    let text = b.text_of(p)
+    if p.id.is_empty() && p.values.len() == 0 { return show(text) }
+    let out = ""
+    for piece in pieces(text) {
+        match piece {
+            .Words { text: words } => out.push(show(words))
+            .Place { name } => {
+                let held: Option<u64> = .None
+                for i in 0..p.values.len() { if p.values[i].name == name { held = .Some(i) } }
+                if held is .Some(i) { out.push(b.say(p.values[i].value)) } else { out.push("{$name}") }
+            }
+        }
+    }
+    out
+}
+
+priv fn Phrasebook.text_of(b: Phrasebook, p: Phrase) -> str {
+    if !p.id.is_empty() { for w in b.wordings { if w.id == p.id { return w.text.clone() } } }
+    p.english.clone()
+}
+
+/// What the book says for a whole English text, or the text itself. A log event holds no id, because
+/// its record stays as a program reads it.
+pub fn Phrasebook.in_place_of(b: Phrasebook, english: str) -> str {
+    for w in b.wordings { if !w.english.is_empty() && w.english == english { return w.text.clone() } }
+    english.clone()
+}
+
+/// The parts of a sentence's text. A brace that opens no name is a word like any other.
+pub fn pieces(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let words = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let .Some(open) = next_brace(text, at) else { break }
+        words.push(text[at..open])
+        if open + 1 < text.len() && text.byte(open + 1) == text.byte(open) {
+            words.push(text[open..open + 1])
+            at = open + 2
+            continue
+        }
+        let end = name_end(text, open)
+        if end == 0 {
+            words.push(text[open..open + 1])
+            at = open + 1
+            continue
+        }
+        if !words.is_empty() { out.push(.Words { text: std.mem.take(mut words) }) }
+        out.push(.Place { name: text[open + 1..end].clone() })
+        at = end + 1
+    }
+    words.push(text[at..text.len()])
+    if !words.is_empty() { out.push(.Words { text: words }) }
+    out
+}
+
+/// The names of the placeholders a text holds, each once.
+pub fn placeholders(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in pieces(text) { if p is .Place { name } { if !out.contains(name) { out.push(name.clone()) } } }
+    out
+}
+
+// ── Phrasing several sentences share ────────────────────────────────────────────────────────
+
+/// A name in quotation marks, as one of a list.
+pub fn quoted_phrase(name: str) -> Phrase { QUOTED.say().with("name", escape_controls(name)) }
+
+/// Phrases with `separator` between them.
+pub fn joined_phrases(all: Vec<Phrase>, separator: str) -> Phrase {
+    let out = Phrase {}
+    for i in 0..all.len() {
+        if i > 0 { out.english.push(separator) }
+        out.english.push("{$i}")
+        out.values.push(Placed { name: "$i", value: all[i].clone() })
+    }
+    out
+}
+
+/// `a`, `a and b`, or `a, b, and c`, as the run's language joins them.
+pub fn listed_phrases(all: Vec<Phrase>) -> Phrase {
+    let n = all.len()
+    if n == 0 { return Phrase {} }
+    if n == 1 { return all[0].clone() }
+    if n == 2 { return PAIR.say().holding("first", all[0]).holding("last", all[1]) }
+    LIST.say().holding("first", joined_phrases([all[i].clone() for i in 0..n - 1], ", ")).holding("last", all[n - 1])
+}

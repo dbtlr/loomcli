@@ -61,11 +61,11 @@ priv fn from_variable(o: OptionNode, global: bool, variable: str, value: [u8]) -
     match o.kind {
         .Boolean { .. } => match truth(value) {
             .Some(on) => h.values.push(.Flag { value: on })
-            .None => { h.refused = "Use true, false, yes, no, y, n, on, off, 1, or 0." }
+            .None => { h.refused = ENVIRONMENT_BOOLEAN.say() }
         }
         .Count => match digits(value) {
             .Some(times) => h.values.push(.Count { times })
-            .None => { h.refused = "Use a whole number of 0 or more." }
+            .None => { h.refused = ENVIRONMENT_COUNT.say() }
         }
         .Text { words } => {
             let split: Vec<Vec<u8>> = if o.multiple || words > 1 { split_on(value, o.env_delimiter) } else { [value.to_vec()] }
@@ -74,7 +74,7 @@ priv fn from_variable(o: OptionNode, global: bool, variable: str, value: [u8]) -
             } else if split.len() == words {
                 h.values.push(.Words { all: split })
             } else {
-                h.refused = "Use $words values separated by ${quoted(o.env_delimiter)}."
+                h.refused = ENVIRONMENT_TUPLE.say().with("arity", "$words").with("delimiter", escape_controls(o.env_delimiter))
             }
         }
         .Content { .. } => {
@@ -129,15 +129,19 @@ pub fn OptionNode.spelling(o: OptionNode) -> str {
 
 /// An option as a sentence about its value opens with it: its own first spelling, whichever one was
 /// typed, and the source that filled it.
-pub fn Held.subject(h: Held) -> str {
-    let from = if h.origin.is_empty() { "" } else { " (from ${escape_controls(h.origin)})" }
-    "Option ${quoted(h.spelling)}$from"
+pub fn Held.subject(h: Held) -> str { h.about().text() }
+
+/// The same subject, to be said in the run's language.
+pub fn Held.about(h: Held) -> Phrase {
+    let spelling = escape_controls(h.spelling)
+    if h.origin.is_empty() { return OPTION_SUBJECT.say().with("spelling", spelling) }
+    OPTION_SUBJECT_FROM.say().with("spelling", spelling).with("origin", escape_controls(h.origin))
 }
 
 /// The values a variable held that its option cannot read.
 priv fn refused_values(inv: Invocation, mut issues: Vec<Issue>) {
     for h in inv.parsed.options {
-        if !h.refused.is_empty() { issues.push(Issue { message: h.refused.clone(), subject: h.subject() }) }
+        if !h.refused.is_empty() { issues.push(Issue.of(h.refused).on(h.about())) }
     }
 }
 
@@ -184,11 +188,11 @@ priv fn fall_back(mut inv: Invocation, issues: Vec<Issue>) -> bool needs { std.L
         let lead = h.subject().len()
         if i.subject.len() > lead {
             let place = i.subject[lead + " at ".len()..i.subject.len()].clone()
-            std.Log.debug("Ignored option \"{option}\" at {position} from {label}: {issue}", [
+            std.Log.debug(IGNORED_FILL_AT.english, [
                 .Str("option", h.spelling), .Str("position", place), .Str("label", h.origin), .Str("issue", i.message)
             ])
         } else {
-            std.Log.debug("Ignored option \"{option}\" from {label}: {issue}", [
+            std.Log.debug(IGNORED_FILL.english, [
                 .Str("option", h.spelling), .Str("label", h.origin), .Str("issue", i.message)
             ])
         }

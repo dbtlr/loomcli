@@ -18,8 +18,10 @@ pub layer LogLines: std.Log needs { std.Log, Out } {
 
 priv fn shown_from(level: std.log.Level) -> i64 { if level is .Trace { 2 } else { 1 } }
 
-priv fn show_event(level: std.log.Level, msg: str, fields: [std.log.Field]) needs { Out } {
-    let c = Out.screens().err
+priv fn show_event(level: std.log.Level, english: str, fields: [std.log.Field]) needs { Out } {
+    let screens = Out.screens()
+    let c = screens.err
+    let msg = screens.book.in_place_of(english)
     let s = loom.style.new()
     let token = match level {
         .Trace => s.dim().faint()
