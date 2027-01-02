@@ -1,0 +1,91 @@
+namespace loom.formats
+
+test "an extension follows the last dot of a name unless it starts the name" {
+    assert extension(".app.json") == .Some("json")
+    assert extension(".apprc").is_none()
+    assert extension("dir.d/.toml").is_none()
+    assert extension("a\\b.c") == .Some("c")
+    assert extension(".app.") == .Some("")
+    assert Format.of_path(".app.yml") == .Yaml
+    assert Format.of_path("x/app.yaml") == .Yaml
+    assert Format.of_path(".app.toml") == .Toml
+    for path in [".app.TOML", ".toml", "config.cfg", ".apprc", ".app.jsonc", ""] { assert Format.of_path(path) == .Json }
+}
+
+test "a leading byte order mark reads in every format" {
+    assert outcome(.Json, "\u{feff}{\"title\": \"bom\"}") == "{title:'bom'}"
+    assert outcome(.Toml, "\u{feff}title = \"bom\"\n") == "{title:'bom'}"
+    assert outcome(.Yaml, "\u{feff}title: bom\n") == "{title:'bom'}"
+}
+
+test "a broken file is told in each of the three ways" {
+    let u = Unusable { clause: .InvalidToml, at: .Some(Position { line: 3, column: 5 }) }
+    assert u.named("a.toml", []) == "File \"a.toml\" is not valid TOML at line 3, column 5. Correct its syntax, or supply another file."
+    assert u.skipped(".app.toml", []) == "Skipped .app.toml: the file is not valid TOML at line 3, column 5, so this run reads no configuration. Correct its syntax, or remove it."
+    assert u.strict_failure(".app.toml", []) == "Configuration file .app.toml is not valid TOML at line 3, column 5. Correct its syntax, or remove it."
+}
+
+test "every other reason has its own correction" {
+    let named: [(Clause, str); 5] = [
+        (.DoesNotExist, "File \"x\" does not exist. Supply the path of an existing file.")
+        (.CouldNotBeRead, "File \"x\" could not be read. Supply a file this process can read.")
+        (.NotJsonObject, "File \"x\" does not hold a JSON object. Write its settings as one JSON object.")
+        (.NotYamlMapping, "File \"x\" does not hold a YAML mapping. Write its settings as one YAML mapping.")
+        (.Unread { format: .Yaml }, "File \"x\" is YAML, which this application does not read. Supply a json or toml file.")
+    ]
+    for c in named { assert Unusable { clause: c.0 }.named("x", ["json", "toml"]) == c.1 }
+    assert Unusable { clause: .NotYamlMapping }.skipped("a\nb", []) == "Skipped a\\u000ab: the file does not hold a YAML mapping, so this run reads no configuration. Write its settings as one YAML mapping, or remove it."
+    assert Unusable { clause: .CouldNotBeRead }.strict_failure("x", []) == "Configuration file x could not be read. Make it readable, or remove it."
+}
+
+test "a listed path covers what is at or under it" {
+    let s: Strict = .Paths { listed: ["delivery", "a.b"] }
+    assert s.enabled() && s.covers_link("delivery.webhook") && s.covers_link("a.b")
+    assert !s.covers_link("a") && !s.covers_link("deliveries")
+    assert s.covers([key("delivery"), .Index { index: 0 }])
+    assert !s.covers([key("a"), .Index { index: 0 }]) && !s.covers([])
+    assert Strict.All.covers([]) && !Strict.Off.covers_link("a") && !Strict.Off.enabled()
+    assert s.fault().is_none()
+    for path in ["", "a..b", ".a", "a."] {
+        let bad: Strict = .Paths { listed: ["ok", path.clone()] }
+        assert bad.fault() == .Some("Plugin \"@loomcli/plugins/config\" strict lists a path that is not a dotted path of nonempty keys.")
+    }
+}
+
+test "the published schema lists the pointer where the top-level object is" {
+    let cases: [(str, str); 6] = [
+        ("{\"type\":\"object\",\"properties\":{\"r\":{\"type\":\"integer\"}}}", "{\"type\":\"object\",\"properties\":{\"r\":{\"type\":\"integer\"},\"$$schema\":{\"type\":\"string\"}}}")
+        ("{\"additionalProperties\":{},\"type\":\"object\"}", "{\"additionalProperties\":{},\"type\":\"object\",\"properties\":{\"$$schema\":{\"type\":\"string\"}}}")
+        ("{\"$$defs\":{\"C\":{\"type\":\"object\"}},\"$$ref\":\"#/$$defs/C\"}", "{\"$$defs\":{\"C\":{\"type\":\"object\",\"properties\":{\"$$schema\":{\"type\":\"string\"}}}},\"$$ref\":\"#/$$defs/C\"}")
+        ("{\"properties\":{\"$$schema\":{\"format\":\"uri\"}}}", "{\"properties\":{\"$$schema\":{\"format\":\"uri\"}}}")
+        ("{\"anyOf\":[{\"type\":\"object\"},{\"type\":\"null\"}]}", "{\"anyOf\":[{\"type\":\"object\"},{\"type\":\"null\"}]}")
+        ("true", "true")
+    ]
+    for c in cases { assert with_pointer(std.json.Value.parse(c.0)?).encode() == c.1 }
+}
+
+/// Text of the parts that mean something to some format, with any other text between.
+priv fn draw_text(mut t: std.Tape) -> str {
+    let parts: [str; 64] = [
+        "a", "b", "1", "0", "-", "+", ".", "e", "=", ":", ": ", ",", "[", "]", "[[", "]]", "{", "}", "\"", "'", "\"\"\"", "'''"
+        "\n", "\r\n", "\r", " ", "  ", "\t", "#", " #", "//", "/*", "*/", "\\", "\\u", "\\x4", "\\ud83d", "\\U0011ffff", "- ", "? "
+        "|", ">-", "|2\n", "&a ", "*a", "!", "!!str ", "!!", "!<", "%", "%TAG ", "---", "...", "0x", "1979-05-27", "07:32", "true"
+        "null", "\u{0}", "\u{7f}", "\u{e9}", "\u{1f600}", "\u{feff}", "\u{2028}"
+    ]
+    let out = ""
+    for _ in 0..t.pick(24) { out.push(if t.pick(12) == 0 { t.utf8(6) } else { parts[t.pick(64)].clone() }) }
+    out
+}
+
+test "no text traps in any format, and each place is in the text" (seed: u64, mut t: std.Tape) {
+    let text = draw_text(mut t)
+    let end = position_at(text, text.len())
+    for format in [Format.Json, Format.Toml, Format.Yaml] {
+        let inside = true
+        match (try read(format, text)) {
+            .Ok(d) => for n in d.nodes { inside = inside && n.at <= d.text.len() && d.text.is_char_boundary(n.at) }
+            .Err(u) => if u.at is .Some(p) { inside = p.line >= 1 && p.line <= end.line && p.column >= 1 }
+        }
+        assert inside
+    }
+}

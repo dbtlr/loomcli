@@ -1,0 +1,59 @@
+/// What an operator is told about a configuration file that cannot be used.
+namespace loom.formats
+
+pub fn Clause.text(c: Clause) -> str {
+    match c {
+        .DoesNotExist => "does not exist"
+        .CouldNotBeRead => "could not be read"
+        .InvalidJson => "is not valid JSON"
+        .NotJsonObject => "does not hold a JSON object"
+        .InvalidToml => "is not valid TOML"
+        .InvalidYaml => "is not valid YAML"
+        .NotYamlMapping => "does not hold a YAML mapping"
+        .Unread { format: .Yaml } => "is YAML, which this application does not read"
+        .Unread { .. } => "is TOML, which this application does not read"
+    }
+}
+
+/// The clause and the place, such as `is not valid TOML at line 2, column 5`.
+pub fn Unusable.text(u: Unusable) -> str {
+    if u.at is .Some(p) { "${u.clause.text()} at line ${p.line}, column ${p.column}" } else { u.clause.text() }
+}
+
+/// `readable` lists the extensions the application reads.
+priv fn unread_step(readable: Vec<str>) -> str { "Supply a ${loom.escape_controls(std.text.join(readable, " or "))} file." }
+
+/// The issue of a file the operator named, for the option that named it.
+pub fn Unusable.named(u: Unusable, file: str, readable: Vec<str>) -> str {
+    let step = match u.clause {
+        .DoesNotExist => "Supply the path of an existing file."
+        .CouldNotBeRead => "Supply a file this process can read."
+        .NotJsonObject => "Write its settings as one JSON object."
+        .NotYamlMapping => "Write its settings as one YAML mapping."
+        .InvalidJson | .InvalidToml | .InvalidYaml => "Correct its syntax, or supply another file."
+        .Unread { .. } => unread_step(readable)
+    }
+    "File ${loom.quoted(file)} ${u.text()}. $step"
+}
+
+/// What to do about a file the run found by itself. One that does not exist was never found.
+priv fn found_step(clause: Clause, readable: Vec<str>) -> str {
+    match clause {
+        .DoesNotExist => ""
+        .CouldNotBeRead => "Make it readable, or remove it."
+        .NotJsonObject => "Write its settings as one JSON object, or remove it."
+        .NotYamlMapping => "Write its settings as one YAML mapping, or remove it."
+        .InvalidJson | .InvalidToml | .InvalidYaml => "Correct its syntax, or remove it."
+        .Unread { .. } => unread_step(readable)
+    }
+}
+
+/// The warning for a file the run found and skips.
+pub fn Unusable.skipped(u: Unusable, file: str, readable: Vec<str>) -> str {
+    "Skipped ${loom.escape_controls(file)}: the file ${u.text()}, so this run reads no configuration. ${found_step(u.clause, readable)}"
+}
+
+/// The failure of a file the run found, when strict configuration is on.
+pub fn Unusable.strict_failure(u: Unusable, file: str, readable: Vec<str>) -> str {
+    "Configuration file ${loom.escape_controls(file)} ${u.text()}. ${found_step(u.clause, readable)}"
+}

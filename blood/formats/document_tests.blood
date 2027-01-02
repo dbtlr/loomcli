@@ -1,0 +1,124 @@
+namespace loom.formats
+
+/// A document as JSON-like text, a TOML integer marked with `i`.
+priv fn render(d: Document) -> str {
+    let out = ""
+    render_node(d, d.root, mut out)
+    out
+}
+
+priv fn render_node(d: Document, node: u64, mut out: str) {
+    match d.value(node) {
+        .Null => out.push("null")
+        .Bool { value } => out.push(if value { "true" } else { "false" })
+        .Number { value } => out.push(
+            if std.f64.is_nan(value) { "nan" } else if std.f64.is_infinite(value) { if value < 0.0 { "-inf" } else { "inf" } } else { js_number_text(value) }
+        )
+        .Integer { digits } => out.push("${digits}i")
+        .Text { text } => out.push("'$text'")
+        .Array { items, .. } => {
+            out.push("[")
+            for i in items {
+                if i.index > 0 { out.push(",") }
+                render_node(d, i.node, mut out)
+            }
+            out.push("]")
+        }
+        .Object { entries } => {
+            out.push("{")
+            for n in 0..entries.len() {
+                if n > 0 { out.push(",") }
+                out.push("${entries[n].key}:")
+                render_node(d, entries[n].node, mut out)
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// What a text reads as: its document, or why it cannot be used.
+priv fn outcome(format: Format, text: str) -> str {
+    match (try read(format, text)) {
+        .Ok(d) => render(d)
+        .Err(u) => u.text()
+    }
+}
+
+/// Checks each text against what it reads as, and names the first that differs.
+priv fn assert_reads(format: Format, cases: [(str, str)]) {
+    for c in cases {
+        let got = outcome(format, c.0)
+        assert "${c.0} => $got" == "${c.0} => ${c.1}"
+    }
+}
+
+/// Checks each text breaks at a line and column.
+priv fn assert_breaks(format: Format, clause: str, cases: [(str, u64, u64)]) {
+    for c in cases {
+        let got = outcome(format, c.0)
+        assert "${c.0} => $got" == "${c.0} => $clause at line ${c.1}, column ${c.2}"
+    }
+}
+
+priv fn key(name: str) -> Step { .Key { key: name.clone() } }
+
+test "a position counts characters and every line ending" {
+    assert position_at("", 0) == Position { line: 1, column: 1 }
+    assert position_at("{ \"\u{e9}\u{1f600}\": x }", 12) == Position { line: 1, column: 9 }
+    assert position_at("{\r\n\"a\": 1,\r\n\"b\": x}", 17) == Position { line: 3, column: 6 }
+    assert position_at("{\r\"a\": x}", 7) == Position { line: 2, column: 6 }
+    // An offset between CR and LF counts the CR as a line ending of its own.
+    assert position_at("a\r\nb", 2) == Position { line: 2, column: 1 }
+    assert position_at("ab", 99) == Position { line: 1, column: 3 }
+}
+
+test "a value is found by its path and knows its place" {
+    let d = read(.Json, "{\n  \"limits\": { \"bytes\": 5 },\n  \"list\": [true, null]\n}")?
+    let .Some(bytes) = d.at_path("limits.bytes") else { assert false; return }
+    assert d.value(bytes) == Value.Number { value: 5.0 }
+    assert d.position(bytes) == Position { line: 2, column: 24 }
+    assert d.at_path("limits.none").is_none()
+    assert d.at_path("limits.bytes.more").is_none()
+    assert d.place([key("limits"), key("bytes")]) == .Some(Position { line: 2, column: 15 })
+    assert d.place([key("list"), .Index { index: 1 }]) == .Some(Position { line: 3, column: 18 })
+    assert d.place([key("list"), key("bytes")]).is_none()
+}
+
+test "an item keeps its index after an earlier one goes" {
+    let d = read(.Json, "{\"list\": [true, null, false]}")?
+    d.remove([key("list"), .Index { index: 0 }])
+    let .Some(list) = d.at_path("list") else { assert false; return }
+    assert d.child(list, .Index { index: 0 }).is_none()
+    let .Some(last) = d.child(list, .Index { index: 2 }) else { assert false; return }
+    assert d.value(last) == Value.Bool { value: false }
+    d.remove([key("none"), key("deeper")])
+    d.remove([])
+    assert render(d) == "{list:[,null,false]}"
+}
+
+test "a removal leaves the value an alias shares elsewhere" {
+    let d = read(.Yaml, "first: &x\n  name: hello\n  n: 1\nsecond: *x\n")?
+    d.remove([key("second"), key("name")])
+    assert render(d) == "{first:{name:'hello',n:1},second:{n:1}}"
+    d.remove([key("first")])
+    assert render(d) == "{second:{n:1}}"
+}
+
+test "a number prints as JSON.stringify prints it" {
+    let cases: [(f64, str); 14] = [
+        (0.0, "0"), (-0.0, "0"), (5.0, "5"), (-1.5, "-1.5"), (1e21, "1e+21"), (1e20, "100000000000000000000")
+        (1.2345678901234568e17, "123456789012345680"), (9007199254740991.0, "9007199254740991")
+        (1e-7, "1e-7"), (0.000001, "0.000001"), (1.25e-9, "1.25e-9"), (1.7976931348623157e308, "1.7976931348623157e+308")
+        (0.1, "0.1"), (123.456, "123.456")
+    ]
+    for c in cases { assert js_number_text(c.0) == c.1 }
+}
+
+test "an integer is exact up to 128 bits" {
+    assert exact_integer("-170141183460469231731687303715884105728", 10) == .Some("-170141183460469231731687303715884105728")
+    assert exact_integer("170141183460469231731687303715884105727", 10) == .Some("170141183460469231731687303715884105727")
+    assert exact_integer("170141183460469231731687303715884105728", 10).is_none()
+    assert exact_integer("ffffffffffffffffffffffffffffffffff", 16).is_none()
+    assert exact_integer("-0", 10) == .Some("0")
+    assert exact_integer("", 10).is_none()
+}

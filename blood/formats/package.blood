@@ -1,0 +1,7 @@
+/// `loom.formats`: reads JSON with comments, TOML and YAML text into one document type.
+Package {
+    name: "loom.formats"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "loom", caps: [] }]
+}

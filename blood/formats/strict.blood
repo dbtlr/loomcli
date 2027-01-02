@@ -1,0 +1,59 @@
+/// Which configuration values fail the run when they are rejected.
+///
+/// The schema checks of a listed path, and what a removal covers, belong to the configuration
+/// plugin, which holds the published schema.
+namespace loom.formats
+
+pub enum Strict {
+    /// Drop rejected values and report unknown keys quietly.
+    Off
+    All
+    /// Each path names nonempty object keys separated by dots, and covers the values at or under it.
+    Paths { listed: Vec<str> }
+}
+
+/// Whether a path is dotted keys, each nonempty.
+pub fn is_dotted_path(path: str) -> bool {
+    for key in path.split(".") { if key.is_empty() { return false } }
+    true
+}
+
+pub fn Strict.enabled(s: Strict) -> bool { !(s is .Off) }
+
+/// The sentence for the first listed path of another form, which could never cover a key.
+pub fn Strict.fault(s: Strict) -> Option<str> {
+    let .Paths { listed } = s else { return .None }
+    for path in listed {
+        if !is_dotted_path(path) {
+            return .Some("Plugin \"@loomcli/plugins/config\" strict lists a path that is not a dotted path of nonempty keys.")
+        }
+    }
+    .None
+}
+
+/// Whether a rejection at a path in the document fails the run.
+pub fn Strict.covers(s: Strict, path: [Step]) -> bool {
+    match s {
+        .Off => false
+        .All => true
+        .Paths { listed } => {
+            for l in listed { if leads(l.split("."), path) { return true } }
+            false
+        }
+    }
+}
+
+/// Whether the dotted path an option links to is covered.
+pub fn Strict.covers_link(s: Strict, path: str) -> bool {
+    let steps: Vec<Step> = [.Key { key: key.clone() } for key in path.split(".")]
+    s.covers(steps)
+}
+
+priv fn leads(keys: [str], path: [Step]) -> bool {
+    if keys.len > path.len { return false }
+    for i in 0..keys.len {
+        let .Key { key } = path[i] else { return false }
+        if key != keys[i] { return false }
+    }
+    true
+}

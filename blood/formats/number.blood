@@ -1,0 +1,94 @@
+/// A number as the reference's runtime writes it.
+namespace loom.formats
+
+/// A finite number as `JSON.stringify` writes it: plain decimal from 1e-6 up to 1e21, exponent form
+/// beyond, and `0` for either zero.
+pub fn js_number_text(value: f64) -> str {
+    if value == 0.0 { return "0" }
+    // The shortest digits that read back, which std writes with its own choice of point.
+    let shortest = ""
+    std.text.push_f64_shortest(mut shortest, value)
+    let bytes: [u8] = shortest
+    let digits = ""
+    // The value is 0.digits * 10^n.
+    let n: i64 = 0
+    let point = false
+    let at: u64 = if bytes[0] == '-' { 1 } else { 0 }
+    while at < bytes.len && bytes[at] != 'e' {
+        if bytes[at] == '.' {
+            point = true
+        } else if bytes[at] == '0' && digits.is_empty() {
+            if point { n -= 1 }
+        } else {
+            digits.push(shortest[at..at + 1])
+            if !point { n += 1 }
+        }
+        at += 1
+    }
+    if at < bytes.len { n += std.num.parse_i64(shortest[at + 1..bytes.len]) ?? 0 }
+    while digits.len() > 1 && digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone() }
+    let k = digits.len().to_i64()
+    let out = if value < 0.0 { "-" } else { "" }
+    if k <= n && n <= 21 {
+        out.push(digits)
+        push_zeros(mut out, n - k)
+    } else if n > 0 && n <= 21 {
+        let whole = n.to_u64()
+        out.push("${digits[0..whole]}.${digits[whole..digits.len()]}")
+    } else if n > -6 && n <= 0 {
+        out.push("0.")
+        push_zeros(mut out, -n)
+        out.push(digits)
+    } else {
+        out.push(digits[0..1])
+        if k > 1 { out.push(".${digits[1..digits.len()]}") }
+        let power = n - 1
+        out.push(if power < 0 { "e$power" } else { "e+$power" })
+    }
+    out
+}
+
+priv fn push_zeros(mut out: str, count: i64) { for _ in 0..count { out.push("0") } }
+
+/// A decimal literal a format's own grammar has accepted. std takes no leading `+`.
+priv fn decimal(text: str) -> f64 {
+    let bytes: [u8] = text
+    let from: u64 = if text.starts_with("+") { 1 } else { 0 }
+    std.num.parse_f64_bytes(bytes[from..bytes.len]) ?? std.f64.NAN
+}
+
+/// The decimal digits of an integer written in `radix`, or `.None` beyond 128 signed bits. Blood
+/// has no 128-bit integer, so the value is four 32-bit parts, the lowest first.
+priv fn exact_integer(text: str, radix: u64) -> Option<str> {
+    let bytes: [u8] = text
+    let negative = bytes.len > 0 && bytes[0] == '-'
+    let from: u64 = if negative || (bytes.len > 0 && bytes[0] == '+') { 1 } else { 0 }
+    if from == bytes.len { return .None }
+    let parts: [u64; 4] = [0, 0, 0, 0]
+    for i in from..bytes.len {
+        let carry = std.num.digit_value(bytes[i]).to_u64()
+        if carry >= radix { return .None }
+        for p in 0..4u64 {
+            let wide = parts[p] * radix + carry
+            parts[p] = wide & 0xffff_ffff
+            carry = wide >> 32
+        }
+        if carry > 0 { return .None }
+    }
+    let lowest = negative && parts[3] == 0x8000_0000 && parts[2] == 0 && parts[1] == 0 && parts[0] == 0
+    if parts[3] >= 0x8000_0000 && !lowest { return .None }
+    let reversed: Vec<u64> = []
+    loop {
+        let rest: u64 = 0
+        for back in 0..4u64 {
+            let wide = (rest << 32) | parts[3 - back]
+            parts[3 - back] = wide / 10
+            rest = wide % 10
+        }
+        reversed.push(rest)
+        if parts[0] == 0 && parts[1] == 0 && parts[2] == 0 && parts[3] == 0 { break }
+    }
+    let out = if negative && !(reversed.len() == 1 && reversed[0] == 0) { "-" } else { "" }
+    for back in 0..reversed.len() { std.text.push_u64(mut out, reversed[reversed.len() - 1 - back]) }
+    .Some(out)
+}

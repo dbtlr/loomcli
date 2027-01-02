@@ -1,0 +1,265 @@
+/// The keys, strings, numbers, dates and Booleans of a TOML file.
+namespace loom.formats
+
+priv fn toml_key_text(bytes: [u8], p: TomlPart) -> str fails { Break } {
+    if p.quote is .LongLiteral | .LongBasic || p.start == p.end { fail break_at(p.start) }
+    if p.quote != .Bare { return toml_string(bytes, p)? }
+    for i in p.start..p.end {
+        let b = bytes[i]
+        if std.num.digit_value(b) >= 36 && b != '-' && b != '_' { fail break_at(i) }
+    }
+    std.text.from_utf8_slice(bytes[p.start..p.end]) ?? ""
+}
+
+/// The text of a quoted key or value.
+priv fn toml_string(bytes: [u8], p: TomlPart) -> str fails { Break } {
+    if p.start == p.end { fail break_at(p.start) }
+    let long = p.quote is .LongLiteral | .LongBasic
+    let mark: u64 = if long { 3 } else { 1 }
+    let from = p.start + mark
+    if long && matches_at(bytes, from, "\r\n") {
+        from += 2
+    } else if long && matches_at(bytes, from, "\n") {
+        from += 1
+    }
+    let quote: u8 = if p.quote is .Literal | .LongLiteral { '\'' } else { '"' }
+    if p.end < from + mark { fail break_at(p.end) }
+    let to = p.end - mark
+    for i in to..p.end { if bytes[i] != quote { fail break_at(p.end) } }
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    let i = from
+    while i < to {
+        let b = bytes[i]
+        if b == '\\' && quote == '"' {
+            i = toml_escape(bytes, i + 1, to, long, mut out)?
+            continue
+        }
+        if long && b == '\r' {
+            if i + 1 >= to || bytes[i + 1] != '\n' { fail break_at(i + 1) }
+        } else if is_toml_control(b) && !(long && b == '\n') {
+            fail break_at(i)
+        } else if b == quote && !long {
+            fail break_at(i)
+        }
+        out.push_byte(b)
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// Reads the escape after a backslash, and answers where the text goes on.
+priv fn toml_escape(bytes: [u8], at: u64, to: u64, long: bool, mut out: std.bytes.Bytes) -> u64 fails { Break } {
+    if at >= to { fail break_at(at) }
+    let digits: u64 = match bytes[at] {
+        'x' => 2
+        'u' => 4
+        'U' => 8
+        _ => 0
+    }
+    if digits > 0 {
+        let end = at + 1 + hex_digits(bytes[0..to], at + 1, digits)
+        if end < at + 1 + digits { fail break_at(end) }
+        let .Some(c) = std.text.Char.check(hex_value(bytes, at + 1, end)) else { fail break_at(at + 1) }
+        let text = ""
+        std.text.push_char(mut text, c)
+        out.push_str(text)
+        return end
+    }
+    if long && (bytes[at] is ' ' | '\t' | '\r' | '\n') { return toml_line_escape(bytes, at, to)? }
+    out.push_byte(match bytes[at] {
+        'b' => 8
+        'e' => 27
+        'f' => 12
+        'n' => 10
+        'r' => 13
+        't' => 9
+        '\\' => '\\'
+        '"' => '"'
+        _ => fail break_at(at)
+    })
+    at + 1
+}
+
+/// Skips the white space and line breaks a backslash at the end of a line takes away.
+priv fn toml_line_escape(bytes: [u8], at: u64, to: u64) -> u64 fails { Break } {
+    let i = blank_end(bytes[0..to], at)
+    if i >= to || !(bytes[i] is '\r' | '\n') { fail break_at(i) }
+    while i < to && (bytes[i] is ' ' | '\t' | '\r' | '\n') {
+        if bytes[i] == '\r' && (i + 1 >= to || bytes[i + 1] != '\n') { fail break_at(i + 1) }
+        i += 1
+    }
+    i
+}
+
+/// An unquoted value. One the grammar does not know breaks at its start.
+priv fn toml_bare(text: str, p: TomlPart) -> Value fails { Break } {
+    let bytes: [u8] = text
+    let raw = bytes[p.start..p.end]
+    if raw.len == 0 { fail break_at(p.start) }
+    let signed = raw[0] == '+' || raw[0] == '-'
+    let from: u64 = if signed { 1 } else { 0 }
+    if signed && raw.len > 1 && (raw[1] == '+' || raw[1] == '-') { fail break_at(p.start + 1) }
+    let word = raw[from..raw.len]
+    if word.len == 0 || (!is_toml_digit(raw[0]) && has_space(raw)) { fail break_at(p.start) }
+    match word[0] {
+        w if w == '_' || is_toml_digit(w) => toml_number(text, p, from)?
+        'i' | 'I' => {
+            if !std.slice.eq(word, "inf") { fail break_at(p.start + from) }
+            .Number { value: if raw[0] == '-' { std.f64.NEG_INFINITY } else { std.f64.INFINITY } }
+        }
+        'n' | 'N' => {
+            if !std.slice.eq(word, "nan") { fail break_at(p.start + from) }
+            .Number { value: std.f64.NAN }
+        }
+        _ => {
+            if std.slice.eq(raw, "true") { return .Bool { value: true } }
+            if std.slice.eq(raw, "false") { return .Bool { value: false } }
+            fail break_at(p.start)
+        }
+    }
+}
+
+priv fn has_space(raw: [u8]) -> bool {
+    for b in raw { if b == ' ' { return true } }
+    false
+}
+
+priv fn is_toml_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// A number, a date or a time, whose first digit stands `sign` bytes into it.
+priv fn toml_number(text: str, p: TomlPart, sign: u64) -> Value fails { Break } {
+    let bytes: [u8] = text
+    let at = p.start + sign
+    let whole = bytes[0..p.end]
+    let spaced = has_space(bytes[p.start..p.end])
+    if at + 1 < p.end && bytes[at] == '0' {
+        let radix: u64 = match bytes[at + 1] {
+            'x' | 'X' => 16
+            'o' | 'O' => 8
+            'b' | 'B' => 2
+            'd' | 'D' => 10
+            _ => 0
+        }
+        if radix > 0 {
+            let mark = bytes[at + 1]
+            if spaced || sign > 0 || radix == 10 || mark < 'a' { fail break_at(p.start) }
+            for i in at + 2..p.end {
+                if bytes[i] != '_' && std.num.digit_value(bytes[i]).to_u64() >= radix { fail break_at(i) }
+            }
+            return toml_integer(bytes, at + 2, p.end, radix)?
+        }
+    }
+    let rest = digits_end(whole, at)
+    let after: u8 = if rest < p.end { bytes[rest] } else { '_' }
+    if after == '-' || after == ':' {
+        if !is_toml_datetime(bytes[p.start..p.end]) { fail break_at(p.start) }
+        return .Text { text: text[p.start..p.end].clone() }
+    }
+    if spaced { fail break_at(p.start) }
+    let float = false
+    for i in rest..p.end { if bytes[i] is '.' | 'e' | 'E' { float = true } }
+    if float { return toml_float(bytes, p, at)? }
+    if after != '_' { fail break_at(p.start) }
+    if bytes[at] == '0' && p.end > at + 1 { fail break_at(at) }
+    toml_integer(bytes, p.start, p.end, 10)?
+}
+
+/// The digits of a number without its underscores, each of which stands between two digits. An
+/// integer's may be any hexadecimal digit here, whatever its radix.
+priv fn without_underscores(bytes: [u8], from: u64, to: u64, base: u8) -> str fails { Break } {
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    for i in from..to {
+        if bytes[i] != '_' {
+            out.push_byte(bytes[i])
+            continue
+        }
+        let between = i > from && i + 1 < to && std.num.digit_value(bytes[i - 1]) < base && std.num.digit_value(bytes[i + 1]) < base
+        if !between { fail break_at(i) }
+    }
+    out.to_str() ?? ""
+}
+
+/// An integer that cannot be read has no digits, and breaks the file once the rest of it is read.
+priv fn toml_integer(bytes: [u8], from: u64, to: u64, radix: u64) -> Value fails { Break } {
+    let text = without_underscores(bytes, from, to, 16)?
+    .Integer { digits: exact_integer(text, radix) ?? "" }
+}
+
+priv fn toml_float(bytes: [u8], p: TomlPart, at: u64) -> Value fails { Break } {
+    let i = float_digits(bytes, at, p.end, false)?
+    if i < p.end && bytes[i] == '.' { i = float_digits(bytes, i + 1, p.end, true)? }
+    if i < p.end && (bytes[i] is 'e' | 'E') {
+        i += 1
+        if i < p.end && (bytes[i] is '+' | '-') { i += 1 }
+        i = float_digits(bytes, i, p.end, true)?
+    }
+    if i < p.end { fail break_at(i) }
+    .Number { value: decimal(without_underscores(bytes, p.start, p.end, 10)?) }
+}
+
+priv fn float_digits(bytes: [u8], from: u64, to: u64, zeros: bool) -> u64 fails { Break } {
+    let i = from
+    let count: u64 = 0
+    while i < to && (bytes[i] == '_' || is_toml_digit(bytes[i])) {
+        if bytes[i] != '_' { count += 1 }
+        i += 1
+    }
+    if count == 0 || (count > 1 && !zeros && bytes[from] == '0') { fail break_at(from) }
+    i
+}
+
+/// Reads `count` digits at `at` into a number, or `.None` when another count stands there.
+priv fn fixed_digits(raw: [u8], mut at: u64, count: u64) -> Option<u64> {
+    let end = digits_end(raw, at)
+    if end - at != count { return .None }
+    let v: u64 = 0
+    for i in at..end { v = v * 10 + (raw[i] - '0').to_u64() }
+    at = end
+    .Some(v)
+}
+
+priv fn eat(raw: [u8], mut at: u64, a: u8, b: u8) -> bool {
+    if at >= raw.len || (raw[at] != a && raw[at] != b) { return false }
+    at += 1
+    true
+}
+
+/// `HH:MM`, and whether both are in range.
+priv fn clock(raw: [u8], mut at: u64) -> bool {
+    let hour = fixed_digits(raw, mut at, 2) ?? 99
+    if hour > 23 || !eat(raw, mut at, ':', ':') { return false }
+    (fixed_digits(raw, mut at, 2) ?? 99) <= 59
+}
+
+/// A date, a time, or a date and a time with or without an offset.
+priv fn is_toml_datetime(raw: [u8]) -> bool {
+    let at: u64 = 0
+    let dated = digits_end(raw, 0) < raw.len && raw[digits_end(raw, 0)] == '-'
+    if dated {
+        let .Some(year) = fixed_digits(raw, mut at, 4) else { return false }
+        if !eat(raw, mut at, '-', '-') { return false }
+        let month = fixed_digits(raw, mut at, 2) ?? 0
+        if month < 1 || month > 12 || !eat(raw, mut at, '-', '-') { return false }
+        let day = fixed_digits(raw, mut at, 2) ?? 0
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let most: u64 = match month {
+            2 => if leap { 29 } else { 28 }
+            4 | 6 | 9 | 11 => 30
+            _ => 31
+        }
+        if day < 1 || day > most { return false }
+        if at == raw.len { return true }
+        if !eat(raw, mut at, 'T', 't') && !eat(raw, mut at, ' ', ' ') { return false }
+    }
+    if !clock(raw, mut at) { return false }
+    if eat(raw, mut at, ':', ':') {
+        if (fixed_digits(raw, mut at, 2) ?? 99) > 60 { return false }
+        if eat(raw, mut at, '.', '.') {
+            let end = digits_end(raw, at)
+            if end == at { return false }
+            at = end
+        }
+    }
+    if dated && !eat(raw, mut at, 'Z', 'z') && eat(raw, mut at, '+', '-') && !clock(raw, mut at) { return false }
+    at == raw.len
+}

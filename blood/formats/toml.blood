@@ -1,0 +1,741 @@
+/// TOML 1.1 text, read in the two passes the reference's parser takes, because they decide which
+/// mistake a file with several is told about: the first finds every mistake of structure, and only
+/// a file without one has its keys and values read.
+///
+/// Blood's `toml` package does not fit: it refuses an integer beyond 64 bits, rewrites a time
+/// without seconds, and names other places (`title = 1979-13-45` breaks at the month there and at
+/// the value here).
+namespace loom.formats
+
+@derive(Copy, std.Eq)
+priv enum TomlToken {
+    Dot, Equals, Comma, OpenArray, CloseArray, OpenTable, CloseTable
+    Space, Comment, Newline, End
+    Literal, Basic, LongLiteral, LongBasic, Atom
+}
+
+@derive(Copy)
+priv struct TomlSpan { token: TomlToken, start: u64, end: u64 }
+
+/// How a key or a value was quoted.
+@derive(Copy, std.Eq)
+priv enum Quote { Bare, Literal, Basic, LongLiteral, LongBasic }
+
+@derive(Copy, std.Eq)
+priv enum TomlKind {
+    TableOpen, TablesOpen, HeaderClose
+    Key, Assign, Scalar
+    InlineOpen, InlineClose, ArrayOpen, ArrayClose, Separator
+    End
+}
+
+/// One part of a file whose structure holds. White space and comments make none.
+@derive(Copy)
+priv struct TomlPart { kind: TomlKind, quote: Quote = .Bare, start: u64, end: u64 }
+
+/// The reference's parser gives up past this many nested arrays and inline tables, and past this
+/// many keys in one dotted key.
+priv const TOML_DEPTH: u64 = 80
+
+priv struct Layout {
+    bytes: Vec<u8>
+    tokens: Vec<TomlSpan>
+    next: u64 = 0
+    parts: Vec<TomlPart> = []
+    depth: u64 = 0
+    keys: u64 = 0
+}
+
+priv fn parse_toml(text: str) -> Document fails { Break } {
+    let bytes = std.bytes.of_str(text)
+    let l = Layout { bytes: bytes.clone(), tokens: toml_tokens(bytes) }
+    layout(mut l)?
+    build_toml(text, l.parts)?
+}
+
+// Tokens
+
+priv fn toml_tokens(bytes: [u8]) -> Vec<TomlSpan> {
+    let out: Vec<TomlSpan> = []
+    let at: u64 = if matches_at(bytes, 0, "\u{feff}") { 3 } else { 0 }
+    while at < bytes.len {
+        let found = toml_token(bytes, at)
+        out.push(found)
+        at = found.end
+    }
+    out.push(TomlSpan { token: .End, start: at, end: at })
+    out
+}
+
+priv fn toml_token(bytes: [u8], start: u64) -> TomlSpan {
+    let end = start + 1
+    let token: TomlToken = match bytes[start] {
+        '.' => .Dot
+        '=' => .Equals
+        ',' => .Comma
+        '[' => .OpenArray
+        ']' => .CloseArray
+        '{' => .OpenTable
+        '}' => .CloseTable
+        '\n' => .Newline
+        '\r' => {
+            if end < bytes.len && bytes[end] == '\n' { end += 1 }
+            .Newline
+        }
+        ' ' | '\t' => {
+            end = blank_end(bytes, end)
+            .Space
+        }
+        '#' => {
+            while end < bytes.len && bytes[end] != '\n' && bytes[end] != '\r' { end += 1 }
+            .Comment
+        }
+        '\'' => {
+            if matches_at(bytes, start, "'''") {
+                end = long_end(bytes, start, "'''", false)
+                .LongLiteral
+            } else {
+                while end < bytes.len && bytes[end] != '\n' && bytes[end] != '\'' { end += 1 }
+                if end < bytes.len && bytes[end] == '\'' { end += 1 }
+                .Literal
+            }
+        }
+        '"' => {
+            if matches_at(bytes, start, "\"\"\"") {
+                end = long_end(bytes, start, "\"\"\"", true)
+                .LongBasic
+            } else {
+                end = basic_end(bytes, end)
+                .Basic
+            }
+        }
+        _ => {
+            while end < bytes.len && !ends_atom(bytes[end]) { end += 1 }
+            .Atom
+        }
+    }
+    TomlSpan { token, start, end }
+}
+
+priv fn ends_atom(b: u8) -> bool {
+    match b { '.' | '=' | ',' | '[' | ']' | '{' | '}' | ' ' | '\t' | '#' | '\r' | '\n' => true, _ => false }
+}
+
+priv fn blank_end(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len && (bytes[i] == ' ' || bytes[i] == '\t') { i += 1 }
+    i
+}
+
+/// The end of a basic string from inside it: past its quote, or at the line break that cuts it off.
+priv fn basic_end(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len {
+        if bytes[i] == '"' { return i + 1 }
+        if bytes[i] == '\n' { return i }
+        i += escaped_width(bytes, i)
+    }
+    i
+}
+
+/// A backslash takes the quote or backslash after it along.
+priv fn escaped_width(bytes: [u8], i: u64) -> u64 {
+    if bytes[i] == '\\' && i + 1 < bytes.len && (bytes[i + 1] == '\\' || bytes[i + 1] == '"') { 2 } else { 1 }
+}
+
+/// The end of a multi-line string, whose closing quotes may follow two more that belong to it.
+priv fn long_end(bytes: [u8], start: u64, mark: str, escapes: bool) -> u64 {
+    let quote = bytes[start]
+    let i = start + 3
+    while i < bytes.len {
+        if matches_at(bytes, i, mark) {
+            i += 3
+            for _ in 0..2 { if i < bytes.len && bytes[i] == quote { i += 1 } }
+            return i
+        }
+        i += if escapes { escaped_width(bytes, i) } else { 1 }
+    }
+    i
+}
+
+// Structure
+
+priv fn take(mut l: Layout) -> TomlSpan {
+    let last = l.tokens.len() - 1
+    let found = l.tokens[std.num.min(l.next, last)]
+    l.next += 1
+    found
+}
+
+priv fn peek(l: Layout) -> TomlSpan { l.tokens[std.num.min(l.next, l.tokens.len() - 1)] }
+
+priv fn part(mut l: Layout, kind: TomlKind, quote: Quote, start: u64, end: u64) {
+    l.parts.push(TomlPart { kind, quote, start, end })
+}
+
+/// A key. An empty `start..end` stands where one is missing, and breaks the file when it is read.
+priv fn key_part(mut l: Layout, quote: Quote, start: u64, end: u64) fails { Break } {
+    if l.keys > TOML_DEPTH { fail break_at(start) }
+    l.keys += 1
+    part(mut l, .Key, quote, start, end)
+}
+
+priv fn assign_part(mut l: Layout, at: u64) {
+    l.keys = 0
+    part(mut l, .Assign, .Bare, at, at)
+}
+
+priv fn quote_of(t: TomlToken) -> Quote {
+    match t {
+        .Literal => .Literal
+        .Basic => .Basic
+        .LongLiteral => .LongLiteral
+        .LongBasic => .LongBasic
+        _ => .Bare
+    }
+}
+
+priv fn is_word(t: TomlToken) -> bool { t is .Literal | .Basic | .LongLiteral | .LongBasic | .Atom }
+
+priv fn layout(mut l: Layout) fails { Break } {
+    loop {
+        let t = take(mut l)
+        match t.token {
+            .End => break
+            .Space => ()
+            .Newline => check_newline(l, t)?
+            .Comment => comment_line(mut l, t)?
+            .OpenArray => header(mut l, t)?
+            .Equals => {
+                key_part(mut l, .Bare, t.start, t.start)?
+                assignment(mut l, t)?
+            }
+            .Dot => {
+                key_part(mut l, .Bare, t.start, t.start)?
+                l.next -= 1
+                expression(mut l)?
+            }
+            .CloseArray | .Comma | .OpenTable | .CloseTable => fail break_at(t.start)
+            _ => {
+                key_part(mut l, quote_of(t.token), t.start, t.end)?
+                expression(mut l)?
+            }
+        }
+    }
+}
+
+/// A carriage return ends a line only before a line feed.
+priv fn check_newline(l: Layout, t: TomlSpan) fails { Break } {
+    if t.end == t.start + 1 && l.bytes[t.start] == '\r' { fail break_at(t.end) }
+}
+
+priv fn comment_line(mut l: Layout, t: TomlSpan) fails { Break } {
+    for i in t.start..t.end { if is_toml_control(l.bytes[i]) { fail break_at(i) } }
+    let after = take(mut l)
+    if after.token == .Newline { check_newline(l, after)? }
+}
+
+priv fn is_toml_control(b: u8) -> bool { (b < 0x20 && b != '\t') || b == 0x7f }
+
+priv fn skip_space(mut l: Layout) { if peek(l).token == .Space { l.next += 1 } }
+
+/// The rest of a line after its one expression.
+priv fn line_end(mut l: Layout) fails { Break } {
+    skip_space(mut l)
+    let t = take(mut l)
+    match t.token {
+        .Newline => check_newline(l, t)?
+        .Comment => comment_line(mut l, t)?
+        .End => ()
+        _ => fail break_at(t.start)
+    }
+}
+
+/// The rest of a line whose mistake is found when its key is read.
+priv fn skip_line(mut l: Layout) fails { Break } {
+    loop {
+        let t = take(mut l)
+        match t.token {
+            .Newline => {
+                check_newline(l, t)?
+                break
+            }
+            .Comment => {
+                comment_line(mut l, t)?
+                break
+            }
+            .End => break
+            _ => ()
+        }
+    }
+}
+
+priv fn header(mut l: Layout, open: TomlSpan) fails { Break } {
+    let many = peek(l).token == .OpenArray
+    if many { l.next += 1 }
+    part(mut l, if many { .TablesOpen } else { .TableOpen }, .Bare, open.start, open.end)
+    skip_space(mut l)
+    let whole = header_key(mut l)?
+    skip_space(mut l)
+    if peek(l).token != .CloseArray {
+        if whole { fail break_at(last_end(l, l.next, true)) }
+        skip_line(mut l)?
+        return
+    }
+    let close = take(mut l)
+    if many {
+        if peek(l).token != .CloseArray { fail break_at(close.end) }
+        l.next += 1
+    }
+    l.keys = 0
+    part(mut l, .HeaderClose, .Bare, close.start, close.end)
+    line_end(mut l)?
+}
+
+/// Where the last token that means something before `from` ends. `lines` keeps line breaks and
+/// comments among those that do.
+priv fn last_end(l: Layout, from: u64, lines: bool) -> u64 {
+    let i = std.num.min(from, l.tokens.len())
+    while i > 0 {
+        i -= 1
+        let t = l.tokens[i]
+        let quiet = t.token == .Space || (!lines && t.token is .Comment | .Newline | .End)
+        if !quiet { return t.end }
+    }
+    0
+}
+
+/// A header's key. Answers whether each part of it is there.
+priv fn header_key(mut l: Layout) -> bool fails { Break } {
+    loop {
+        let t = take(mut l)
+        if t.token == .Space { continue }
+        if t.token == .Dot {
+            key_part(mut l, .Bare, t.start, t.start)?
+            continue
+        }
+        if !is_word(t.token) {
+            key_part(mut l, .Bare, t.start, t.start)?
+            l.next -= 1
+            return false
+        }
+        key_part(mut l, quote_of(t.token), t.start, t.end)?
+        return dotted_keys(mut l)?
+    }
+}
+
+/// The keys after the first of a dotted key.
+priv fn dotted_keys(mut l: Layout) -> bool fails { Break } {
+    skip_space(mut l)
+    while peek(l).token == .Dot {
+        l.next += 1
+        loop {
+            let t = take(mut l)
+            if t.token == .Space { continue }
+            if t.token == .Dot {
+                key_part(mut l, .Bare, t.start, t.start)?
+                continue
+            }
+            if !is_word(t.token) {
+                key_part(mut l, .Bare, t.start, t.start)?
+                l.next -= 1
+                return false
+            }
+            key_part(mut l, quote_of(t.token), t.start, t.end)?
+            skip_space(mut l)
+            break
+        }
+    }
+    true
+}
+
+/// The rest of `key = value` after the first key.
+priv fn expression(mut l: Layout) fails { Break } {
+    let _ = dotted_keys(mut l)?
+    skip_space(mut l)
+    let t = take(mut l)
+    if t.token != .Equals { fail break_at(t.start) }
+    assignment(mut l, t)?
+}
+
+priv fn assignment(mut l: Layout, equals: TomlSpan) fails { Break } {
+    assign_part(mut l, equals.start)
+    skip_space(mut l)
+    let t = take(mut l)
+    match t.token {
+        .Comment | .Comma | .Newline | .End | .Space => {
+            part(mut l, .Scalar, .Bare, t.start, t.start)
+            l.next -= 1
+        }
+        .Equals | .CloseTable | .CloseArray => fail break_at(t.start)
+        _ => value_part(mut l, t)?
+    }
+    line_end(mut l)?
+}
+
+/// A value from its first token, which starts one.
+priv fn value_part(mut l: Layout, t: TomlSpan) fails { Break } {
+    match t.token {
+        .OpenTable => inline_part(mut l, t)?
+        .OpenArray => array_part(mut l, t)?
+        .Dot | .Atom => {
+            // A date and its time may stand apart, so an atom after white space joins the value.
+            let end = t.end
+            loop {
+                let n = peek(l)
+                if n.token is .Dot | .Atom {
+                    end = n.end
+                    l.next += 1
+                } else if n.token == .Space && l.next + 1 < l.tokens.len() && l.tokens[l.next + 1].token == .Atom {
+                    end = l.tokens[l.next + 1].end
+                    l.next += 2
+                } else {
+                    break
+                }
+            }
+            part(mut l, .Scalar, .Bare, t.start, end)
+        }
+        _ => part(mut l, .Scalar, quote_of(t.token), t.start, t.end)
+    }
+}
+
+priv fn deepen(mut l: Layout, kind: TomlKind, t: TomlSpan) fails { Break } {
+    part(mut l, kind, .Bare, t.start, t.end)
+    l.depth += 1
+    if l.depth > TOML_DEPTH { fail break_at(t.start) }
+}
+
+priv fn array_part(mut l: Layout, open: TomlSpan) fails { Break } {
+    deepen(mut l, .ArrayOpen, open)?
+    let full = false
+    loop {
+        let t = take(mut l)
+        match t.token {
+            .Space => ()
+            .Newline => check_newline(l, t)?
+            .Comment => comment_line(mut l, t)?
+            .End => fail break_at(last_end(l, l.next, false))
+            .Comma => {
+                if !full { fail break_at(t.start) }
+                part(mut l, .Separator, .Bare, t.start, t.end)
+                full = false
+            }
+            .CloseArray => {
+                l.depth -= 1
+                part(mut l, .ArrayClose, .Bare, t.start, t.end)
+                return
+            }
+            .Equals | .CloseTable => fail break_at(t.start)
+            _ => {
+                if full { fail break_at(t.start) }
+                value_part(mut l, t)?
+                full = true
+            }
+        }
+    }
+}
+
+@derive(Copy, std.Eq)
+priv enum Inline { Key, Equals, Value, Comma }
+
+priv fn inline_part(mut l: Layout, open: TomlSpan) fails { Break } {
+    deepen(mut l, .InlineOpen, open)?
+    let needs: Inline = .Key
+    loop {
+        let t = take(mut l)
+        match t.token {
+            .Space => ()
+            .Newline => check_newline(l, t)?
+            .Comment => comment_line(mut l, t)?
+            .End => fail break_at(last_end(l, l.next, false))
+            .Comma => {
+                if needs != .Comma { fail break_at(t.start) }
+                part(mut l, .Separator, .Bare, t.start, t.end)
+                needs = .Key
+            }
+            .Equals => {
+                if needs is .Value | .Comma { fail break_at(t.start) }
+                if needs == .Key { key_part(mut l, .Bare, t.start, t.start)? }
+                assign_part(mut l, t.start)
+                needs = .Value
+            }
+            .CloseTable => {
+                if needs == .Equals { assign_part(mut l, t.start) }
+                if needs is .Equals | .Value { part(mut l, .Scalar, .Literal, t.start, t.start) }
+                l.depth -= 1
+                part(mut l, .InlineClose, .Bare, t.start, t.end)
+                return
+            }
+            .CloseArray => fail break_at(t.start)
+            _ => {
+                if needs == .Value {
+                    value_part(mut l, t)?
+                    needs = .Comma
+                } else if needs == .Key && !(t.token is .OpenTable | .OpenArray) {
+                    if t.token == .Dot {
+                        key_part(mut l, .Bare, t.start, t.start)?
+                        l.next -= 1
+                    } else {
+                        key_part(mut l, quote_of(t.token), t.start, t.end)?
+                    }
+                    let _ = dotted_keys(mut l)?
+                    needs = .Equals
+                } else {
+                    fail break_at(t.start)
+                }
+            }
+        }
+    }
+}
+
+// Contents
+
+/// How a table came to be, which decides what a later line may add to it.
+@derive(Copy)
+priv struct Origin {
+    /// Made by a longer path, and not by a header or a value of its own.
+    implicit: bool = false
+    dotted: bool = false
+    inline: bool = false
+    /// An array that `[[...]]` headers fill.
+    tables: bool = false
+}
+
+priv struct TomlKey { text: str, at: u64 }
+
+priv struct Header { path: Vec<TomlKey>, key: TomlKey, at: u64, many: bool }
+
+priv struct Tables {
+    bytes: Vec<u8>
+    parts: Vec<TomlPart>
+    next: u64 = 0
+    d: Document
+    /// One for each node of the document.
+    origins: Vec<Origin> = []
+    current: u64 = 0
+    header: Option<Header> = .None
+    /// Whether an integer needs more than 128 bits.
+    unread: bool = false
+}
+
+priv fn add_node(mut s: Tables, at: u64, move value: Value, origin: Origin) -> u64 {
+    s.origins.push(origin)
+    add(mut s.d, at, value)
+}
+
+priv fn new_table(mut s: Tables, at: u64, origin: Origin) -> u64 {
+    add_node(mut s, at, .Object { entries: [] }, origin)
+}
+
+priv fn take_part(mut s: Tables) -> TomlPart {
+    let end = s.bytes.len()
+    let found = if s.next < s.parts.len() { s.parts[s.next] } else { TomlPart { kind: .End, start: end, end } }
+    s.next += 1
+    found
+}
+
+priv fn build_toml(text: str, parts: Vec<TomlPart>) -> Document fails { Break } {
+    let s = Tables { bytes: std.bytes.of_str(text), parts: parts.clone(), d: Document { text: text.clone() } }
+    s.current = new_table(mut s, 0, Origin {})
+    loop {
+        let p = take_part(mut s)
+        match p.kind {
+            .End => break
+            .TableOpen | .TablesOpen => {
+                finish_table(mut s)?
+                start_table(mut s, p)?
+            }
+            .Key => {
+                let keys = read_keys(mut s, p)?
+                // The structure holds, so the assignment and its value come next.
+                let _ = take_part(mut s)
+                let v = take_part(mut s)
+                let node = toml_value(mut s, v)?
+                set_member(mut s, keys, node)?
+            }
+            _ => ()
+        }
+    }
+    finish_table(mut s)?
+    if s.unread { if first_unread(s.d) is .Some(at) { fail break_at(at) } }
+    move s.d
+}
+
+/// The keys of one dotted key, from its first part.
+priv fn read_keys(mut s: Tables, first: TomlPart) -> Vec<TomlKey> fails { Break } {
+    let out: Vec<TomlKey> = [TomlKey { text: toml_key_text(s.bytes, first)?, at: first.start }]
+    while s.next < s.parts.len() && s.parts[s.next].kind == .Key {
+        let p = take_part(mut s)
+        out.push(TomlKey { text: toml_key_text(s.bytes, p)?, at: p.start })
+    }
+    // The reference gives up on the whole file here and names no place.
+    if out.len() > TOML_DEPTH { fail Break { at: .None } }
+    out
+}
+
+/// The table a path leads to from `from`, made where it is missing.
+priv fn descend(mut s: Tables, from: u64, path: [TomlKey], dotted: bool, inline: bool) -> u64 fails { Break } {
+    let table = from
+    for key in path {
+        let .Some(found) = s.d.get(table, key.text) else {
+            let made = new_table(mut s, key.at, Origin { implicit: true, dotted, inline })
+            set_entry(mut s, table, key, made)
+            table = made
+            continue
+        }
+        let next = found
+        match s.d.nodes[found].value {
+            .Object { .. } => {
+                let o = s.origins[found]
+                if (o.inline && !inline) || (dotted && !o.implicit) { fail break_at(key.at) }
+                if dotted { s.origins[found].dotted = true }
+            }
+            .Array { items, .. } => {
+                if inline || !s.origins[found].tables || items.len() == 0 { fail break_at(key.at) }
+                next = items[items.len() - 1].node
+            }
+            _ => fail break_at(key.at)
+        }
+        table = next
+    }
+    table
+}
+
+priv fn set_entry(mut s: Tables, table: u64, key: TomlKey, node: u64) {
+    let entries = take_entries(mut s, table)
+    entries.push(Entry { key: key.text.clone(), at: key.at, node })
+    s.d.nodes[table].value = .Object { entries }
+}
+
+/// Sets one assignment of the current table.
+priv fn set_member(mut s: Tables, keys: Vec<TomlKey>, node: u64) fails { Break } {
+    let last = keys.len() - 1
+    let from = s.current
+    let table = descend(mut s, from, keys.view_of()[0..last], last > 0, false)?
+    if (last > 0 && !s.origins[table].implicit) || s.d.get(table, keys[last].text).is_some() { fail break_at(keys[last].at) }
+    set_entry(mut s, table, keys[last], node)
+}
+
+/// Opens the table a header names. A table that only longer paths made so far is taken out and put
+/// back last when it is complete, as the reference orders it.
+priv fn start_table(mut s: Tables, open: TomlPart) fails { Break } {
+    let first = take_part(mut s)
+    let path = read_keys(mut s, first)?
+    let _ = take_part(mut s)
+    let key = path.pop() ?? TomlKey { text: "", at: open.start }
+    let many = open.kind == .TablesOpen
+    let table: Option<u64> = .None
+    if !many {
+        let root = s.d.root
+        let parent = descend(mut s, root, path, false, false)?
+        if s.d.get(parent, key.text) is .Some(old) {
+            let o = s.origins[old]
+            if !(s.d.nodes[old].value is .Object { .. }) || !o.implicit || o.dotted { fail break_at(key.at) }
+            drop_entry(mut s, parent, key.text)
+            s.d.nodes[old].at = open.start
+            table = .Some(old)
+        }
+    }
+    s.current = table ?? new_table(mut s, open.start, Origin {})
+    let current = s.current
+    s.origins[current] = Origin {}
+    s.header = .Some(Header { path, key, at: open.start, many })
+}
+
+priv fn drop_entry(mut s: Tables, table: u64, key: str) {
+    let entries = take_entries(mut s, table)
+    entries.retain { e => e.key != key }
+    s.d.nodes[table].value = .Object { entries }
+}
+
+/// Takes a table's entries out, for the caller to change and put back.
+priv fn take_entries(mut s: Tables, table: u64) -> Vec<Entry> {
+    match move std.mem.replace(mut s.d.nodes[table].value, .Null) {
+        .Object { entries } => entries
+        _ => []
+    }
+}
+
+/// Puts the current table where its header says, or at the top when it has none.
+priv fn finish_table(mut s: Tables) fails { Break } {
+    let current = s.current
+    let .Some(h) = std.mem.replace(mut s.header, .None) else {
+        s.d.root = current
+        return
+    }
+    let root = s.d.root
+    let parent = descend(mut s, root, h.path, false, false)?
+    if !h.many {
+        set_entry(mut s, parent, h.key, current)
+        return
+    }
+    let list = s.d.get(parent, h.key.text) ?? {
+        let made = add_node(mut s, h.at, array_of([]), Origin { tables: true })
+        set_entry(mut s, parent, h.key, made)
+        made
+    }
+    if !s.origins[list].tables { fail break_at(h.key.at) }
+    let items: Vec<Item> = match move std.mem.replace(mut s.d.nodes[list].value, .Null) {
+        .Array { items, .. } => items
+        _ => []
+    }
+    push_item(mut items, h.at, current)
+    s.d.nodes[list].value = array_of(items)
+}
+
+/// A value from its first part. Its recursion ends at [[TOML_DEPTH]].
+priv fn toml_value(mut s: Tables, p: TomlPart) -> u64 fails { Break } {
+    match p.kind {
+        .ArrayOpen => {
+            let items: Vec<Item> = []
+            loop {
+                let n = take_part(mut s)
+                if n.kind is .ArrayClose | .End { break }
+                if n.kind == .Separator { continue }
+                let node = toml_value(mut s, n)?
+                push_item(mut items, n.start, node)
+            }
+            add_node(mut s, p.start, array_of(items), Origin {})
+        }
+        .InlineOpen => {
+            let table = new_table(mut s, p.start, Origin { inline: true })
+            loop {
+                let n = take_part(mut s)
+                if n.kind is .InlineClose | .End { break }
+                if n.kind == .Separator { continue }
+                let keys = read_keys(mut s, n)?
+                let _ = take_part(mut s)
+                let v = take_part(mut s)
+                let node = toml_value(mut s, v)?
+                let last = keys.len() - 1
+                let parent = descend(mut s, table, keys.view_of()[0..last], true, true)?
+                if s.d.get(parent, keys[last].text).is_some() { fail break_at(keys[last].at) }
+                set_entry(mut s, parent, keys[last], node)
+            }
+            table
+        }
+        _ => {
+            let value: Value = if p.quote == .Bare {
+                toml_bare(s.d.text, p)?
+            } else {
+                .Text { text: toml_string(s.bytes, p)? }
+            }
+            if value is .Integer { digits } && digits.is_empty() { s.unread = true }
+            add_node(mut s, p.start, value, Origin {})
+        }
+    }
+}
+
+/// Where the first integer that could not be read stands, in the document's order.
+priv fn first_unread(d: Document) -> Option<u64> {
+    let open: Vec<u64> = [d.root]
+    while (try open.pop()) is .Ok(node) {
+        match d.nodes[node].value {
+            .Integer { digits } => if digits.is_empty() { return .Some(d.nodes[node].at) }
+            .Array { items, .. } => for i in 0..items.len() { open.push(items[items.len() - 1 - i].node) }
+            .Object { entries } => for i in 0..entries.len() { open.push(entries[entries.len() - 1 - i].node) }
+            _ => ()
+        }
+    }
+    .None
+}

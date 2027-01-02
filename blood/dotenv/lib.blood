@@ -1,0 +1,219 @@
+/// Imports the variables the process has not set from the dotenv files in its working directory.
+///
+/// Up to four files are read, the most specific first: `.env.<mode>.local`, `.env.local`,
+/// `.env.<mode>` and `.env`. The mode is `NODE_ENV` in the environment given, and under `test` the
+/// file `.env.local` is skipped. A variable the environment holds, an empty one included, beats
+/// every file.
+namespace loom.dotenv
+
+/// Which names a run imports. A malformed line of any other name is silent.
+pub enum Names { All, Only { listed: Vec<str> }, Except { listed: Vec<str> } }
+
+/// Whether a name is a letter or an underscore, then letters, digits or underscores.
+priv fn is_variable_name(name: str) -> bool {
+    let bytes: [u8] = name
+    bytes.len > 0 && !is_digit(bytes[0]) && name_end(bytes, 0) == bytes.len
+}
+
+/// The sentence for a listed name no assignment could ever match.
+pub fn Names.fault(n: Names) -> Option<str> {
+    match n {
+        .All => .None
+        .Only { listed } => name_fault("only", listed)
+        .Except { listed } => name_fault("except", listed)
+    }
+}
+
+priv fn name_fault(setting: str, listed: [str]) -> Option<str> {
+    for name in listed {
+        if !is_variable_name(name) {
+            return .Some("Plugin \"@loomcli/plugins/dotenv\" setting \"$setting\" lists a name that is not an environment variable name.")
+        }
+    }
+    .None
+}
+
+/// Why an assignment of a file is not imported.
+@derive(std.Eq, std.Show)
+pub enum Skip {
+    Except
+    NotOnly
+    /// The environment holds the name.
+    Set
+    /// A more specific file gave it.
+    Specific { file: str }
+}
+
+priv fn Names.exclusion(n: Names, name: str) -> Option<Skip> {
+    match n {
+        .Only { listed } => if listed.contains(name) { .None } else { .Some(.NotOnly) }
+        .Except { listed } => if listed.contains(name) { .Some(.Except) } else { .None }
+        .All => .None
+    }
+}
+
+@derive(std.Eq)
+pub struct Variable { pub name: str, pub value: str }
+
+/// What the read did, for the lines `-v` and `-vv` show. None of it holds a value.
+@derive(std.Eq, std.Show)
+pub enum Note {
+    /// Shown at `-v`.
+    Imported { count: u64, file: str }
+    /// Shown at `-vv`.
+    Skipped { name: str, file: str, why: Skip }
+}
+
+pub struct Imported {
+    /// The variables to add, by name.
+    pub additions: Vec<Variable> = []
+    /// Whole sentences, in the order the files were read.
+    pub warnings: Vec<str> = []
+    pub notes: Vec<Note> = []
+}
+
+/// A value to import refers to a variable whose own value is not text, which fails the run. The
+/// warnings found before it still print.
+pub struct Refused { pub message: str, pub warnings: Vec<str> }
+
+/// A value as far as it is known, and the variable outside UTF-8 it refers to, with the file whose
+/// line does.
+priv struct Known { text: str, outside: Option<Outside> = .None, file: str = "" }
+
+priv struct Outside { variable: str, file: str }
+
+priv struct Found { name: str, known: Known }
+
+/// Reads the dotenv files of `cwd` against the current environment.
+pub fn load(names: Names, cwd: std.path.OsPath, env: Vec<std.sys.EnvEntryBytes>) -> Imported needs { std.sys.Fs } fails { Refused } {
+    let held: Map<str, Known> = Map.new()
+    for e in env {
+        let name = std.text.from_utf8_lossy(e.key)
+        if held.contains(name) { continue }
+        let text = std.text.from_utf8_lossy(e.value)
+        let outside: Option<Outside> = if (try std.text.from_utf8_slice(e.value)).is_ok() {
+            .None
+        } else {
+            .Some(Outside { variable: name.clone(), file: "" })
+        }
+        let _ = held.insert(name, Known { text, outside })
+    }
+    let mode = if held.get_view("NODE_ENV") is .Some(k) { k.text.clone() } else { "" }
+    let given: Map<str, Known> = Map.new()
+    let out = Imported {}
+    for file in dotenv_files(mode) {
+        let text = match read_file(cwd.join_str(file)) {
+            .Text { text } => text.clone()
+            .Absent => continue
+            .Unreadable => {
+                out.warnings.push("Skipped ${loom.escape_controls(file)}: the file could not be read. Make it readable, or remove it.")
+                continue
+            }
+        }
+        let parsed = parse(text)
+        for m in parsed.malformed {
+            if names.exclusion(m.name).is_none() {
+                out.warnings.push("Skipped ${m.name} on line ${m.line} of ${loom.escape_controls(file)}: the line is not a valid assignment. Correct the line, or remove it.")
+            }
+        }
+        let count: u64 = 0
+        let skipped: Vec<Note> = []
+        for f in expand_file(parsed.assignments, file, held, given) {
+            let why = names.exclusion(f.name)
+            if why.is_none() && held.contains(f.name) { why = .Some(.Set) }
+            if why.is_none() && given.get_view(f.name) is .Some(k) { why = .Some(.Specific { file: k.file.clone() }) }
+            if why is .Some(w) {
+                skipped.push(.Skipped { name: f.name.clone(), file: file.clone(), why: w.clone() })
+            } else if f.known.outside is .Some(o) {
+                fail Refused { message: not_text(o), warnings: out.warnings.clone() }
+            } else {
+                count += 1
+                out.additions.push(Variable { name: f.name.clone(), value: f.known.text.clone() })
+            }
+            // A reference reads names of earlier files even when the lists leave them out.
+            if !given.contains(f.name) { let _ = given.insert(f.name.clone(), f.known.clone()) }
+        }
+        if count > 0 { out.notes.push(.Imported { count, file: file.clone() }) }
+        out.notes.append_move(skipped)
+    }
+    out.additions.sort_by_key { v => v.name.clone() }
+    out
+}
+
+/// The files of a mode, the most specific first. One named twice keeps its more specific place.
+priv fn dotenv_files(mode: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !mode.is_empty() { out.push(".env.$mode.local") }
+    if mode != "test" { out.push(".env.local") }
+    if !mode.is_empty() && mode != "local" { out.push(".env.$mode") }
+    out.push(".env")
+    out
+}
+
+priv enum FileText { Text { text: str }, Absent, Unreadable }
+
+/// A missing file and a folder in its place are both absent. Bytes outside UTF-8 are replaced.
+priv fn read_file(path: std.path.OsPath) -> FileText needs { std.sys.Fs } {
+    let bytes = std.bytes.Bytes.new()
+    match (try std.sys.Fs.read_into_os(path, mut bytes)) {
+        .Ok(_) => .Text { text: std.text.from_utf8_lossy(bytes) }
+        .Err(e) => {
+            if e.kind is .NotFound | .NotDir | .IsDir { return .Absent }
+            let stat = try std.sys.Fs.stat_follow_os(path)
+            if stat is .Ok(s) && s.kind is .Dir { .Absent } else { .Unreadable }
+        }
+    }
+}
+
+/// One file's variables with their references read, each at its first place with its last value. A
+/// reference reads the environment, then the more specific files, then the lines above it.
+priv fn expand_file(assignments: Vec<Assignment>, file: str, held: Map<str, Known>, given: Map<str, Known>) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let places: Map<str, u64> = Map.new()
+    for a in assignments {
+        let outside: Option<Outside> = .None
+        let text = expand(a.value, a.quote) { name =>
+            let found: Option<Known> = held.lookup(name)
+            if found.is_some() {
+                if found is .Some(k) && k.outside is .Some(o) {
+                    outside = .Some(Outside { variable: o.variable.clone(), file: file.clone() })
+                }
+            } else {
+                found = given.lookup(name)
+                if found.is_none() && places.lookup(name) is .Some(i) { found = .Some(out[i].known.clone()) }
+                if found is .Some(k) && k.outside is .Some(o) { outside = .Some(o.clone()) }
+            }
+            if found is .Some(k) { .Some(k.text.clone()) } else { .None }
+        }
+        let known = Known { text, outside, file: file.clone() }
+        if places.lookup(a.name) is .Some(i) {
+            out[i].known = known
+        } else {
+            let _ = places.insert(a.name.clone(), out.len())
+            out.push(Found { name: a.name.clone(), known })
+        }
+    }
+    out
+}
+
+priv fn not_text(o: Outside) -> str {
+    let variable = loom.escape_controls(o.variable)
+    let file = loom.escape_controls(o.file)
+    "The value of $variable is not UTF-8, so $file cannot refer to it. Set $variable to a UTF-8 value, or remove the reference from $file."
+}
+
+/// The line `-v` or `-vv` shows.
+pub fn Note.text(n: Note) -> str {
+    match n {
+        .Imported { count, file } => "Imported $count ${if count == 1 { "variable" } else { "variables" }} from ${loom.escape_controls(file)}."
+        .Skipped { name, file, why } => {
+            let reason = match why {
+                .Except => "on the except list"
+                .NotOnly => "not on the only list"
+                .Set => "already set"
+                .Specific { file: from } => "already set from ${loom.escape_controls(from)}"
+            }
+            "Skipped $name from ${loom.escape_controls(file)}: $reason."
+        }
+    }
+}
