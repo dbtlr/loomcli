@@ -25,7 +25,7 @@ Never work around the language to copy a TypeScript or Rust shape. Find the Bloo
 - **The bytes are the product.** Operator output matches `../conformance/expected/` exactly. The Rust port under `../rust/crates/` is the closest source to read, and its sentences are the reference's.
 - **Operator-reachable code fails, it never traps.** Guard indexing, slicing and arithmetic on anything an operator supplies. A word may not be UTF-8.
 - **A message never repeats an input value**, which may be a secret, and escapes every name it does repeat.
-- **One package per host need.** A package's `caps` names only what it uses. Never add `allow_ffi`.
+- **Packages hold no host access.** Every package here is `caps: []`, and `test_caps` names what its tests replace. A layer or function names the `std.sys.*` service it uses in `needs`, and the application's `main` supplies it. Never add `allow_ffi`.
 - **Use `std` and Blood's packages first.** Write our own only where theirs cannot match the expected bytes, and say why in a comment.
 - **Comments and docs are plain.** `///` states the contract. A `//` comment explains a constraint the code cannot show.
 
@@ -34,6 +34,7 @@ Never work around the language to copy a TypeScript or Rust shape. Find the Bloo
 ```sh
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=/path/to/clang   # Clang 16 or newer
 blood check && blood lint && blood test                        # from blood/
+./scripts/conformance.sh --only group-options                  # judge the applications, or one group
 ```
 
 Put tests in a sibling `*_tests.blood`. Test behavior through public functions: the main path, the likely failures, and exact bytes for output.

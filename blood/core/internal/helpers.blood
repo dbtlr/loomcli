@@ -1,0 +1,141 @@
+/// What `@derive(loom.Command)` calls. Generated code expands in the author's package, so these are
+/// `pub`, and they are not API.
+namespace loom.internal
+
+/// One input's facts, as the derive read them from a field.
+pub struct Facts { pub name: str, pub doc: str, pub attrs: loom.CommandAttrs }
+
+priv fn option(f: Facts, kind: loom.OptionKind) -> loom.OptionNode {
+    let a = f.attrs
+    loom.OptionNode {
+        name: f.name.clone(), kind, description: f.doc.clone(), declared: f.name.clone()
+        short: a.short.clone(), aliases: split(a.alias), visible_aliases: split(a.visible_alias)
+        env: split(a.env), hidden: a.hidden, deprecated: a.deprecated.clone()
+        default: if a.default.is_empty() { .None } else { .Some(.Str(a.default.clone())) }
+    }
+}
+
+priv fn split(words: str) -> Vec<str> { [w.clone() for w in words.split(" ") if !w.is_empty()] }
+
+pub fn flag(mut c: loom.CommandNode, f: Facts) {
+    c.options.push(option(f, .Boolean { polarity: .Positive }))
+}
+
+priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need, several: bool) {
+    let schema = loom.Value.schema<T>()
+    if f.attrs.positional {
+        c.arguments.push(loom.ArgumentNode {
+            name: f.name.clone(), description: f.doc.clone(), need, variadic: several, schema
+            default: if f.attrs.default.is_empty() { .None } else { .Some(.Str(f.attrs.default.clone())) }
+        })
+    } else {
+        c.options.push(loom.OptionNode { need, multiple: several, schema, ..option(f, .Text { words: 1 }) })
+    }
+}
+
+/// A field that always holds a value. One with a default is optional to an operator.
+pub fn required<T: loom.Value>(mut c: loom.CommandNode, f: Facts) {
+    input<T>(mut c, f, if f.attrs.default.is_empty() { .Required } else { .Optional }, false)
+}
+pub fn optional<T: loom.Value>(mut c: loom.CommandNode, f: Facts) { input<T>(mut c, f, .Optional, false) }
+pub fn many<T: loom.Value>(mut c: loom.CommandNode, f: Facts) { input<T>(mut c, f, .Optional, true) }
+
+/// A Command under construction, before its own type adds to it.
+pub fn child(f: Facts) -> loom.CommandNode {
+    let a = f.attrs
+    loom.CommandNode {
+        name: f.name.clone(), description: f.doc.clone(), hidden: a.hidden, deprecated: a.deprecated.clone()
+        aliases: split(a.alias), visible_aliases: split(a.visible_alias)
+    }
+}
+
+pub fn runs(mut c: loom.CommandNode) { c.action = true }
+pub fn adopt(mut c: loom.CommandNode, move below: loom.CommandNode) { c.children.push(move below) }
+
+/// Whether the word at `depth` of the routed path is `name`. An empty `name` asks whether the path
+/// ends there.
+pub fn routes(inv: loom.Invocation, depth: u64, name: str) -> bool {
+    if depth >= inv.path.len() { name.is_empty() } else { inv.path[depth] == name }
+}
+
+pub fn next(depth: u64) -> u64 { depth + 1 }
+
+/// Reached only when a graph was built from another type than the one that reads it.
+pub fn lost() -> loom.Issues { loom.Issues.one("This command line belongs to another application.") }
+
+priv fn held(inv: loom.Invocation, name: str) -> Option<u64> {
+    for i in 0..inv.parsed.options.len() {
+        if inv.parsed.options[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The words supplied for an input, or its default when there are none.
+priv fn words_of(inv: loom.Invocation, f: Facts) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    if f.attrs.positional {
+        for a in inv.parsed.arguments { if a.name == f.name { out = a.words.clone() } }
+    } else if held(inv, f.name) is .Some(i) {
+        for v in inv.parsed.options[i].values {
+            match v { .Word { bytes } => out.push(bytes.clone()), .Words { all } => { for w in all { out.push(w.clone()) } }, _ => () }
+        }
+    }
+    if out.len() == 0 && !f.attrs.default.is_empty() { out.push(std.bytes.of_str(f.attrs.default)) }
+    out
+}
+
+/// How a sentence names an input: an option by the spelling that was typed.
+priv fn called(inv: loom.Invocation, f: Facts) -> str {
+    if f.attrs.positional { return "Argument ${loom.quoted(f.name)}" }
+    if held(inv, f.name) is .Some(i) { return "Option ${loom.quoted(inv.parsed.options[i].spelling)}" }
+    "Option ${loom.quoted("--${f.name}")}"
+}
+
+priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], mut issues: loom.Issues) -> Option<T> {
+    let text = std.text.from_utf8_slice(word) catch {
+        std.Malformed { .. } => { issues.all.push(loom.Issue { message: "${called(inv, f)}: Supply valid UTF-8 text." }); return .None }
+    }
+    match move (try loom.Value.read<T>(text)) {
+        .Ok(v) => .Some(move v)
+        .Err(found) => {
+            for i in found.all { issues.all.push(loom.Issue { message: "${called(inv, f)}: ${i.message}" }) }
+            .None
+        }
+    }
+}
+
+pub fn read_flag(inv: loom.Invocation, f: Facts) -> bool {
+    let .Some(i) = held(inv, f.name) else { return false }
+    for v in inv.parsed.options[i].values { if v is .Flag { value } { return value } }
+    false
+}
+
+pub fn read_required<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
+    let words = words_of(inv, f)
+    if words.len() > 0 { return one<T>(inv, f, words[0], mut issues) }
+    let who = if f.attrs.positional { "Argument ${loom.quoted(f.name)}" } else { "Option ${loom.quoted("--${f.name}")}" }
+    issues.all.push(loom.Issue { message: "$who is required. Supply a value." })
+    .None
+}
+
+pub fn read_optional<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
+    let words = words_of(inv, f)
+    if words.len() > 0 { one<T>(inv, f, words[0], mut issues) } else { .None }
+}
+
+pub fn read_many<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<T> {
+    let out: Vec<T> = []
+    for w in words_of(inv, f) {
+        match move one<T>(inv, f, w, mut issues) { .Some(v) => out.push(move v), .None => () }
+    }
+    out
+}
+
+/// Ends a reading that raised an issue, so nothing is built from a value that did not read.
+pub fn settle(issues: loom.Issues) -> () fails { loom.Issues } {
+    if issues.all.len() > 0 { fail loom.Issues { all: issues.all.clone() } }
+}
+
+pub fn take<T>(move value: Option<T>) -> T fails { loom.Issues } {
+    match move value { .Some(v) => move v, .None => fail lost() }
+}

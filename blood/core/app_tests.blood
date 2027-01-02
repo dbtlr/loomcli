@@ -1,0 +1,152 @@
+namespace loom.app_tests
+
+/// Keep notes.
+@derive(loom.Command)
+enum Notes {
+    /// Print one note.
+    Show(ShowArgs)
+    /// Work with tags.
+    Tag(TagArgs)
+    /// Work with vaults.
+    Vault(VaultArgs)
+    @loom.Command(hidden: true) DryRun
+}
+
+@derive(loom.Command)
+struct ShowArgs {
+    /// The note to print.
+    @loom.Command(positional: true) name: str
+    /// How many lines to print.
+    @loom.Command(short: "n", default: "10") limit: str
+    /// Notes to leave out.
+    skip: Vec<str>
+    /// Print it loudly.
+    @loom.Command(short: "l") loud: bool
+}
+
+@derive(loom.Command)
+enum TagArgs {
+    /// List the tags.
+    @loom.Command(root: true) All(AllArgs)
+    @loom.Command(alias: "a") Add
+}
+
+@derive(loom.Command)
+struct AllArgs { from: Option<str> }
+
+@derive(loom.Command)
+struct VaultArgs { @loom.Command(hidden: true) vault: Option<str>, command: VaultCommand }
+
+@derive(loom.Command)
+enum VaultCommand { Status(StatusArgs) }
+
+@derive(loom.Command)
+struct StatusArgs { vault: str }
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "notes"
+        loom.Command.declare<Notes>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<Notes>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<Notes>(inv)? {
+            .Show(args) => show(args)?
+            .Tag(.All(args)) => loom.print("tags ${args.from ?? "everywhere"}")?
+            .Tag(.Add) => loom.print("added")?
+            .Vault(args) => match args.command { .Status(s) => loom.print("vault ${s.vault}")? }
+            .DryRun => loom.print("dry")?
+        }
+        .Done
+    }
+}
+
+fn show(args: ShowArgs) -> () needs { loom.Out } fails { loom.Failure } {
+    if args.name == "gone" { fail loom.Failure.new("no-such-note", "No note has that name. Run notes tag to list them.") }
+    loom.print("${args.name} ${args.limit} ${args.skip.len()} ${args.loud}")?
+}
+
+/// A plugin that answers ahead of a fault, and one that only adds a hint.
+layer Version: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(loom.OptionNode { name: "version", kind: .Boolean { polarity: .Positive }, control: true })
+    }
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        if inv.parsed.options.any({ o => o.name == "version" }) {
+            loom.print("${inv.graph.name} 1")?
+            return .Some(.Answered { exit: 0 })
+        }
+        loom.App.answer(inv)?
+    }
+    ..
+}
+
+layer Hint: loom.App needs { loom.App } {
+    fn hints(f: loom.Failure, inv: loom.Invocation) -> Vec<str> {
+        let out = loom.App.hints(f, inv)
+        out.push("See notes --version.")
+        out
+    }
+    ..
+}
+
+struct Ran { exit: u8, out: str, err: str }
+
+layer World = { std.sys.Stdio.Capture, loom.Out.Live, Live, Version, Hint }
+
+fn run(line: str) -> Ran needs { loom.App, loom.Out, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let words: Vec<Vec<u8>> = [std.bytes.of_str(w) for w in line.split(" ") if !w.is_empty()]
+    let exit = loom.run(words)
+    Ran { exit, out: std.sys.Stdio.Capture.stdout_text() ?? "", err: std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+test "typed inputs reach their action" {
+    provide { World } {
+        assert run("show a --skip x --skip y -n 3 -l").out == "a 3 2 true\n"
+        assert run("show a").out == "a 10 0 false\n"
+        assert run("dry-run").out == "dry\n"
+    }
+}
+
+test "a Command runs on its own and holds others" {
+    provide { World } {
+        assert run("tag").out == "tags everywhere\n"
+        assert run("tag --from x").out == "tags x\n"
+        assert run("tag a").out == "added\n"
+    }
+}
+
+test "a group carries its option to the Command that takes it" {
+    provide { World } {
+        assert run("vault --vault v status").out == "vault v\n"
+        let bare = run("vault")
+        assert bare.exit == 2
+        assert bare.err == "notes: Command \"vault\" requires a subcommand. Use one of: status.\nSee notes --version.\n"
+    }
+}
+
+test "a missing input is reported before the action runs" {
+    provide { World } {
+        let r = run("show")
+        assert r.exit == 2 && r.out == ""
+        assert r.err.starts_with("notes: Argument \"name\" is required.")
+    }
+}
+
+test "a plugin answers ahead of a fault" {
+    provide { World } {
+        let r = run("nope --version")
+        assert r.exit == 0 && r.out == "notes 1\n" && r.err == ""
+    }
+}
+
+test "an action's failure keeps its own sentence and code" {
+    provide { World } {
+        let r = run("show gone")
+        assert r.exit == 1
+        assert r.err == "No note has that name. Run notes tag to list them.\nSee notes --version.\n"
+    }
+}

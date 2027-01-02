@@ -2,5 +2,6 @@
 Package {
     name: "loom"
     version: "0.1.0"
-    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty]
+    caps: []
+    test_caps: [.Stdio]
 }

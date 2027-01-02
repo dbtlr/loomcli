@@ -1,0 +1,138 @@
+/// The one contract an application and every plugin implement, and the run that drives it.
+///
+/// An application is the innermost layer of [[App]]. A plugin is a layer that needs `App`, changes
+/// what it cares about, and forwards the rest with `..`. Layers listed later wrap earlier ones.
+namespace loom
+
+/// Where a run stands: what was typed, where it routed, and the graph it was read against.
+pub struct Invocation {
+    pub graph: Graph
+    /// The routed Command, from the root. It is what routing reached when a word named nothing.
+    pub path: Vec<str>
+    pub parsed: Parsed
+}
+
+@derive(Copy)
+pub enum Outcome {
+    Done
+    /// A plugin answered in place of the action and states the exit code.
+    Answered { exit: u8 }
+}
+
+/// Why a run ended early. Core's own faults carry their [[Fault]]; an author's carries a code.
+pub struct Failure {
+    pub code: str
+    pub message: str
+    pub exit: u8 = 1
+    /// Whether the application's name opens each line, as it does for what an operator typed.
+    pub usage: bool = false
+    pub fault: Option<Fault> = .None
+}
+
+/// A failure an action raises. `message` is a whole sentence that says what to do next.
+pub fn Failure.new(move code: str, move message: str) -> Failure { Failure { code, message } }
+
+pub fn Failure.usage(move f: Fault) -> Failure {
+    Failure { code: f.code(), message: f.message(), exit: 2, usage: true, fault: .Some(f) }
+}
+
+pub fn Fault.code(f: Fault) -> str {
+    match f {
+        .UnknownCommand { .. } => "unknown-command"
+        .MissingSubcommand { .. } => "non-callable-command"
+        .UnknownOption { .. } => "unknown-option"
+        .Misplaced { .. } | .NotTaken { .. } => "misplaced-option"
+        .MissingValue { .. } | .MissingGroup { .. } => "missing-value"
+        .UnexpectedValue { .. } => "unexpected-value"
+        .Repeated { .. } => "repeated-option"
+        .ExtraArguments { .. } => "unexpected-argument"
+        .NotText => "input"
+    }
+}
+
+pub service App {
+    /// Adds what this layer contributes to the graph. A plugin calls the layers inside it first.
+    fn declare(mut g: Graph) -> ()
+    /// Reports every input that does not read, before any plugin or action runs.
+    fn check(inv: Invocation, mut issues: Vec<Issue>) -> () { () }
+    /// Runs the routed Command, or answers in its place. Core calls it only when nothing is wrong.
+    fn dispatch(inv: Invocation) -> Outcome fails { Failure }
+    /// Answers before dispatch even when the command line has a fault, as help does.
+    fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
+    /// A better sentence for a failure, in place of its own.
+    fn explain(f: Failure, inv: Invocation) -> Option<str> { .None }
+    /// Lines to print under a failure.
+    fn hints(f: Failure, inv: Invocation) -> Vec<str> { [] }
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Stream { Out, Err }
+
+/// Where a run writes. An action's result goes to `.Out`; everything said about it goes to `.Err`.
+pub service Out default Out.Live { fn write(to: Stream, text: str) -> () fails { Failure } }
+
+pub layer Out.Live: Out needs { std.sys.Stdio } {
+    fn write(to: Stream, text: str) -> () fails { Failure } {
+        if text.is_empty() { return }
+        match to {
+            .Out => std.sys.Stdio.write_out_no_sigpipe(text) catch { std.sys.IoError { .. } => fail closed() }
+            .Err => std.sys.Stdio.write_err_bytes_no_sigpipe(text) catch { std.sys.IoError { .. } => fail closed() }
+        }
+    }
+}
+
+priv fn closed() -> Failure { Failure { code: "closed-pipe", message: "", exit: 141 } }
+
+/// Writes one line of a Command's output.
+pub fn print(text: str) -> () needs { Out } fails { Failure } { Out.write(.Out, "$text\n")? }
+
+/// Builds the graph every layer contributes to.
+pub fn graph() -> Graph needs { App } {
+    let g = Graph { name: "", root: CommandNode { name: "" } }
+    App.declare(mut g)
+    g
+}
+
+/// Runs one command line and answers its exit code.
+pub fn run(words: [Vec<u8>]) -> u8 needs { App, Out } {
+    let g = graph()
+    let grammar = Grammar.of(g)
+    let parsed = parse(grammar, words)
+    let path = grammar.commands[parsed.command].path.clone()
+    let inv = Invocation { graph: g, path, parsed }
+    match move (try execute(grammar, inv)) {
+        .Ok(.Done) => 0
+        .Ok(.Answered { exit }) => exit
+        .Err(f) => report(inv, f)
+    }
+}
+
+priv fn execute(grammar: Grammar, inv: Invocation) -> Outcome needs { App } fails { Failure } {
+    if App.answer(inv)? is .Some(out) { return out.clone() }
+    if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
+    let c = grammar.commands[inv.parsed.command]
+    if !c.action {
+        fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command) })
+    }
+    let issues: Vec<Issue> = []
+    App.check(inv, mut issues)
+    if issues.len() > 0 {
+        let lines = std.text.join([i.message.clone() for i in issues], "\n")
+        fail Failure { code: "input", message: lines, exit: 2, usage: true }
+    }
+    App.dispatch(inv)?
+}
+
+/// Writes a failure the way an operator reads it. Nothing more can be said once stderr is gone.
+priv fn report(inv: Invocation, f: Failure) -> u8 needs { App, Out } {
+    let message = App.explain(f, inv) ?? f.message.clone()
+    let text = ""
+    for line in message.lines() {
+        if f.usage { text.push("${escape_controls(inv.graph.name)}: ") }
+        text.push(line)
+        text.push("\n")
+    }
+    for hint in App.hints(f, inv) { text.push("$hint\n") }
+    Out.write(.Err, text) catch { Failure { .. } => return f.exit }
+    f.exit
+}

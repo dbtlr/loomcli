@@ -1,0 +1,7 @@
+/// `loom.suggestions`: offers nearby names inside a failure's sentence.
+Package {
+    name: "loom.suggestions"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "loom", caps: [] }]
+}

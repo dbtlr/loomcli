@@ -1,0 +1,8 @@
+Package {
+    name: "group_options"
+    entry: "group_options.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.suggestions", caps: [] }
+    ]
+}

@@ -1,0 +1,15 @@
+namespace loom.suggestions
+
+test "near names are offered nearest first" {
+    assert nearest("--valut", [["--vault"], ["--root"]], true) == ["--vault"]
+    assert nearest("lst", [["list"], ["last"], ["status"]], false) == ["list", "last"]
+    assert nearest("x", [["y"]], false) == []
+}
+
+test "a Boolean offers only the spelling that is nearest" {
+    assert nearest("--no-colr", [["--color", "--no-color"]], true) == ["--no-color"]
+}
+
+test "case and composition do not count as edits" {
+    assert nearest("CAFE\u{301}", [["caf\u{e9}"]], false) == ["caf\u{e9}"]
+}

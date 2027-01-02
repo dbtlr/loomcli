@@ -1,0 +1,123 @@
+/// Offers the declared names nearest to a word nobody declared.
+namespace loom.suggestions
+
+/// Install it beside any other plugin: it changes a sentence and adds nothing to the graph.
+pub layer Plugin: loom.App needs { loom.App } {
+    fn explain(f: loom.Failure, inv: loom.Invocation) -> Option<str> {
+        if suggest(f, inv) is .Some(text) { return .Some(text.clone()) }
+        loom.App.explain(f, inv)
+    }
+    ..
+}
+
+/// A typed word shorter than this matches nothing, and at most this many names print.
+priv const SHORTEST: u64 = 2
+priv const MOST: u64 = 3
+
+priv fn suggest(f: loom.Failure, inv: loom.Invocation) -> Option<str> {
+    let .Some(fault) = f.fault else { return .None }
+    let .Some(command) = inv.graph.at(inv.path) else { return .None }
+    match fault {
+        .UnknownCommand { word, .. } => {
+            let names: Vec<Vec<str>> = [[c.name.clone()] for c in command.children if !c.hidden && c.deprecated.is_empty()]
+            sentence("command", word, nearest(word, names, false))
+        }
+        .UnknownOption { spelling, .. } => {
+            let names: Vec<Vec<str>> = []
+            for o in inv.graph.globals { push_spellings(mut names, o) }
+            for o in command.options { push_spellings(mut names, o) }
+            sentence("option", spelling, nearest(spelling, names, true))
+        }
+        _ => .None
+    }
+}
+
+/// The long spelling, and a two-way Boolean's negative one after it.
+priv fn push_spellings(mut out: Vec<Vec<str>>, o: loom.OptionNode) {
+    if !o.cli || o.hidden || !o.deprecated.is_empty() || o.short_only { return }
+    let own: Vec<str> = ["--${o.name}"]
+    match o.kind {
+        .Boolean { polarity: .Negative } => { own = ["--no-${o.name}"] }
+        .Boolean { polarity: .Both } => own.push("--no-${o.name}")
+        _ => ()
+    }
+    out.push(own)
+}
+
+priv fn sentence(kind: str, typed: str, names: Vec<str>) -> Option<str> {
+    if names.len() == 0 { return .None }
+    let lead = "Unknown $kind ${loom.quoted(typed)}."
+    if names.len() == 1 { return .Some("$lead Did you mean ${loom.quoted(names[0])}?") }
+    .Some("$lead Did you mean one of these: ${std.text.join([loom.escape_controls(n) for n in names], ", ")}?")
+}
+
+priv struct Scored { distance: u64, name: str }
+
+/// Each candidate is one member's spellings, and a member offers only its nearest, so a Boolean
+/// never offers its opposite beside the spelling the operator meant.
+pub fn nearest(typed: str, candidates: Vec<Vec<str>>, spelling: bool) -> Vec<str> {
+    let word = fold(typed, spelling)
+    if word.len() < SHORTEST { return [] }
+    let budget: u64 = if word.len() <= 4 { 1 } else if word.len() <= 8 { 2 } else { 3 }
+    let scored: Vec<Scored> = []
+    for spellings in candidates {
+        let near: Vec<Scored> = []
+        for name in spellings {
+            let other = fold(name, spelling)
+            let gap = if other.len() > word.len() { other.len() - word.len() } else { word.len() - other.len() }
+            if gap > budget { continue }
+            let found = distance(word, other)
+            if found <= budget { near.push(Scored { distance: found, name: name.clone() }) }
+        }
+        let closest = budget
+        for n in near { closest = std.num.min(closest, n.distance) }
+        for n in move near { if n.distance == closest { scored.push(move n) } }
+    }
+    // Nearest first, and in declared order at one distance.
+    let out: Vec<str> = []
+    for d in 0..=budget {
+        for s in scored { if s.distance == d && out.len() < MOST { out.push(s.name.clone()) } }
+    }
+    out
+}
+
+/// The characters a word is compared by: composed, in lower case, and without the hyphens that
+/// open a spelling.
+priv fn fold(word: str, spelling: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let opening = spelling
+    for c in std.text.lower(word).chars() {
+        let u: u32 = c
+        if opening && u == 45 { continue }
+        opening = false
+        if out.len() > 0 {
+            let before = out[out.len() - 1]
+            if std.text.Char.check(before) is .Some(b) {
+                if std.text.compose(b, c) is .Some(whole) {
+                    let w: u32 = whole
+                    out[out.len() - 1] = w
+                    continue
+                }
+            }
+        }
+        out.push(u)
+    }
+    out
+}
+
+/// Edits between two words, where swapping two neighbours counts once.
+priv fn distance(a: [u32], b: [u32]) -> u64 {
+    let before: Vec<u64> = Vec.filled(b.len + 1, 0)
+    let above: Vec<u64> = [i for i in 0..b.len + 1]
+    for r in 0..a.len {
+        let row: Vec<u64> = [r + 1]
+        for c in 0..b.len {
+            let best = std.num.min(std.num.min(above[c + 1] + 1, row[c] + 1), above[c] + if a[r] == b[c] { 0 } else { 1 })
+            if r > 0 && c > 0 && a[r - 1] == b[c] && b[c - 1] == a[r] { best = std.num.min(best, before[c - 1] + 1) }
+            row.push(best)
+        }
+        before = move above
+        above = move row
+    }
+    above[b.len]
+}

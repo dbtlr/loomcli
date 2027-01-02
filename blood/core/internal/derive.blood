@@ -1,0 +1,249 @@
+/// Writes `declare` and `read` for a struct of inputs or an enum of Commands.
+namespace loom.internal
+
+@derive(Copy)
+priv enum Shape { Flag, Required, Optional, Many, Commands }
+
+priv fn refuse(field: str, move reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason } }
+
+/// `dry_run` and `DryRun` both read `dry-run`.
+priv fn kebab(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes = std.bytes.of_str(name)
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c == '_' { out.push_byte('-') } else if c >= 'A' && c <= 'Z' {
+            if i > 0 { out.push_byte('-') }
+            out.push_byte(c + 32)
+        } else { out.push_byte(c) }
+    }
+    out.to_str() ?? name.clone()
+}
+
+/// The first paragraph of a doc comment, on one line.
+priv fn summary(doc: str) -> str {
+    let out = ""
+    for line in doc.lines() {
+        let t = line.trim()
+        if t.is_empty() { if out.is_empty() { continue } else { break } }
+        if !out.is_empty() { out.push(" ") }
+        out.push(t)
+    }
+    out
+}
+
+priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.AttrArg>) -> std.meta.Expr fails { std.meta.Refused } {
+    let given = std.meta.attr_str(attrs, "name", "")?
+    let spelled = if given.is_empty() { kebab(name) } else { given }
+    let about = summary(doc)
+    let short = std.meta.attr_str(attrs, "short", "")?
+    if short.len() > 1 { fail refuse(name, "`short` takes one letter") }
+    let alias = std.meta.attr_str(attrs, "alias", "")?
+    let visible = std.meta.attr_str(attrs, "visible_alias", "")?
+    let positional = std.meta.attr_bool(attrs, "positional")?
+    if positional && !(short.is_empty() && alias.is_empty() && visible.is_empty()) {
+        fail refuse(name, "an argument is read by its position, so it takes no `short`, `alias` or `visible_alias`")
+    }
+    let hidden = std.meta.attr_bool(attrs, "hidden")?
+    let deprecated = std.meta.attr_str(attrs, "deprecated", "")?
+    let env = std.meta.attr_str(attrs, "env", "")?
+    let default = std.meta.attr_str(attrs, "default", "")?
+    quote {
+        loom.internal.Facts { name: $spelled, doc: $about, attrs: loom.CommandAttrs {
+            short: $short, alias: $alias, visible_alias: $visible, positional: $positional
+            hidden: $hidden, deprecated: $deprecated, env: $env, default: $default
+        } }
+    }
+}
+
+priv fn shape_of(s: std.meta.Schema, f: std.meta.Field) -> (Shape, std.meta.Ty) {
+    if std.meta.has_impl(s, f.ty) { return (.Commands, f.ty) }
+    if std.meta.ty_node(s, f.ty) is .Bool { return (.Flag, f.ty) }
+    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) { return (.Optional, t) }
+    if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) { return (.Many, t) }
+    (.Required, f.ty)
+}
+
+priv fn call(mut b: std.meta.Builder, s: std.meta.Schema, name: str, ty: Option<std.meta.Ty>, args: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
+    let callee = std.meta.declared_use(s, "loom.internal.$name")?
+    let type_args: Vec<std.meta.Ty> = match ty { .Some(t) => [t], .None => [] }
+    std.meta.push_expr(mut b, .Call { callee, type_args, has_member: false, member: "", args: args.clone() })
+}
+
+/// A call of this trait on `ty`: `declare` or `read`.
+priv fn own(mut b: std.meta.Builder, s: std.meta.Schema, op: str, ty: std.meta.Ty, args: Vec<std.meta.CallArg>) -> std.meta.Expr {
+    std.meta.trait_call_typed(mut b, s.trait_def, op, [ty], args)
+}
+
+priv fn propagate(mut b: std.meta.Builder, value: std.meta.Expr) -> std.meta.Expr { std.meta.push_expr(mut b, .Propagate { value }) }
+priv fn moved(value: std.meta.Expr) -> std.meta.CallArg { std.meta.CallArg { convention: .Move, value } }
+
+priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let stmts: Vec<std.meta.Expr> = []
+    let group = false
+    for f in fields {
+        let (shape, ty) = shape_of(s, f)
+        let c = std.meta.param(mut b, 0)
+        if shape is .Commands {
+            if group { fail refuse(f.name, "a Command has one set of Commands below it") }
+            group = true
+            stmts.push(own(mut b, s, "declare", ty, [std.meta.inout_arg(c)]))
+            continue
+        }
+        let what = facts(mut b, f.name, f.doc, f.attrs)?
+        let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(c), std.meta.read_arg(what)]
+        stmts.push(match shape {
+            .Flag => call(mut b, s, "flag", .None, args)?
+            .Optional => call(mut b, s, "optional", .Some(ty), args)?
+            .Many => call(mut b, s, "many", .Some(ty), args)?
+            _ => call(mut b, s, "required", .Some(ty), args)?
+        })
+    }
+    if group {
+        for f in fields {
+            if shape_of(s, f).0 is .Required {
+                fail refuse(f.name, "a group's own input is optional, because the Command below may not take it; use `Option`")
+            }
+        }
+    } else {
+        let c = std.meta.param(mut b, 0)
+        stmts.push(call(mut b, s, "runs", .None, [std.meta.inout_arg(c)])?)
+    }
+    stmts.push(std.meta.unit(mut b))
+    std.meta.block_stmts(mut b, stmts)
+}
+
+priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let steps: Vec<std.meta.Step> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    let issues_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "loom.Issues")?)
+    let option_d = std.meta.declared_use(s, "std.Option")?
+    steps.push(.Let { name: "l_issues", ty: issues_t, value: quote { loom.Issues { all: [] } } })
+    let inv = std.meta.param(mut b, 0)
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let (shape, ty) = shape_of(s, f)
+        let local = std.meta.numbered("l_f", i)
+        if shape is .Commands {
+            let depth = std.meta.param(mut b, 1)
+            let inner = own(mut b, s, "read", ty, [std.meta.read_arg(inv), std.meta.read_arg(depth)])
+            steps.push(.Let { name: local.clone(), ty: f.ty, value: propagate(mut b, inner) })
+            continue
+        }
+        let what = facts(mut b, f.name, f.doc, f.attrs)?
+        let issues = std.meta.local(mut b, "l_issues")
+        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(inv), std.meta.read_arg(what), std.meta.inout_arg(issues)]
+        let (value, held): (std.meta.Expr, std.meta.Ty) = match shape {
+            .Flag => (call(mut b, s, "read_flag", .None, [std.meta.read_arg(inv), std.meta.read_arg(what)])?, f.ty)
+            .Optional => (call(mut b, s, "read_optional", .Some(ty), args)?, f.ty)
+            .Many => (call(mut b, s, "read_many", .Some(ty), args)?, f.ty)
+            _ => (call(mut b, s, "read_required", .Some(ty), args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
+        }
+        steps.push(.Let { name: local, ty: held, value })
+    }
+    let issues = std.meta.local(mut b, "l_issues")
+    let settled = call(mut b, s, "settle", .None, [std.meta.read_arg(issues)])?
+    steps.push(.Do { expr: propagate(mut b, settled) })
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let (shape, ty) = shape_of(s, f)
+        let value = std.meta.local(mut b, std.meta.numbered("l_f", i))
+        if shape is .Required {
+            let name = std.meta.numbered("l_v", i)
+            let got = call(mut b, s, "take", .Some(ty), [moved(value)])?
+            steps.push(.Let { name: name.clone(), ty: f.ty, value: propagate(mut b, got) })
+            inits.push(std.meta.FieldInit { name: f.name.clone(), value: std.meta.local(mut b, name) })
+        } else {
+            inits.push(std.meta.FieldInit { name: f.name.clone(), value })
+        }
+    }
+    let built = std.meta.quote_record(mut b, s.target, inits)
+    std.meta.seq(mut b, steps, built)
+}
+
+priv fn payload(v: std.meta.Variant) -> Option<std.meta.Field> fails { std.meta.Refused } {
+    if v.fields.len() == 0 { return .None }
+    if v.fields.len() > 1 || !v.positional { fail refuse(v.name, "a Command's variant holds one type with its inputs, as in `Show(ShowArgs)`, or nothing") }
+    .Some(v.fields[0].clone())
+}
+
+priv fn enum_declare(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let stmts: Vec<std.meta.Expr> = []
+    let roots: u64 = 0
+    let names: Vec<str> = []
+    let node_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "loom.CommandNode")?)
+    for v in variants {
+        let held = payload(v)?
+        if held is .Some(f) {
+            if !std.meta.has_impl(s, f.ty) { fail refuse(v.name, "its type needs `@derive(loom.Command)`") }
+        }
+        let root = std.meta.attr_bool(v.attrs, "root")?
+        let c = if root { std.meta.param(mut b, 0) } else { std.meta.local(mut b, "l_c") }
+        let fill = match held {
+            .Some(f) => own(mut b, s, "declare", f.ty, [std.meta.inout_arg(c)])
+            .None => call(mut b, s, "runs", .None, [std.meta.inout_arg(c)])?
+        }
+        if root {
+            roots += 1
+            if roots > 1 { fail refuse(v.name, "one variant at most is `root`") }
+            stmts.push(fill)
+            continue
+        }
+        let given = std.meta.attr_str(v.attrs, "name", "")?
+        let all = "${if given.is_empty() { kebab(v.name) } else { given }} ${std.meta.attr_str(v.attrs, "alias", "")?} ${std.meta.attr_str(v.attrs, "visible_alias", "")?}"
+        for n in all.split(" ") {
+            if n.is_empty() { continue }
+            if names.contains(n) { fail refuse(v.name, "another Command here already answers to `$n`") }
+            names.push(n.clone())
+        }
+        let what = facts(mut b, v.name, v.doc, v.attrs)?
+        let made = call(mut b, s, "child", .None, [std.meta.read_arg(what)])?
+        let parent = std.meta.param(mut b, 0)
+        let done = std.meta.local(mut b, "l_c")
+        let adopted = call(mut b, s, "adopt", .None, [std.meta.inout_arg(parent), moved(done)])?
+        let rest = std.meta.block_stmts(mut b, [fill, adopted, std.meta.unit(mut b)])
+        stmts.push(std.meta.let_expr(mut b, "l_c", node_t, made, rest))
+    }
+    stmts.push(std.meta.unit(mut b))
+    std.meta.block_stmts(mut b, stmts)
+}
+
+priv fn enum_read(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let missing = call(mut b, s, "lost", .None, [])?
+    let out = std.meta.push_expr(mut b, .Fail { value: missing })
+    for k in 0..variants.len() {
+        let v = variants[variants.len() - 1 - k]
+        let root = std.meta.attr_bool(v.attrs, "root")?
+        let given = std.meta.attr_str(v.attrs, "name", "")?
+        let name = if root { "" } else if given.is_empty() { kebab(v.name) } else { given }
+        let inv = std.meta.param(mut b, 0)
+        let depth = std.meta.param(mut b, 1)
+        let word = std.meta.str_lit(mut b, name)
+        let here = call(mut b, s, "routes", .None, [std.meta.read_arg(inv), std.meta.read_arg(depth), std.meta.read_arg(word)])?
+        let made = if payload(v)? is .Some(f) {
+            let at = if root { depth } else { call(mut b, s, "next", .None, [std.meta.read_arg(depth)])? }
+            let inner = own(mut b, s, "read", f.ty, [std.meta.read_arg(inv), std.meta.read_arg(at)])
+            let value = propagate(mut b, inner)
+            std.meta.positional_variant(mut b, s.target, v.name, [std.meta.FieldInit { name: f.name.clone(), value }])
+        } else {
+            std.meta.enum_unit(mut b, s.target, v.name)
+        }
+        out = std.meta.if_expr(mut b, here, made, out)
+    }
+    out
+}
+
+@budget(max_steps: 8000000)
+pub fn derive_command(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let b = std.meta.builder(s)
+    let (declare, read) = match std.meta.def_info(s, s.target).shape {
+        .Struct { fields, .. } => (struct_declare(mut b, s, fields)?, struct_read(mut b, s, fields)?)
+        .Enum { variants, .. } => (enum_declare(mut b, s, variants)?, enum_read(mut b, s, variants)?)
+        _ => fail refuse("", "only structs and enums are Commands")
+    }
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "declare", overflow: .Default, body: declare }
+        std.meta.ImplFn { name: "read", overflow: .Default, body: read }
+    ])
+}
