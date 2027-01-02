@@ -1,0 +1,119 @@
+/// An application whose MCP tools offer their callers other options than its command line offers an
+/// operator.
+namespace mcp_exposure
+
+const REGION: str = "@fixture/region"
+
+@derive(loom.Command)
+struct RegionOptions {
+    /// Choose a region.
+    @loom.Command(name: "region", env: "EXPOSURE_REGION") area: Option<str>
+}
+
+/// A plugin whose global option the application renames and denies to a tool's caller.
+layer Region: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_global_options<RegionOptions>(REGION)
+    }
+    ..
+}
+
+@derive(loom.Command)
+enum App {
+    /// Follow the command line.
+    Inherit(Selectors)
+    /// Keep the connection for the host.
+    Deny(Selectors)
+    /// Give the connection back to the caller.
+    Back(Selectors)
+    /// Read options in groups.
+    Groups(GroupArgs)
+    /// Read from the command line alone.
+    Local(Selectors)
+}
+
+@derive(loom.Command)
+struct Selectors {
+    /// The account to read with.
+    @loom.Command(env: "EXPOSURE_CONNECTION", visible_alias: "account") connection: str
+    /// The workspace to read.
+    workspace: Option<str>
+    /// The access token.
+    @loom.Command(env: "EXPOSURE_TOKEN") token: Option<str>
+}
+
+@derive(loom.Command)
+@loom.Command(one_required: "user profile", exclusive: "json limit")
+struct GroupArgs {
+    /// The user to read as.
+    @loom.Command(env: "EXPOSURE_USER") user: Option<str>
+    /// The profile to read with.
+    profile: Option<str>
+    /// Read JSON.
+    json: bool
+    /// The most items to read.
+    limit: Option<str>
+}
+
+fn exposed(e: loom.mcp.Exposure) -> loom.Extension { loom.mcp.InputFacts { exposure: .Some(e) }.extension() }
+
+/// Edits options of a Command that are its own.
+fn edit_all(mut c: loom.CommandNode, edits: Vec<loom.Edit>) { for e in edits { let _ = c.edit(e) } }
+
+/// What the shared set says wherever it is used.
+fn selectors() -> Vec<loom.Edit> {
+    [
+        loom.edit("", "connection").with_extension(loom.mcp.InputFacts { description: "Ask the operator which account." }.extension())
+        loom.edit("", "workspace").host_only().with_extension(exposed(.Allow))
+        loom.edit("", "token").with_extension(loom.mcp.InputFacts { exclude: true }.extension())
+    ]
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "exposure"
+        g.version = "1.0.0"
+        g.root.description = "Show who may supply an option."
+        loom.Command.declare<App>(mut g.root)
+        let denied = loom.edit("", "connection").with_extension(exposed(.Deny))
+        let each: Vec<(str, Vec<loom.Edit>)> = [
+            ("inherit", [loom.edit("", "workspace").with_extension(exposed(.Inherit))])
+            ("deny", [denied.clone()])
+            ("back", [denied, loom.edit("", "connection").with_extension(exposed(.Inherit))])
+            ("local", [])
+        ]
+        for (name, edits) in each {
+            let _ = g.command_mut([name.clone()]) { mut c =>
+                edit_all(mut c, selectors())
+                edit_all(mut c, edits)
+            }
+        }
+        let _ = g.command_mut(["groups"]) { mut c =>
+            edit_all(mut c, [loom.edit("", "user").with_extension(exposed(.Deny)), loom.edit("", "limit").host_only().with_extension(exposed(.Allow))])
+        }
+        for name in ["inherit", "deny", "back", "groups"] {
+            let _ = g.command_mut([name.clone()]) { mut c => c.extensions.push(loom.mcp.CommandFacts {}.extension()) }
+        }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        let zone: Option<str> = if inv.held(REGION, "region") is .Some(h) { h.text() } else { .None }
+        match loom.read<App>(inv)? {
+            .Inherit(s) | .Deny(s) | .Back(s) | .Local(s) => loom.print("connection=${s.connection}\nworkspace=${s.workspace ?? "none"}\ntoken=${s.token ?? "none"}\nzone=${zone ?? "none"}")?
+            .Groups(a) => loom.print("user=${a.user ?? "none"}\nprofile=${a.profile ?? "none"}\njson=${a.json}\nlimit=${a.limit ?? "none"}\nzone=${zone ?? "none"}")?
+        }
+        .Done
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, loom.mcp.Host, Live
+        Region, loom.format.Plugin(loom.format.Settings {}), loom.help.Plugin(loom.help.Settings {})
+        loom.mcp.Plugin(loom.mcp.Settings {})
+        loom.Edits([loom.edit(REGION, "region").renamed("zone").with_extension(loom.mcp.InputFacts { exposure: .Some(.Deny) }.extension())])
+    } {
+        loom.main_with_args()
+    }
+}

@@ -1,0 +1,225 @@
+/// Registers this application's server with coding agents through each agent's own command line, and
+/// records what it registered, so `uninstall` removes that and nothing else.
+namespace loom.mcp
+
+/// The agents, in the order every Command follows. Each is also the name of its program.
+priv const AGENTS: [str; 2] = ["claude", "codex"]
+
+struct Agent { name: str }
+
+impl loom.Value for Agent {
+    fn read(word: str) -> Agent fails { loom.Issues } { Agent { name: loom.validators.one_of(word, AGENTS)? } }
+    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(AGENTS) }
+}
+
+priv fn add_words(agent: str, name: str, command: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = if agent == "claude" { ["mcp", "add", "-s", "user", name.clone(), "--"] } else { ["mcp", "add", name.clone(), "--"] }
+    for w in command { out.push(w.clone()) }
+    out
+}
+
+priv fn remove_words(agent: str, name: str) -> Vec<str> {
+    if agent == "claude" { ["mcp", "remove", "-s", "user", name.clone()] } else { ["mcp", "remove", name.clone()] }
+}
+
+/// A server name holds no dot, because Claude Code's may not.
+priv fn registration_name(app: str) -> str { app.replace(".", "_") }
+
+/// The words that start this server again, over stdin and stdout.
+priv fn command_line(app: str) -> Vec<str> needs { std.sys.Process } fails { loom.Failure } {
+    let program = std.sys.Process.self_path() catch {
+        std.sys.IoError { .. } => fail loom.Failure.fatal("${loom.shown(app)} cannot write the command that starts it, because the system does not say where its program is. Run it by its whole path.")
+    }
+    let out = loom.installation.required_program(app, [std.bytes.of_str(program)])?
+    out.push("mcp")
+    out
+}
+
+/// What another program reads, with nothing added and no markup.
+priv fn client_configuration(app: str) -> str needs { std.sys.Process } fails { loom.Failure } {
+    let command = command_line(app)?
+    let server = std.json.object()
+    server.push("command", text_value(command[0]))
+    server.push("args", list_value([text_value(command[i]) for i in 1..command.len()]))
+    let whole = one_member("mcpServers", one_member(registration_name(app), server.finish()))
+    "${loom.views.stringify(whole, "  ")}\n"
+}
+
+/// What a call to an agent's program answered. `code` is `.None` when it could not start.
+priv struct Said { code: Option<u8>, out: str = "", err: str = "" }
+
+/// One `install` or `uninstall` under way.
+priv struct Errand { app: str, name: str, env: Vec<str>, child: str, folder: str }
+
+priv fn errand(inv: loom.Invocation, child: str) -> Errand needs { std.sys.Env } fails { loom.Failure } {
+    let app = inv.graph.name.clone()
+    Errand { name: registration_name(app), env: variables(inv.env), child: child.clone(), folder: loom.installation.record_directory(app)?, app }
+}
+
+priv fn variables(env: loom.Environment) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in env.entries() {
+        let name: Option<str> = try e.key.to_str()
+        let value: Option<str> = try e.value.to_str()
+        if name is .Some(n) && value is .Some(v) { out.push("$n=$v") }
+    }
+    out
+}
+
+priv fn stop_if_cancelled() fails { loom.Failure } { if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() } }
+
+/// Runs an agent's program with the run's variables, no shell and no input. A cancelled run starts none.
+priv fn ask(e: Errand, agent: str, words: Vec<str>) -> Said needs { std.sys.Process } fails { loom.Failure } {
+    stop_if_cancelled()?
+    let ran = try std.sys.Process.run_status(std.sys.Command { args: words.clone(), env: .Some(e.env.clone()), ..std.sys.command(agent) })
+    stop_if_cancelled()?
+    match ran {
+        .Ok(o) => Said { code: .Some(match o.status { .Code { code } => code, .Signal { number } => 128 + std.num.min(number, 127), .Unknown => 255 }), out: o.stdout.clone(), err: o.stderr.clone() }
+        .Err(_) => Said { code: .None }
+    }
+}
+
+/// An `add` or a `remove`, which is recorded as a change once it worked.
+priv fn change_agent(e: Errand, agent: str, words: Vec<str>) -> Said needs { std.sys.Process, std.Log } fails { loom.Failure } {
+    let said = ask(e, agent, words)?
+    if said.code == .Some(0) {
+        std.Log.info("Program run.", [.Str("arguments", loom.views.stringify(list_value([text_value(w) for w in words]))), .Uint("code", 0), .Str("program", agent)])
+    }
+    said
+}
+
+/// Repeats what an agent said, its errors first, without the blank lines.
+priv fn repeat_output(s: Said) needs { loom.Out } fails { loom.Failure } {
+    for text in [s.err.clone(), s.out.clone()] {
+        for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+            let content = false
+            for c in line.chars() { if !is_space(c) { content = true } }
+            if content { loom.warn(loom.shown(line))? }
+        }
+    }
+}
+
+priv fn file_of(e: Errand, agent: str) -> loom.installation.Record { loom.installation.Record { folder: e.folder.clone(), plugin: "mcp.$agent" } }
+
+/// What each agent's file records, read before anything starts.
+priv fn read_records(e: Errand, agents: Vec<str>) -> Vec<Option<loom.installation.Registration>> needs { std.sys.Fs, std.Log } fails { loom.Failure } {
+    let out: Vec<Option<loom.installation.Registration>> = []
+    for a in agents {
+        let file = file_of(e, a)
+        match file.read_registration() catch { x => fail x.failure() } {
+            .Refused(r) => fail loom.Failure.fatal(record_unreadable(e.app, r.path, e.child))
+            .Found(r) => {
+                std.Log.trace("Checked {path}.", [.Str("path", file.path())])
+                out.push(r.clone())
+            }
+        }
+    }
+    for a in agents { file_of(e, a).remove_staging() catch { x => fail x.failure() } }
+    out
+}
+
+priv fn refuse_windows(e: Errand) fails { loom.Failure } { if std.os.target() is .Windows { fail loom.Failure.fatal(not_on_windows(e.app, e.child)) } }
+
+priv fn selected(agent: Option<Agent>) -> Vec<str> { if agent is .Some(a) { [a.name.clone()] } else { [a.clone() for a in AGENTS] } }
+
+priv fn has_control(words: Vec<str>) -> bool {
+    for w in words {
+        for c in w.chars() {
+            let u: u32 = c
+            if u < 32 || (u >= 0x7f && u <= 0x9f) { return true }
+        }
+    }
+    false
+}
+
+/// How `install`'s sentences name its options, which an application may have renamed or removed.
+priv struct Asked { agent: Option<Agent>, force: bool, agent_option: str, force_option: Option<str>, build: loom.version.Build }
+
+priv fn install(inv: loom.Invocation, a: Asked) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { loom.Failure } {
+    let app = inv.graph.name.clone()
+    let command = command_line(app)?
+    if has_control(command) { fail loom.Failure.fatal(control_character(app)) }
+    let e = errand(inv, "install")?
+    refuse_windows(e)?
+    let turn = loom.installation.take_turn(e.folder, "mcp")?
+    defer turn.end()
+    let agents = selected(a.agent)
+    let recorded = read_records(e, agents)?
+    let started: Vec<bool> = []
+    for g in agents { started.push(ask(e, g, ["--version"])?.code.is_some()) }
+    if !started.contains(true) { fail loom.Failure.fatal(if a.agent is .Some(g) { agent_missing(app, g.name, a.agent_option) } else { no_agent(app) }) }
+    // Only Codex can say which names it holds without starting the server.
+    let held = false
+    for i in 0..agents.len() {
+        if agents[i] != "codex" || !started[i] || recorded[i].is_some() { continue }
+        let said = ask(e, "codex", ["mcp", "get", e.name.clone(), "--json"])?
+        if said.code == .Some(0) { held = true } else if said.code != .Some(1) {
+            repeat_output(said)?
+            fail loom.Failure.fatal(cannot_tell(app, e.name, "codex", said.code))
+        }
+    }
+    if held && !a.force {
+        loom.warn(held_name(app, e.name, "codex"))?
+        fail loom.Failure.fatal(in_the_way(app, e.name, a.force_option))
+    }
+    for i in 0..agents.len() {
+        if !started[i] { loom.info("Skipped ${agents[i]}, because ${agents[i]} could not start.")?; continue }
+        if held && agents[i] == "codex" { loom.info(replaced(app, e.name, "codex"))? }
+        register(e, agents[i], recorded[i], command, a)?
+    }
+    if a.build != .Distributed { loom.info(build_note(app, a.build == .Development))? }
+}
+
+/// Registers with one agent. The record says what is under way before the agent changes anything, and
+/// what is known to be registered after.
+priv fn register(e: Errand, agent: str, recorded: Option<loom.installation.Registration>, command: Vec<str>, a: Asked) needs { loom.Out, std.Log, std.sys.Fs, std.sys.Process } fails { loom.Failure } {
+    let file = file_of(e, agent)
+    let prior: Option<Vec<str>> = if recorded is .Some(r) { .Some(r.command.clone()) } else { .None }
+    file.write_pending_registration(e.name, prior, .Some(command.clone())) catch { x => fail x.failure() }
+    let removed = false
+    if agent == "claude" && (recorded.is_some() || a.force) {
+        removed = change_agent(e, agent, remove_words(agent, e.name))?.code == .Some(0)
+        if removed && recorded.is_none() { loom.info(replaced(e.app, e.name, agent))? }
+    }
+    let said = change_agent(e, agent, add_words(agent, e.name, command))?
+    if said.code == .Some(0) {
+        file.write_committed_registration(loom.installation.Registration { name: e.name.clone(), command: command.clone() }) catch { x => fail x.failure() }
+        loom.success("Registered ${loom.shown(e.name)} with $agent to run ${command_shown(command)}.")?
+        return
+    }
+    repeat_output(said)?
+    try { if recorded is .Some(r) && !removed { file.write_committed_registration(r)? } else { file.delete()? } } catch { x => fail x.failure() }
+    fail loom.Failure.fatal(add_failed(e.app, e.name, agent, said.code, a.force_option))
+}
+
+priv fn uninstall(inv: loom.Invocation, agent: Option<Agent>) needs { loom.Out, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { loom.Failure } {
+    let e = errand(inv, "uninstall")?
+    refuse_windows(e)?
+    let turn = loom.installation.take_turn(e.folder, "mcp")?
+    defer turn.end()
+    let agents = selected(agent)
+    let recorded = read_records(e, agents)?
+    if !recorded.any({ r => r.is_some() }) {
+        loom.success(nothing_to_remove(e.app, e.name, if agent is .Some(a) { .Some(a.name.clone()) } else { .None }))?
+        return
+    }
+    let stuck: Vec<str> = []
+    for i in 0..agents.len() {
+        let .Some(r) = recorded[i].clone() else { continue }
+        let g = agents[i].clone()
+        if ask(e, g, ["--version"])?.code.is_none() {
+            loom.warn("$g could not start, so ${loom.shown(e.name)} stays registered with it.")?
+            stuck.push(g)
+            continue
+        }
+        let file = file_of(e, g)
+        file.write_pending_registration(e.name, .Some(r.command), .None) catch { x => fail x.failure() }
+        let said = change_agent(e, g, remove_words(g, e.name))?
+        file.delete() catch { x => fail x.failure() }
+        if said.code == .Some(0) { loom.success("Removed ${loom.shown(e.name)} from $g.")? } else {
+            repeat_output(said)?
+            loom.info("${loom.shown(e.name)} is no longer recorded as registered with $g.")?
+        }
+    }
+    if stuck.len() > 0 { fail loom.Failure.fatal(uninstall_incomplete(e.app, e.name, stuck)) }
+}

@@ -1,0 +1,517 @@
+/// The Model Context Protocol, apart from any transport: what each message a client sends answers, and
+/// which calls are in flight.
+///
+/// It reads nothing and writes nothing. A transport hands it messages and takes away the parcels to
+/// send, the calls to run and the calls to stop.
+///
+/// Blood's own `mcp` package was tried first and its bytes differ from the reference's in every shared
+/// case tried: a frame's `id` comes last, its error sentences are fixed, `server/discover` lists the
+/// newest revision alone, and an identity with a description or a subscription needs code of ours
+/// anyway. Its `mcp.stdio` also asks for the `.Stdio` capability, and packages here hold none.
+namespace loom.mcp
+
+/// The revision served per request, with no handshake.
+priv const REVISION: str = "2026-07-28"
+/// The revisions a client opens with `initialize`, the latest first.
+priv const HANDSHAKES: [str; 2] = ["2025-11-25", "2025-06-18"]
+
+priv const META_VERSION: str = "io.modelcontextprotocol/protocolVersion"
+priv const META_CAPABILITIES: str = "io.modelcontextprotocol/clientCapabilities"
+priv const META_SERVER: str = "io.modelcontextprotocol/serverInfo"
+priv const META_SUBSCRIPTION: str = "io.modelcontextprotocol/subscriptionId"
+priv const META_ZONE: str = "io.github.dbtlr.loomcli/timeZone"
+
+priv const PARSE_ERROR: i64 = -32700
+priv const INVALID_REQUEST: i64 = -32600
+priv const METHOD_NOT_FOUND: i64 = -32601
+priv const INVALID_PARAMS: i64 = -32602
+priv const INTERNAL_ERROR: i64 = -32603
+priv const UNSUPPORTED_VERSION: i64 = -32022
+priv const HEADER_MISMATCH: i64 = -32020
+
+priv const INITIALIZE_INCOMPLETE: str = "The initialize request carries no protocol version or no capabilities. Send params.protocolVersion as a string and params.capabilities as an object."
+priv const NOT_SERVED_IN_SESSION: str = "The method is not one this server serves on an initialized connection. Call ping, tools/list, or tools/call."
+priv const ID_IN_USE: str = "The request id is in use by a request still in flight. Send each request with an id no request in flight holds."
+priv const CALL_WITHOUT_TOOL: str = "The tools/call request names no tool. Send the tool's name as params.name."
+priv const INVALID_ZONE: str = "Metadata key \"io.github.dbtlr.loomcli/timeZone\" requires an IANA time zone name this runtime knows. Use a name such as \"Asia/Tokyo\"."
+priv const UNKNOWN_CURSOR: str = "The cursor is not one this server issued. Call tools/list without a cursor."
+
+/// A JSON-RPC error.
+priv struct Rejection { code: i64, message: str, data: Option<std.json.Value> = .None }
+
+/// How a transport words the refusal of a message it cannot read.
+priv struct Wording { not_json: str, batch: str, not_request: str, strict: bool }
+
+priv fn line_wording() -> Wording {
+    Wording {
+        not_json: "The line is not JSON. Send one JSON-RPC message as one line of JSON."
+        batch: "A batch is not a message this server reads. Send each JSON-RPC message as its own line."
+        not_request: "The message is not a JSON-RPC 2.0 request or notification. Send an object with \"jsonrpc\": \"2.0\", a \"method\", and an \"id\" for a request."
+        strict: false
+    }
+}
+
+priv fn body_wording() -> Wording {
+    Wording {
+        not_json: "The request body is not JSON. Send one JSON-RPC message as the body of a POST."
+        batch: "A batch is not a message this server reads. Send each JSON-RPC message as the body of its own POST."
+        not_request: "The body is not a JSON-RPC 2.0 request, notification, or response. Send an object with \"jsonrpc\": \"2.0\", a \"method\", and an \"id\" for a request."
+        strict: true
+    }
+}
+
+priv struct Request {
+    /// The id as JSON text, so the number 1 and the string "1" stay apart, and 1.0 is 1.
+    id: str
+    method: str
+    params: std.json.Value
+}
+
+priv enum Incoming {
+    Asks { request: Request }
+    Tells { method: str, params: std.json.Value }
+    /// A response of the client's, which nothing here waits for.
+    Answers
+    /// `id` is JSON text, `null` when the message names none.
+    Broken { id: str, why: Rejection }
+}
+
+priv fn id_text(v: std.json.Value) -> Option<str> {
+    match v { .Str { .. } | .Number { .. } => .Some(loom.views.stringify(v)), _ => .None }
+}
+
+/// Sorts one message. Nothing it holds can stop the server: text that is no JSON, or is nested deeper
+/// than `std.json` reads, is refused like any other.
+priv fn classify(text: str, w: Wording) -> Incoming {
+    let broken = Rejection { code: INVALID_REQUEST, message: w.not_request.clone() }
+    let v = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return .Broken { id: "null", why: Rejection { code: PARSE_ERROR, message: w.not_json.clone() } }
+    }
+    if v is .List { .. } { return .Broken { id: "null", why: Rejection { code: INVALID_REQUEST, message: w.batch.clone() } } }
+    if !(v is .Object { .. }) { return .Broken { id: "null", why: broken } }
+    let current = member_text(v, "jsonrpc") == "2.0"
+    let id: Option<str> = if v.get_view("id") is .Some(i) { id_text(i) } else { .None }
+    let .Some(method) = v.get_view("method") else {
+        if v.get_view("result").is_none() && v.get_view("error").is_none() { return .Broken { id: id ?? "null", why: broken } }
+        return if w.strict && !(current && id.is_some()) { .Broken { id: "null", why: broken } } else { .Answers }
+    }
+    let .Str { value: name } = method else { return .Broken { id: id ?? "null", why: broken } }
+    if !current { return .Broken { id: id ?? "null", why: broken } }
+    let params: std.json.Value = if v.get_view("params") is .Some(p) { p.to_owned() } else { .Null }
+    if v.get_view("id").is_none() { return .Tells { method: name.clone(), params } }
+    let .Some(i) = id else { return .Broken { id: "null", why: broken } }
+    .Asks { request: Request { id: i, method: name.clone(), params } }
+}
+
+// ── What goes back ──────────────────────────────────────────────────────────────────────────
+
+priv fn result_text(id: str, result: std.json.Value) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":${loom.views.stringify(result)}}" }
+
+priv fn error_text(id: str, r: Rejection) -> str {
+    let e = std.json.object()
+    e.push("code", std.json.Value.from_i64(r.code))
+    e.push("message", text_value(r.message))
+    if r.data is .Some(d) { e.push("data", d) }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":${loom.views.stringify(e.finish())}}"
+}
+
+priv fn notice_text(method: str, params: std.json.Value) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":${loom.views.stringify(text_value(method))},\"params\":${loom.views.stringify(params)}}"
+}
+
+/// An id's JSON text as a value again.
+priv fn id_value(id: str) -> std.json.Value { std.json.Value.parse(id) ?? .Null }
+
+priv fn with_member(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let o = members_but(v, [])
+    o.push(key, value)
+    o.finish()
+}
+
+/// What one call answers, before it takes the shape of its revision.
+priv struct Answer { output: str = "", messages: str = "", structured: Option<std.json.Value> = .None, failed: bool = false }
+
+priv fn text_item(text: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", text_value("text"))
+    o.push("text", text_value(text))
+    o.finish()
+}
+
+/// A completed call leads with its output, and a failed one with what it said. The revisions a client
+/// opens with `initialize` hold structured content as an object alone.
+priv fn Answer.value(a: Answer, modern: bool) -> std.json.Value {
+    let texts = if a.failed { [a.messages.clone(), a.output.clone()] } else { [a.output.clone(), a.messages.clone()] }
+    let items: Vec<std.json.Value> = [text_item(t) for t in texts if !t.is_empty()]
+    if items.len() == 0 { items.push(text_item("")) }
+    let o = std.json.object()
+    o.push("content", list_value(items))
+    o.push("isError", .Bool { value: a.failed })
+    if a.structured is .Some(s) && (modern || s is .Object { .. }) { o.push("structuredContent", s) }
+    o.finish()
+}
+
+// ── The state ───────────────────────────────────────────────────────────────────────────────
+
+/// A call to run.
+priv struct Job { number: u64, tool: Tool, arguments: std.json.Value, watched: bool }
+
+/// Text for one reader, which the transport frames. `last` says nothing more follows for that outlet,
+/// and an empty text that there is nothing to write.
+priv struct Parcel { outlet: u64, text: str, last: bool }
+
+priv struct Pending {
+    id: str
+    job: u64
+    outlet: u64
+    modern: bool
+    token: Option<std.json.Value>
+    told: u64 = 0
+    /// Its transport is going away, so it answers nothing.
+    aborted: bool = false
+}
+
+priv struct Open { id: str, outlet: u64 }
+
+/// One client's state: a whole run over stdin, one HTTP session, or one request served on its own.
+priv struct Link {
+    key: u64
+    /// The revision `initialize` settled; empty before it has.
+    handshake: str = ""
+    pending: Vec<Pending> = []
+    open: Vec<Open> = []
+    /// The run is stopping, so nothing but a subscription's end is sent.
+    silenced: bool = false
+}
+
+priv struct Hub {
+    /// The server's identity, and the same without the description the earliest revision lacks.
+    info: std.json.Value
+    plain_info: std.json.Value
+    tools: Vec<Tool>
+    links: Vec<Link> = []
+    /// Calls handed out and not yet finished, with the link each belongs to.
+    running: Vec<(u64, u64)> = []
+    numbers: u64 = 0
+    parcels: Vec<Parcel> = []
+    jobs: Vec<Job> = []
+    stops: Vec<u64> = []
+}
+
+priv fn hub_of(g: loom.Graph) -> Hub {
+    let o = std.json.object()
+    o.push("name", text_value(g.name))
+    o.push("version", text_value(g.version))
+    let plain = o.finish()
+    let about = single_line(g.root.description)
+    Hub { info: if about.is_empty() { plain.clone() } else { with_member(plain, "description", text_value(about)) }, plain_info: plain, tools: tools_of(g) }
+}
+
+priv fn new_number(mut h: Hub) -> u64 {
+    h.numbers += 1
+    h.numbers
+}
+
+priv fn add_link(mut h: Hub) -> u64 {
+    let key = new_number(mut h)
+    h.links.push(Link { key })
+    key
+}
+
+priv fn link_at(h: Hub, link: u64) -> Option<u64> {
+    for i in 0..h.links.len() { if h.links[i].key == link { return .Some(i) } }
+    .None
+}
+
+priv fn Hub.send(mut h: Hub, outlet: u64, move text: str, last: bool) { h.parcels.push(Parcel { outlet, text, last }) }
+
+/// Answers a request with its one and only message, unless its link went silent.
+priv fn Hub.reply(mut h: Hub, at: u64, outlet: u64, move text: str) { h.send(outlet, if h.links[at].silenced { "" } else { text }, true) }
+
+priv fn meta_of(params: std.json.Value) -> Option<std.json.Value> {
+    if params.get_view("_meta") is .Some(m) && m is .Object { .. } { .Some(m.to_owned()) } else { .None }
+}
+
+/// Whether a request is served on the per-request revision, which it chooses by naming a version.
+priv fn is_modern(params: std.json.Value) -> bool { if meta_of(params) is .Some(m) { m.get_view(META_VERSION).is_some() } else { false } }
+
+priv fn missing_meta(key: str) -> Rejection {
+    Rejection {
+        code: INVALID_PARAMS
+        message: "The request's params._meta carries no \"$key\". Send \"$META_VERSION\" and \"$META_CAPABILITIES\" with every request, or open the connection with initialize."
+    }
+}
+
+priv fn supported() -> std.json.Value { list_value([text_value(REVISION), text_value(HANDSHAKES[0]), text_value(HANDSHAKES[1])]) }
+
+/// What is wrong with a per-request envelope.
+priv fn envelope_fault(params: std.json.Value) -> Option<Rejection> {
+    let meta: std.json.Value = meta_of(params) ?? .Null
+    let named: Option<str> = if meta.get_view(META_VERSION) is .Some(v) { v.as_str() } else { .None }
+    let .Some(version) = named else { return .Some(missing_meta(META_VERSION)) }
+    let capable = meta.get_view(META_CAPABILITIES) is .Some(c) && c is .Object { .. }
+    if !capable { return .Some(missing_meta(META_CAPABILITIES)) }
+    if version == REVISION { return .None }
+    let data = std.json.object()
+    data.push("supported", supported())
+    data.push("requested", text_value(version))
+    .Some(Rejection {
+        code: UNSUPPORTED_VERSION, data: .Some(data.finish())
+        message: "Unsupported protocol version. This server speaks MCP $REVISION per request; send that version in every request's params._meta, or open the connection with initialize for MCP ${HANDSHAKES[0]} or ${HANDSHAKES[1]}."
+    })
+}
+
+/// A request refused before it starts. `envelope` marks the ones HTTP answers 400.
+priv struct Refused { why: Rejection, envelope: bool = false }
+
+priv fn is_modern_method(m: str) -> bool { m == "server/discover" || m == "subscriptions/listen" || m == "tools/call" || m == "tools/list" }
+
+/// Judges a request before anything runs for it.
+priv fn admit(h: Hub, at: u64, r: Request) -> Option<Refused> {
+    let l = h.links[at]
+    if l.pending.any({ p => p.id == r.id }) || l.open.any({ o => o.id == r.id }) {
+        return .Some(Refused { why: Rejection { code: INVALID_REQUEST, message: ID_IN_USE.clone() } })
+    }
+    if is_modern(r.params) {
+        if !is_modern_method(r.method) {
+            return .Some(Refused { why: Rejection {
+                code: METHOD_NOT_FOUND
+                message: "The method is not one this server serves. This server speaks MCP $REVISION; call server/discover, tools/list, tools/call, or subscriptions/listen."
+            } })
+        }
+        if envelope_fault(r.params) is .Some(why) { return .Some(Refused { why: why.clone(), envelope: true }) }
+    } else if r.method == "initialize" {
+        return .None
+    } else if l.handshake.is_empty() && is_modern_method(r.method) {
+        return .Some(Refused { why: missing_meta(META_VERSION) })
+    } else if r.method != "ping" && r.method != "tools/call" && r.method != "tools/list" {
+        return .Some(Refused { why: Rejection { code: METHOD_NOT_FOUND, message: NOT_SERVED_IN_SESSION.clone() } })
+    }
+    let named = r.params.get_view("name") is .Some(n) && n is .Str { .. }
+    if r.method == "tools/call" && !named { return .Some(Refused { why: Rejection { code: INVALID_PARAMS, message: CALL_WITHOUT_TOOL.clone() } }) }
+    .None
+}
+
+/// Whether an admitted request answers on a stream over HTTP.
+priv fn streams(r: Request) -> bool { r.method == "tools/call" || r.method == "subscriptions/listen" }
+
+/// A result as the per-request revision asks for it: marked complete, and signed by the server.
+priv fn Hub.stamp(h: Hub, result: std.json.Value, subscription: str = "") -> std.json.Value {
+    let meta = std.json.object()
+    if !subscription.is_empty() { meta.push(META_SUBSCRIPTION, id_value(subscription)) }
+    meta.push(META_SERVER, h.info)
+    let o = std.json.object()
+    o.push("resultType", text_value("complete"))
+    if result is .Object { keys, values } { for i in 0..keys.len() { o.push(keys.get(i), values.get(i)) } }
+    o.push("_meta", meta.finish())
+    o.finish()
+}
+
+priv fn no_members() -> std.json.Value { std.json.object().finish() }
+
+/// Starts an admitted request: everything but a call is answered here.
+priv fn begin(mut h: Hub, at: u64, r: Request, outlet: u64) {
+    let modern = is_modern(r.params)
+    match r.method {
+        "initialize" => { let text = h.initialize(at, r); h.reply(at, outlet, text) }
+        "ping" => h.reply(at, outlet, result_text(r.id, no_members()))
+        "server/discover" => {
+            let o = std.json.object()
+            o.push("supportedVersions", supported())
+            o.push("capabilities", one_member("tools", no_members()))
+            uncached(mut o)
+            h.reply(at, outlet, result_text(r.id, h.stamp(o.finish())))
+        }
+        "subscriptions/listen" => {
+            if h.links[at].silenced { h.send(outlet, "", true); return }
+            let params = std.json.object()
+            params.push("notifications", no_members())
+            params.push("_meta", one_member(META_SUBSCRIPTION, id_value(r.id)))
+            h.send(outlet, notice_text("notifications/subscriptions/acknowledged", params.finish()), false)
+            h.links[at].open.push(Open { id: r.id.clone(), outlet })
+        }
+        "tools/list" => {
+            if r.params.get_view("cursor").is_some() {
+                h.reply(at, outlet, error_text(r.id, Rejection { code: INVALID_PARAMS, message: UNKNOWN_CURSOR.clone() }))
+                return
+            }
+            let o = std.json.object()
+            o.push("tools", list_value([t.listing.clone() for t in h.tools]))
+            if modern { uncached(mut o) }
+            let listing = o.finish()
+            h.reply(at, outlet, result_text(r.id, if modern { h.stamp(listing) } else { listing }))
+        }
+        _ => h.call(at, r, modern, outlet)
+    }
+}
+
+/// A client may outlive the process, and the next one may serve other tools.
+priv fn uncached(mut o: std.json.ObjectBuilder) {
+    o.push("ttlMs", count_value(0))
+    o.push("cacheScope", text_value("private"))
+}
+
+priv fn Hub.initialize(mut h: Hub, at: u64, r: Request) -> str {
+    let settled = h.links[at].handshake.clone()
+    if !settled.is_empty() {
+        return error_text(r.id, Rejection { code: INVALID_REQUEST, message: "The connection is already initialized on MCP $settled. Send initialize once, as the first request." })
+    }
+    let asked: Option<str> = if r.params.get_view("protocolVersion") is .Some(v) { v.as_str() } else { .None }
+    let capable = r.params.get_view("capabilities") is .Some(c) && c is .Object { .. }
+    let .Some(version) = asked else { return error_text(r.id, Rejection { code: INVALID_PARAMS, message: INITIALIZE_INCOMPLETE.clone() }) }
+    if !capable { return error_text(r.id, Rejection { code: INVALID_PARAMS, message: INITIALIZE_INCOMPLETE.clone() }) }
+    let spoken = if version == HANDSHAKES[1] { HANDSHAKES[1].clone() } else { HANDSHAKES[0].clone() }
+    h.links[at].handshake = spoken.clone()
+    let o = std.json.object()
+    o.push("protocolVersion", text_value(spoken))
+    o.push("capabilities", one_member("tools", no_members()))
+    o.push("serverInfo", if spoken == HANDSHAKES[1] { h.plain_info.clone() } else { h.info.clone() })
+    result_text(r.id, o.finish())
+}
+
+/// Checks a call's tool and the names of its inputs, and hands it out to run.
+priv fn Hub.call(mut h: Hub, at: u64, r: Request, modern: bool, outlet: u64) {
+    let name = member_text(r.params, "name")
+    let found: Option<Tool> = .None
+    for t in h.tools { if t.name == name { found = .Some(t.clone()) } }
+    let .Some(tool) = found else {
+        h.reply(at, outlet, error_text(r.id, Rejection { code: INVALID_PARAMS, message: "Unknown tool ${loom.quoted(name)}. Call tools/list for the tool names." }))
+        return
+    }
+    let arguments: std.json.Value = if r.params.get_view("arguments") is .Some(a) { a.to_owned() } else { no_members() }
+    let .Object { keys, .. } = arguments else {
+        h.reply(at, outlet, error_text(r.id, Rejection { code: INVALID_PARAMS, message: "Tool ${loom.quoted(name)} arguments must be an object. Supply a JSON object of named inputs." }))
+        return
+    }
+    for i in 0..keys.len() {
+        if tool.listed.contains(keys.get(i)) { continue }
+        let told = Answer { failed: true, messages: "Tool ${loom.quoted(name)} takes no argument ${loom.quoted(keys.get(i))}. Use a property its input schema lists." }
+        h.reply(at, outlet, h.answer_text(r.id, told, modern))
+        return
+    }
+    let meta: std.json.Value = meta_of(r.params) ?? .Null
+    if meta.get_view(META_ZONE).is_some() {
+        // Nothing here knows the time zones by name, so a call never runs in another zone than the one it
+        // asked for.
+        h.reply(at, outlet, h.answer_text(r.id, Answer { failed: true, messages: INVALID_ZONE.clone() }, modern))
+        return
+    }
+    let token: Option<std.json.Value> = if meta.get_view("progressToken") is .Some(t) && id_text(t).is_some() { .Some(t.to_owned()) } else { .None }
+    if h.links[at].silenced { h.send(outlet, "", true); return }
+    let job = new_number(mut h)
+    h.running.push((job, h.links[at].key))
+    h.jobs.push(Job { number: job, tool, arguments, watched: token.is_some() })
+    h.links[at].pending.push(Pending { id: r.id.clone(), job, outlet, modern, token })
+}
+
+priv fn Hub.answer_text(h: Hub, id: str, a: Answer, modern: bool) -> str {
+    let v = a.value(modern)
+    result_text(id, if modern { h.stamp(v) } else { v })
+}
+
+/// Where a job's request sits, or `.None` once its client cancelled it.
+priv fn Hub.pending_of(h: Hub, job: u64) -> Option<(u64, u64)> {
+    for i in 0..h.links.len() {
+        for j in 0..h.links[i].pending.len() { if h.links[i].pending[j].job == job { return .Some((i, j)) } }
+    }
+    .None
+}
+
+/// Whether anyone still waits for a job, so one cancelled before its turn never runs.
+priv fn is_wanted(h: Hub, job: u64) -> bool { if h.pending_of(job) is .Some((i, j)) { !h.links[i].pending[j].aborted } else { false } }
+
+/// Takes what a job answered. A cancelled one answers nothing.
+priv fn finish_job(mut h: Hub, job: u64, a: Answer) {
+    if h.pending_of(job) is .Some((i, j)) {
+        let p = h.links[i].pending.remove(j) ?? return
+        // An aborted call's outlet ended when it was aborted.
+        if !p.aborted { h.reply(i, p.outlet, h.answer_text(p.id, a, p.modern)) }
+    }
+    h.running = [r for r in h.running if r.0 != job]
+}
+
+priv fn is_running(h: Hub, link: u64) -> bool { h.running.any({ r => r.1 == link }) }
+
+/// Passes on how far a job is. `progress` counts what was sent, so it always rises. Nothing goes out
+/// once the call is answered or cancelled.
+priv fn note_progress(mut h: Hub, job: u64, move message: str) {
+    let .Some((i, j)) = h.pending_of(job) else { return }
+    let p = h.links[i].pending[j].clone()
+    let .Some(token) = p.token else { return }
+    if p.aborted || h.links[i].silenced { return }
+    h.links[i].pending[j].told += 1
+    let params = std.json.object()
+    params.push("progressToken", token)
+    params.push("progress", count_value(p.told + 1))
+    params.push("message", text_value(message))
+    h.send(p.outlet, notice_text("notifications/progress", params.finish()), false)
+}
+
+/// Only a cancellation does anything. One that names a settled or unknown request is ignored.
+priv fn tell_hub(mut h: Hub, at: u64, method: str, params: std.json.Value) {
+    if method != "notifications/cancelled" { return }
+    let .Some(named) = params.get_view("requestId") else { return }
+    if id_text(named) is .Some(id) { cancel_request(mut h, at, id) }
+}
+
+priv fn cancel_request(mut h: Hub, at: u64, id: str) {
+    for o in h.links[at].open.clone() { if o.id == id { h.send(o.outlet, "", true) } }
+    h.links[at].open = [o.clone() for o in h.links[at].open if o.id != id]
+    for p in h.links[at].pending.clone() {
+        if p.id != id { continue }
+        h.stops.push(p.job)
+        if !p.aborted { h.send(p.outlet, "", true) }
+    }
+    h.links[at].pending = [p.clone() for p in h.links[at].pending if p.id != id]
+}
+
+/// Stops every call of a link, which then answer nothing.
+priv fn Hub.abort(mut h: Hub, at: u64) {
+    for j in 0..h.links[at].pending.len() {
+        let p = h.links[at].pending[j].clone()
+        if p.aborted { continue }
+        h.links[at].pending[j].aborted = true
+        h.stops.push(p.job)
+        h.send(p.outlet, "", true)
+    }
+}
+
+/// Ends each subscription: the revision asks a server that tears one down to say so first.
+priv fn Hub.close_subscriptions(mut h: Hub, at: u64) {
+    for o in std.mem.take(mut h.links[at].open) {
+        h.send(o.outlet, notice_text("notifications/cancelled", one_member("requestId", id_value(o.id))), false)
+        h.send(o.outlet, result_text(o.id, h.stamp(no_members(), o.id)), true)
+    }
+}
+
+/// The run was cancelled: calls stop, and no request is answered any more.
+priv fn silence(mut h: Hub) {
+    for i in 0..h.links.len() { h.links[i].silenced = true }
+    abort_all(mut h)
+}
+
+priv fn abort_all(mut h: Hub) { for i in 0..h.links.len() { h.abort(i) } }
+
+/// What is left once no call runs.
+priv fn end_all(mut h: Hub) {
+    abort_all(mut h)
+    for i in 0..h.links.len() { h.close_subscriptions(i) }
+}
+
+/// Forgets a link. Its calls stop, and nothing of it is answered.
+priv fn drop_link(mut h: Hub, link: u64) {
+    let .Some(at) = link_at(h, link) else { return }
+    h.abort(at)
+    for o in h.links[at].open.clone() { h.send(o.outlet, "", true) }
+    let _ = h.links.remove(at) ?? return
+}
+
+/// One line of stdin.
+priv fn receive_line(mut h: Hub, at: u64, line: str) {
+    match classify(line, line_wording()) {
+        .Broken { id, why } => h.send(0, error_text(id, why), false)
+        .Tells { method, params } => tell_hub(mut h, at, method, params)
+        .Answers => ()
+        .Asks { request } => if admit(h, at, request) is .Some(r) { h.send(0, error_text(request.id, r.why), false) } else { begin(mut h, at, request, 0) }
+    }
+}

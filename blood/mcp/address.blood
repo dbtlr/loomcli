@@ -1,0 +1,89 @@
+/// The value of `mcp --http`: a port, or `host:port` with an IPv6 host in brackets.
+namespace loom.mcp
+
+/// Where the HTTP server listens, and the address as the operator wrote it.
+@derive(std.Eq, std.Show)
+priv struct Address {
+    /// The host to bind, without brackets.
+    host: str
+    port: u16
+    /// The host as a URL writes it.
+    url_host: str
+    written: str
+}
+
+/// What a port alone binds, so a server is reachable from other machines only when its operator says so.
+priv const LOCAL: str = "127.0.0.1"
+
+priv const ADDRESS_ISSUE: str = "Supply a port, such as 8080, or host:port, such as 127.0.0.1:8080 or [::1]:8080."
+
+impl loom.Value for Address {
+    fn read(word: str) -> Address fails { loom.Issues } {
+        if address_of(word) is .Some(a) { a.clone() } else { fail loom.Issues.one(ADDRESS_ISSUE.clone()) }
+    }
+    fn schema() -> Option<std.json.Value> { .Some(typed("string")) }
+}
+
+priv fn port_of(text: str) -> Option<u16> {
+    if text.is_empty() || text.len() > 5 { return .None }
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return .None } }
+    let n: u64 = 0
+    for i in 0..text.len() { n = n * 10 + (text.byte(i) - '0').to_u64() }
+    if n > 65535 { .None } else { .Some(n.to_u16()) }
+}
+
+priv fn is_host_name(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !(std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '_' || b == '.' || b == '-') { return false }
+    }
+    !text.is_empty()
+}
+
+priv fn address_of(written: str) -> Option<Address> {
+    let colon: Option<u64> = .None
+    for i in 0..written.len() { if written.byte(i) == ':' { colon = .Some(i) } }
+    let .Some(at) = colon else {
+        let .Some(port) = port_of(written) else { return .None }
+        return .Some(Address { host: LOCAL.clone(), port, url_host: LOCAL.clone(), written: written.clone() })
+    }
+    let .Some(port) = port_of(written[at + 1..written.len()]) else { return .None }
+    let host = written[0..at].clone()
+    if host.starts_with("[") {
+        if !host.ends_with("]") || host.len() < 3 { return .None }
+        let inner = host[1..host.len() - 1].clone()
+        let parsed: Option<std.sys.Ipv6Addr> = try std.sys.Ipv6Addr.parse_bytes(std.bytes.of_str(inner))
+        return if parsed.is_some() { .Some(Address { host: inner, port, url_host: host, written: written.clone() }) } else { .None }
+    }
+    if is_host_name(host) { .Some(Address { url_host: host.clone(), host, port, written: written.clone() }) } else { .None }
+}
+
+/// Whether an address reaches this machine alone: 127.0.0.0/8, `::1`, or the former inside the latter's
+/// family.
+priv fn is_loopback(a: std.sys.SocketAddr) -> bool {
+    match a.ip() {
+        .V4(ip) => ip.octets()[0] == 127
+        .V6(ip) => {
+            let o = ip.octets()
+            let zeros = true
+            for i in 0..10 { if o[i] != 0 { zeros = false } }
+            if !zeros { return false }
+            if o[10] == 0xff && o[11] == 0xff { return o[12] == 127 }
+            o[10] == 0 && o[11] == 0 && o[12] == 0 && o[13] == 0 && o[14] == 0 && o[15] == 1
+        }
+    }
+}
+
+priv fn is_unspecified(a: std.sys.SocketAddr) -> bool {
+    match a.ip() {
+        .V4(ip) => !ip.octets().any({ b => b != 0 })
+        .V6(ip) => !ip.octets().any({ b => b != 0 })
+    }
+}
+
+/// The endpoint. An unspecified address is none to connect to, so the line names the one that reaches it
+/// from this machine.
+priv fn endpoint(bound: std.sys.SocketAddr, port: u16, a: Address) -> str {
+    let host = if !is_unspecified(bound) { a.url_host.clone() } else if bound.is_v4() { LOCAL.clone() } else { "[::1]" }
+    "http://$host:$port/mcp"
+}

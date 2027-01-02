@@ -1,0 +1,728 @@
+/// Serves clients that connect by URL, over the protocol's streamable HTTP transport.
+///
+/// One task owns every socket and every session. It waits for bytes, for what calls send, and for the
+/// next deadline, and never for one client, so a slow reader or an idle subscription holds up nobody.
+/// Calls run on the run's own task, as they do over stdin.
+namespace loom.mcp
+
+priv const ENDPOINT: str = "/mcp"
+
+priv const SECOND: u64 = 1_000_000_000
+/// Node's limits on how long a request's headers, and then all of it, may take to arrive.
+priv const HEAD_NS: u64 = 60 * SECOND
+priv const REQUEST_NS: u64 = 300 * SECOND
+/// How long a kept connection waits for its next request: the 5 seconds a response states and one
+/// more, so a client that reuses it at the last moment does not meet its end.
+priv const KEPT_NS: u64 = 6 * SECOND
+/// How long a refused client may go on sending, so that its system does not drop the answer.
+priv const LINGER_NS: u64 = 2 * SECOND
+/// How often an open stream carries a comment, so nothing between the two ends gives up on it.
+priv const BEAT_NS: u64 = 15 * SECOND
+/// How long streams have to take their last messages once the server stops.
+priv const LAST_WORDS_NS: u64 = 200_000_000
+priv const ACCEPT_PAUSE_NS: u64 = 10_000_000
+
+priv const READ_CHUNK: u64 = 65_536
+/// How much a client may send ahead while a request of its is being answered. One that sends more is
+/// hung up on, because what it sends would otherwise pile up here.
+priv const MAX_AHEAD: u64 = 1_048_576
+
+/// How long the calls a signal stopped have to end, as core's own shutdown gives a run.
+priv const BUDGET_NS: u64 = 500_000_000
+
+/// Tokens of the poller: the listener, then one for each signal, then connections.
+priv const LISTENER: u64 = 1
+priv const SIGNALS: u64 = 2
+priv const FIRST_CONN: u64 = 16
+
+/// A signal that ends the server: what the poller watches for it, and the exit code it gives.
+@derive(Copy)
+priv struct Ending { fd: i32, exit: u8 }
+
+/// How serving ended.
+@derive(Copy)
+priv struct Ended {
+    /// Whether the author's judge ever failed.
+    broken: bool = false
+    /// The exit code of the signal that ended it; 0 for none.
+    exit: u8 = 0
+}
+
+priv const NOT_JSON_TYPE: str = "The request body is not application/json. Send each message with the header Content-Type: application/json."
+priv const BROWSER_REFUSED: str = "This server answers no request a browser sends. Use an MCP client that is not a web page."
+priv const AUTHORIZATION_FAILED: str = "The server failed while it authorized the request. The failure is a defect in the server; report it to the server's author."
+priv const BROKEN_AUTHORIZE: str = "The authorize hook given to mcp() threw while it judged a request, so the server answered that request with 500. Return true or false from authorize for every request, and throw from it for none."
+
+priv fn too_large(limit: u64) -> str { "The request body is larger than the $limit bytes this server reads. Send a smaller message." }
+
+@derive(Copy, std.Eq, std.Show)
+priv enum Phase {
+    /// It awaits a request, or the rest of its headers. `kept` when it has answered one before.
+    Head { kept: bool }
+    /// The headers are in, and the body is on its way.
+    Body
+    /// A call or another request is being answered.
+    Answering
+    /// An event stream is open.
+    Streaming
+    /// The answer is written and our side is closed. What still arrives is thrown away.
+    Lingering
+    /// Nothing more happens but writing what is left.
+    Closing
+}
+
+priv struct Conn {
+    key: u64
+    phase: Phase = .Head { kept: false }
+    inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    outbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How much of `outbox` the socket took.
+    sent: u64 = 0
+    head: Option<Head> = .None
+    body: std.bytes.Bytes = std.bytes.Bytes.new()
+    chunks: Chunks = Chunks {}
+    /// When it began to wait for this request, or to linger.
+    since: u64
+    /// When the open stream last carried something.
+    beat: u64 = 0
+    /// Where the messages of the request it answers go; 0 for none.
+    outlet: u64 = 0
+    /// The state of a request served on its own, which ends with its client; 0 for a session's.
+    link: u64 = 0
+    /// Whether the connection serves another request after this one.
+    keep: bool = false
+    /// Whether a stream is sent in chunks, which HTTP/1.0 lacks.
+    chunked: bool = false
+    /// The session this answer opens; empty for none.
+    opens: str = ""
+    /// Whether the poller also watches for room to write.
+    wants_room: bool = false
+    gone: bool = false
+    /// Whether it sent more while its last request was answered, which nothing has looked at yet.
+    ahead: bool = false
+    /// The time its next answer states.
+    date: str = ""
+}
+
+priv struct Session { id: str, link: u64, touched: u64, busy: bool = false }
+
+/// Everything the serving task holds but its sockets.
+priv struct Server {
+    limit: u64
+    idle: u64
+    conns: Vec<Conn> = []
+    sessions: Vec<Session> = []
+    /// The first failure of the author's judge, reported when the server stops.
+    broken: bool = false
+}
+
+/// Listens, says where, and serves until the run is cancelled.
+priv fn serve_http(inv: loom.Invocation, a: Address, s: Settings)
+    needs { loom.App, loom.Host, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
+{
+    let app = inv.graph.name.clone()
+    let target = resolve(a) catch { Unbound { code } => fail loom.Failure.fatal(bind_failed(app, a.written, code)) }
+    let listener = std.sys.Net.listen(target, std.sys.ListenOptions {}) catch {
+        std.sys.IoError { kind, .. } => fail loom.Failure.fatal(bind_failed(app, a.written, code_name(kind)))
+    }
+    let served = try serve_on(inv, a, s, target, listener)
+    std.sys.Net.close_quiet(move listener)
+    served?
+}
+
+priv struct Unbound { code: str }
+
+priv fn resolve(a: Address) -> std.sys.SocketAddr needs { std.sys.Dns } fails { Unbound } {
+    if (try std.sys.SocketAddr.parse_ip(a.host, a.port)) is .Ok(there) { return there }
+    let found = std.sys.Dns.resolve(a.host) catch {
+        e => fail Unbound { code: match e { .NotFound { .. } | .InvalidHost { .. } => "ENOTFOUND", .TemporaryFailure { .. } => "EAI_AGAIN", .ServerFailure { .. } => "EAI_FAIL", .OutOfMemory { .. } => "EAI_MEMORY", .Platform { .. } => "unknown" } }
+    }
+    for host in found { if (try std.sys.SocketAddr.parse_ip(host, a.port)) is .Ok(there) { return there } }
+    fail Unbound { code: "ENOTFOUND" }
+}
+
+/// The system's own name for a failure.
+priv fn code_name(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Denied => "EACCES"
+        .NotPermitted => "EPERM"
+        .Invalid => "EINVAL"
+        .Other { code } => {
+            let name = std.os.Errno { code }.name()
+            if name.is_empty() { "unknown" } else { name }
+        }
+        _ => "unknown"
+    }
+}
+
+priv fn serve_on(inv: loom.Invocation, a: Address, s: Settings, target: std.sys.SocketAddr, listener: std.os.Fd)
+    needs { loom.App, loom.Host, Authorize, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals } fails { loom.Failure }
+{
+    let unready = loom.Failure.fatal(bind_failed(inv.graph.name, a.written, "unknown"))
+    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => fail unready }
+    std.sys.Net.set_nonblocking(listener, true) catch { std.sys.IoError { .. } => fail unready }
+    if std.tasks.scope_cancelled() { fail loom.installation.Error.Cancelled.failure() }
+    if !is_loopback(target) { loom.warn(if Authorize.judges() { cleartext(a.written) } else { open_network(a.written) })? }
+    loom.Out.write(.Out, loom.style.escape("${endpoint(target, port, a)}\n"))?
+    let poller = std.sys.Poll.open() catch { std.sys.IoError { .. } => fail unready }
+    let waker = poller.waker(std.sys.WAKE_TOKEN) catch { std.sys.IoError { .. } => fail unready }
+    let d = open_desk(hub_of(inv.graph), .Some(move waker))
+    let idle: u64 = if s.session_idle.ns > 0 { s.session_idle.ns.to_u64() } else { 0 }
+    let ended = Ended {}
+    // Opened before the first task, whose thread would otherwise take the signal itself. One that cannot
+    // be watched keeps its usual effect, which ends the process.
+    let watchers: Vec<std.sys.SignalWatcher> = Vec.new_linear<std.sys.SignalWatcher>()
+    let endings: Vec<Ending> = []
+    let codes: [(std.sys.Signal, u8); 3] = [(.Hup, 129), (.Int, 130), (.Term, 143)]
+    for (signal, exit) in codes {
+        let .Ok(w) = (try std.sys.Signals.open([signal])) else { continue }
+        let fd: Option<i32> = if std.sys.Signals.poll_fd(w) is .Some(f) { .Some(f.raw_fd()) } else { .None }
+        if fd is .Some(raw) {
+            endings.push(Ending { fd: raw, exit })
+            watchers.push_linear(move w)
+        } else { close_watcher(move w) }
+    }
+    // A task cannot take a value from the one that starts it, except through a channel.
+    let handed: std.sync.Channel<std.sys.Poller> = std.sync.Channel.new(1)
+    let _ = handed.try_send(move poller)
+    scope {
+        let sockets = fork { serve_sockets(d, listener, handed, endings, Server { limit: s.max_body_bytes, idle }) }
+        run_jobs(d, inv)
+        change_hub(d) { mut h => end_all(mut h) }
+        d.jobs.close()
+        if d.waker is .Some(w) { w.wake() }
+        ended = sockets.join_ok()
+    }
+    handed.release()
+    close_desk(move d)
+    for w in move watchers { close_watcher(move w) }
+    let exit = if ended.exit != 0 { ended.exit } else if std.tasks.scope_cancelled() { 130 } else { 0 }
+    if ended.broken { fail loom.Failure { code: "internal", message: BROKEN_AUTHORIZE.clone(), exit: if exit == 0 { 1 } else { exit } } }
+    if exit != 0 { fail loom.Failure { code: "cancelled", message: "", exit } }
+}
+
+// ── The serving task ────────────────────────────────────────────────────────────────────────
+
+/// The run is over either way, so a watcher that will not close changes nothing.
+priv fn close_watcher(move w: std.sys.SignalWatcher) needs { std.sys.Signals } { std.sys.Signals.close(move w) ?? () }
+
+priv fn token(raw: u64) -> std.sys.Token { std.sys.Token { raw } }
+priv fn reading() -> std.sys.Interest { std.sys.Interest.of(.Readable) }
+
+/// Serves sockets until the desk's jobs close or a signal ends the server.
+priv fn serve_sockets(d: Desk, listener: std.os.Fd, handed: std.sync.Channel<std.sys.Poller>, endings: Vec<Ending>, move server: Server) -> Ended
+    needs { Authorize, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random }
+{
+    let s = move server
+    let .Ok(p) = handed.try_recv() else { d.jobs.close(); return Ended {} }
+    let fds: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
+    let events: Vec<std.sys.PollEvent> = []
+    let keys = FIRST_CONN
+    let exit: u8 = 0
+    let watching = (try std.sys.Poll.register_fd(mut p, listener.borrow(), token(LISTENER), reading())).is_ok()
+    // A signal nobody watches for would be swallowed, so a server that cannot watch does not serve.
+    for i in 0..endings.len() { if (try std.sys.Poll.register(mut p, endings[i].fd, token(SIGNALS + i), reading())).is_err() { watching = false } }
+    while watching && exit == 0 && !d.jobs.is_closed() {
+        let wait = next_deadline(s, std.sys.Clock.now())
+        let waited = try std.sys.Poll.wait(mut p, mut events, .Some(wait))
+        // A cancelled scope ends every wait at once, and the run's own task is about to close the desk.
+        if waited.is_err() || std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.millis(1)) }
+        let now = std.sys.Clock.now()
+        for e in events {
+            if e.token.raw == LISTENER { accept_all(mut p, mut s, mut fds, mut keys, listener, now); continue }
+            if e.token.raw < FIRST_CONN { exit = endings[e.token.raw - SIGNALS].exit; continue }
+            let .Some(i) = conn_at(s, e.token.raw) else { continue }
+            if e.readable || e.hangup || e.error { read_socket(d, mut s, i, fds.view_linear()[i], now) }
+        }
+        deliver(d, mut s, now)
+        for i in 0..s.conns.len() {
+            if !s.conns[i].ahead { continue }
+            s.conns[i].ahead = false
+            s.conns[i].date = http_date(std.sys.Clock.wall())
+            advance(d, mut s, i, now)
+        }
+        check_deadlines(d, mut s, now)
+        flush_all(d, mut p, mut s, mut fds, now)
+    }
+    // Without a listener there is nothing to serve, so the run ends too.
+    d.jobs.close()
+    if exit != 0 { change_hub(d) { mut h => { silence(mut h); end_all(mut h) } } }
+    let stopped = std.sys.Clock.now()
+    deliver(d, mut s, stopped)
+    last_words(mut s, fds)
+    for fd in move fds { std.sys.Net.close_quiet(move fd) }
+    std.sys.Poll.close(mut p) ?? ()
+    if exit != 0 {
+        while d.hub.with({ mut h => h.running.len() > 0 }) {
+            // An action that heeds no cancellation would keep the process from ending.
+            if std.sys.Clock.now() > stopped + BUDGET_NS { std.sys.Process.exit(exit) }
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+    }
+    Ended { broken: s.broken, exit }
+}
+
+/// Gives the last messages a moment to leave, then hangs up on everyone.
+priv fn last_words(mut s: Server, fds: Vec<std.os.Fd>) needs { std.sys.Clock, std.sys.Net } {
+    let until = std.sys.Clock.now() + LAST_WORDS_NS
+    loop {
+        let waiting = false
+        for i in 0..s.conns.len() { if !write_some(mut s.conns[i], fds.view_linear()[i]) { waiting = true } }
+        if !waiting || std.sys.Clock.now() > until { break }
+        std.sys.Clock.sleep(std.time.millis(2))
+        continue()
+    }
+    for i in 0..s.conns.len() { std.sys.Net.shutdown_write(fds.view_linear()[i]) ?? () }
+}
+
+priv fn conn_at(s: Server, key: u64) -> Option<u64> {
+    for i in 0..s.conns.len() { if s.conns[i].key == key { return .Some(i) } }
+    .None
+}
+
+priv fn accept_all(mut p: std.sys.Poller, mut s: Server, mut fds: Vec<std.os.Fd>, mut keys: u64, listener: std.os.Fd, now: u64) needs { std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    // A bounded number at a time, so a flood of connections leaves room for the ones that are open.
+    for _ in 0..64 {
+        match move (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(fd) => {
+                keys += 1
+                if (try std.sys.Poll.register_fd(mut p, fd.borrow(), token(keys), reading())).is_err() { std.sys.Net.close_quiet(move fd); continue }
+                fds.push_linear(move fd)
+                s.conns.push(Conn { key: keys, since: now })
+            }
+            .Err(e) => {
+                if e.kind == .WouldBlock { return }
+                let code = code_name(e.kind)
+                // A client that left before it was accepted is nobody's trouble.
+                if code == "ECONNABORTED" { continue }
+                std.Log.error("The HTTP server could not accept a connection ({code}). It will keep serving; free system resources if this continues.", [.Str("code", code)])
+                std.sys.Clock.sleep(std.time.nanos(ACCEPT_PAUSE_NS))
+                return
+            }
+        }
+    }
+}
+
+priv fn read_socket(d: Desk, mut s: Server, i: u64, fd: std.os.Fd, now: u64) needs { Authorize, std.Log, std.sys.Clock, std.sys.Net, std.sys.Random } {
+    if s.conns[i].gone { return }
+    let n = std.sys.Net.recv_upto(fd, mut s.conns[i].inbox, READ_CHUNK) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind != .WouldBlock { s.conns[i].gone = true }
+            return
+        }
+    }
+    if s.conns[i].phase == .Lingering { s.conns[i].inbox.clear() }
+    if n == 0 { s.conns[i].gone = true; return }
+    s.conns[i].date = http_date(std.sys.Clock.wall())
+    advance(d, mut s, i, now)
+}
+
+/// Takes as many requests from a connection as have arrived whole, one after another.
+priv fn advance(d: Desk, mut s: Server, i: u64, now: u64) needs { Authorize, std.Log, std.sys.Random } {
+    loop {
+        match s.conns[i].phase {
+            .Head { .. } => {
+                match read_head(s.conns[i].inbox.view_of()) {
+                    .Partial => return
+                    .Bad { status } => { refuse(mut s.conns[i], status, "", []); return }
+                    .Whole { head, used } => {
+                        drop_front(mut s.conns[i].inbox, used)
+                        // A server with no tunnel has nothing to say to `CONNECT`.
+                        if head.method == "CONNECT" { s.conns[i].phase = .Closing; return }
+                        if !screen(mut s, i, head) { return }
+                        if head.headers.get("expect") is .Some(x) && std.text.lower(x) == "100-continue" && s.conns[i].inbox.is_empty() && head.length != (Length.Known { bytes: 0 }) {
+                            s.conns[i].outbox.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+                        }
+                        s.conns[i].keep = head.current && !(std.text.lower(head.headers.get("connection") ?? "").split(",").any({ w => w.trim() == "close" }))
+                        s.conns[i].chunked = head.current
+                        s.conns[i].body.clear()
+                        s.conns[i].chunks = Chunks {}
+                        s.conns[i].head = .Some(head.clone())
+                        s.conns[i].phase = .Body
+                    }
+                }
+            }
+            .Body => {
+                let .Some(head) = s.conns[i].head.clone() else { return }
+                if !take_body(mut s.conns[i], head.length, s.limit) { return }
+                answer_message(d, mut s, i, head, now)
+            }
+            _ => {
+                if s.conns[i].inbox.len() > MAX_AHEAD { s.conns[i].gone = true }
+                return
+            }
+        }
+        continue()
+    }
+}
+
+priv fn drop_front(mut b: std.bytes.Bytes, n: u64) {
+    let rest = b.view_of()[std.num.min(n, b.len())..b.len()].to_vec()
+    b.clear()
+    b.push_bytes(rest)
+}
+
+/// Whether the body is in. One past the limit is refused as soon as that shows.
+priv fn take_body(mut c: Conn, length: Length, limit: u64) -> bool {
+    match length {
+        .Known { bytes } => {
+            if c.inbox.len() < bytes { return false }
+            c.body.push_bytes(c.inbox.view_of()[0..bytes])
+            drop_front(mut c.inbox, bytes)
+            true
+        }
+        .Chunked => {
+            let used = take_chunks(mut c.chunks, c.inbox.view_of(), mut c.body, limit)
+            drop_front(mut c.inbox, used)
+            if c.body.len() > limit { refuse(mut c, 413, error_body(INVALID_REQUEST, too_large(limit)), []); return false }
+            if c.chunks.bad { refuse(mut c, 400, "", []); return false }
+            c.chunks.done
+        }
+    }
+}
+
+priv fn error_body(code: i64, message: str) -> str { error_text("null", Rejection { code, message: message.clone() }) }
+
+/// Judges a request before its body: where it comes from, who sent it, what it asks for, and what it
+/// carries. The first thing that is wrong gives the answer.
+priv fn screen(mut s: Server, i: u64, h: Head) -> bool needs { Authorize, std.Log } {
+    if h.headers.get("origin") is .Some(origin) {
+        // Any page is another site's, because the server serves none. This keeps a page that rebinds its
+        // name to this address from reaching the tools.
+        std.Log.debug("Refused a request from origin {origin}, because this server answers no browser request.", [.Str("origin", origin)])
+        refuse(mut s.conns[i], 403, error_body(INVALID_REQUEST, BROWSER_REFUSED), [])
+        return false
+    }
+    match (try Authorize.allows(h.headers)) {
+        .Ok(true) => ()
+        .Ok(false) => {
+            std.Log.debug("Refused a request the authorize hook did not allow.")
+            refuse(mut s.conns[i], 401, "", [("www-authenticate", "Bearer")])
+            return false
+        }
+        .Err(e) => {
+            std.Log.error("The authorize hook threw, so the request was answered 500.", [.Str("error", e.message)])
+            s.broken = true
+            refuse(mut s.conns[i], 500, error_body(INTERNAL_ERROR, AUTHORIZATION_FAILED), [])
+            return false
+        }
+    }
+    let path = h.target[0..std.text.find(h.target, "?") ?? h.target.len()].clone()
+    if path != ENDPOINT { refuse(mut s.conns[i], 404, "", []); return false }
+    if h.method != "POST" && h.method != "DELETE" { refuse(mut s.conns[i], 405, "", [("allow", "POST, DELETE")]); return false }
+    let kind = (h.headers.get("content-type") ?? "").split(";")
+    if h.method == "POST" && (kind.len() == 0 || std.text.lower(kind[0].trim()) != "application/json") {
+        refuse(mut s.conns[i], 415, error_body(INVALID_REQUEST, NOT_JSON_TYPE), [])
+        return false
+    }
+    if h.length is .Known { bytes } && bytes > s.limit { refuse(mut s.conns[i], 413, error_body(INVALID_REQUEST, too_large(s.limit)), []); return false }
+    true
+}
+
+// ── Answers ─────────────────────────────────────────────────────────────────────────────────
+
+/// Writes one whole answer. A body is always JSON.
+priv fn respond(mut c: Conn, status: u64, body: str, more: Vec<(str, str)>) {
+    let headers = more.clone()
+    if !c.keep { headers.push(("connection", "close")) } else { headers.push(("keep-alive", "timeout=5")) }
+    if !body.is_empty() { headers.push(("content-type", "application/json")) }
+    if status != 204 { headers.push(("content-length", "${body.len()}")) }
+    c.outbox.push_str(response_head(status, headers, c.date))
+    c.outbox.push_str(body)
+}
+
+/// Answers a request that is not read to its end, so the connection cannot carry another.
+priv fn refuse(mut c: Conn, status: u64, body: str, more: Vec<(str, str)>) {
+    c.keep = false
+    respond(mut c, status, body, more)
+    c.phase = .Closing
+}
+
+/// Answers a request whose body is in, and makes ready for the next.
+priv fn settle(mut c: Conn, status: u64, body: str, more: Vec<(str, str)>, now: u64) {
+    respond(mut c, status, body, more)
+    next_request(mut c, now)
+}
+
+priv fn next_request(mut c: Conn, now: u64) {
+    c.phase = if c.keep { .Head { kept: true } } else { .Closing }
+    c.head = .None
+    c.outlet = 0
+    c.link = 0
+    c.opens = ""
+    c.since = now
+    c.ahead = !c.inbox.is_empty()
+}
+
+/// Serves what a body holds. `at` is the connection's place.
+priv fn answer_message(d: Desk, mut s: Server, at: u64, head: Head, now: u64) needs { std.sys.Random } {
+    let session = head.headers.get("mcp-session-id")
+    if head.method == "DELETE" {
+        let .Some(id) = session else { settle(mut s.conns[at], 400, "", [], now); return }
+        let known = end_session(d, mut s, id)
+        settle(mut s.conns[at], if known { 204 } else { 404 }, "", [], now)
+        return
+    }
+    let text = std.text.from_utf8_lossy(s.conns[at].body.view_of())
+    s.conns[at].body.clear()
+    match classify(text, body_wording()) {
+        .Broken { why, .. } => settle(mut s.conns[at], 400, error_text("null", why), [], now)
+        .Answers => settle(mut s.conns[at], 202, "", [], now)
+        .Tells { method, params } => {
+            // Without a session an id does not say whose request it names.
+            let status: u64 = if session is .Some(id) && !is_modern(params) {
+                if session_at(s, id) is .Some(k) {
+                    s.sessions[k].touched = now
+                    change_hub(d) { mut h => if link_at(h, s.sessions[k].link) is .Some(l) { tell_hub(mut h, l, method, params) } }
+                    202
+                } else { 404 }
+            } else { 202 }
+            settle(mut s.conns[at], status, "", [], now)
+        }
+        .Asks { request } => if is_modern(request.params) { serve_alone(d, mut s.conns[at], head, request, now) } else { serve_in_session(d, mut s, at, head, request, now) }
+    }
+}
+
+/// Serves a request that stands on its own, as a link of one request.
+priv fn serve_alone(d: Desk, mut c: Conn, head: Head, r: Request, now: u64) {
+    if metadata_fault(head.headers, r) is .Some(why) { settle(mut c, 400, error_text(r.id, why), [], now); return }
+    let link = d.hub.with { mut h => add_link(mut h) }
+    let refused = begin_on(d, mut c, link, r, now)
+    c.link = link
+    let .Some(x) = refused else { return }
+    change_hub(d) { mut h => drop_link(mut h, link) }
+    settle(mut c, if x.envelope { 400 } else if x.why.code == METHOD_NOT_FOUND { 404 } else { 200 }, error_text(r.id, x.why), [], now)
+}
+
+priv fn serve_in_session(d: Desk, mut s: Server, at: u64, head: Head, r: Request, now: u64) needs { std.sys.Random } {
+    let version = head.headers.get("mcp-protocol-version")
+    let .Some(id) = head.headers.get("mcp-session-id") else {
+        if version == .Some(REVISION) { settle(mut s.conns[at], 400, error_text(r.id, missing_meta(META_VERSION)), [], now); return }
+        if r.method == "ping" { settle(mut s.conns[at], 200, result_text(r.id, no_members()), [], now); return }
+        if r.method == "initialize" { open_session(d, mut s, at, r, now); return }
+        let message = "The request carries no MCP-Session-Id. Send the session id the initialize response issued, or send \"$META_VERSION\" and \"$META_CAPABILITIES\" in every request's params._meta, with MCP-Protocol-Version and Mcp-Method headers, and Mcp-Name for tools/call."
+        settle(mut s.conns[at], 400, error_text(r.id, Rejection { code: INVALID_PARAMS, message }), [], now)
+        return
+    }
+    let .Some(k) = session_at(s, id) else { settle(mut s.conns[at], 404, "", [], now); return }
+    s.sessions[k].touched = now
+    let link = s.sessions[k].link
+    let spoken = d.hub.with { mut h => if link_at(h, link) is .Some(l) { h.links[l].handshake.clone() } else { "" } }
+    if version is .Some(v) && v != spoken {
+        let message = "The MCP-Protocol-Version header names a version other than this session's, MCP $spoken. Send $spoken, or leave the header out."
+        settle(mut s.conns[at], 400, error_text(r.id, Rejection { code: INVALID_REQUEST, message }), [], now)
+        return
+    }
+    if begin_on(d, mut s.conns[at], link, r, now) is .Some(x) { settle(mut s.conns[at], 200, error_text(r.id, x.why), [], now) }
+}
+
+/// Opens a session when `initialize` succeeds, and only then.
+priv fn open_session(d: Desk, mut s: Server, at: u64, r: Request, now: u64) needs { std.sys.Random } {
+    let id = std.Uuid.v4() catch {
+        // An id anyone could guess would let them into the session, so there is none without randomness.
+        std.os.Errno { .. } => { settle(mut s.conns[at], 500, error_body(INTERNAL_ERROR, "The server failed while handling initialize. The failure is a defect in the server; report it to the server's author."), [], now); return }
+    }
+    let link = d.hub.with { mut h => add_link(mut h) }
+    let _ = begin_on(d, mut s.conns[at], link, r, now)
+    let opened = d.hub.with { mut h => if link_at(h, link) is .Some(l) { !h.links[l].handshake.is_empty() } else { false } }
+    if opened {
+        s.conns[at].opens = id.text()
+        s.sessions.push(Session { id: id.text(), link, touched: now })
+    } else {
+        // Its answer is already on its way, so the link can go with it.
+        s.conns[at].link = link
+    }
+}
+
+priv fn session_at(s: Server, id: str) -> Option<u64> {
+    for k in 0..s.sessions.len() { if s.sessions[k].id == id { return .Some(k) } }
+    .None
+}
+
+priv fn end_session(d: Desk, mut s: Server, id: str) -> bool {
+    let .Some(k) = session_at(s, id) else { return false }
+    let link = s.sessions[k].link
+    s.sessions = [Session { id: x.id.clone(), ..x } for x in s.sessions if x.id != id]
+    change_hub(d) { mut h => drop_link(mut h, link) }
+    true
+}
+
+/// Starts a request on a link, or answers why not. A call and a subscription answer on a stream, whose
+/// headers go out at once.
+priv fn begin_on(d: Desk, mut c: Conn, link: u64, r: Request, now: u64) -> Option<Refused> {
+    let refused: Option<Refused> = .None
+    let outlet: u64 = 0
+    change_hub(d) { mut h =>
+        let .Some(l) = link_at(h, link) else { return }
+        refused = admit(h, l, r)
+        if refused.is_none() {
+            outlet = new_number(mut h)
+            begin(mut h, l, r, outlet)
+        }
+    }
+    if refused.is_some() { return refused }
+    c.outlet = outlet
+    if !streams(r) { c.phase = .Answering; return .None }
+    let headers: Vec<(str, str)> = [("content-type", "text/event-stream"), ("cache-control", "no-cache"), ("x-accel-buffering", "no")]
+    headers.push(if c.chunked { ("transfer-encoding", "chunked") } else { ("connection", "close") })
+    if c.chunked && !c.keep { headers.push(("connection", "close")) }
+    c.outbox.push_str(response_head(200, headers, c.date))
+    c.phase = .Streaming
+    c.beat = now
+    .None
+}
+
+/// The headers that repeat what a request's body says have to be there and agree with it, because
+/// something in front of the server may have judged the request by them.
+priv fn metadata_fault(h: Headers, r: Request) -> Option<Rejection> {
+    let meta: std.json.Value = meta_of(r.params) ?? .Null
+    let named: Option<str> = if meta.get_view(META_VERSION) is .Some(v) { v.as_str() } else { .None }
+    // One that is no text has nothing for a header to equal, and the envelope's own check refuses it.
+    let .Some(version) = named else { return .None }
+    if h.get("mcp-protocol-version") != .Some(version) { return .Some(mismatch("MCP-Protocol-Version", "params._meta[\"$META_VERSION\"]")) }
+    if h.get("mcp-method") != .Some(r.method.clone()) { return .Some(mismatch("Mcp-Method", "method")) }
+    if r.method != "tools/call" { return .None }
+    let tool: Option<str> = if r.params.get_view("name") is .Some(n) { n.as_str() } else { .None }
+    if tool is .Some(t) && decoded(h.get("mcp-name")) != .Some(t.clone()) { return .Some(mismatch("Mcp-Name", "params.name")) }
+    .None
+}
+
+priv fn mismatch(header: str, source: str) -> Rejection {
+    Rejection { code: HEADER_MISMATCH, message: "The $header header is missing or does not equal $source. Send $header with the value $source holds." }
+}
+
+/// A header's value, out of the `=?base64?..?=` form that carries text a header cannot.
+priv fn decoded(value: Option<str>) -> Option<str> {
+    let .Some(v) = value else { return .None }
+    if !v.starts_with("=?base64?") || !v.ends_with("?=") || v.len() < 11 { return .Some(v.clone()) }
+    let inner: Vec<u8> = [b for b in std.bytes.of_str(v[9..v.len() - 2]) if b != ' ' && b != '\t']
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec_with(inner, .Standard, .Lenient)
+    if bytes is .Some(b) { .Some(std.text.from_utf8_lossy(b)) } else { .None }
+}
+
+/// Hands each message the calls and the protocol sent to the connection that waits for it.
+priv fn deliver(d: Desk, mut s: Server, now: u64) {
+    while d.parcels.try_recv() is .Ok(p) {
+        for i in 0..s.conns.len() {
+            if p.outlet == 0 || s.conns[i].outlet != p.outlet { continue }
+            hand_over(d, mut s.conns[i], p, now)
+            break
+        }
+    }
+    // A session is idle from its last request, or from when its last call settled.
+    for k in 0..s.sessions.len() {
+        let link = s.sessions[k].link
+        let busy = d.hub.with { mut h => is_running(h, link) }
+        if busy || s.sessions[k].busy { s.sessions[k].touched = now }
+        s.sessions[k].busy = busy
+    }
+}
+
+priv fn hand_over(d: Desk, mut c: Conn, p: Parcel, now: u64) {
+    if c.phase == .Streaming {
+        if !p.text.is_empty() { push_event(mut c, "data: ${p.text}\n\n", now) }
+        if !p.last { return }
+        if c.chunked { c.outbox.push_str("0\r\n\r\n") } else { c.keep = false }
+        release_link(d, c)
+        next_request(mut c, now)
+        return
+    }
+    // A request the server will not answer ends its connection, as one that failed does.
+    if p.text.is_empty() { c.phase = .Closing; c.keep = false; return }
+    let more: Vec<(str, str)> = if c.opens.is_empty() { [] } else { [("mcp-session-id", c.opens.clone())] }
+    release_link(d, c)
+    settle(mut c, 200, p.text, more, now)
+}
+
+priv fn push_event(mut c: Conn, text: str, now: u64) {
+    if c.chunked {
+        let size = std.text.Builder.with_capacity(8)
+        size.push_hex(text.len(), 1, .Lower)
+        c.outbox.push_str("${size.finish()}\r\n$text\r\n")
+    } else { c.outbox.push_str(text) }
+    c.beat = now
+}
+
+/// Ends the state of a request served on its own. A call still running for it stops.
+priv fn release_link(d: Desk, c: Conn) { if c.link != 0 { change_hub(d) { mut h => drop_link(mut h, c.link) } } }
+
+// ── Time and room ───────────────────────────────────────────────────────────────────────────
+
+/// When a connection next needs looking at, whatever arrives.
+priv fn deadline_of(c: Conn) -> u64 {
+    match c.phase {
+        .Head { kept } => c.since + (if kept && c.inbox.is_empty() { KEPT_NS } else { HEAD_NS })
+        .Body => c.since + REQUEST_NS
+        .Streaming => c.beat + BEAT_NS
+        .Lingering => c.since + LINGER_NS
+        .Answering | .Closing => std.u64.MAX
+    }
+}
+
+priv fn expiry(s: Server, x: Session) -> u64 { if x.busy || s.idle > std.u64.MAX - x.touched { std.u64.MAX } else { x.touched + s.idle } }
+
+/// How long the poller may wait, at most a second, so a cancelled run is noticed even where its wait
+/// is not ended for it.
+priv fn next_deadline(s: Server, now: u64) -> u64 {
+    let first = now + SECOND
+    for c in s.conns { first = std.num.min(first, deadline_of(c)) }
+    for x in s.sessions { first = std.num.min(first, expiry(s, x)) }
+    if first > now { first - now } else { 0 }
+}
+
+priv fn check_deadlines(d: Desk, mut s: Server, now: u64) needs { std.sys.Clock } {
+    for c in mut s.conns {
+        if deadline_of(c) > now { continue }
+        match c.phase {
+            .Head { kept } => if kept && c.inbox.is_empty() { c.gone = true } else { c.date = http_date(std.sys.Clock.wall()); refuse(mut c, 408, "", []) }
+            .Body => { c.date = http_date(std.sys.Clock.wall()); refuse(mut c, 408, "", []) }
+            .Streaming => push_event(mut c, ": keep-alive\n\n", now)
+            .Lingering => c.gone = true
+            .Answering | .Closing => ()
+        }
+    }
+    for id in [x.id.clone() for x in s.sessions if expiry(s, x) <= now] { let _ = end_session(d, mut s, id) }
+}
+
+/// Writes what the socket takes. Answers whether nothing is left.
+priv fn write_some(mut c: Conn, fd: std.os.Fd) -> bool needs { std.sys.Net } {
+    while !c.gone && c.sent < c.outbox.len() {
+        match (try std.sys.Net.send_from(fd, c.outbox, c.sent)) {
+            .Ok(n) => c.sent += n
+            .Err(e) => { if e.kind == .WouldBlock { return false }; c.gone = true }
+        }
+    }
+    c.outbox.clear()
+    c.sent = 0
+    true
+}
+
+/// Writes to everyone, moves on those that are done, and forgets those that are gone.
+priv fn flush_all(d: Desk, mut p: std.sys.Poller, mut s: Server, mut fds: Vec<std.os.Fd>, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i: u64 = 0
+    while i < s.conns.len() {
+        let empty = write_some(mut s.conns[i], fds.view_linear()[i])
+        if empty && s.conns[i].phase == .Closing && !s.conns[i].gone {
+            // Closing at once while the client still sends would make its system drop the answer.
+            if (try std.sys.Net.shutdown_write(fds.view_linear()[i])).is_err() { s.conns[i].gone = true }
+            s.conns[i].phase = .Lingering
+            s.conns[i].since = now
+        }
+        if s.conns[i].gone {
+            release_link(d, s.conns[i])
+            let _ = s.conns.swap_remove(i) ?? return
+            let fd = fds.swap_remove(i) catch { std.NotFound { .. } => return }
+            // Closing it takes it out of the poller as well.
+            std.sys.Poll.deregister_fd(mut p, fd.borrow()) ?? ()
+            std.sys.Net.close_quiet(move fd)
+            continue
+        }
+        let room = !empty
+        if room != s.conns[i].wants_room {
+            s.conns[i].wants_room = room
+            let want = if room { reading().with(.Writable) } else { reading() }
+            if (try std.sys.Poll.modify_fd(mut p, fds.view_linear()[i].borrow(), token(s.conns[i].key), want)).is_err() { s.conns[i].gone = true }
+        }
+        i += 1
+    }
+}
