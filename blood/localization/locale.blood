@@ -1,0 +1,95 @@
+/// Which language a run speaks: the first subtag of the operator's locale, in its canonical form.
+namespace loom.localization
+
+priv const ENGLISH: str = "en"
+
+/// The language of the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set and not empty. None of
+/// them, `C`, `POSIX`, and a value that is no locale all read as `en`.
+pub fn run_language() -> str needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let value = std.sys.Env.var_strict(name) catch { std.Malformed { .. } => return ENGLISH.clone() }
+        if value is .Some(v) && !v.is_empty() { return language_of(v) }
+    }
+    ENGLISH.clone()
+}
+
+/// The language a POSIX locale names, such as `de` for `de_AT.UTF-8@euro`.
+pub fn language_of(locale: str) -> str {
+    let base = locale.split("@")[0].split(".")[0]
+    if base == "C" || base == "POSIX" { return ENGLISH.clone() }
+    canonical_language(base.replace("_", "-")) ?? ENGLISH.clone()
+}
+
+/// The parts of a tag that decide its language.
+priv struct Tag { language: str, script: bool, area: str, variants: Vec<str> }
+
+priv fn is_letters(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) < 'a' || text.byte(i) > 'z' { return false } }
+    !text.is_empty()
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_region(part: str) -> bool {
+    (part.len() == 2 && is_letters(part)) || (part.len() == 3 && is_digit(part.byte(0)) && is_digit(part.byte(1)) && is_digit(part.byte(2)))
+}
+
+priv fn is_variant(part: str) -> bool { part.len() >= 5 || (part.len() == 4 && is_digit(part.byte(0))) }
+
+/// Reads a BCP 47 tag, or answers `.None` for text that is none.
+priv fn read_tag(text: str) -> Option<Tag> {
+    let parts = std.text.ascii_lower_str(text).split("-")
+    for p in parts {
+        if p.is_empty() || p.len() > 8 { return .None }
+        for i in 0..p.len() { if !is_digit(p.byte(i)) && (p.byte(i) < 'a' || p.byte(i) > 'z') { return .None } }
+    }
+    let language = parts[0].clone()
+    if !is_letters(language) || language.len() < 2 || language.len() == 4 { return .None }
+    let out = Tag { language, script: false, area: "", variants: [] }
+    let at: u64 = 1
+    if at < parts.len() && parts[at].len() == 4 && is_letters(parts[at]) {
+        out.script = true
+        at += 1
+    }
+    if at < parts.len() && is_region(parts[at]) {
+        out.area = parts[at].clone()
+        at += 1
+    }
+    while at < parts.len() && is_variant(parts[at]) {
+        if out.variants.contains(parts[at]) { return .None }
+        out.variants.push(parts[at].clone())
+        at += 1
+    }
+    // What is left are extensions, which a single letter or digit opens and which hold something.
+    if at < parts.len() && (parts[at].len() != 1 || parts[parts.len() - 1].len() == 1) { return .None }
+    .Some(out)
+}
+
+/// The code that replaced `key`, or `.None` when it is current.
+priv fn alias(key: str) -> Option<str> {
+    let lead = " $key="
+    let from = (ALIASES.find(lead) catch { NotFound {} => return .None }) + lead.len()
+    let end = ALIASES.find_from(" ", from) ?? ALIASES.len()
+    .Some(ALIASES[from..end].clone())
+}
+
+/// The canonical language of a tag, as `Intl.getCanonicalLocales` writes it.
+pub fn canonical_language(tag: str) -> Option<str> {
+    // Node keeps these two when they stand alone in lower case.
+    if tag == "bh" || tag == "tw" { return .Some(tag.clone()) }
+    let .Some(t) = read_tag(tag) else { return .None }
+    if t.language == "sgn" && t.area == "no" && !t.script { return .Some("nsl") }
+    // No alias leads back to an earlier one.
+    loop {
+        let next: Option<str> = .None
+        if !t.area.is_empty() {
+            next = alias("${t.language}-${t.area}")
+            if next.is_some() { t.area = "" }
+        }
+        for v in t.variants { if next.is_none() { next = alias("${t.language}-$v") } }
+        if next.is_none() { next = alias(t.language) }
+        let .Some(language) = next else { return .Some(t.language.clone()) }
+        if language == t.language { return .Some(language) }
+        t.language = language
+    }
+}

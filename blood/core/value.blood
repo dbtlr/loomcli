@@ -9,9 +9,15 @@ namespace loom
 /// The run fills in the rest when it reads an input, so a plugin can word the issue better.
 @derive(std.Eq, std.Show)
 pub struct Issue {
+    /// The reason in English.
     pub message: str
+    /// The same reason as Loom's own sentence, whose `id` tells one kind of issue from another. It is
+    /// empty for a reason an author wrote. An issue whose `message` was reworded since reads as written.
+    pub phrase: Phrase = Phrase {}
     /// The input a sentence opens with, such as `Option "--limit"`; empty when `message` names it.
     pub subject: str = ""
+    /// The subject as Loom's own sentence.
+    pub about: Phrase = Phrase {}
     /// What was supplied. Compare it, and never print it.
     pub received: Option<str> = .None
     /// The only values the input takes, when it takes a fixed set.
@@ -19,13 +25,35 @@ pub struct Issue {
 }
 
 /// The line an operator reads.
-pub fn Issue.line(i: Issue) -> str { if i.subject.is_empty() { i.message.clone() } else { "${i.subject}: ${i.message}" } }
+pub fn Issue.line(i: Issue) -> str { i.said().text() }
+
+/// The same line, to be said in the run's language.
+pub fn Issue.said(i: Issue) -> Phrase {
+    let reason = still(i.phrase, i.message)
+    if i.subject.is_empty() { reason } else { ISSUE_LINE.say().holding("subject", still(i.about, i.subject)).holding("issue", reason) }
+}
+
+/// The phrase, or `text` as it is when the phrase does not read that way.
+priv fn still(p: Phrase, text: str) -> Phrase { if !p.is_empty() && p.text() == text { p.clone() } else { verbatim(text) } }
+
+/// An issue with one of Loom's own reasons.
+pub fn Issue.of(reason: Phrase) -> Issue { Issue { message: reason.text(), phrase: reason.clone() } }
+
+/// Says which input the issue is about.
+pub fn Issue.on(move i: Issue, about: Phrase) -> Issue {
+    i.subject = about.text()
+    i.about = about.clone()
+    i
+}
 
 /// Every issue one word raised, in the order a reader should fix them.
 @derive(std.Show)
 pub struct Issues { pub all: Vec<Issue> }
 
 pub fn Issues.one(move message: str) -> Issues { Issues { all: [Issue { message }] } }
+
+/// One issue with one of Loom's own reasons.
+pub fn Issues.of(reason: Phrase) -> Issues { Issues { all: [Issue.of(reason)] } }
 
 @derive(Copy, std.Eq, std.Show)
 pub enum PathKind { Any, File, Folder }
@@ -45,17 +73,17 @@ pub enum PathCheck {
 }
 
 /// What an operator reads when a path does not allow it.
-pub fn PathCheck.message(c: PathCheck) -> str {
+pub fn PathCheck.message(c: PathCheck) -> str { c.phrase().text() }
+
+pub fn PathCheck.phrase(c: PathCheck) -> Phrase {
     match c {
-        .None | .Any => "Expected a nonempty path with no NUL character."
-        .Readable { kind } => {
-            let noun = match kind { .File => "file", .Folder => "directory", .Any => "file or directory" }
-            "Expected a readable $noun that exists."
-        }
-        .Writable { kind } => {
-            let noun = match kind { .File => "file", .Folder => "directory", .Any => "path" }
-            "Expected a writable $noun, or a new $noun in a writable directory."
-        }
+        .None | .Any => EXPECTED_PATH.say()
+        .Readable { kind: .File } => EXPECTED_READABLE_FILE.say()
+        .Readable { kind: .Folder } => EXPECTED_READABLE_FOLDER.say()
+        .Readable { kind: .Any } => EXPECTED_READABLE_PATH.say()
+        .Writable { kind: .File } => EXPECTED_WRITABLE_FILE.say()
+        .Writable { kind: .Folder } => EXPECTED_WRITABLE_FOLDER.say()
+        .Writable { kind: .Any } => EXPECTED_WRITABLE_PATH.say()
     }
 }
 
@@ -83,7 +111,7 @@ pub trait Value {
 
 priv fn text_of(word: [u8]) -> str fails { Issues } {
     let text: Option<str> = try std.text.from_utf8_slice(word)
-    text ?? fail Issues.one("Supply valid UTF-8 text.")
+    text ?? fail Issues.of(UTF8_TEXT.say())
 }
 
 /// Whether a word could name a file at all.
@@ -96,7 +124,7 @@ pub fn is_path(word: [u8]) -> bool {
 impl Value for std.path.OsPath {
     fn read(word: str) -> std.path.OsPath fails { Issues } { Value.read_native<std.path.OsPath>(std.bytes.of_str(word))? }
     fn read_native(word: [u8]) -> std.path.OsPath fails { Issues } {
-        if !is_path(word) { fail Issues.one(PathCheck.message(.Any)) }
+        if !is_path(word) { fail Issues.of(EXPECTED_PATH.say()) }
         std.path.OsPath.from_bytes(word)
     }
     fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"string","minLength":1}"#) }
@@ -126,14 +154,14 @@ pub fn read_integer(word: str) -> Option<i64> {
 
 impl Value for i64 {
     fn read(word: str) -> i64 fails { Issues } {
-        if read_integer(word) is .Some(n) { n } else { fail Issues.one("Expected a whole number.") }
+        if read_integer(word) is .Some(n) { n } else { fail Issues.of(EXPECTED_INTEGER.say()) }
     }
     fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer"}"#) }
 }
 
 impl Value for u64 {
     fn read(word: str) -> u64 fails { Issues } {
-        if read_integer(word) is .Some(n) && n >= 0 { n.to_u64() } else { fail Issues.one("Expected a whole number of at least 0.") }
+        if read_integer(word) is .Some(n) && n >= 0 { n.to_u64() } else { fail Issues.of(EXPECTED_INTEGER_MIN.say().with("min", "0")) }
     }
     fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer","minimum":0}"#) }
 }

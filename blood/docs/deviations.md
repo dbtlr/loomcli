@@ -61,6 +61,9 @@ binds: blood
 | Inputs | An enum with `@derive(loom.Value)` is a closed set of words. | An exhaustive `match` then covers each one. The reference lists the words for `oneOf`. |
 | Colors | The terminal is never asked for its background. It is known from `--background`, the application's policy, `COLORFGBG` or a Linux console, and is taken as dark otherwise. | The answer arrives in raw mode, and entering that mode through `std` drops what an operator already typed ahead. |
 | Plugins | A plugin claims an unknown long option with the operation `claim`. One it keeps for itself is in `Parsed.claimed`. | The reference's hook keeps the value in its own closure. |
+| Localization | A phrasebook is data: a sentence's id and a text with named placeholders, such as `Unbekannte Option {spelling}.` A phrase has to use every placeholder of the sentence. | Blood does not store functions. |
+| Localization | Where the reference's function chooses between wordings, each wording has an id of its own, such as `.one` or `.several`. | A text cannot choose. |
+| Localization | A mistake in any language's book ends every run. | It is found when the command graph is judged, whatever language the run is in. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -72,7 +75,7 @@ binds: blood
 
 Known differences that are not intended. Each leaves this list when it is fixed.
 
-- An issue carries its sentence, its input and the values that were accepted, and no code, so a program cannot tell one kind of rejection from another.
+- An issue an author words has no id, so a program can tell only Loom's own kinds of rejection apart.
 - A declaration mistake found while the layers declare prints one sentence. The reference prints a Developer Diagnostic with the declaration, the finding and a correction.
 - There is no time zone validator.
 - Installation refuses a state folder whose path is not valid UTF-8. Rust keeps the original bytes.
@@ -98,3 +101,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - A time zone given to the MCP server is refused, because nothing here knows zones by name.
 - A folder that has a write bit for anyone passes as writable, because `std` cannot ask whether it is writable for this user. The write itself then fails.
 - A variable that is not valid UTF-8 does not reach an external command when a plugin added a variable to the run.
+- These speak English in every language: completion, man pages, installation, skills, agent hooks, service, self-update, prompts, logging and MCP.
+- A log line is translated by its English text, so two lines with the same text are translated alike.

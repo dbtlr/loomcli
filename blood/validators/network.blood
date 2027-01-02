@@ -8,7 +8,7 @@ pub struct Host { pub name: str }
 impl loom.Value for Host {
     fn read(word: str) -> Host fails { loom.Issues } {
         if is_host_name(word) { return Host { name: std.text.ascii_lower_str(word) } }
-        fail loom.Issues.one("Expected a host name, such as example.com.")
+        fail loom.Issues.of(EXPECTED_HOST.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(r#""format":"hostname""#) }
 }
@@ -29,7 +29,7 @@ impl loom.Value for HostOrIp {
     fn read(word: str) -> HostOrIp fails { loom.Issues } {
         if is_host_name(word) { return .Name(Host { name: std.text.ascii_lower_str(word) }) }
         if bare_or_bracketed(word) is .Some(ip) { return .Ip(ip) }
-        fail loom.Issues.one("Expected a host name or an IP address, such as example.com, 192.0.2.1, or [2001:db8::1].")
+        fail loom.Issues.of(EXPECTED_HOST_OR_IP.say())
     }
     fn schema() -> Option<std.json.Value> {
         string_schema(r#""anyOf":[{"format":"hostname"},{"format":"ipv4"},{"pattern":"^\\[[0-9A-Fa-f:.]+\\]$"}]"#)
@@ -74,7 +74,7 @@ pub fn Ip.text(ip: Ip) -> str { ip.address.text() }
 impl loom.Value for Ip {
     fn read(word: str) -> Ip fails { loom.Issues } {
         if read_ip(word, .None) is .Some(ip) { return ip }
-        fail loom.Issues.one("Expected an IP address, such as 192.0.2.1 or 2001:db8::1.")
+        fail loom.Issues.of(EXPECTED_IP.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(r#""anyOf":[{"format":"ipv4"},{"format":"ipv6"}]"#) }
 }
@@ -86,7 +86,7 @@ pub struct Ipv4 { pub address: std.sys.Ipv4Addr }
 impl loom.Value for Ipv4 {
     fn read(word: str) -> Ipv4 fails { loom.Issues } {
         if read_ip(word, .Some(.V4)) is .Some(ip) && ip.address is .V4(address) { return Ipv4 { address } }
-        fail loom.Issues.one("Expected an IPv4 address, such as 192.0.2.1.")
+        fail loom.Issues.of(EXPECTED_IP_V4.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(r#""format":"ipv4""#) }
 }
@@ -98,7 +98,7 @@ pub struct Ipv6 { pub address: std.sys.Ipv6Addr }
 impl loom.Value for Ipv6 {
     fn read(word: str) -> Ipv6 fails { loom.Issues } {
         if read_ip(word, .Some(.V6)) is .Some(ip) && ip.address is .V6(address) { return Ipv6 { address } }
-        fail loom.Issues.one("Expected an IPv6 address, such as 2001:db8::1.")
+        fail loom.Issues.of(EXPECTED_IP_V6.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(r#""format":"ipv6""#) }
 }
@@ -123,7 +123,7 @@ pub struct Cidr { pub address: std.sys.IpAddr, pub prefix: u8 }
 
 impl loom.Value for Cidr {
     fn read(word: str) -> Cidr fails { loom.Issues } {
-        read_block(word, .None, "Expected a CIDR block, such as 192.0.2.0/24 or 2001:db8::/32.")?
+        read_block(word, .None, EXPECTED_CIDR)?
     }
     fn schema() -> Option<std.json.Value> { cidr_schema() }
 }
@@ -134,7 +134,7 @@ pub struct CidrV4 { pub block: Cidr }
 
 impl loom.Value for CidrV4 {
     fn read(word: str) -> CidrV4 fails { loom.Issues } {
-        CidrV4 { block: read_block(word, .Some(.V4), "Expected an IPv4 CIDR block, such as 192.0.2.0/24.")? }
+        CidrV4 { block: read_block(word, .Some(.V4), EXPECTED_CIDR_V4)? }
     }
     fn schema() -> Option<std.json.Value> { cidr_schema() }
 }
@@ -145,7 +145,7 @@ pub struct CidrV6 { pub block: Cidr }
 
 impl loom.Value for CidrV6 {
     fn read(word: str) -> CidrV6 fails { loom.Issues } {
-        CidrV6 { block: read_block(word, .Some(.V6), "Expected an IPv6 CIDR block, such as 2001:db8::/32.")? }
+        CidrV6 { block: read_block(word, .Some(.V6), EXPECTED_CIDR_V6)? }
     }
     fn schema() -> Option<std.json.Value> { cidr_schema() }
 }
@@ -155,20 +155,20 @@ priv fn cidr_schema() -> Option<std.json.Value> {
     string_schema(pattern_member("^[0-9A-Fa-f:.]+/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9])$"))
 }
 
-priv fn read_block(b: [u8], only: Option<std.sys.IpFamily>, sentence: str) -> Cidr fails { loom.Issues } {
+priv fn read_block(b: [u8], only: Option<std.sys.IpFamily>, sentence: loom.Sentence) -> Cidr fails { loom.Issues } {
     let slash: u64 = 0
     while slash < b.len() && b[slash] != '/' { slash += 1 }
-    let .Some(ip) = read_ip(b[0..slash], only) else { fail loom.Issues.one(sentence.clone()) }
-    let .Some(prefix) = read_prefix(b, slash + 1) else { fail loom.Issues.one(sentence.clone()) }
+    let .Some(ip) = read_ip(b[0..slash], only) else { fail loom.Issues.of(sentence.say()) }
+    let .Some(prefix) = read_prefix(b, slash + 1) else { fail loom.Issues.of(sentence.say()) }
     let (hi, lo, width): (u64, u64, u64) = match ip.address {
         .V4(a) => (a.addr.to_u64() << 32, 0, 32),
         .V6(a) => (a.hi, a.lo, 128),
     }
-    if prefix > width { fail loom.Issues.one(sentence.clone()) }
+    if prefix > width { fail loom.Issues.of(sentence.say()) }
     let below_hi: u64 = if prefix >= 64 { 0 } else if prefix == 0 { hi } else { hi << prefix }
     let below_lo: u64 = if prefix >= 128 { 0 } else if prefix <= 64 { lo } else { lo << (prefix - 64) }
     if below_hi != 0 || below_lo != 0 {
-        fail loom.Issues.one("Expected a network address with no bits set below the prefix.")
+        fail loom.Issues.of(EXPECTED_NETWORK_ADDRESS.say())
     }
     Cidr { address: ip.address, prefix: prefix.to_u8() }
 }

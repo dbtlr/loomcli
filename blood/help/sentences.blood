@@ -1,32 +1,107 @@
-/// The sentences and labels a page prints.
+/// The sentences and labels a page prints, each with its id and its placeholders in one place.
+///
+/// An option's own description is declared data, which reads the same in every language.
 namespace loom.help
 
-priv const CHILD_NAME_ESCAPE: str = "Read every later word as an argument, even a command name."
-priv const STDIN_REQUIRED: str = "Required. Reads piped or redirected stdin. Terminal input is not accepted."
-priv const STDIN_OPTIONAL: str = "Optional. Reads piped or redirected stdin. Terminal input is not accepted."
+priv const USAGE_HINT: loom.Sentence = loom.Sentence { id: "help.usageHint", english: "Run \"{command}\" to see the usage." }
+priv const COMMAND_USAGE_HINT: loom.Sentence = loom.Sentence { id: "help.commandUsageHint", english: "Run \"{command}\" to see the usage." }
+priv const CHILD_HINT: loom.Sentence = loom.Sentence { id: "help.childHint", english: "Run {command} for command details." }
+priv const EXTENDED_HINT: loom.Sentence = loom.Sentence { id: "help.extendedHint", english: "Run {command} for details and examples." }
+priv const USAGE_HEADING: loom.Sentence = loom.Sentence { id: "help.usageHeading", english: "USAGE" }
+priv const COMMANDS_HEADING: loom.Sentence = loom.Sentence { id: "help.commandsHeading", english: "COMMANDS" }
+priv const ARGUMENTS_HEADING: loom.Sentence = loom.Sentence { id: "help.argumentsHeading", english: "ARGUMENTS" }
+priv const OPTIONS_HEADING: loom.Sentence = loom.Sentence { id: "help.optionsHeading", english: "OPTIONS" }
+priv const GLOBAL_OPTIONS_HEADING: loom.Sentence = loom.Sentence { id: "help.globalOptionsHeading", english: "GLOBAL OPTIONS" }
+priv const EXAMPLES_HEADING: loom.Sentence = loom.Sentence { id: "help.examplesHeading", english: "EXAMPLES" }
+priv const INPUT_HEADING: loom.Sentence = loom.Sentence { id: "help.inputHeading", english: "INPUT" }
+priv const ALIAS_LABEL: loom.Sentence = loom.Sentence { id: "help.aliasLabel", english: "Alias: " }
+priv const ALIASES_LABEL: loom.Sentence = loom.Sentence { id: "help.aliasesLabel", english: "Aliases: " }
+priv const DEPRECATED_LABEL: loom.Sentence = loom.Sentence { id: "help.deprecatedLabel", english: "Deprecated: " }
+priv const NEEDS_TERMINAL_LABEL: loom.Sentence = loom.Sentence { id: "help.needsTerminalLabel", english: "Needs a terminal: " }
+priv const NEEDS_TERMINAL_TEXT: loom.Sentence = loom.Sentence { id: "help.needsTerminalText", english: "stdin and stderr, outside CI." }
+priv const CHILD_NAME_ESCAPE: loom.Sentence = loom.Sentence { id: "help.escapeDescription", english: "Read every later word as an argument, even a command name." }
+priv const STDIN_REQUIRED: loom.Sentence = loom.Sentence { id: "help.stdinRequired", english: "Required. Reads piped or redirected stdin. Terminal input is not accepted." }
+priv const STDIN_OPTIONAL: loom.Sentence = loom.Sentence { id: "help.stdinOptional", english: "Optional. Reads piped or redirected stdin. Terminal input is not accepted." }
+priv const STDIN_EXAMPLE: loom.Sentence = loom.Sentence { id: "help.stdinExample", english: "Example: <producer> | {path}" }
+priv const ACCEPTED_VALUES: loom.Sentence = loom.Sentence { id: "help.acceptedValues", english: "One of: {values}." }
+priv const ALIAS_FACT: loom.Sentence = loom.Sentence { id: "help.aliasFactLabel", english: "alias: " }
+priv const ALIASES_FACT: loom.Sentence = loom.Sentence { id: "help.aliasesFactLabel", english: "aliases: " }
+priv const REQUIRED_FACT: loom.Sentence = loom.Sentence { id: "help.requiredFact", english: "required" }
+priv const REQUIRED_WHEN_FACT: loom.Sentence = loom.Sentence { id: "help.requiredWhenNotInteractiveFact", english: "required when not interactive" }
+priv const REPEATABLE_FACT: loom.Sentence = loom.Sentence { id: "help.repeatableFact", english: "repeatable" }
+priv const DEFAULT_FACT: loom.Sentence = loom.Sentence { id: "help.defaultFact", english: "default: {value}" }
+priv const IMPLIED_FACT: loom.Sentence = loom.Sentence { id: "help.impliedFact", english: "implied: {value}" }
+priv const DEPRECATED_FACT: loom.Sentence = loom.Sentence { id: "help.deprecatedFact", english: "deprecated: {message}" }
+priv const FILE_PATH_FACT: loom.Sentence = loom.Sentence { id: "help.filePathFact", english: "file path" }
+priv const FILES_AND_STDIN_FACT: loom.Sentence = loom.Sentence { id: "help.filesAndStdinFact", english: "files and piped stdin, - places stdin" }
+priv const FILE_OR_STDIN_FACT: loom.Sentence = loom.Sentence { id: "help.fileOrStdinFact", english: "file or piped stdin, - selects stdin" }
+priv const MIN_SOURCE_FACT: loom.Sentence = loom.Sentence { id: "help.minSourcesFact.one", english: "min: 1 source" }
+priv const MIN_SOURCES_FACT: loom.Sentence = loom.Sentence { id: "help.minSourcesFact", english: "min: {count} sources" }
+priv const MAX_SOURCE_FACT: loom.Sentence = loom.Sentence { id: "help.maxSourcesFact.one", english: "max: 1 source" }
+priv const MAX_SOURCES_FACT: loom.Sentence = loom.Sentence { id: "help.maxSourcesFact", english: "max: {count} sources" }
+priv const ENV_FACT: loom.Sentence = loom.Sentence { id: "help.envFactLabel", english: "env:" }
+priv const CONFIG_FACT: loom.Sentence = loom.Sentence { id: "help.configFactLabel", english: "config:" }
+priv const LIST_NOUN: loom.Sentence = loom.Sentence { id: "help.listNoun", english: "a list" }
+priv const VALUES_NOUN: loom.Sentence = loom.Sentence { id: "help.valuesNoun", english: "{arity} values" }
+priv const SEPARATED_BY: loom.Sentence = loom.Sentence { id: "help.separatedBy", english: " as {noun} separated by " }
+priv const EXCLUSIVE_GROUP: loom.Sentence = loom.Sentence { id: "common.exclusiveGroup", english: "Use at most one of {members}." }
+priv const EXCLUSIVE_GROUP_STDIN: loom.Sentence = loom.Sentence { id: "common.exclusiveGroup.stdin", english: "Use at most one of {members} (piped stdin does not count)." }
+priv const ONE_REQUIRED_GROUP: loom.Sentence = loom.Sentence { id: "common.oneRequiredGroup", english: "Supply at least one of {members}." }
+priv const ONE_REQUIRED_GROUP_STDIN: loom.Sentence = loom.Sentence { id: "common.oneRequiredGroup.stdin", english: "Supply at least one of {members} (piped stdin does not count)." }
+priv const SOLE_REQUIRED_GROUP: loom.Sentence = loom.Sentence { id: "common.oneRequiredGroup.one", english: "Supply {members}." }
+priv const SOLE_REQUIRED_GROUP_STDIN: loom.Sentence = loom.Sentence { id: "common.oneRequiredGroup.one.stdin", english: "Supply {members} (piped stdin does not count)." }
+priv const TOGETHER_GROUP: loom.Sentence = loom.Sentence { id: "common.requiredTogetherGroup", english: "Use {members} together." }
+priv const TOGETHER_GROUP_STDIN: loom.Sentence = loom.Sentence { id: "common.requiredTogetherGroup.stdin", english: "Use {members} together (piped stdin does not count)." }
+priv const REQUIRES_GROUP: loom.Sentence = loom.Sentence { id: "common.requiresGroup", english: "Use {option} only with {requires}." }
+priv const REQUIRES_GROUP_STDIN: loom.Sentence = loom.Sentence { id: "common.requiresGroup.stdin", english: "Use {option} only with {requires} (piped stdin does not count)." }
 
-/// The line under a failure that sends its reader to the page.
-priv fn usage_hint(words: Vec<str>) -> str { "Run \"${loom.shown(std.text.join(words, " "))}\" to see the usage." }
-
-/// The command is already styled and kept whole.
-priv fn run_hint(command: str, tail: str) -> str { "${dim("Run")} $command ${dim(tail)}" }
-
-priv fn sources(label: str, count: u64) -> str { "$label: $count ${if count == 1 { "source" } else { "sources" }}" }
-
-priv fn listed(names: Vec<str>) -> str {
-    let all = [loom.escape_controls(n) for n in names]
-    let n = all.len()
-    if n <= 2 { return std.text.join(all, " and ") }
-    "${std.text.join([all[i].clone() for i in 0..n - 1], ", ")}, and ${all[n - 1]}"
+/// Every sentence help says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        USAGE_HINT, COMMAND_USAGE_HINT, CHILD_HINT, EXTENDED_HINT, USAGE_HEADING, COMMANDS_HEADING,
+        ARGUMENTS_HEADING, OPTIONS_HEADING, GLOBAL_OPTIONS_HEADING, EXAMPLES_HEADING, INPUT_HEADING,
+        ALIAS_LABEL, ALIASES_LABEL, DEPRECATED_LABEL, NEEDS_TERMINAL_LABEL, NEEDS_TERMINAL_TEXT,
+        CHILD_NAME_ESCAPE, STDIN_REQUIRED, STDIN_OPTIONAL, STDIN_EXAMPLE, ACCEPTED_VALUES, ALIAS_FACT,
+        ALIASES_FACT, REQUIRED_FACT, REQUIRED_WHEN_FACT, REPEATABLE_FACT, DEFAULT_FACT, IMPLIED_FACT,
+        DEPRECATED_FACT, FILE_PATH_FACT, FILES_AND_STDIN_FACT, FILE_OR_STDIN_FACT, MIN_SOURCE_FACT,
+        MIN_SOURCES_FACT, MAX_SOURCE_FACT, MAX_SOURCES_FACT, ENV_FACT, CONFIG_FACT, LIST_NOUN, VALUES_NOUN,
+        SEPARATED_BY, EXCLUSIVE_GROUP, EXCLUSIVE_GROUP_STDIN, ONE_REQUIRED_GROUP, ONE_REQUIRED_GROUP_STDIN,
+        SOLE_REQUIRED_GROUP, SOLE_REQUIRED_GROUP_STDIN, TOGETHER_GROUP, TOGETHER_GROUP_STDIN, REQUIRES_GROUP,
+        REQUIRES_GROUP_STDIN
+    ]
 }
 
-priv fn group_sentence(kind: loom.GroupKind, names: Vec<str>, accepts_stdin: bool) -> str {
-    let caveat = if accepts_stdin { " (piped stdin does not count)" } else { "" }
+/// A label as marked text.
+priv fn label(b: loom.Phrasebook, s: loom.Sentence) -> str { loom.style.escape(b.say(s.say())) }
+
+/// A heading no author named, in the language of the page.
+priv fn standard_heading(b: loom.Phrasebook, heading: str) -> str {
+    for s in [COMMANDS_HEADING, OPTIONS_HEADING, GLOBAL_OPTIONS_HEADING] { if s.english == heading { return b.say(s.say()) } }
+    heading.clone()
+}
+
+/// Words in the dim style, which leaves the spaces around them alone.
+priv fn dim_words(text: str) -> str {
+    let words = text.trim()
+    if words.is_empty() { return text.clone() }
+    let from = text.find(words) ?? 0
+    "${text[0..from]}${dim(words)}${text[from + words.len()..]}"
+}
+
+priv fn source_count(one: loom.Sentence, several: loom.Sentence, count: u64) -> loom.Phrase {
+    if count == 1 { one.say() } else { several.say().with("count", "$count") }
+}
+
+priv fn group_sentence(kind: loom.GroupKind, names: Vec<str>, accepts_stdin: bool) -> loom.Phrase {
+    let all = [loom.verbatim(loom.escape_controls(n)) for n in names]
+    let pick = if accepts_stdin { 1 } else { 0 }
     match kind {
-        .Exclusive => "Use at most one of ${listed(names)}$caveat."
+        .Exclusive => [EXCLUSIVE_GROUP, EXCLUSIVE_GROUP_STDIN][pick].say().holding("members", loom.listed_phrases(all))
         // A group that one of its members left can hold one option.
-        .OneRequired => "Supply ${if names.len() == 1 { "" } else { "at least one of " }}${listed(names)}$caveat."
-        .RequiredTogether => "Use ${listed(names)} together$caveat."
-        .Requires => "Use ${loom.escape_controls(names[0])} only with ${listed([names[i].clone() for i in 1..names.len()])}$caveat."
+        .OneRequired => (if names.len() == 1 { [SOLE_REQUIRED_GROUP, SOLE_REQUIRED_GROUP_STDIN] } else { [ONE_REQUIRED_GROUP, ONE_REQUIRED_GROUP_STDIN] })[pick]
+            .say().holding("members", loom.listed_phrases(all))
+        .RequiredTogether => [TOGETHER_GROUP, TOGETHER_GROUP_STDIN][pick].say().holding("members", loom.listed_phrases(all))
+        .Requires => [REQUIRES_GROUP, REQUIRES_GROUP_STDIN][pick].say().holding("option", all[0])
+            .holding("requires", loom.listed_phrases([all[i].clone() for i in 1..all.len()]))
     }
 }

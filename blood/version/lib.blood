@@ -64,7 +64,7 @@ priv fn output(inv: loom.Invocation, s: Settings, c: loom.views.Context) -> str 
     // A group has no view, so `--format` leaves its choice in the failure's encoding.
     let media = if inv.view.is_empty() { inv.encoding.clone() } else { inv.media_type() }
     if media == loom.JSON || media == loom.JSON_LINES { return json(inv.graph, facts, media == loom.JSON) }
-    "${line(inv.graph, s.postfix)?}${block(facts, c)}"
+    "${line(inv.graph, s.postfix)?}${block(facts, c, inv.graph.book)}"
 }
 
 /// An application that declares no version is 0.0.0, which means unversioned.
@@ -100,20 +100,21 @@ priv fn build_name(b: Build) -> str {
 
 /// Six labelled rows. On a terminal a value wraps under itself and an absent one ends its line at
 /// the label; elsewhere every row keeps its column.
-priv fn block(f: Facts, c: loom.views.Context) -> str {
+priv fn block(f: Facts, c: loom.views.Context, book: loom.Phrasebook) -> str {
     let s = loom.style.new()
     let rows = [
-        ("channel", f.channel.clone() ?? "")
-        ("build", build_name(f.build))
-        ("asset", f.asset.clone() ?? "")
-        ("installation method", f.installation_method.clone() ?? "")
-        ("runtime", f.runtime.clone() ?? "")
-        ("platform", f.platform.clone())
+        (CHANNEL, f.channel.clone() ?? "")
+        (BUILD, build_name(f.build))
+        (ASSET, f.asset.clone() ?? "")
+        (METHOD, f.installation_method.clone() ?? "")
+        (RUNTIME, f.runtime.clone() ?? "")
+        (PLATFORM, f.platform.clone())
     ]
     let column: u64 = 0
-    for (label, _) in rows { column = std.num.max(column, label.len()) }
+    for (label, _) in rows { column = std.num.max(column, c.renderer.width(said(label, book))) }
     let out = ""
-    for (label, value) in rows {
+    for (name, value) in rows {
+        let label = said(name, book)
         let shown = loom.style.escape(value)
         if c.columns is .Some(columns) {
             if c.renderer.plain(shown).is_empty() {
@@ -124,7 +125,7 @@ priv fn block(f: Facts, c: loom.views.Context) -> str {
             let used = column + 2
             if columns > used { shown = c.renderer.wrap(shown, .Some(columns - used)) ?? shown }
         }
-        let start = "${s.clone().dim().apply("$label${spaces(column - label.len())}")}  "
+        let start = "${s.clone().dim().apply("$label${spaces(column - c.renderer.width(label))}")}  "
         if c.columns.is_none() {
             out.push("$start${s.clone().primary().apply(shown)}\n")
             continue
@@ -136,6 +137,8 @@ priv fn block(f: Facts, c: loom.views.Context) -> str {
     }
     out
 }
+
+priv fn said(label: loom.Sentence, book: loom.Phrasebook) -> str { loom.style.escape(book.say(label.say())) }
 
 priv fn spaces(n: u64) -> str {
     let out = ""

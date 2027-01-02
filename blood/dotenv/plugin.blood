@@ -14,29 +14,30 @@ pub layer Plugin(names: Names): loom.App needs { loom.App, loom.Out, std.Log, st
 priv fn add_files(mut env: loom.Environment, names: Names) needs { loom.Out, std.Log, std.sys.Fs } fails { loom.Failure } {
     let found = load(names, std.path.OsPath.from_str("."), env.entries()) catch {
         Refused { message, warnings } => {
-            for w in warnings { loom.warn(w)? }
-            fail loom.Failure.new("fatal", message.clone())
+            warn_all(warnings)?
+            fail loom.Failure.saying("fatal", message)
         }
     }
-    for w in found.warnings { loom.warn(w)? }
+    warn_all(found.warnings)?
     for n in found.notes { note(n) }
     for a in found.additions { let _ = env.add(a.name, std.bytes.of_str(a.value)) }
 }
 
+/// The environment is read before any plugin sees the graph, so the destination says the language.
+priv fn warn_all(warnings: Vec<loom.Phrase>) needs { loom.Out } fails { loom.Failure } {
+    if warnings.len() == 0 { return }
+    let book = loom.Out.screens().book
+    for w in warnings { loom.warn(book.say(w))? }
+}
+
 priv fn note(n: Note) needs { std.Log } {
+    let line = sentence_of(n).english
     match n {
-        .Imported { count, file } => if count == 1 {
-            std.Log.debug("Imported {count} variable from {file}.", [.Uint("count", count), .Str("file", file)])
+        .Imported { count, file } => std.Log.debug(line, [.Uint("count", count), .Str("file", file)])
+        .Skipped { name, file, why } => if why is .Specific { file: from } {
+            std.Log.trace(line, [.Str("name", name), .Str("file", file), .Str("specific", from)])
         } else {
-            std.Log.debug("Imported {count} variables from {file}.", [.Uint("count", count), .Str("file", file)])
-        }
-        .Skipped { name, file, why } => match why {
-            .Except => std.Log.trace("Skipped {name} from {file}: on the except list.", [.Str("name", name), .Str("file", file)])
-            .NotOnly => std.Log.trace("Skipped {name} from {file}: not on the only list.", [.Str("name", name), .Str("file", file)])
-            .Set => std.Log.trace("Skipped {name} from {file}: already set.", [.Str("name", name), .Str("file", file)])
-            .Specific { file: from } => std.Log.trace("Skipped {name} from {file}: already set from {specific}.", [
-                .Str("name", name), .Str("file", file), .Str("specific", from)
-            ])
+            std.Log.trace(line, [.Str("name", name), .Str("file", file)])
         }
     }
 }

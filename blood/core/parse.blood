@@ -32,12 +32,12 @@ pub struct Held {
     /// The folder of that file, which a relative path in it starts from; empty for every other source.
     pub directory: str = ""
     /// Why a source's value cannot be read; empty when it can.
-    pub refused: str = ""
+    pub refused: Phrase = Phrase {}
     pub problems: Vec<Problem> = []
 }
 
 /// What is wrong with a prepared source, and which one when the input takes several.
-pub struct Problem { pub message: str, pub at: Option<u64> = .None }
+pub struct Problem { pub phrase: Phrase, pub at: Option<u64> = .None }
 
 pub struct Bound { pub name: str, pub words: Vec<Vec<u8>>, pub problems: Vec<Problem> = [] }
 

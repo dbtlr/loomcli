@@ -25,6 +25,8 @@ priv fn load_from(names: Names, files: [(str, str)], env: Vec<std.sys.EnvEntryBy
 
 priv fn added(i: Imported) -> str { std.text.join([ "${v.name}=${v.value}" for v in i.additions ], ";") }
 
+priv fn said(all: Vec<loom.Phrase>) -> Vec<str> { [p.text() for p in all] }
+
 priv fn notes(i: Imported) -> Vec<str> { [n.text() for n in i.notes] }
 
 priv fn malformed(name: str, line: u64, file: str) -> str {
@@ -109,7 +111,7 @@ test "a malformed line warns without its value and the others stand" {
     ]
     for c in cases {
         let i = load_from(.All, [(".env", c.0.clone())], [])?
-        assert i.warnings == [malformed("TOKEN", 1, ".env")]
+        assert said(i.warnings) == [malformed("TOKEN", 1, ".env")]
         assert added(i) == c.1
     }
 }
@@ -117,7 +119,7 @@ test "a malformed line warns without its value and the others stand" {
 test "a warning names the line an assignment starts on" {
     let text = "# comment\r\nOTHER=\"a\r\nb\"\r\nTOKEN no-equals\r\nNEXT=\"bad\" trailing\r\nA-B=1\n"
     let i = load_from(.All, [(".env", text)], [])?
-    assert i.warnings == [malformed("TOKEN", 4, ".env"), malformed("NEXT", 5, ".env")]
+    assert said(i.warnings) == [malformed("TOKEN", 4, ".env"), malformed("NEXT", 5, ".env")]
 }
 
 test "a list decides what is imported and what warns" {
@@ -127,7 +129,7 @@ test "a list decides what is imported and what warns" {
     let except = load_from(.Except { listed: ["OTHER", "SECRET"] }, files, [])?
     assert except.warnings.len() == 0 && added(except) == "NEXT=ok;TOKEN=<s3>"
     let all = load_from(.Except { listed: ["NEXT"] }, files, [])?
-    assert all.warnings == [malformed("OTHER", 1, ".env")]
+    assert said(all.warnings) == [malformed("OTHER", 1, ".env")]
 }
 
 test "a list refuses a name no assignment could match" {
@@ -153,7 +155,7 @@ test "the most specific file wins and the environment beats them all" {
 test "a file the mode names twice is read once" {
     let files: [(str, str); 3] = [(".env", "TOKEN=base"), (".env.local", "TOKEN=local\nBAD no-equals"), (".env.local.local", "ALT=deep")]
     let i = load_from(.All, files, environment([("NODE_ENV", "local")]))?
-    assert i.warnings == [malformed("BAD", 2, ".env.local")]
+    assert said(i.warnings) == [malformed("BAD", 2, ".env.local")]
     assert added(i) == "ALT=deep;TOKEN=local"
 }
 
@@ -169,7 +171,7 @@ test "a missing file and a folder are silent and an unreadable file warns" {
         std.sys.Fs.symlink(".env.local", "/work/.env.local")?
         std.sys.Fs.write("/work/.env", std.bytes.of_str("TOKEN=base"))?
         let i = load(.All, std.path.OsPath.from_str("/work"), environment([("NODE_ENV", "production")]))?
-        assert i.warnings == ["Skipped .env.local: the file could not be read. Make it readable, or remove it."]
+        assert said(i.warnings) == ["Skipped .env.local: the file could not be read. Make it readable, or remove it."]
         assert added(i) == "TOKEN=base"
     }
 }
@@ -211,7 +213,7 @@ priv fn refusal_of(files: [(str, str)], env: Vec<std.sys.EnvEntryBytes>) -> (str
         let _ = load_from(.Except { listed: ["UNLISTED"] }, files, env)?
         ("", 0)
     } catch {
-        Refused { message, warnings } => (message.clone(), warnings.len())
+        Refused { message, warnings } => (message.text(), warnings.len())
         _ => ?
     }
 }

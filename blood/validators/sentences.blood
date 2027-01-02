@@ -1,0 +1,74 @@
+/// The sentences the catalog rejects a value with, each with its id and its placeholders in one place.
+///
+/// They repeat a rule's settings and never the rejected value. Those that core says as well, such as
+/// the one for a whole number, are core's.
+namespace loom.validators
+
+priv const EXPECTED_NONEMPTY: loom.Sentence = loom.Sentence { id: "common.expectedNonempty", english: "Expected a nonempty value." }
+priv const EXPECTED_MIN_LENGTH: loom.Sentence = loom.Sentence { id: "common.expectedMinLength", english: "Expected at least {min} characters." }
+priv const EXPECTED_MAX_LENGTH_ONE: loom.Sentence = loom.Sentence { id: "common.expectedMaxLength.one", english: "Expected at most 1 character." }
+priv const EXPECTED_MAX_LENGTH: loom.Sentence = loom.Sentence { id: "common.expectedMaxLength", english: "Expected at most {max} characters." }
+priv const EXPECTED_EXACT_LENGTH_ONE: loom.Sentence = loom.Sentence { id: "common.expectedExactLength.one", english: "Expected exactly 1 character." }
+priv const EXPECTED_EXACT_LENGTH: loom.Sentence = loom.Sentence { id: "common.expectedExactLength", english: "Expected exactly {length} characters." }
+priv const EXPECTED_LENGTH_RANGE: loom.Sentence = loom.Sentence { id: "common.expectedLengthRange", english: "Expected from {min} through {max} characters." }
+priv const EXPECTED_INTEGER_MAX: loom.Sentence = loom.Sentence { id: "common.expectedIntegerMax", english: "Expected a whole number of at most {max}." }
+priv const EXPECTED_INTEGER_RANGE: loom.Sentence = loom.Sentence { id: "common.expectedIntegerRange", english: "Expected a whole number from {min} through {max}." }
+priv const EXPECTED_MULTIPLE: loom.Sentence = loom.Sentence { id: "common.expectedMultiple", english: "Expected a multiple of {divisor}." }
+priv const EXPECTED_NUMBER: loom.Sentence = loom.Sentence { id: "common.expectedNumber", english: "Expected a number." }
+priv const EXPECTED_NUMBER_MIN: loom.Sentence = loom.Sentence { id: "common.expectedNumberMin", english: "Expected a number of at least {min}." }
+priv const EXPECTED_NUMBER_MAX: loom.Sentence = loom.Sentence { id: "common.expectedNumberMax", english: "Expected a number of at most {max}." }
+priv const EXPECTED_NUMBER_RANGE: loom.Sentence = loom.Sentence { id: "common.expectedNumberRange", english: "Expected a number from {min} through {max}." }
+priv const EXPECTED_PORT: loom.Sentence = loom.Sentence { id: "common.expectedPort", english: "Expected a port number from 1 through 65535." }
+priv const EXPECTED_ONE_OF: loom.Sentence = loom.Sentence { id: "common.expectedOneOf", english: "Expected one of: {values}." }
+priv const EXPECTED_KEY_VALUE: loom.Sentence = loom.Sentence { id: "common.expectedKeyValue", english: "Expected a key and a value as key{separator}value." }
+priv const EXPECTED_URL: loom.Sentence = loom.Sentence { id: "common.expectedUrl", english: "Expected an absolute URL, such as https://example.com." }
+priv const EXPECTED_URL_SCHEME: loom.Sentence = loom.Sentence { id: "common.expectedUrlScheme", english: "Expected an absolute URL with the scheme {protocols}." }
+priv const EXPECTED_EMAIL: loom.Sentence = loom.Sentence { id: "common.expectedEmail", english: "Expected an email address, such as name@example.com." }
+priv const EXPECTED_UUID: loom.Sentence = loom.Sentence { id: "common.expectedUuid", english: "Expected a UUID, such as 123e4567-e89b-12d3-a456-426614174000." }
+priv const EXPECTED_DATE: loom.Sentence = loom.Sentence { id: "common.expectedDate", english: "Expected a date as YYYY-MM-DD, such as 2026-09-25." }
+priv const EXPECTED_DATE_LAYOUTS: loom.Sentence = loom.Sentence { id: "common.expectedDateLayouts", english: "Expected a date as {forms}, such as 2026-09-25." }
+priv const EXPECTED_DATE_TIME: loom.Sentence = loom.Sentence { id: "common.expectedDateTime", english: "Expected a date and time, such as 2026-09-25T14:30:00Z or 2026-09-25 14:30." }
+priv const EXPECTED_DATE_TIME_LAYOUTS: loom.Sentence = loom.Sentence { id: "common.expectedDateTimeLayouts", english: "Expected a date and time as {forms}, such as 2026-09-25T14:30:00Z." }
+priv const EXPECTED_TIME: loom.Sentence = loom.Sentence { id: "common.expectedTime", english: "Expected a time of day, such as 09:30 or 17:45:30." }
+priv const EXPECTED_TIME_MIN: loom.Sentence = loom.Sentence { id: "common.expectedTimeMin", english: "Expected a time of at least {min}." }
+priv const EXPECTED_TIME_MAX: loom.Sentence = loom.Sentence { id: "common.expectedTimeMax", english: "Expected a time of at most {max}." }
+priv const EXPECTED_TIME_RANGE: loom.Sentence = loom.Sentence { id: "common.expectedTimeRange", english: "Expected a time from {min} through {max}." }
+priv const EXPECTED_TIME_LAYOUTS: loom.Sentence = loom.Sentence { id: "common.expectedTimeLayouts", english: "Expected a time of day as {forms}, such as 09:30." }
+priv const EXPECTED_DURATION: loom.Sentence = loom.Sentence { id: "common.expectedDuration", english: "Expected a duration, such as 90s, 2h30m, or 1.5h." }
+priv const EXPECTED_DURATION_MIN: loom.Sentence = loom.Sentence { id: "common.expectedDurationMin", english: "Expected a duration of at least {min}." }
+priv const EXPECTED_DURATION_MAX: loom.Sentence = loom.Sentence { id: "common.expectedDurationMax", english: "Expected a duration of at most {max}." }
+priv const EXPECTED_DURATION_RANGE: loom.Sentence = loom.Sentence { id: "common.expectedDurationRange", english: "Expected a duration from {min} through {max}." }
+priv const EXPECTED_DURATION_MINUTES: loom.Sentence = loom.Sentence { id: "common.expectedDurationMinutes", english: "Expected a duration; write minutes as m or min, because M is ambiguous." }
+priv const EXPECTED_SIZE: loom.Sentence = loom.Sentence { id: "common.expectedSize", english: "Expected a size, such as 512KiB, 10MB, or 1.5GB." }
+priv const EXPECTED_SIZE_MIN: loom.Sentence = loom.Sentence { id: "common.expectedSizeMin", english: "Expected a size of at least {min}." }
+priv const EXPECTED_SIZE_MAX: loom.Sentence = loom.Sentence { id: "common.expectedSizeMax", english: "Expected a size of at most {max}." }
+priv const EXPECTED_SIZE_RANGE: loom.Sentence = loom.Sentence { id: "common.expectedSizeRange", english: "Expected a size from {min} through {max}." }
+priv const EXPECTED_HOST: loom.Sentence = loom.Sentence { id: "common.expectedHost", english: "Expected a host name, such as example.com." }
+priv const EXPECTED_HOST_OR_IP: loom.Sentence = loom.Sentence { id: "common.expectedHostOrIp", english: "Expected a host name or an IP address, such as example.com, 192.0.2.1, or [2001:db8::1]." }
+priv const EXPECTED_IP: loom.Sentence = loom.Sentence { id: "common.expectedIp", english: "Expected an IP address, such as 192.0.2.1 or 2001:db8::1." }
+priv const EXPECTED_IP_V4: loom.Sentence = loom.Sentence { id: "common.expectedIpV4", english: "Expected an IPv4 address, such as 192.0.2.1." }
+priv const EXPECTED_IP_V6: loom.Sentence = loom.Sentence { id: "common.expectedIpV6", english: "Expected an IPv6 address, such as 2001:db8::1." }
+priv const EXPECTED_CIDR: loom.Sentence = loom.Sentence { id: "common.expectedCidr", english: "Expected a CIDR block, such as 192.0.2.0/24 or 2001:db8::/32." }
+priv const EXPECTED_CIDR_V4: loom.Sentence = loom.Sentence { id: "common.expectedCidrV4", english: "Expected an IPv4 CIDR block, such as 192.0.2.0/24." }
+priv const EXPECTED_CIDR_V6: loom.Sentence = loom.Sentence { id: "common.expectedCidrV6", english: "Expected an IPv6 CIDR block, such as 2001:db8::/32." }
+priv const EXPECTED_NETWORK_ADDRESS: loom.Sentence = loom.Sentence { id: "common.expectedNetworkAddress", english: "Expected a network address with no bits set below the prefix." }
+
+/// Every sentence the catalog says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        loom.EXPECTED_INTEGER, loom.EXPECTED_INTEGER_MIN, loom.EXPECTED_PATH, loom.EXPECTED_READABLE_FILE,
+        loom.EXPECTED_READABLE_FOLDER, loom.EXPECTED_READABLE_PATH, loom.EXPECTED_WRITABLE_FILE,
+        loom.EXPECTED_WRITABLE_FOLDER, loom.EXPECTED_WRITABLE_PATH, EXPECTED_NONEMPTY,
+        EXPECTED_MIN_LENGTH, EXPECTED_MAX_LENGTH_ONE, EXPECTED_MAX_LENGTH,
+        EXPECTED_EXACT_LENGTH_ONE, EXPECTED_EXACT_LENGTH, EXPECTED_LENGTH_RANGE,
+        EXPECTED_INTEGER_MAX, EXPECTED_INTEGER_RANGE, EXPECTED_MULTIPLE, EXPECTED_NUMBER, EXPECTED_NUMBER_MIN,
+        EXPECTED_NUMBER_MAX, EXPECTED_NUMBER_RANGE, EXPECTED_PORT, EXPECTED_ONE_OF, EXPECTED_KEY_VALUE,
+        EXPECTED_URL, EXPECTED_URL_SCHEME, EXPECTED_EMAIL, EXPECTED_UUID, EXPECTED_DATE,
+        EXPECTED_DATE_LAYOUTS, EXPECTED_DATE_TIME, EXPECTED_DATE_TIME_LAYOUTS, EXPECTED_TIME,
+        EXPECTED_TIME_MIN, EXPECTED_TIME_MAX, EXPECTED_TIME_RANGE, EXPECTED_TIME_LAYOUTS, EXPECTED_DURATION,
+        EXPECTED_DURATION_MIN, EXPECTED_DURATION_MAX, EXPECTED_DURATION_RANGE, EXPECTED_DURATION_MINUTES,
+        EXPECTED_SIZE, EXPECTED_SIZE_MIN, EXPECTED_SIZE_MAX, EXPECTED_SIZE_RANGE, EXPECTED_HOST,
+        EXPECTED_HOST_OR_IP, EXPECTED_IP, EXPECTED_IP_V4, EXPECTED_IP_V6, EXPECTED_CIDR, EXPECTED_CIDR_V4,
+        EXPECTED_CIDR_V6, EXPECTED_NETWORK_ADDRESS
+    ]
+}

@@ -15,11 +15,11 @@ pub fn Content.is_stdin(c: Content) -> bool { c.path.is_none() }
 pub fn Content.bytes(c: Content) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     if c.path is .Some(path) {
         return std.sys.Fs.read_os(path) catch {
-            std.sys.IoError { .. } => fail Failure.fatal("Cannot read ${shown(c.name)}. Check that the file still exists and can be read.")
+            std.sys.IoError { .. } => fail Failure.saying("fatal", SOURCE_GONE.say().with("name", shown(c.name)))
         }
     }
     let piped = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch {
-        std.sys.IoError { .. } => fail Failure.fatal("Cannot read stdin. Run the command again.")
+        std.sys.IoError { .. } => fail Failure.saying("fatal", STDIN_GONE.say())
     }
     piped.view_of().to_vec()
 }
@@ -28,8 +28,6 @@ pub fn Content.bytes(c: Content) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } 
 pub fn Content.text(c: Content) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     std.text.from_utf8_lossy(c.bytes()?)
 }
-
-pub const UNREADABLE: str = "Expected a readable file that exists."
 
 /// What one content input takes, whether it is an argument or an option.
 @derive(Copy)
@@ -86,24 +84,24 @@ priv fn sources(mut words: Vec<Vec<u8>>, w: Wanted, from: str = "") -> Vec<Probl
     if w.stdin && w.piped && !named && (w.several || words.len() == 0) { words.push([DASH]) }
     let out: Vec<Problem> = []
     let n = words.len()
-    if n < w.min { out.push(Problem { message: too_few_sources(w.min) }) }
-    if w.max is .Some(most) && n > most { out.push(Problem { message: "Expected at most $most readable ${if most == 1 { "source" } else { "sources" }}." }) }
+    if n < w.min { out.push(Problem { phrase: too_few_sources(w.min) }) }
+    if w.max is .Some(most) && n > most { out.push(Problem { phrase: if most == 1 { TOO_MANY_SOURCES_ONE.say() } else { TOO_MANY_SOURCES.say().with("maximum", "$most") } }) }
     // An omission is the input's own sentence, not a count.
     if n == 0 { return [] }
     for i in 0..n {
         let at: Option<u64> = if w.several { .Some(i) } else { .None }
         if is_stdin_word(words[i]) {
-            if !w.stdin { out.push(Problem { at, message: "This input accepts file paths only. Use ./- for a file named -." }) }
-                else if !w.piped { out.push(Problem { at, message: "Expected piped or redirected stdin." }) }
+            if !w.stdin { out.push(Problem { at, phrase: FILE_PATHS_ONLY.say() }) }
+                else if !w.piped { out.push(Problem { at, phrase: PIPED_STDIN.say() }) }
         } else if !readable(path_from(from, words[i])) || w.named && is_own_stdin(path_from(from, words[i])) {
-            out.push(Problem { at, message: UNREADABLE.clone() })
+            out.push(Problem { at, phrase: UNREADABLE_FILE.say() })
         }
     }
     out
 }
 
 /// What is wrong with an input that has fewer sources than it takes.
-pub fn too_few_sources(least: u64) -> str { "Expected at least $least readable ${if least == 1 { "source" } else { "sources" }}." }
+pub fn too_few_sources(least: u64) -> Phrase { if least == 1 { TOO_FEW_SOURCES_ONE.say() } else { TOO_FEW_SOURCES.say().with("minimum", "$least") } }
 
 /// Whether a path, such as `/dev/stdin`, leads to the process's own stdin. A call by name may not read
 /// that, because it can be what carries the calls.

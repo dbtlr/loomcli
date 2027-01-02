@@ -1,9 +1,7 @@
 /// What the file gives each linked option: the value as the option's own words, or why it cannot take it.
 namespace loom.config
 
-priv struct Wrong { message: str, at: Option<u64> = .None }
-
-priv const ONE: str = "Use a string or a number."
+priv struct Wrong { phrase: loom.Phrase, at: Option<u64> = .None }
 
 /// The text one word of an option takes. A TOML date reads as it was written.
 priv fn word_from(v: loom.formats.Value) -> Option<std.json.Value> {
@@ -31,7 +29,7 @@ priv fn shaped(o: loom.OptionNode, d: loom.formats.Document, node: u64) -> Resul
     let v = d.value(node)
     let several = o.multiple
     match o.kind {
-        .Boolean { .. } => if v is .Bool { value } { .Ok(.Bool { value }) } else { .Err([Wrong { message: "Use true or false." }]) }
+        .Boolean { .. } => if v is .Bool { value } { .Ok(.Bool { value }) } else { .Err([Wrong { phrase: BOOLEAN_ISSUE.say() }]) }
         .Count => {
             let n: Option<f64> = match v {
                 .Number { value } => .Some(value)
@@ -39,22 +37,22 @@ priv fn shaped(o: loom.OptionNode, d: loom.formats.Document, node: u64) -> Resul
                 _ => .None
             }
             if n is .Some(x) && std.f64.is_finite(x) && x >= 0.0 && x == std.f64.floor(x) { .Ok(std.json.Value.from_f64(x)) } else {
-                .Err([Wrong { message: "Use a whole number of 0 or more." }])
+                .Err([Wrong { phrase: COUNT_ISSUE.say() }])
             }
         }
         .Text { words } if words > 1 => {
             let found: Option<std.json.Value> = if several { groups_from(d, v, words) } else { list_from(d, v, .Some(words)) }
             if found is .Some(x) { .Ok(x.clone()) } else {
-                .Err([Wrong { message: if several { "Use an array of arrays, each of $words strings or numbers." } else { "Use an array of $words strings or numbers." } }])
+                .Err([Wrong { phrase: (if several { TUPLE_LIST_ISSUE.say() } else { TUPLE_ISSUE.say() }).with("arity", "$words") }])
             }
         }
         _ => if several {
-            let .Array { items, .. } = v else { return .Err([Wrong { message: "Use an array of strings or numbers." }]) }
+            let .Array { items, .. } = v else { return .Err([Wrong { phrase: STRING_LIST_ISSUE.say() }]) }
             if list_from(d, v, .None) is .Some(x) { return .Ok(x.clone()) }
             let wrong: Vec<Wrong> = []
-            for i in 0..items.len() { if word_from(d.value(items[i].node)).is_none() { wrong.push(Wrong { message: ONE.clone(), at: .Some(i) }) } }
+            for i in 0..items.len() { if word_from(d.value(items[i].node)).is_none() { wrong.push(Wrong { phrase: STRING_OR_NUMBER_ISSUE.say(), at: .Some(i) }) } }
             .Err(wrong)
-        } else if word_from(v) is .Some(x) { .Ok(x.clone()) } else { .Err([Wrong { message: ONE.clone() }]) }
+        } else if word_from(v) is .Some(x) { .Ok(x.clone()) } else { .Err([Wrong { phrase: STRING_OR_NUMBER_ISSUE.say() }]) }
     }
 }
 
@@ -72,7 +70,7 @@ priv fn groups_from(d: loom.formats.Document, v: loom.formats.Value, words: u64)
 /// fails the run beside the file's own problems when `strict` covers it.
 priv fn answers(inv: loom.Invocation, wanted: Vec<loom.OptionNode>, f: Loaded, strict: loom.formats.Strict) -> Vec<loom.Answer> needs { std.Log } fails { loom.Failure } {
     let out: Vec<loom.Answer> = []
-    let problems: Vec<loom.Issue> = [loom.Issue { message: l.clone() } for l in f.problems]
+    let problems: Vec<loom.Issue> = [loom.Issue.of(l) for l in f.problems]
     for o in wanted {
         let .Some(path) = linked_path(o) else { continue }
         let .Some(node) = f.document.at_path(path) else { continue }
@@ -83,13 +81,14 @@ priv fn answers(inv: loom.Invocation, wanted: Vec<loom.OptionNode>, f: Loaded, s
             .Err(wrong) => for w in wrong {
                 let name = name_of(inv, o)
                 if covered {
-                    let place = if w.at is .Some(i) { " at $i" } else { "" }
-                    problems.push(loom.Issue { subject: "Option ${loom.quoted(name)} (from $label)$place", message: w.message.clone() })
+                    let about = loom.OPTION_SUBJECT_FROM.say().with("spelling", loom.escape_controls(name)).with("origin", label)
+                    if w.at is .Some(i) { about = loom.SUBJECT_AT.say().holding("subject", about).with("place", "$i") }
+                    problems.push(loom.Issue.of(w.phrase).on(about))
                 } else if w.at is .Some(i) {
                     let place = "$i"
-                    say("Ignored option \"{option}\" at {position} from {label}: {issue}", [.Str("label", label), .Str("option", name), .Str("issue", w.message), .Str("position", place)])
+                    say(IGNORED_OPTION_AT.english, [.Str("label", label), .Str("option", name), .Str("issue", w.phrase.text()), .Str("position", place)])
                 } else {
-                    say("Ignored option \"{option}\" from {label}: {issue}", [.Str("label", label), .Str("option", name), .Str("issue", w.message)])
+                    say(IGNORED_OPTION.english, [.Str("label", label), .Str("option", name), .Str("issue", w.phrase.text())])
                 }
             }
         }

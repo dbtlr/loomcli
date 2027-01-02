@@ -98,12 +98,30 @@ pub struct Failure {
     pub fault: Option<Fault> = .None
     /// Each input that did not read, in the order they print.
     pub issues: Vec<Issue> = []
+    /// The lines of `message` as Loom's own sentences; empty for an author's. A failure whose
+    /// `message` was reworded since reads as written.
+    pub lines: Vec<Phrase> = []
 }
+
+/// A failure of one of Loom's own sentences. As in any failure but a usage one, the sentence is marked
+/// text, so its values are escaped with [[shown]].
+pub fn Failure.saying(code: str, line: Phrase) -> Failure { Failure { code: code.clone(), message: line.text(), lines: [line.clone()] } }
+
+/// What an operator reads, in the language of `book`.
+pub fn Failure.said(f: Failure, book: Phrasebook) -> str {
+    if f.lines.len() == 0 || english(f.lines) != f.message { return f.message.clone() }
+    std.text.join([book.say(l) for l in f.lines], "\n")
+}
+
+priv fn english(lines: Vec<Phrase>) -> str { std.text.join([l.text() for l in lines], "\n") }
+
+/// A phrase in the language of the run, for text an operator reads.
+pub fn Invocation.say(inv: Invocation, p: Phrase) -> str { inv.graph.book.say(p) }
 
 /// The failure of inputs that did not read.
 pub fn Failure.invalid(issues: Vec<Issue>) -> Failure {
-    let message = std.text.join([i.line() for i in issues], "\n")
-    Failure { code: "invalid-input", exit: 2, usage: true, message, issues: issues.clone() }
+    let lines = [i.said() for i in issues]
+    Failure { code: "invalid-input", exit: 2, usage: true, message: english(lines), issues: issues.clone(), lines }
 }
 
 /// A failure an action raises. `message` is a whole sentence that says what to do next.
@@ -113,7 +131,7 @@ pub fn Failure.new(move code: str, move message: str) -> Failure { Failure { cod
 pub fn Failure.fatal(move message: str) -> Failure { Failure { code: "fatal", message } }
 
 pub fn Failure.usage(move f: Fault) -> Failure {
-    Failure { code: f.code(), message: f.message(), exit: 2, usage: true, fault: .Some(f) }
+    Failure { exit: 2, usage: true, fault: .Some(f.clone()), ..Failure.saying(f.code(), f.phrase()) }
 }
 
 pub fn Fault.code(f: Fault) -> str {
@@ -157,9 +175,10 @@ pub service App {
     /// Answers before dispatch even when the command line has a fault, as help does. A plugin that can
     /// answer does so before it asks the layers inside it, so the outermost one wins.
     fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
-    /// A better sentence for a failure, in place of its own.
+    /// A better sentence for a failure, in place of its own, in the run's language.
     fn explain(f: Failure, inv: Invocation) -> Option<str> { .None }
-    /// Lines to print under a failure. A plugin puts its own ahead of those of the layers inside it.
+    /// Lines to print under a failure, in the language of `inv.graph.book`, which core leaves empty
+    /// when it asks for a program's sake. A plugin puts its own ahead of those of the layers inside it.
     fn hints(f: Failure, inv: Invocation) -> Vec<str> { [] }
     /// A failure in the encoding the run selected, as one line for stderr.
     fn encode(media_type: str, form: FailureForm) -> Option<str> { .None }
@@ -277,7 +296,7 @@ priv fn needs_terminal(inv: Invocation) -> bool { if inv.graph.at(inv.path) is .
 priv fn Failure.no_terminal(inv: Invocation) -> Failure {
     let words: Vec<str> = [inv.graph.name.clone()]
     for w in inv.path { words.push(w.clone()) }
-    Failure.new("terminal-unavailable", "${subject(inv.path)} needs a terminal. Run ${quoted(std.text.join(words, " "))} with stdin and stderr at a terminal, outside CI.")
+    Failure.saying("terminal-unavailable", TERMINAL_UNAVAILABLE.say().holding("command", subject_phrase(inv.path)).holding("words", quoted_phrase(std.text.join(words, " "))))
 }
 
 /// How both destinations show text: the application's policy, what the terminal can do, and the
@@ -307,7 +326,7 @@ priv fn screens(g: Graph, words: [Vec<u8>], given: Environment) -> Screens needs
             renderer: loom.style.Renderer { capabilities: err_can, palette }
             columns: loom.style.columns(env, err_tty, wide)
         }
-        terminal: out_tty, verbosity: level, background: behind
+        terminal: out_tty, verbosity: level, background: behind, book: g.book.clone()
     }
 }
 
@@ -406,18 +425,22 @@ priv fn input_issues(inv: Invocation) -> Vec<Issue> needs { App } {
     issues
 }
 
-/// A failure as data. Its message and hints are plain text, whatever style an author gave them.
+/// A failure as data. Its message and hints are plain text, whatever style an author gave them, and
+/// English, whatever language the run speaks.
 priv fn form_of(inv: Invocation, f: Failure) -> FailureForm needs { App, Out } {
     let plain = Out.screens().err.renderer
+    let hints = App.hints(f, if inv.graph.book.wordings.len() == 0 { inv.clone() } else {
+        Invocation { graph: Graph { book: Phrasebook {}, ..inv.graph.clone() }, ..inv.clone() }
+    })
     FailureForm {
-        code: f.code.clone(), exit: f.exit, hints: [plain.plain(h) for h in App.hints(f, inv)]
+        code: f.code.clone(), exit: f.exit, hints: [plain.plain(h) for h in hints]
         message: if f.usage { f.message.clone() } else { plain.plain(f.message) }
     }
 }
 
 /// Writes a failure the way its reader takes it. Nothing more can be said once stderr is gone.
 priv fn report(inv: Invocation, f: Failure) -> u8 needs { App, Out } {
-    let message = App.explain(f, inv) ?? f.message.clone()
+    let message = App.explain(f, inv) ?? f.said(inv.graph.book)
     let hints = App.hints(f, inv)
     let held = Out.take_held()
     // A closed pipe and an operator's own Ctrl-C have nobody left to tell.

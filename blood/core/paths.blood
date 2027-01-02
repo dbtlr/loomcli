@@ -5,7 +5,7 @@
 namespace loom
 
 /// A path that does not allow what its input needs. `at` counts the input's words from 0.
-pub struct RefusedPath { pub name: str, pub argument: bool, pub global: bool, pub at: u64, pub message: str }
+pub struct RefusedPath { pub name: str, pub argument: bool, pub global: bool, pub at: u64, pub phrase: Phrase }
 
 /// Checks every path input the run may read. A relative path in a configuration file starts from that
 /// file's folder, and its word becomes the whole path.
@@ -67,7 +67,7 @@ priv fn judge_words(mut inv: Invocation, name: str, argument: bool, global: bool
         // The type itself refuses a word that is no path.
         if !is_path(words[i]) { continue }
         if !allows(check, std.path.OsPath.from_bytes(words[i])) {
-            inv.refused_paths.push(RefusedPath { name: name.clone(), argument, global, at: i, message: check.message() })
+            inv.refused_paths.push(RefusedPath { name: name.clone(), argument, global, at: i, phrase: check.phrase() })
         }
     }
 }

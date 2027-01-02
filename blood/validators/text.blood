@@ -38,7 +38,7 @@ pub fn text(word: str, rules: TextRules) -> str fails { loom.Issues } {
     let count: u64 = 0
     for _ in word.chars() { count += 1 }
     let max: u64 = rules.max_length ?? std.u64.MAX
-    if count < rules.min_length || count > max { fail loom.Issues.one(length_sentence(rules)) }
+    if count < rules.min_length || count > max { fail loom.Issues.of(length_sentence(rules)) }
     if !rules.pattern.is_empty() && compiled(rules.pattern) is .Some(m) && !regex.is_match(m, word) {
         fail loom.Issues.one(rules.message.clone())
     }
@@ -52,17 +52,15 @@ pub fn text_schema(rules: TextRules) -> Option<std.json.Value> {
     string_schema(members)
 }
 
-priv fn length_sentence(rules: TextRules) -> str {
+priv fn length_sentence(rules: TextRules) -> loom.Phrase {
     let min: u64 = rules.min_length
     let .Some(max) = rules.max_length else {
-        return if min <= 1 { "Expected a nonempty value." } else { "Expected at least ${characters(min)}." }
+        return if min <= 1 { EXPECTED_NONEMPTY.say() } else { EXPECTED_MIN_LENGTH.say().with("min", "$min") }
     }
-    if min == max { return "Expected exactly ${characters(min)}." }
-    if min == 0 { return "Expected at most ${characters(max)}." }
-    "Expected from $min through ${characters(max)}."
+    if min == max { return if min == 1 { EXPECTED_EXACT_LENGTH_ONE.say() } else { EXPECTED_EXACT_LENGTH.say().with("length", "$min") } }
+    if min == 0 { return if max == 1 { EXPECTED_MAX_LENGTH_ONE.say() } else { EXPECTED_MAX_LENGTH.say().with("max", "$max") } }
+    EXPECTED_LENGTH_RANGE.say().with("min", "$min").with("max", "$max")
 }
-
-priv fn characters(n: u64) -> str { if n == 1 { "1 character" } else { "$n characters" } }
 
 priv fn compiled(pattern: str) -> Option<regex.Matcher> {
     let source: str = to_regex(pattern)?
@@ -190,7 +188,7 @@ pub fn one_of(word: str, values: [str]) -> str fails { loom.Issues } {
         if i > 0 { list.push(", ") }
         list.push(values[i])
     }
-    fail loom.Issues.one("Expected one of: ${escape_controls(list)}.")
+    fail loom.Issues.of(EXPECTED_ONE_OF.say().with("values", escape_controls(list)))
 }
 
 pub fn one_of_schema(values: [str]) -> Option<std.json.Value> {
@@ -224,7 +222,7 @@ pub fn key_value(word: str, separator: str) -> KeyValue fails { loom.Issues } {
     assert separator_valid(separator)
     let at: u64 = word.find(separator) ?? 0
     if at == 0 {
-        fail loom.Issues.one("Expected a key and a value as key${escape_controls(separator)}value.")
+        fail loom.Issues.of(EXPECTED_KEY_VALUE.say().with("separator", escape_controls(separator)))
     }
     KeyValue { key: word[0..at].clone(), value: word[at + separator.len()..].clone() }
 }

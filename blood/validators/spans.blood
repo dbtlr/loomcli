@@ -42,6 +42,8 @@ priv fn duration_bounds(bounds: Bounds<str>) -> Bounds<f64> {
     }
 }
 
+priv const DURATIONS: Bounded = Bounded { plain: EXPECTED_DURATION, min: EXPECTED_DURATION_MIN, max: EXPECTED_DURATION_MAX, range: EXPECTED_DURATION_RANGE }
+
 /// Reads a length of time within `bounds`, which are spelled in the same grammar, such as `"30"` or
 /// `"1 day"`.
 pub fn duration(word: str, bounds: Bounds<str>) -> Duration fails { loom.Issues } {
@@ -50,14 +52,13 @@ pub fn duration(word: str, bounds: Bounds<str>) -> Duration fails { loom.Issues 
     if read_duration(word) is .Some(milliseconds) {
         if within(limits, milliseconds) { return Duration { milliseconds } }
     } else if word.contains("M") && scan_duration(word, true) is .Some(_) {
-        fail loom.Issues.one("Expected a duration; write minutes as m or min, because M is ambiguous.")
+        fail loom.Issues.of(EXPECTED_DURATION_MINUTES.say())
     }
-    fail loom.Issues.one(bounded_sentence(
-        "Expected a duration, such as 90s, 2h30m, or 1.5h.",
-        "a duration",
+    fail outside(
+        DURATIONS,
         if limits.min is .Some(lo) { .Some(format_duration(lo)) } else { .None },
         if limits.max is .Some(hi) { .Some(format_duration(hi)) } else { .None },
-    ))
+    )
 }
 
 priv const DECIMAL: str = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
@@ -179,18 +180,19 @@ priv fn bytes_bounds(bounds: Bounds<str>) -> Bounds<u64> {
     }
 }
 
+priv const SIZES: Bounded = Bounded { plain: EXPECTED_SIZE, min: EXPECTED_SIZE_MIN, max: EXPECTED_SIZE_MAX, range: EXPECTED_SIZE_RANGE }
+
 /// Reads a size within `bounds`, which are spelled in the same grammar, such as `"1MB"`. `kB`
 /// through `PB` are powers of 1000, and `KiB` through `PiB`, or `Ki` through `Pi`, powers of 1024.
 pub fn bytes(word: str, bounds: Bounds<str>) -> ByteSize fails { loom.Issues } {
     assert bytes_bounds_valid(bounds)
     let limits: Bounds<u64> = bytes_bounds(bounds)
     if read_bytes(word) is .Some(n) && within(limits, n) { return ByteSize { bytes: n } }
-    fail loom.Issues.one(bounded_sentence(
-        "Expected a size, such as 512KiB, 10MB, or 1.5GB.",
-        "a size",
+    fail outside(
+        SIZES,
         if limits.min is .Some(lo) { .Some(format_bytes(lo)) } else { .None },
         if limits.max is .Some(hi) { .Some(format_bytes(hi)) } else { .None },
-    ))
+    )
 }
 
 /// The bounds are not stated, because a pattern cannot carry them.

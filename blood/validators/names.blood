@@ -11,7 +11,7 @@ pub fn Url.text(u: Url) -> str { u.url.text.clone() }
 impl loom.Value for Url {
     fn read(word: str) -> Url fails { loom.Issues } {
         if read_url(word) is .Some(u) { return u }
-        fail loom.Issues.one("Expected an absolute URL, such as https://example.com.")
+        fail loom.Issues.of(EXPECTED_URL.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(r#""format":"uri""#) }
 }
@@ -34,7 +34,7 @@ pub fn url(word: str, schemes: [str]) -> Url fails { loom.Issues } {
             if std.text.eq_ignore_ascii_case(schemes[i], u.url.scheme) { return u }
         }
     }
-    fail loom.Issues.one("Expected an absolute URL with the scheme ${listing(schemes)}.")
+    fail loom.Issues.of(EXPECTED_URL_SCHEME.say().with("protocols", listing(schemes)))
 }
 
 pub fn url_schema(schemes: [str]) -> Option<std.json.Value> {
@@ -159,7 +159,7 @@ pub struct Email { pub address: str }
 impl loom.Value for Email {
     fn read(word: str) -> Email fails { loom.Issues } {
         if is_email(word) { return Email { address: word.clone() } }
-        fail loom.Issues.one("Expected an email address, such as name@example.com.")
+        fail loom.Issues.of(EXPECTED_EMAIL.say())
     }
     fn schema() -> Option<std.json.Value> {
         let label: str = "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
@@ -196,7 +196,7 @@ pub struct Uuid { pub text: str }
 impl loom.Value for Uuid {
     fn read(word: str) -> Uuid fails { loom.Issues } {
         if is_uuid(word) { return Uuid { text: std.text.ascii_lower_str(word) } }
-        fail loom.Issues.one("Expected a UUID, such as 123e4567-e89b-12d3-a456-426614174000.")
+        fail loom.Issues.of(EXPECTED_UUID.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(r#""format":"uuid""#) }
 }

@@ -28,7 +28,7 @@ impl loom.Value for Date {
     fn read(word: str) -> Date fails { loom.Issues } {
         let read: Option<std.time.Date> = try std.time.parse_date(word)
         let .Some(date) = read else {
-            fail loom.Issues.one("Expected a date as YYYY-MM-DD, such as 2026-09-25.")
+            fail loom.Issues.of(EXPECTED_DATE.say())
         }
         Date { date }
     }
@@ -43,7 +43,7 @@ pub fn date(word: str, layouts: [str]) -> Date fails { loom.Issues } {
     for i in 0..layouts.len() {
         if match_layout(word, layouts[i]) is .Some(f) && day_of(f) is .Some(date) { return Date { date } }
     }
-    fail loom.Issues.one("Expected a date as ${listing(forms(.Date, layouts))}, such as 2026-09-25.")
+    fail loom.Issues.of(EXPECTED_DATE_LAYOUTS.say().with("forms", listing(forms(.Date, layouts))))
 }
 
 pub fn date_schema(layouts: [str]) -> Option<std.json.Value> {
@@ -101,6 +101,8 @@ priv fn time_bounds(bounds: Bounds<str>) -> Bounds<u64> {
     }
 }
 
+priv const TIMES: Bounded = Bounded { plain: EXPECTED_TIME, min: EXPECTED_TIME_MIN, max: EXPECTED_TIME_MAX, range: EXPECTED_TIME_RANGE }
+
 /// Reads a time of day as `hh:mm`, with optional seconds and fraction, or in the first of `layouts`
 /// that reads it, such as `"%I:%M%p"`. `bounds` are written in the default form.
 pub fn time(word: str, bounds: Bounds<str>, layouts: [str]) -> Time fails { loom.Issues } {
@@ -113,17 +115,12 @@ pub fn time(word: str, bounds: Bounds<str>, layouts: [str]) -> Time fails { loom
         if match_layout(word, layouts[i]) is .Some(f) { found = clock_of(f) }
     }
     if found is .Some(milliseconds) && within(limits, milliseconds) { return Time { milliseconds } }
-    let plain: str = if layouts.len() == 0 {
-        "Expected a time of day, such as 09:30 or 17:45:30."
-    } else {
-        "Expected a time of day as ${listing(forms(.Time, layouts))}, such as 09:30."
+    let min: Option<str> = if limits.min is .Some(lo) { .Some(Time { milliseconds: lo }.text()) } else { .None }
+    let max: Option<str> = if limits.max is .Some(hi) { .Some(Time { milliseconds: hi }.text()) } else { .None }
+    if layouts.len() > 0 && min.is_none() && max.is_none() {
+        fail loom.Issues.of(EXPECTED_TIME_LAYOUTS.say().with("forms", listing(forms(.Time, layouts))))
     }
-    fail loom.Issues.one(bounded_sentence(
-        plain,
-        "a time",
-        if limits.min is .Some(lo) { .Some(Time { milliseconds: lo }.text()) } else { .None },
-        if limits.max is .Some(hi) { .Some(Time { milliseconds: hi }.text()) } else { .None },
-    ))
+    fail outside(TIMES, min, max)
 }
 
 /// The bounds are not stated, because a pattern cannot carry them.
@@ -225,7 +222,7 @@ priv fn DateTime.wall(d: DateTime) -> i64 { days(d.date) * 86_400_000 + d.time.m
 impl loom.Value for DateTime {
     fn read(word: str) -> DateTime fails { loom.Issues } {
         if read_date_time(word) is .Some(d) { return d }
-        fail loom.Issues.one("Expected a date and time, such as 2026-09-25T14:30:00Z or 2026-09-25 14:30.")
+        fail loom.Issues.of(EXPECTED_DATE_TIME.say())
     }
     fn schema() -> Option<std.json.Value> { string_schema(pattern_member(DATE_TIME_PATTERN)) }
 }
@@ -240,7 +237,7 @@ pub fn date_time(word: str, layouts: [str]) -> DateTime fails { loom.Issues } {
     for i in 0..layouts.len() {
         if match_layout(word, layouts[i]) is .Some(f) && date_time_of(f) is .Some(d) { return d }
     }
-    fail loom.Issues.one("Expected a date and time as ${listing(forms(.DateTime, layouts))}, such as 2026-09-25T14:30:00Z.")
+    fail loom.Issues.of(EXPECTED_DATE_TIME_LAYOUTS.say().with("forms", listing(forms(.DateTime, layouts))))
 }
 
 pub fn date_time_schema(layouts: [str]) -> Option<std.json.Value> {

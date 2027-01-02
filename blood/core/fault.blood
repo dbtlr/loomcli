@@ -66,84 +66,66 @@ pub fn shown_whole(text: str) -> str { loom.style.nowrap(shown(text)) }
 pub fn quoted(text: str) -> str { "\"${escape_controls(text)}\"" }
 
 /// The Command a sentence opens with. An empty path is the root, which has no name.
-pub fn subject(path: [str]) -> str {
-    if path.len == 0 { "The root Command" } else { "Command ${quoted(path[path.len - 1])}" }
-}
+pub fn subject(path: [str]) -> str { subject_phrase(path).text() }
+
+/// The same subject, to be said in the run's language.
+pub fn subject_phrase(path: [str]) -> Phrase { if path.len == 0 { ROOT_SENTENCE.say() } else { command_phrase(path[path.len - 1]) } }
+
+priv fn command_phrase(name: str) -> Phrase { COMMAND_SUBJECT.say().with("name", escape_controls(name)) }
 
 priv fn listed(names: [str]) -> str {
     std.text.join([escape_controls(n) for n in names], ", ")
 }
 
-priv fn offering(candidates: [str], kind: str) -> str {
-    if candidates.len == 0 { " Supply the name of a declared $kind." } else { " Use one of: ${listed(candidates)}." }
+/// A sentence that offers names, or the one to say when there are none.
+priv fn offering(some: Sentence, none: Sentence, candidates: [str]) -> Phrase {
+    if candidates.len == 0 { none.say() } else { some.say().with("candidates", listed(candidates)) }
 }
 
-priv fn joined(commands: Vec<Vec<str>>) -> Vec<str> {
-    [if c.len() == 0 { "the root Command" } else { std.text.join(c, " ") } for c in commands]
+/// Commands by their paths, where the root goes by what it is.
+priv fn takers(commands: Vec<Vec<str>>) -> Phrase {
+    joined_phrases([if c.len() == 0 { ROOT_SUBJECT.say() } else { verbatim(escape_controls(std.text.join(c, " "))) } for c in commands], ", ")
 }
 
-pub fn Fault.message(f: Fault) -> str {
+pub fn Fault.message(f: Fault) -> str { f.phrase().text() }
+
+/// The sentence, to be said in the run's language.
+pub fn Fault.phrase(f: Fault) -> Phrase {
     match f {
-        .UnknownCommand { word, candidates } => "Unknown command ${quoted(word)}.${offering(candidates, "command")}"
+        .UnknownCommand { word, candidates } => offering(UNKNOWN_COMMAND, UNKNOWN_COMMAND_NONE, candidates).with("token", escape_controls(word))
         .MissingSubcommand { path, candidates, escapable } => if path.len() == 0 {
-            "A command is required.${offering(candidates, "command")}"
+            offering(MISSING_COMMAND, MISSING_COMMAND_NONE, candidates)
         } else {
-            let sentence = "${subject(path)} requires a subcommand.${offering(candidates, "subcommand")}"
-            if escapable is .Some(word) { sentence.push(" To pass ${quoted(word)} as an argument, write -- before it.") }
-            sentence
+            let sentence = offering(MISSING_SUBCOMMAND, MISSING_SUBCOMMAND_NONE, candidates).holding("command", subject_phrase(path))
+            if escapable is .Some(word) { PASS_AS_ARGUMENT.say().holding("sentence", sentence).with("argument", escape_controls(word)) } else { sentence }
         }
-        .UnknownOption { spelling, before_arguments } => if before_arguments {
-            "Unknown option ${quoted(spelling)}. Supply a declared option, or pass it as an argument after \"--\"."
+        .UnknownOption { spelling, before_arguments } => about_option(if before_arguments { UNKNOWN_OPTION_BEFORE_ARGUMENTS } else { UNKNOWN_OPTION }, spelling)
+        .Misplaced { spelling, commands } => if commands.len() == 1 {
+            about_option(MISPLACED_OPTION, spelling).holding("command", takers(commands))
         } else {
-            "Unknown option ${quoted(spelling)}. Supply a declared option; prefix a hyphenated path with \"./\"."
-        }
-        .Misplaced { spelling, commands } => {
-            let names = joined(commands)
-            if names.len() == 1 {
-                "Option ${quoted(spelling)} belongs to command ${quoted(names[0])}. Supply it after ${quoted(names[0])}."
-            } else {
-                "Option ${quoted(spelling)} belongs to commands ${listed(names)}. Supply it after the command name."
-            }
+            about_option(MISPLACED_OPTION_SEVERAL, spelling).holding("commands", takers(commands))
         }
         .NotTaken { spelling, path, commands } => {
-            let whole = if path.len() == 0 { "The root Command" } else { "Command ${quoted(std.text.join(path, " "))}" }
-            "$whole does not take ${quoted(spelling)}. Commands that take it: ${listed(joined(commands))}."
+            let whole = if path.len() == 0 { ROOT_SENTENCE.say() } else { command_phrase(std.text.join(path, " ")) }
+            about_option(OPTION_NOT_TAKEN, spelling).holding("command", whole).holding("commands", takers(commands))
         }
-        .MissingValue { spelling, stopped } => {
-            let s = quoted(spelling)
-            if stopped {
-                "Option $s requires a value. Supply a value after $s, or attach one that starts with a hyphen as ${quoted("$spelling=<value>")}."
-            } else {
-                "Option $s requires a value. Supply a value after $s."
-            }
+        .MissingValue { spelling, stopped } => about_option(if stopped { MISSING_ATTACHED_VALUE } else { MISSING_VALUE }, spelling)
+        .MissingGroup { spelling, words, received, refused } => match refused {
+            .Some(r) => about_option(MISSING_ARITY_REFUSED, spelling).with("arity", "$words").with("refused", escape_controls(r))
+            .None => about_option(MISSING_ARITY_VALUES, spelling).with("arity", "$words").with("received", "$received")
         }
-        .MissingGroup { spelling, words, received, refused } => {
-            let s = quoted(spelling)
-            match refused {
-                .Some(r) => "Option $s requires $words values, and ${quoted(r)} reads as an option. Supply $words values after $s; a value that reads as an option cannot be one of them."
-                .None => "Option $s requires $words values and received $received. Supply $words values after $s."
-            }
-        }
-        .UnexpectedValue { spelling, refusal } => {
-            let s = quoted(spelling)
-            match refusal {
-                .Flag => "Boolean option $s does not accept a value. Supply the flag alone."
-                .Count => "Counted option $s does not accept a value. Repeat $s to raise its count."
-                .Group => "Option $s takes its values as separate words. Supply each one after $s as its own word."
-            }
-        }
-        .Repeated { spelling } => "Option ${quoted(spelling)} can be supplied only once. Remove the repeated option."
-        .ExtraArguments { path, accepted } => {
-            let who = subject(path)
-            match accepted {
-                0 => "$who accepts no arguments. Remove the supplied values."
-                1 => "$who accepts 1 argument. Remove the extra values."
-                _ => "$who accepts $accepted arguments. Remove the extra values."
-            }
-        }
-        .NotText => "Supply valid UTF-8 text."
-        .UnknownName { name } => "Unknown option ${quoted(name)}. Supply the name of a declared option."
-        .UndeclaredArgument { path, name } => "${subject(path)} declares no argument ${quoted(name)}. Supply the name of a declared argument."
-        .NoPassthrough { path } => "${subject(path)} declares no passthrough. Remove passthrough from the values."
+        .UnexpectedValue { spelling, refusal } => about_option(match refusal { .Flag => BOOLEAN_VALUE, .Count => COUNTED_VALUE, .Group => SEPARATE_VALUES }, spelling)
+        .Repeated { spelling } => about_option(REPEATED_OPTION, spelling)
+        .ExtraArguments { path, accepted } => match accepted {
+            0 => NO_ARGUMENTS.say()
+            1 => ONE_ARGUMENT.say()
+            _ => UNEXPECTED_ARGUMENTS.say().with("accepted", "$accepted")
+        }.holding("command", subject_phrase(path))
+        .NotText => UTF8_TEXT.say()
+        .UnknownName { name } => UNKNOWN_OPTION_NAME.say().with("name", escape_controls(name))
+        .UndeclaredArgument { path, name } => UNDECLARED_ARGUMENT.say().holding("command", subject_phrase(path)).with("name", escape_controls(name))
+        .NoPassthrough { path } => NO_PASSTHROUGH.say().holding("command", subject_phrase(path))
     }
 }
+
+priv fn about_option(s: Sentence, spelling: str) -> Phrase { s.say().with("spelling", escape_controls(spelling)) }

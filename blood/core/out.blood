@@ -16,6 +16,8 @@ pub struct Screens {
     pub verbosity: i64 = 0
     /// Whether the terminal is dark or light, when that is known.
     pub background: Option<loom.style.Background> = .None
+    /// Loom's sentences in the run's language, for the lines of a log, which see no graph.
+    pub book: Phrasebook = Phrasebook {}
     /// Where log lines go while a call by name runs inside another run; `.None` for stderr as above.
     pub logs: Option<LogScreen> = .None
 }

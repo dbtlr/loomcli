@@ -36,7 +36,7 @@ pub fn option_cells(options: [loom.OptionNode]) -> Vec<Cell> fails { loom.Failur
     for o in read_options(options)? {
         let node = loom.OptionNode { visible_aliases: [], ..o.node.clone() }
         if !node.short_only { node.short = "" }
-        let cell = plain_cell(option_row(ReadOption { node, facts: o.facts.clone(), config: o.config.clone() }, unstyled()))
+        let cell = plain_cell(option_row(ReadOption { node, facts: o.facts.clone(), config: o.config.clone() }, unstyled(), ENGLISH))
         cell.label = cell.label.trim()
         out.push(cell)
     }
@@ -49,10 +49,10 @@ pub fn cells(g: loom.Graph, path: [str]) -> Cells fails { loom.Failure } {
     let c = unstyled()
     let any_child = command.children.any({ child => !child.hidden })
     Cells {
-        usage: plain_lines(usage(words(g.name, path), command, read_options(command.options)?, any_child), 1)
-        arguments: [plain_cell(r) for r in argument_rows(command, any_child, c)?]
-        input: plain_lines(stdin_lines(command, words(g.name, path), c), 1)
+        usage: plain_lines(usage(words(g.name, path), command, read_options(command.options)?, any_child, ENGLISH), 1)
+        arguments: [plain_cell(r) for r in argument_rows(command, any_child, c, ENGLISH)?]
+        input: plain_lines(stdin_lines(command, words(g.name, path), c, ENGLISH), 1)
         options: option_cells(command.options)?
-        rules: [plain(sentence) for sentence in group_sentences(command)]
+        rules: [plain(sentence) for sentence in group_sentences(command, ENGLISH)]
     }
 }

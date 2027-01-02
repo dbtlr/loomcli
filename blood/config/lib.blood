@@ -66,7 +66,7 @@ pub struct Loaded {
     /// The folder of the file, or empty.
     pub directory: str = ""
     /// Why strict settings fail the run, as whole lines.
-    pub problems: Vec<str> = []
+    pub problems: Vec<loom.Phrase> = []
 }
 
 /// The file of the run, which its plugin and its action share. It is read once, when something first
@@ -169,7 +169,7 @@ priv fn load_file(s: Settings, inv: loom.Invocation) -> Loaded needs { Schema, l
     let lines: Vec<Line> = []
     let found = try find(s, inv, mut lines)
     // What the search said comes before the failure that ended it.
-    for l in lines { write_line(l)? }
+    for l in lines { write_line(l, inv)? }
     let usable: Option<Opened> = match found { .Ok(f) => f.clone(), .Err(failure) => fail failure.clone() }
     let out = Loaded { document: empty_document() }
     if usable is .Some(u) {
@@ -214,9 +214,9 @@ priv fn judge(strict: loom.formats.Strict, mut out: Loaded, schema: Option<std.j
             // A run without a file has nothing to name.
             continue
         } else if r.path.len() == 0 {
-            say("Ignored every key in {file}: {issue}", [.Str("file", out.file), .Str("issue", r.message)])
+            say(IGNORED_EVERY_KEY_IN.english, [.Str("file", out.file), .Str("issue", r.message)])
         } else {
-            say("Ignored {key} in {file}: {issue}", [.Str("file", out.file), .Str("issue", r.message), .Str("key", shown_path(r.path))])
+            say(IGNORED_KEY_IN.english, [.Str("file", out.file), .Str("issue", r.message), .Str("key", shown_path(r.path))])
         }
     }
     let .Some(root) = schema else { return }
@@ -224,25 +224,26 @@ priv fn judge(strict: loom.formats.Strict, mut out: Loaded, schema: Option<std.j
     for path in unknown_keys(out.document, root) {
         let key = shown_unknown(path)
         if strict.covers(path) {
-            out.problems.push("Unknown key ${loom.escape_controls(key)} in ${loom.escape_controls(out.file)}. Check its spelling, or remove it.")
+            out.problems.push(UNKNOWN_KEY_LINE.say().with("path", loom.escape_controls(key)).with("file", loom.escape_controls(out.file)))
         } else {
-            say("Ignored {key} in {file}: {issue}", [.Str("file", out.file), .Str("issue", "Unknown key. Check its spelling, or remove it."), .Str("key", key)])
+            say(IGNORED_KEY_IN.english, [.Str("file", out.file), .Str("issue", "Unknown key. Check its spelling, or remove it."), .Str("key", key)])
         }
     }
 }
 
-priv fn rejected(path: str, file: str, message: str) -> str {
+priv fn rejected(path: str, file: str, message: str) -> loom.Phrase {
     let why = ended(loom.escape_controls(message))
-    if path.is_empty() { return "Configuration file ${loom.escape_controls(file)}: $why Correct the file, or remove it." }
-    "Configuration value ${loom.escape_controls(path)} in ${loom.escape_controls(file)}: $why Correct the value, or remove it."
+    let name = loom.escape_controls(file)
+    if path.is_empty() { return FILE_LINE.say().with("file", name).with("issue", why) }
+    VALUE_LINE.say().with("path", loom.escape_controls(path)).with("file", name).with("issue", why)
 }
 
-priv fn write_line(l: Line) needs { loom.Out, std.Log } fails { loom.Failure } {
+priv fn write_line(l: Line, inv: loom.Invocation) needs { loom.Out, std.Log } fails { loom.Failure } {
     match l {
-        .Warn { text } => loom.warn(text)?
-        .Info { text } => loom.info(text)?
-        .Read { file } => say("Read configuration from {file}.", [.Str("file", file)])
-        .Missing { file } => std.Log.log(.Trace, IDENTITY, "Looked for {file}: not found.", [.Str("file", file)])
-        .NoFile => say("Found no configuration file.", [])
+        .Warn { phrase } => loom.warn(inv.say(phrase))?
+        .Info { phrase } => loom.info(inv.say(phrase))?
+        .Read { file } => say(READ_FROM.english, [.Str("file", file)])
+        .Missing { file } => std.Log.log(.Trace, IDENTITY, LOOKED_FOR.english, [.Str("file", file)])
+        .NoFile => say(NO_FILE_FOUND.english, [])
     }
 }

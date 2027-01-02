@@ -1,0 +1,94 @@
+/// Says Loom's own sentences in the operator's language, from phrasebooks an application supplies.
+///
+///     loom.localization.Plugin([loom.localization.Language { tag: "de", books: [
+///         loom.localization.book(loom.sentences(), [
+///             ("failures.unknownOption", "Unbekannte Option „{spelling}“. Gib eine deklarierte Option an.")
+///         ])
+///         loom.localization.book(loom.help.sentences(), [("help.usageHeading", "VERWENDUNG")])
+///     ] }])
+///
+/// A sentence no book holds is said in English, and so is every sentence of a run whose language has
+/// no books. What a program reads stays English: codes, JSON, schemas, the manifest and log records.
+namespace loom.localization
+
+pub const IDENTITY: str = "@loomcli/plugins/localization"
+
+/// One package's sentences in one language.
+pub struct Book { priv sentences: Vec<loom.Sentence>, priv phrases: Vec<(str, str)> }
+
+/// A phrasebook for the package that declares `sentences`, such as `loom.sentences()`. Each phrase is
+/// a sentence's id and its text, which holds the placeholders of the English one in any order.
+pub fn book(sentences: Vec<loom.Sentence>, phrases: Vec<(str, str)>) -> Book { Book { sentences: sentences.clone(), phrases: phrases.clone() } }
+
+/// The phrasebooks of one language. The first one that holds a sentence says it.
+pub struct Language {
+    /// A canonical language subtag, such as `de`, which serves `de-AT` and `de-CH` alike.
+    pub tag: str
+    pub books: Vec<Book>
+}
+
+/// Installs the phrasebooks. An outer plugin's phrases come before those of one inside it.
+pub layer Plugin(languages: Vec<Language>): loom.App needs { loom.App, std.sys.Env } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let wordings = wordings_of(languages, run_language())
+        wordings.append_move(std.mem.take(mut g.book.wordings))
+        g.book.wordings = wordings
+    }
+    fn judge(mut g: loom.Graph) -> () {
+        loom.App.judge(mut g)
+        let faults: Vec<str> = []
+        for l in languages {
+            if tag_fault(l.tag) is .Some(f) { faults.push(f.clone()) }
+            for b in l.books { b.judge(l.tag, mut faults) }
+        }
+        g.faults.append_move(move faults)
+    }
+    ..
+}
+
+priv fn wordings_of(languages: Vec<Language>, language: str) -> Vec<loom.Wording> {
+    let out: Vec<loom.Wording> = []
+    for l in languages {
+        if l.tag != language { continue }
+        for b in l.books {
+            for (id, text) in b.phrases {
+                let english = ""
+                for s in b.sentences { if s.id == id { english = s.english.clone() } }
+                out.push(loom.Wording { id: id.clone(), text: text.clone(), english })
+            }
+        }
+    }
+    out
+}
+
+/// What is wrong with a key no run's language could equal.
+priv fn tag_fault(tag: str) -> Option<str> {
+    let canonical = canonical_language(tag)
+    let shaped = (tag.len() == 2 || tag.len() == 3) && is_letters(tag)
+    if shaped && canonical == .Some(tag.clone()) { return .None }
+    let write = if canonical is .Some(c) && c != tag && c.len() <= 3 { " Write ${loom.quoted(c)}." } else { "" }
+    .Some("Plugin ${loom.quoted(IDENTITY)} installs phrasebooks under ${loom.quoted(tag)}, which is not a canonical language subtag.$write Key each list by a language subtag of two or three lowercase letters, such as \"de\" or \"fil\".")
+}
+
+priv fn Book.judge(b: Book, tag: str, mut faults: Vec<str>) {
+    let seen: Vec<str> = []
+    for (id, text) in b.phrases {
+        let lead = "Plugin ${loom.quoted(IDENTITY)} phrase ${loom.quoted(id)} under ${loom.quoted(tag)}"
+        if seen.contains(id) { faults.push("$lead is listed twice in one phrasebook. Remove one of the two.") }
+        seen.push(id.clone())
+        let takes: Option<Vec<str>> = .None
+        for s in b.sentences { if s.id == id { takes = .Some(loom.placeholders(s.english)) } }
+        let .Some(wanted) = takes else {
+            faults.push("$lead is not a sentence of the package its phrasebook is for. Use the id of one of that package's sentences.")
+            continue
+        }
+        let named = loom.placeholders(text)
+        for n in named {
+            if wanted.contains(n) { continue }
+            let step = if wanted.len() == 0 { "Remove it." } else { "Use ${loom.joined_names(["{$w}" for w in wanted])}." }
+            faults.push("$lead names the placeholder {${loom.escape_controls(n)}}, which the sentence does not take. $step")
+        }
+        for w in wanted { if !named.contains(w) { faults.push("$lead leaves out the placeholder {$w}. Add it to the text.") } }
+    }
+}

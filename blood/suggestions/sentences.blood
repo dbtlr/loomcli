@@ -1,0 +1,17 @@
+/// The sentences of this package, each with its id and its placeholders in one place.
+namespace loom.suggestions
+
+priv const VALUE_SUGGESTION: loom.Sentence = loom.Sentence { id: "suggestions.valueSuggestion", english: "Did you mean \"{name}\"?" }
+priv const VALUE_SUGGESTIONS: loom.Sentence = loom.Sentence { id: "suggestions.valueSuggestions", english: "Did you mean one of these: {names}?" }
+priv const UNKNOWN_COMMAND: loom.Sentence = loom.Sentence { id: "suggestions.unknownWithSuggestion.command", english: "Unknown command \"{typed}\". Did you mean \"{name}\"?" }
+priv const UNKNOWN_COMMAND_SEVERAL: loom.Sentence = loom.Sentence { id: "suggestions.unknownWithSuggestions.command", english: "Unknown command \"{typed}\". Did you mean one of these: {names}?" }
+priv const UNKNOWN_OPTION: loom.Sentence = loom.Sentence { id: "suggestions.unknownWithSuggestion.option", english: "Unknown option \"{typed}\". Did you mean \"{name}\"?" }
+priv const UNKNOWN_OPTION_SEVERAL: loom.Sentence = loom.Sentence { id: "suggestions.unknownWithSuggestions.option", english: "Unknown option \"{typed}\". Did you mean one of these: {names}?" }
+
+/// Every sentence this package says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        VALUE_SUGGESTION, VALUE_SUGGESTIONS, UNKNOWN_COMMAND, UNKNOWN_COMMAND_SEVERAL, UNKNOWN_OPTION,
+        UNKNOWN_OPTION_SEVERAL
+    ]
+}

@@ -182,6 +182,8 @@ pub struct Graph {
     /// What the semantic tokens of marked text show as. One theme applies; a later one adds to it.
     pub theme: loom.style.Theme = loom.style.Theme.new()
     pub rendering: loom.style.Policy = .{}
+    /// Loom's sentences in the language of the run; empty for English.
+    pub book: Phrasebook = Phrasebook {}
     /// What the application got wrong, found while its layers declared. A run with one does nothing.
     pub faults: Vec<str> = []
 }

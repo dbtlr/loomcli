@@ -122,7 +122,7 @@ impl loom.Value for WritableFolder {
 }
 
 priv fn read_path(word: [u8], check: loom.PathCheck) -> std.path.OsPath fails { loom.Issues } {
-    if !loom.is_path(word) { fail loom.Issues.one(check.message()) }
+    if !loom.is_path(word) { fail loom.Issues.of(check.phrase()) }
     std.path.OsPath.from_bytes(word)
 }
 
