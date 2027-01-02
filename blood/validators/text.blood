@@ -1,0 +1,235 @@
+/// Text within length bounds or matching a pattern, one of a set, and a key with a value.
+namespace loom.validators
+
+/// What [[text]] accepts. Lengths count Unicode code points.
+pub struct TextRules {
+    /// The fewest characters; 0 accepts the empty string.
+    pub min_length: u64 = 1
+    pub max_length: Option<u64> = .None
+    /// An ECMAScript `u`-flag pattern matched anywhere in the word, or empty for none. Write
+    /// `^...$` to constrain the whole word.
+    pub pattern: str = ""
+    /// The one sentence that says what `pattern` accepts.
+    pub message: str = ""
+}
+
+/// What is wrong with `rules` as an author declared them, or `.None`. [[text]] requires `.None`.
+pub fn text_fault(rules: TextRules) -> Option<str> {
+    if rules.max_length is .Some(max) && rules.min_length > max {
+        return .Some("text() min_length ${rules.min_length} is above max_length $max. Supply a min_length at or below max_length.")
+    }
+    if rules.pattern.is_empty() { return .None }
+    if to_regex(rules.pattern) is .None {
+        return .Some("text() pattern is not ECMAScript syntax. Supply a pattern a JavaScript u-flag RegExp accepts, with no inline flags, no \\A or \\z, and no POSIX classes.")
+    }
+    if compiled(rules.pattern) is .None {
+        return .Some("text() pattern does not compile with the regex package. Supply a pattern the regex package compiles, with no lookaround and no backreference.")
+    }
+    if rules.message.is_empty() {
+        return .Some("text() pattern message is empty. Supply the one sentence that says what the pattern accepts.")
+    }
+    .None
+}
+
+/// Reads text within `rules`, unchanged. A word that fails both its length and its pattern is told
+/// about its length.
+pub fn text(word: str, rules: TextRules) -> str fails { loom.Issues } {
+    assert text_fault(rules).is_none()
+    let count: u64 = 0
+    for _ in word.chars() { count += 1 }
+    let max: u64 = rules.max_length ?? std.u64.MAX
+    if count < rules.min_length || count > max { fail loom.Issues.one(length_sentence(rules)) }
+    if !rules.pattern.is_empty() && compiled(rules.pattern) is .Some(m) && !regex.is_match(m, word) {
+        fail loom.Issues.one(rules.message.clone())
+    }
+    word.clone()
+}
+
+pub fn text_schema(rules: TextRules) -> Option<std.json.Value> {
+    let members: str = "\"minLength\":${rules.min_length}"
+    if rules.max_length is .Some(max) { members.push(",\"maxLength\":$max") }
+    if !rules.pattern.is_empty() { members.push(",${pattern_member(rules.pattern)}") }
+    string_schema(members)
+}
+
+priv fn length_sentence(rules: TextRules) -> str {
+    let min: u64 = rules.min_length
+    let .Some(max) = rules.max_length else {
+        return if min <= 1 { "Expected a nonempty value." } else { "Expected at least ${characters(min)}." }
+    }
+    if min == max { return "Expected exactly ${characters(min)}." }
+    if min == 0 { return "Expected at most ${characters(max)}." }
+    "Expected from $min through ${characters(max)}."
+}
+
+priv fn characters(n: u64) -> str { if n == 1 { "1 character" } else { "$n characters" } }
+
+priv fn compiled(pattern: str) -> Option<regex.Matcher> {
+    let source: str = to_regex(pattern)?
+    try regex.Matcher.compile(source, regex.CompileOptions { budget: .Runtime })
+}
+
+/// The whitespace of ECMAScript as the members of a `regex` class.
+priv const SPACES: str = r"\x{9}-\x{D} \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}"
+
+/// The `regex` source that matches as `pattern` does under an ECMAScript `u`-flag expression, or
+/// `.None` for syntax that flag refuses. The two differ in what `\d`, `\w`, `\s`, `\b` and `.`
+/// match, in a bare `[`, `&&`, `--` or `~~` inside a class, and in the inline flags, `\A`, `\z` and
+/// POSIX classes only `regex` has.
+priv fn to_regex(pattern: str) -> Option<str> {
+    let out: str = ""
+    let b: [u8] = pattern
+    let n: u64 = b.len()
+    let in_class: bool = false
+    // The literal just written inside a class, or 0.
+    let before: u8 = 0
+    let i: u64 = 0
+    while i < n {
+        let c: u8 = b[i]
+        if c >= 128 {
+            let d = std.text.decode_char(pattern, i)
+            out.push_char(d.c)
+            i += d.len
+            before = 0
+            continue
+        }
+        i += 1
+        let last: u8 = before
+        before = 0
+        if c == '\\' {
+            if i >= n { return .None }
+            if b[i] >= 128 {
+                // An escaped character past ASCII matches itself.
+                continue
+            }
+            let e: u8 = b[i]
+            i += 1
+            if !push_escape(mut out, b, e, i, in_class) { return .None }
+        } else if c == '[' && in_class {
+            out.push("\\[")
+        } else if c == '[' {
+            in_class = true
+            out.push("[")
+            if i < n && b[i] == '^' {
+                out.push("^")
+                i += 1
+            }
+            if i < n && b[i] == ']' { return .None }
+        } else if c == ']' && in_class {
+            in_class = false
+            out.push("]")
+        } else if in_class && c == last && (c == '&' || c == '~' || c == '-') {
+            out.push("\\")
+            out.push_byte(c)
+        } else if c == '.' && !in_class {
+            out.push(r"[^\n\r\x{2028}\x{2029}]")
+        } else if c == '(' && !in_class {
+            out.push("(")
+            if i < n && b[i] == '?' {
+                if i + 1 < n && b[i + 1] == ':' {
+                    out.push("?:")
+                    i += 2
+                } else if i + 2 < n && b[i + 1] == '<' && b[i + 2] != '=' && b[i + 2] != '!' {
+                    out.push("?<")
+                    i += 2
+                } else {
+                    return .None
+                }
+            }
+        } else {
+            out.push_byte(c)
+            before = c
+        }
+    }
+    .Some(out)
+}
+
+/// Writes the escape `\e`, whose next byte is at `i`, or answers false when ECMAScript has none.
+priv fn push_escape(mut out: str, b: [u8], e: u8, i: u64, in_class: bool) -> bool {
+    if e == 'd' { out.push("[0-9]") }
+    else if e == 'D' { out.push("[^0-9]") }
+    else if e == 'w' { out.push("[A-Za-z0-9_]") }
+    else if e == 'W' { out.push("[^A-Za-z0-9_]") }
+    else if e == 's' { out.push("[$SPACES]") }
+    else if e == 'S' { out.push("[^$SPACES]") }
+    else if e == 'b' { out.push(if in_class { r"\x08" } else { r"(?-u:\b)" }) }
+    else if e == 'B' && !in_class { out.push(r"(?-u:\B)") }
+    else if e == 'p' || e == 'P' {
+        if i >= b.len() || b[i] != '{' { return false }
+        out.push("\\")
+        out.push_scalar(e.to_u32())
+    } else if e == 'x' {
+        if i + 1 >= b.len() || !is_hex(b[i]) || !is_hex(b[i + 1]) { return false }
+        out.push("\\x")
+    } else if e == 'f' || e == 'n' || e == 'r' || e == 't' || e == 'v' || e == 'u' || e == '0' || (e == '-' && in_class) {
+        out.push("\\")
+        out.push_scalar(e.to_u32())
+    } else if e == '-' || is_alnum(e) {
+        return false
+    } else {
+        out.push("\\")
+        out.push_scalar(e.to_u32())
+    }
+    true
+}
+
+/// Whether `values` lists at least one value, and each once. [[one_of]] requires it.
+pub fn one_of_valid(values: [str]) -> bool {
+    for i in 0..values.len() {
+        for j in 0..i { if values[i] == values[j] { return false } }
+    }
+    values.len() > 0
+}
+
+/// Reads one of `values`, matched exactly and case-sensitively.
+pub fn one_of(word: str, values: [str]) -> str fails { loom.Issues } {
+    assert one_of_valid(values)
+    let list: str = ""
+    for i in 0..values.len() {
+        if values[i] == word { return word.clone() }
+        if i > 0 { list.push(", ") }
+        list.push(values[i])
+    }
+    fail loom.Issues.one("Expected one of: ${escape_controls(list)}.")
+}
+
+pub fn one_of_schema(values: [str]) -> Option<std.json.Value> {
+    assert one_of_valid(values)
+    let list: str = ""
+    for i in 0..values.len() {
+        if i > 0 { list.push(",") }
+        list.push(std.json.encode(values[i].clone()))
+    }
+    string_schema("\"enum\":[$list]")
+}
+
+/// A key and a value split at the first `=`. [[key_value]] takes another separator.
+@derive(std.Eq, std.Show)
+pub struct KeyValue { pub key: str, pub value: str }
+
+impl loom.Value for KeyValue {
+    fn read(word: str) -> KeyValue fails { loom.Issues } { key_value(word, "=")? }
+    fn schema() -> Option<std.json.Value> { key_value_schema("=") }
+}
+
+/// Whether `separator` holds one character or more and no whitespace. [[key_value]] requires it.
+pub fn separator_valid(separator: str) -> bool {
+    for c in separator.chars() { if is_space(c) { return false } }
+    !separator.is_empty()
+}
+
+/// Reads a key and a value split at the first `separator`, both sides as written. The key holds one
+/// character or more, and the value may be empty.
+pub fn key_value(word: str, separator: str) -> KeyValue fails { loom.Issues } {
+    assert separator_valid(separator)
+    let at: u64 = word.find(separator) ?? 0
+    if at == 0 {
+        fail loom.Issues.one("Expected a key and a value as key${escape_controls(separator)}value.")
+    }
+    KeyValue { key: word[0..at].clone(), value: word[at + separator.len()..].clone() }
+}
+
+pub fn key_value_schema(separator: str) -> Option<std.json.Value> {
+    assert separator_valid(separator)
+    string_schema(pattern_member("^[\\s\\S]+${escape_syntax(separator)}"))
+}

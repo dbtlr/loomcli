@@ -1,0 +1,181 @@
+/// Host names, IP addresses and CIDR blocks.
+namespace loom.validators
+
+/// An RFC 1123 host name with no trailing dot, in lowercase.
+@derive(std.Eq, std.Show)
+pub struct Host { pub name: str }
+
+impl loom.Value for Host {
+    fn read(word: str) -> Host fails { loom.Issues } {
+        if is_host_name(word) { return Host { name: std.text.ascii_lower_str(word) } }
+        fail loom.Issues.one("Expected a host name, such as example.com.")
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""format":"hostname""#) }
+}
+
+/// A host name as [[Host]] reads one, an IPv4 address, or an IPv6 address in brackets.
+@derive(std.Eq, std.Show)
+pub enum HostOrIp { Name(Host), Ip(Ip) }
+
+/// The name in lowercase, or the address in its canonical form without brackets.
+pub fn HostOrIp.text(h: HostOrIp) -> str {
+    match h {
+        .Name(host) => host.name.clone(),
+        .Ip(ip) => ip.text(),
+    }
+}
+
+impl loom.Value for HostOrIp {
+    fn read(word: str) -> HostOrIp fails { loom.Issues } {
+        if is_host_name(word) { return .Name(Host { name: std.text.ascii_lower_str(word) }) }
+        if bare_or_bracketed(word) is .Some(ip) { return .Ip(ip) }
+        fail loom.Issues.one("Expected a host name or an IP address, such as example.com, 192.0.2.1, or [2001:db8::1].")
+    }
+    fn schema() -> Option<std.json.Value> {
+        string_schema(r#""anyOf":[{"format":"hostname"},{"format":"ipv4"},{"pattern":"^\\[[0-9A-Fa-f:.]+\\]$"}]"#)
+    }
+}
+
+/// An IPv4 address bare or an IPv6 address in brackets, as a URL writes each.
+priv fn bare_or_bracketed(b: [u8]) -> Option<Ip> {
+    if b.len() >= 2 && b[0] == '[' && b[b.len() - 1] == ']' {
+        return read_ip(b[1..b.len() - 1], .Some(.V6))
+    }
+    read_ip(b, .Some(.V4))
+}
+
+/// The longest host name in text form that RFC 1035's 255-octet name holds.
+priv const LONGEST_NAME: u64 = 253
+
+priv fn is_host_name(b: [u8]) -> bool {
+    if b.len() > LONGEST_NAME || !is_labels(b) { return false }
+    let last: u64 = b.len()
+    while last > 0 && b[last - 1] != '.' { last -= 1 }
+    !is_numeric_label(b[last..])
+}
+
+/// A last label the WHATWG ends-in-a-number rule reads as a number, which makes the name an IPv4
+/// address to a resolver: digits alone, or `0x` and any hexadecimal digits.
+priv fn is_numeric_label(b: [u8]) -> bool {
+    if is_digits(b) { return true }
+    if b.len() < 2 || b[0] != '0' || (b[1] != 'x' && b[1] != 'X') { return false }
+    for i in 2..b.len() { if !is_hex(b[i]) { return false } }
+    true
+}
+
+/// An IPv4 address in dotted decimal with no leading zero, or an IPv6 address in a text form of RFC
+/// 4291 with no zone. [[Ipv4]] and [[Ipv6]] accept one version alone.
+@derive(Copy, std.Eq, std.Show)
+pub struct Ip { pub address: std.sys.IpAddr }
+
+/// The canonical form RFC 5952 recommends, so two spellings of one address print alike.
+pub fn Ip.text(ip: Ip) -> str { ip.address.text() }
+
+impl loom.Value for Ip {
+    fn read(word: str) -> Ip fails { loom.Issues } {
+        if read_ip(word, .None) is .Some(ip) { return ip }
+        fail loom.Issues.one("Expected an IP address, such as 192.0.2.1 or 2001:db8::1.")
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""anyOf":[{"format":"ipv4"},{"format":"ipv6"}]"#) }
+}
+
+/// An IPv4 address.
+@derive(Copy, std.Eq, std.Show)
+pub struct Ipv4 { pub address: std.sys.Ipv4Addr }
+
+impl loom.Value for Ipv4 {
+    fn read(word: str) -> Ipv4 fails { loom.Issues } {
+        if read_ip(word, .Some(.V4)) is .Some(ip) && ip.address is .V4(address) { return Ipv4 { address } }
+        fail loom.Issues.one("Expected an IPv4 address, such as 192.0.2.1.")
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""format":"ipv4""#) }
+}
+
+/// An IPv6 address.
+@derive(Copy, std.Eq, std.Show)
+pub struct Ipv6 { pub address: std.sys.Ipv6Addr }
+
+impl loom.Value for Ipv6 {
+    fn read(word: str) -> Ipv6 fails { loom.Issues } {
+        if read_ip(word, .Some(.V6)) is .Some(ip) && ip.address is .V6(address) { return Ipv6 { address } }
+        fail loom.Issues.one("Expected an IPv6 address, such as 2001:db8::1.")
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""format":"ipv6""#) }
+}
+
+/// The address `b` spells, of `only` that family when one is named.
+priv fn read_ip(b: [u8], only: Option<std.sys.IpFamily>) -> Option<Ip> {
+    if !(only is .Some(.V6)) {
+        let v4: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse_bytes(b)
+        if v4 is .Some(a) { return .Some(Ip { address: .V4(a) }) }
+    }
+    if !(only is .Some(.V4)) {
+        let v6: Option<std.sys.Ipv6Addr> = try std.sys.Ipv6Addr.parse_bytes(b)
+        if v6 is .Some(a) { return .Some(Ip { address: .V6(a) }) }
+    }
+    .None
+}
+
+/// A CIDR block: a network address, `/`, and a prefix length with no leading zero. An address with a
+/// bit set below the prefix is rejected. [[CidrV4]] and [[CidrV6]] accept one version alone.
+@derive(Copy, std.Eq, std.Show)
+pub struct Cidr { pub address: std.sys.IpAddr, pub prefix: u8 }
+
+impl loom.Value for Cidr {
+    fn read(word: str) -> Cidr fails { loom.Issues } {
+        read_block(word, .None, "Expected a CIDR block, such as 192.0.2.0/24 or 2001:db8::/32.")?
+    }
+    fn schema() -> Option<std.json.Value> { cidr_schema() }
+}
+
+/// An IPv4 CIDR block.
+@derive(Copy, std.Eq, std.Show)
+pub struct CidrV4 { pub block: Cidr }
+
+impl loom.Value for CidrV4 {
+    fn read(word: str) -> CidrV4 fails { loom.Issues } {
+        CidrV4 { block: read_block(word, .Some(.V4), "Expected an IPv4 CIDR block, such as 192.0.2.0/24.")? }
+    }
+    fn schema() -> Option<std.json.Value> { cidr_schema() }
+}
+
+/// An IPv6 CIDR block.
+@derive(Copy, std.Eq, std.Show)
+pub struct CidrV6 { pub block: Cidr }
+
+impl loom.Value for CidrV6 {
+    fn read(word: str) -> CidrV6 fails { loom.Issues } {
+        CidrV6 { block: read_block(word, .Some(.V6), "Expected an IPv6 CIDR block, such as 2001:db8::/32.")? }
+    }
+    fn schema() -> Option<std.json.Value> { cidr_schema() }
+}
+
+/// The published pattern states neither the family nor the bits below the prefix.
+priv fn cidr_schema() -> Option<std.json.Value> {
+    string_schema(pattern_member("^[0-9A-Fa-f:.]+/(?:12[0-8]|1[01][0-9]|[1-9]?[0-9])$"))
+}
+
+priv fn read_block(b: [u8], only: Option<std.sys.IpFamily>, sentence: str) -> Cidr fails { loom.Issues } {
+    let slash: u64 = 0
+    while slash < b.len() && b[slash] != '/' { slash += 1 }
+    let .Some(ip) = read_ip(b[0..slash], only) else { fail loom.Issues.one(sentence.clone()) }
+    let .Some(prefix) = read_prefix(b, slash + 1) else { fail loom.Issues.one(sentence.clone()) }
+    let (hi, lo, width): (u64, u64, u64) = match ip.address {
+        .V4(a) => (a.addr.to_u64() << 32, 0, 32),
+        .V6(a) => (a.hi, a.lo, 128),
+    }
+    if prefix > width { fail loom.Issues.one(sentence.clone()) }
+    let below_hi: u64 = if prefix >= 64 { 0 } else if prefix == 0 { hi } else { hi << prefix }
+    let below_lo: u64 = if prefix >= 128 { 0 } else if prefix <= 64 { lo } else { lo << (prefix - 64) }
+    if below_hi != 0 || below_lo != 0 {
+        fail loom.Issues.one("Expected a network address with no bits set below the prefix.")
+    }
+    Cidr { address: ip.address, prefix: prefix.to_u8() }
+}
+
+/// The prefix length that fills `b` from `from`: up to three digits with no leading zero.
+priv fn read_prefix(b: [u8], from: u64) -> Option<u64> {
+    if from >= b.len() || b.len() - from > 3 || skip_digits(b, from) != b.len() { return .None }
+    if b[from] == '0' && b.len() - from > 1 { return .None }
+    try std.num.parse_u64_bytes(b[from..])
+}

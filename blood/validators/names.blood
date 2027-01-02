@@ -1,0 +1,212 @@
+/// URLs, email addresses and UUIDs.
+namespace loom.validators
+
+/// An absolute URL of any scheme. [[url]] accepts chosen schemes alone.
+@derive(std.Eq, std.Show)
+pub struct Url { pub url: std.url.Url }
+
+/// The URL as the WHATWG standard writes it, its scheme and host in lowercase.
+pub fn Url.text(u: Url) -> str { u.url.text.clone() }
+
+impl loom.Value for Url {
+    fn read(word: str) -> Url fails { loom.Issues } {
+        if read_url(word) is .Some(u) { return u }
+        fail loom.Issues.one("Expected an absolute URL, such as https://example.com.")
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""format":"uri""#) }
+}
+
+/// Whether `schemes` lists at least one RFC 3986 scheme name and nothing else, each with no
+/// trailing colon. [[url]] requires it.
+pub fn url_schemes_valid(schemes: [str]) -> bool {
+    for i in 0..schemes.len() {
+        let s: [u8] = schemes[i]
+        if s.len() == 0 || scheme_end(s) != s.len() { return false }
+    }
+    schemes.len() > 0
+}
+
+/// Reads an absolute URL whose scheme is one of `schemes`, such as `["https"]`, in any letter case.
+pub fn url(word: str, schemes: [str]) -> Url fails { loom.Issues } {
+    assert url_schemes_valid(schemes)
+    if read_url(word) is .Some(u) {
+        for i in 0..schemes.len() {
+            if std.text.eq_ignore_ascii_case(schemes[i], u.url.scheme) { return u }
+        }
+    }
+    fail loom.Issues.one("Expected an absolute URL with the scheme ${listing(schemes)}.")
+}
+
+pub fn url_schema(schemes: [str]) -> Option<std.json.Value> {
+    assert url_schemes_valid(schemes)
+    let spelled: str = ""
+    for i in 0..schemes.len() {
+        if i > 0 { spelled.push("|") }
+        let s: [u8] = schemes[i]
+        for j in 0..s.len() {
+            let b: u8 = s[j]
+            if b == '+' || b == '.' { spelled.push("\\") }
+            if is_alnum(b) && !is_digit(b) {
+                spelled.push("[")
+                spelled.push_scalar(std.text.ascii_lower(b).to_u32())
+                spelled.push_scalar(std.text.ascii_upper(b).to_u32())
+                spelled.push("]")
+            } else if b < 128 {
+                spelled.push_byte(b)
+            }
+        }
+    }
+    string_schema("\"format\":\"uri\",${pattern_member("^(?:$spelled):")}")
+}
+
+/// The URL `word` spells when it is both a strict RFC 3986 URI and one the WHATWG parser reads.
+///
+/// `std.url.parse` alone repairs a space or a backslash, which is almost always a quoting mistake,
+/// and `std.url.parse_view` lets text past ASCII through, so the grammar is checked here.
+priv fn read_url(word: str) -> Option<Url> {
+    if !is_uri(word) { return .None }
+    let parsed: Option<std.url.Url> = try std.url.parse(word)
+    let .Some(url) = parsed else { return .None }
+    // `std` leaves an ASCII `xn--` label unread, and the reference refuses one that is not Punycode.
+    // Only these schemes have a domain for a host; any other host is opaque.
+    let domain: bool = match url.scheme { "http" | "https" | "ws" | "wss" | "ftp" | "file" => true, _ => false }
+    if domain && url.host.contains("xn--") {
+        let options: std.url.IdnaOptions = std.url.IdnaOptions { verify_dns_length: false, check_hyphens: false }
+        if (try std.url.domain_to_ascii_with(url.host, options)).is_err() { return .None }
+    }
+    .Some(Url { url })
+}
+
+/// Where the scheme name that starts `b` ends, or 0 when none does.
+priv fn scheme_end(b: [u8]) -> u64 {
+    if b.len() == 0 || !is_alnum(b[0]) || is_digit(b[0]) { return 0 }
+    let i: u64 = 1
+    while i < b.len() && (is_alnum(b[i]) || b[i] == '+' || b[i] == '-' || b[i] == '.') { i += 1 }
+    i
+}
+
+/// The RFC 3986 `URI` production with a nonempty path or authority, which the `uri` format needs.
+/// An address in brackets is IPv6 alone, because the WHATWG parser refuses `IPvFuture`.
+priv fn is_uri(b: [u8]) -> bool {
+    let colon: u64 = scheme_end(b)
+    if colon == 0 || colon >= b.len() || b[colon] != ':' { return false }
+    let end: u64 = colon + 1
+    while end < b.len() && b[end] != '?' && b[end] != '#' { end += 1 }
+    if end == colon + 1 { return false }
+    let path: u64 = colon + 1
+    if path + 1 < end && b[path] == '/' && b[path + 1] == '/' {
+        let from: u64 = path + 2
+        path = from
+        while path < end && b[path] != '/' { path += 1 }
+        if !is_authority(b[from..path]) { return false }
+    }
+    if !is_run(b[path..end], "/:@") { return false }
+    if end < b.len() && b[end] == '?' {
+        let from: u64 = end + 1
+        end = from
+        while end < b.len() && b[end] != '#' { end += 1 }
+        if !is_run(b[from..end], "/?:@") { return false }
+    }
+    end == b.len() || is_run(b[end + 1..], "/?:@")
+}
+
+priv fn is_authority(b: [u8]) -> bool {
+    let host: u64 = 0
+    for i in 0..b.len() {
+        if b[i] == '@' {
+            if !is_run(b[0..i], ":") { return false }
+            host = i + 1
+            break
+        }
+    }
+    let end: u64 = host
+    if host < b.len() && b[host] == '[' {
+        while end < b.len() && b[end] != ']' { end += 1 }
+        if end == b.len() || (try std.sys.Ipv6Addr.parse_bytes(b[host + 1..end])).is_err() { return false }
+        end += 1
+    } else {
+        while end < b.len() && b[end] != ':' { end += 1 }
+        if !is_run(b[host..end], "") { return false }
+    }
+    end == b.len() || (b[end] == ':' && skip_digits(b, end + 1) == b.len())
+}
+
+/// Whether `b` holds only unreserved characters, sub-delimiters, percent escapes, and bytes of `more`.
+priv fn is_run(b: [u8], more: [u8]) -> bool {
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '%' {
+            if i + 2 >= b.len() || !is_hex(b[i + 1]) || !is_hex(b[i + 2]) { return false }
+            i += 3
+        } else if is_alnum(b[i]) || holds_byte("-._~!$&'()*+,;=", b[i]) || holds_byte(more, b[i]) {
+            i += 1
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+priv fn holds_byte(set: [u8], b: u8) -> bool {
+    for i in 0..set.len() { if set[i] == b { return true } }
+    false
+}
+
+/// An email address under the WHATWG rule that browsers apply to an email field, as written.
+@derive(std.Eq, std.Show)
+pub struct Email { pub address: str }
+
+impl loom.Value for Email {
+    fn read(word: str) -> Email fails { loom.Issues } {
+        if is_email(word) { return Email { address: word.clone() } }
+        fail loom.Issues.one("Expected an email address, such as name@example.com.")
+    }
+    fn schema() -> Option<std.json.Value> {
+        let label: str = "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+        string_schema(pattern_member("^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@$label(?:\\.$label)*$"))
+    }
+}
+
+priv fn is_email(word: str) -> bool {
+    let b: [u8] = word
+    let at: u64 = 0
+    while at < b.len() && (is_alnum(b[at]) || holds_byte(".!#$%&'*+/=?^_`{|}~-", b[at])) { at += 1 }
+    at > 0 && at < b.len() && b[at] == '@' && is_labels(b[at + 1..])
+}
+
+/// Whether `b` is labels joined by `.`, each of 1 through 63 letters, digits and hyphens with a
+/// hyphen at neither end.
+priv fn is_labels(b: [u8]) -> bool {
+    let start: u64 = 0
+    for i in 0..=b.len() {
+        if i < b.len() && b[i] != '.' {
+            if !is_alnum(b[i]) && b[i] != '-' { return false }
+            continue
+        }
+        if i == start || i - start > 63 || b[start] == '-' || b[i - 1] == '-' { return false }
+        start = i + 1
+    }
+    true
+}
+
+/// A UUID of any version, in lowercase, so two spellings of one compare equal.
+@derive(std.Eq, std.Show)
+pub struct Uuid { pub text: str }
+
+impl loom.Value for Uuid {
+    fn read(word: str) -> Uuid fails { loom.Issues } {
+        if is_uuid(word) { return Uuid { text: std.text.ascii_lower_str(word) } }
+        fail loom.Issues.one("Expected a UUID, such as 123e4567-e89b-12d3-a456-426614174000.")
+    }
+    fn schema() -> Option<std.json.Value> { string_schema(r#""format":"uuid""#) }
+}
+
+priv fn is_uuid(b: [u8]) -> bool {
+    if b.len() != 36 { return false }
+    for i in 0..36 {
+        let dash: bool = i == 8 || i == 13 || i == 18 || i == 23
+        if dash && b[i] != '-' { return false }
+        if !dash && !is_hex(b[i]) { return false }
+    }
+    true
+}

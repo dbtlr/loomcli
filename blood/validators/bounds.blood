@@ -1,0 +1,29 @@
+/// The inclusive bounds a numeric or a spelled kind takes.
+namespace loom.validators
+
+/// Inclusive bounds, either or both absent. A kind with a grammar of its own, such as a duration,
+/// takes `Bounds<str>` and reads each bound in that grammar.
+@derive(Copy)
+pub struct Bounds<T> { pub min: Option<T> = .None, pub max: Option<T> = .None }
+
+/// Whether `min` is at or below `max`. Every function that takes bounds requires it.
+pub fn Bounds.ordered<T: std.Ord>(b: Bounds<T>) -> bool {
+    if b.min is .Some(lo) && b.max is .Some(hi) { lo <= hi } else { true }
+}
+
+priv fn within<T: std.Ord>(b: Bounds<T>, x: T) -> bool {
+    if b.min is .Some(lo) && x < lo { return false }
+    if b.max is .Some(hi) && x > hi { return false }
+    true
+}
+
+/// The sentence for a word outside `bounds`, each bound already printed. `plain` is the whole
+/// sentence with no bounds, and `noun` is what the bounded ones expect.
+priv fn bounded_sentence(plain: str, noun: str, min: Option<str>, max: Option<str>) -> str {
+    if min is .Some(lo) {
+        if max is .Some(hi) { return "Expected $noun from $lo through $hi." }
+        return "Expected $noun of at least $lo."
+    }
+    if max is .Some(hi) { return "Expected $noun of at most $hi." }
+    plain.clone()
+}

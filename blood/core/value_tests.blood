@@ -20,3 +20,18 @@ test "an author's type reads a word or says what it accepts" {
     assert issues.all[0].message == "Supply a port from 1 through 65535."
     assert Value.path_check<Port>() == .None
 }
+
+test "whole numbers stop where JSON stops holding them exactly" {
+    assert Value.read<i64>("-007")? == -7
+    assert Value.read<i64>("9007199254740991")? == 9007199254740991
+    for word in ["", "-", "1.0", "+1", "9007199254740992", "99999999999999999999999"] {
+        let .Err(issues) = read_value<i64>(word) else { assert false; return }
+        assert issues.all[0].message == "Expected a whole number."
+    }
+    assert read_value<u64>("-1").is_err()
+}
+
+test "a path check says what it needs" {
+    assert PathCheck.message(.Readable { kind: .Any }) == "Expected a readable file or directory that exists."
+    assert PathCheck.message(.Writable { kind: .Any }) == "Expected a writable path, or a new path in a writable directory."
+}

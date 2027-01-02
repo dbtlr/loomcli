@@ -1,0 +1,109 @@
+/// Paths. Reading one never touches the file system: [[loom.PathCheck]] names what core asks it.
+namespace loom.validators
+
+/// Any path that is not empty and holds no NUL.
+@derive(std.Eq, std.Show)
+pub struct Path { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn Path.resolve(p: Path, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for Path {
+    fn read(word: str) -> Path fails { loom.Issues } { Path { text: read_path(word, .None)? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .None }
+}
+
+/// A file or folder that exists and the process can read.
+@derive(std.Eq, std.Show)
+pub struct ReadablePath { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn ReadablePath.resolve(p: ReadablePath, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for ReadablePath {
+    fn read(word: str) -> ReadablePath fails { loom.Issues } { ReadablePath { text: read_path(word, .Readable { kind: .Any })? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Readable { kind: .Any } }
+}
+
+/// A file that exists and the process can read.
+@derive(std.Eq, std.Show)
+pub struct ReadableFile { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn ReadableFile.resolve(p: ReadableFile, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for ReadableFile {
+    fn read(word: str) -> ReadableFile fails { loom.Issues } { ReadableFile { text: read_path(word, .Readable { kind: .File })? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Readable { kind: .File } }
+}
+
+/// A folder that exists and the process can read.
+@derive(std.Eq, std.Show)
+pub struct ReadableFolder { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn ReadableFolder.resolve(p: ReadableFolder, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for ReadableFolder {
+    fn read(word: str) -> ReadableFolder fails { loom.Issues } { ReadableFolder { text: read_path(word, .Readable { kind: .Folder })? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Readable { kind: .Folder } }
+}
+
+/// A path the process can write, or a new one in a folder it can write.
+@derive(std.Eq, std.Show)
+pub struct WritablePath { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn WritablePath.resolve(p: WritablePath, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for WritablePath {
+    fn read(word: str) -> WritablePath fails { loom.Issues } { WritablePath { text: read_path(word, .Writable { kind: .Any })? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Writable { kind: .Any } }
+}
+
+/// A file the process can write, or a new one in a folder it can write.
+@derive(std.Eq, std.Show)
+pub struct WritableFile { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn WritableFile.resolve(p: WritableFile, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for WritableFile {
+    fn read(word: str) -> WritableFile fails { loom.Issues } { WritableFile { text: read_path(word, .Writable { kind: .File })? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Writable { kind: .File } }
+}
+
+/// A folder the process can write, or a new one in a folder it can write.
+@derive(std.Eq, std.Show)
+pub struct WritableFolder { pub text: str }
+
+/// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
+/// spelling alone.
+pub fn WritableFolder.resolve(p: WritableFolder, cwd: str) -> str { resolve_path(p.text, cwd) }
+
+impl loom.Value for WritableFolder {
+    fn read(word: str) -> WritableFolder fails { loom.Issues } { WritableFolder { text: read_path(word, .Writable { kind: .Folder })? } }
+    fn schema() -> Option<std.json.Value> { path_schema() }
+    fn path_check() -> loom.PathCheck { .Writable { kind: .Folder } }
+}
+
+priv fn read_path(word: str, check: loom.PathCheck) -> str fails { loom.Issues } {
+    if word.is_empty() || word.contains("\0") { fail loom.Issues.one(check.message()) }
+    word.clone()
+}
+
+priv fn path_schema() -> Option<std.json.Value> { string_schema(r#""minLength":1"#) }
+
+priv fn resolve_path(text: str, cwd: str) -> str { std.path.normalize(std.path.join(cwd, text)) }

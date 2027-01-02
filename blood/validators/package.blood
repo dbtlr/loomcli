@@ -1,0 +1,10 @@
+/// `loom.validators`: the catalog of types and functions that read one word of common input shapes.
+Package {
+    name: "loom.validators"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "regex", source: .Blood }
+    ]
+}

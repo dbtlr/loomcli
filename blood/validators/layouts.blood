@@ -1,0 +1,204 @@
+/// The strftime layouts [[date]], [[date_time]] and [[time]] read beside their default form.
+///
+/// A layout is matched as it is written, one directive at a time, so nothing is compiled or kept.
+namespace loom.validators
+
+/// Which kind a list of layouts belongs to.
+@derive(Copy, std.Eq, std.Show)
+pub enum LayoutKind { Date, DateTime, Time }
+
+/// What is wrong with the first of `layouts` that `kind` cannot read, as its author should be told,
+/// or `.None`. The functions that take layouts require `.None`.
+pub fn layouts_fault(kind: LayoutKind, layouts: [str]) -> Option<str> {
+    let (factory, _, _, example) = rules(kind)
+    if layouts.len() == 0 { return .Some("$factory() layouts lists no layout. Supply a layout such as $example.") }
+    for i in 0..layouts.len() {
+        if layout_fault(kind, layouts[i]) is .Some(fault) { return .Some(fault) }
+    }
+    .None
+}
+
+/// A kind's name, the letters it reads, how a correction lists them, and a layout it reads.
+priv fn rules(kind: LayoutKind) -> (str, str, str, str) {
+    match kind {
+        .Date => ("date", "Ymd", "%Y, %m, and %d", "\"%d/%m/%Y\""),
+        .DateTime => ("date_time", "YmdHMSz", "%Y, %m, %d, %H, %M, %S, and %z", "\"%d/%m/%Y %H:%M\""),
+        .Time => ("time", "HIMSp", "%H, %I, %M, %S, and %p", "\"%I:%M%p\""),
+    }
+}
+
+priv fn layout_fault(kind: LayoutKind, layout: str) -> Option<str> {
+    let (factory, reads, listed, example) = rules(kind)
+    if layout.is_empty() { return .Some("$factory() layouts lists an empty layout. Supply a layout such as $example.") }
+    let opening: str = "$factory() layout ${std.json.encode(layout.clone())}"
+    // The directive letters in order, `%I` counted as the hour `%H` also reads.
+    let letters: str = ""
+    let fields: str = ""
+    let twice: str = ""
+    let i: u64 = 0
+    while i < layout.len() {
+        let d = std.text.decode_char(layout, i)
+        i += d.len
+        let u: u32 = d.c
+        if u != '%' {
+            if kind is .DateTime && (u == 'Z' || u == 'z') {
+                return .Some("$opening holds a literal ${std.text.from_scalar(u)}, which would read a UTC time as local time. Write %z, which reads Z as UTC and every other offset as that offset.")
+            }
+            continue
+        }
+        if i >= layout.len() { return .Some("$opening ends with a lone %. Write %% for a percent sign.") }
+        let next = std.text.decode_char(layout, i)
+        i += next.len
+        let letter: str = std.text.from_scalar(next.c)
+        if letter == "%" { continue }
+        if !reads.contains(letter) {
+            let reader: str = if "YmdHIMSpz".contains(letter) { "$factory() does not read" } else { "no layout reads" }
+            return .Some("$opening holds %$letter, which $reader. Use only $listed, with %% for a percent sign.")
+        }
+        let field: str = if letter == "I" { "H" } else { letter.clone() }
+        if fields.contains(field) && twice.is_empty() { twice = field.clone() }
+        letters.push(letter)
+        fields.push(field)
+    }
+    if !twice.is_empty() { return .Some("$opening holds ${held_twice(twice)} twice. Write each field once.") }
+    let hour: str = if kind is .Time { "Add %H, or %I with %p." } else { "Add %H." }
+    for (field, name, add) in [("Y", "year", "Add %Y."), ("m", "month", "Add %m."), ("d", "day", "Add %d."), ("H", "hour", hour), ("M", "minute", "Add %M.")] {
+        if reads.contains(field) && !fields.contains(field) { return .Some("$opening holds no $name. $add") }
+    }
+    if letters.contains("I") && !letters.contains("p") {
+        return .Some("$opening holds %I without %p. Add %p, or write %H for an hour from 0 through 23.")
+    }
+    if letters.contains("p") && !letters.contains("I") {
+        return .Some("$opening holds %p without %I. Write %I for an hour from 1 through 12, or leave out %p.")
+    }
+    .None
+}
+
+priv fn held_twice(field: str) -> str {
+    match field {
+        "Y" => "the year",
+        "m" => "the month",
+        "d" => "the day",
+        "H" => "the hour",
+        "M" => "the minute",
+        "S" => "the second",
+        "z" => "the offset",
+        _ => "%p",
+    }
+}
+
+/// The written form of each layout after the default's, each once at its first place.
+priv fn forms(kind: LayoutKind, layouts: [str]) -> Vec<str> {
+    let out: Vec<str> = [match kind { .Date => "YYYY-MM-DD", .DateTime => "YYYY-MM-DDThh:mm", .Time => "hh:mm" }]
+    for i in 0..layouts.len() {
+        let (form, _) = describe(layouts[i])
+        if !out.contains(form) { out.push(form) }
+    }
+    out
+}
+
+/// Publishes the default form's schema, then a pattern for each layout.
+priv fn layouts_schema(default: str, layouts: [str]) -> Option<std.json.Value> {
+    let members: str = default.clone()
+    for i in 0..layouts.len() {
+        let (_, pattern) = describe(layouts[i])
+        members.push(",{${pattern_member("^$pattern$")}}")
+    }
+    string_schema("\"anyOf\":[$members]")
+}
+
+/// A layout's written form, and the pattern that admits every word it reads.
+priv fn describe(layout: str) -> (str, str) {
+    let form: str = ""
+    let pattern: str = ""
+    let i: u64 = 0
+    while i < layout.len() {
+        let d = std.text.decode_char(layout, i)
+        i += d.len
+        let u: u32 = d.c
+        if u != '%' || i >= layout.len() || layout.byte(i) == '%' {
+            if u == '%' { i += 1 }
+            let text: str = std.text.from_scalar(u)
+            form.push(text)
+            pattern.push(escape_syntax(text))
+            continue
+        }
+        let letter: u8 = layout.byte(i)
+        i += 1
+        form.push(match letter {
+            'Y' => "YYYY",
+            'm' => "MM",
+            'd' => "DD",
+            'H' | 'I' => "hh",
+            'M' => "mm",
+            'S' => "ss",
+            'p' => "AM",
+            _ => "\u{b1}hh:mm",
+        })
+        pattern.push(match letter {
+            'Y' => "[0-9]{4}",
+            'p' => "[AaPp][Mm]",
+            'z' => "(?:[Zz]|[+-][0-9]{2}(?::?[0-9]{2})?)",
+            _ => if digits_follow(layout, i) { "[0-9]{2}" } else { "[0-9]{1,2}" },
+        })
+    }
+    (form, pattern)
+}
+
+/// Whether a directive that reads digits stands at `i`, before which another reads exactly two.
+priv fn digits_follow(layout: [u8], i: u64) -> bool {
+    i + 1 < layout.len() && layout[i] == '%' && holds_byte("HIMSYdm", layout[i + 1])
+}
+
+/// The fields `layout` reads from the whole of `word`, ranges unchecked.
+priv fn match_layout(word: str, layout: str) -> Option<Fields> { match_from(word, 0, layout, 0, Fields {}) }
+
+/// Matches the rest of a layout against the rest of a word. Where a directive can read more than one
+/// length it tries the longest first, as the reference's pattern does. A layout holds each directive
+/// once, so the tries stay few.
+priv fn match_from(word: [u8], from: u64, layout: [u8], start: u64, fields: Fields) -> Option<Fields> {
+    let at: u64 = from
+    let i: u64 = start
+    while i < layout.len() && (layout[i] != '%' || byte_at(layout, i + 1, '%')) {
+        if !byte_at(word, at, layout[i]) { return .None }
+        i += if layout[i] == '%' { 2 } else { 1 }
+        at += 1
+    }
+    if i + 1 >= layout.len() { return if at == word.len() { .Some(fields.clone()) } else { .None } }
+    let letter: u8 = layout[i + 1]
+    let next: u64 = i + 2
+    let f: Fields = fields.clone()
+    if letter == 'z' {
+        for length in [6u64, 5, 3, 1] {
+            if offset_of(word, at, length) is .Some(o) {
+                f.offset = .Some(o)
+                if match_from(word, at + length, layout, next, f) is .Some(found) { return .Some(found) }
+            }
+        }
+        return .None
+    }
+    if letter == 'p' {
+        if !byte_at(word, at + 1, 'M') && !byte_at(word, at + 1, 'm') { return .None }
+        let half: u8 = std.text.ascii_lower(word[at])
+        if half != 'a' && half != 'p' { return .None }
+        f.afternoon = .Some(half == 'p')
+        return match_from(word, at + 2, layout, next, f)
+    }
+    let longest: u64 = if letter == 'Y' { 4 } else { 2 }
+    let shortest: u64 = if letter == 'Y' { 4 } else if digits_follow(layout, next) { 2 } else { 1 }
+    for less in 0..=longest - shortest {
+        let count: u64 = longest - less
+        if digits_at(word, at, count) is .Some(n) {
+            match letter {
+                'Y' => { f.year = n },
+                'm' => { f.month = n },
+                'd' => { f.day = n },
+                'M' => { f.minute = n },
+                'S' => { f.second = n },
+                _ => { f.hour = n },
+            }
+            if match_from(word, at + count, layout, next, f) is .Some(found) { return .Some(found) }
+        }
+    }
+    .None
+}

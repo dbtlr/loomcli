@@ -14,10 +14,34 @@ pub struct Issues { pub all: Vec<Issue> }
 
 pub fn Issues.one(move message: str) -> Issues { Issues { all: [Issue { message }] } }
 
+@derive(Copy, std.Eq, std.Show)
+pub enum PathKind { Any, File, Folder }
+
 /// What a path has to allow. Core asks the file system once `read` has accepted the word, because
 /// reading a value is pure.
 @derive(Copy, std.Eq, std.Show)
-pub enum PathCheck { None, ReadableFile, Folder, Creatable }
+pub enum PathCheck {
+    None
+    /// It exists, and the process can read it.
+    Readable { kind: PathKind }
+    /// The process can write it, or can create it in a folder it can write.
+    Writable { kind: PathKind }
+}
+
+/// What an operator reads when a path does not allow it.
+pub fn PathCheck.message(c: PathCheck) -> str {
+    match c {
+        .None => "Expected a nonempty path with no NUL character."
+        .Readable { kind } => {
+            let noun = match kind { .File => "file", .Folder => "directory", .Any => "file or directory" }
+            "Expected a readable $noun that exists."
+        }
+        .Writable { kind } => {
+            let noun = match kind { .File => "file", .Folder => "directory", .Any => "path" }
+            "Expected a writable $noun, or a new $noun in a writable directory."
+        }
+    }
+}
 
 /// A type an argument or a string option can hold.
 pub trait Value {
@@ -31,4 +55,34 @@ pub trait Value {
 impl Value for str {
     fn read(word: str) -> str fails { Issues } { word.clone() }
     fn schema() -> Option<std.json.Value> { .None }
+}
+
+/// The largest whole number a JSON reader holds exactly, 2^53 - 1. No whole number is read past it.
+pub const MAX_SAFE: u64 = 9_007_199_254_740_991
+
+/// The whole number `word` spells in decimal digits, with an optional `-`.
+pub fn read_integer(word: str) -> Option<i64> {
+    let bytes: [u8] = word
+    let negative = bytes.len() > 0 && bytes[0] == '-'
+    let digits = if negative { bytes[1..] } else { bytes }
+    if digits.len() == 0 { return .None }
+    for d in digits { if d < '0' || d > '9' { return .None } }
+    let parsed: Option<u64> = try std.num.parse_u64_bytes(digits)
+    let .Some(size) = parsed else { return .None }
+    if size > MAX_SAFE { return .None }
+    .Some(if negative { 0 - size.to_i64() } else { size.to_i64() })
+}
+
+impl Value for i64 {
+    fn read(word: str) -> i64 fails { Issues } {
+        if read_integer(word) is .Some(n) { n } else { fail Issues.one("Expected a whole number.") }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer"}"#) }
+}
+
+impl Value for u64 {
+    fn read(word: str) -> u64 fails { Issues } {
+        if read_integer(word) is .Some(n) && n >= 0 { n.to_u64() } else { fail Issues.one("Expected a whole number of at least 0.") }
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"integer","minimum":0}"#) }
 }

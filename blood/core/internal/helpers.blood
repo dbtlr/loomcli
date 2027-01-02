@@ -113,8 +113,12 @@ pub fn read_flag(inv: loom.Invocation, f: Facts) -> bool {
 pub fn read_required<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
     let words = words_of(inv, f)
     if words.len() > 0 { return one<T>(inv, f, words[0], mut issues) }
-    let who = if f.attrs.positional { "Argument ${loom.quoted(f.name)}" } else { "Option ${loom.quoted("--${f.name}")}" }
-    issues.all.push(loom.Issue { message: "$who is required. Supply a value." })
+    let name = loom.quoted(f.name)
+    issues.all.push(loom.Issue { message: if f.attrs.positional {
+        "Argument $name requires a value. Supply a value for $name."
+    } else {
+        "Option ${loom.quoted("--${f.name}")} is required. Supply a value."
+    } })
     .None
 }
 

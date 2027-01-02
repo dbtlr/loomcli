@@ -132,7 +132,7 @@ test "a missing input is reported before the action runs" {
     provide { World } {
         let r = run("show")
         assert r.exit == 2 && r.out == ""
-        assert r.err.starts_with("notes: Argument \"name\" is required.")
+        assert r.err.starts_with("notes: Argument \"name\" requires a value. Supply a value for \"name\".\n")
     }
 }
 
