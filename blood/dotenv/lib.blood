@@ -68,13 +68,13 @@ pub struct Imported {
     /// The variables to add, by name.
     pub additions: Vec<Variable> = []
     /// Whole sentences, in the order the files were read.
-    pub warnings: Vec<str> = []
+    pub warnings: Vec<loom.Phrase> = []
     pub notes: Vec<Note> = []
 }
 
 /// A value to import refers to a variable whose own value is not text, which fails the run. The
 /// warnings found before it still print.
-pub struct Refused { pub message: str, pub warnings: Vec<str> }
+pub struct Refused { pub message: loom.Phrase, pub warnings: Vec<loom.Phrase> }
 
 /// A value as far as it is known, and the variable outside UTF-8 it refers to, with the file whose
 /// line does.
@@ -106,14 +106,14 @@ pub fn load(names: Names, cwd: std.path.OsPath, env: Vec<std.sys.EnvEntryBytes>)
             .Text { text } => text.clone()
             .Absent => continue
             .Unreadable => {
-                out.warnings.push("Skipped ${loom.shown(file)}: the file could not be read. Make it readable, or remove it.")
+                out.warnings.push(FILE_UNREADABLE.say().with("file", loom.shown(file)))
                 continue
             }
         }
         let parsed = parse(text)
         for m in parsed.malformed {
             if names.exclusion(m.name).is_none() {
-                out.warnings.push("Skipped ${loom.shown(m.name)} on line ${m.line} of ${loom.shown(file)}: the line is not a valid assignment. Correct the line, or remove it.")
+                out.warnings.push(LINE_MALFORMED.say().with("name", loom.shown(m.name)).with("line", "${m.line}").with("file", loom.shown(file)))
             }
         }
         let count: u64 = 0
@@ -196,24 +196,24 @@ priv fn expand_file(assignments: Vec<Assignment>, file: str, held: Map<str, Know
     out
 }
 
-priv fn not_text(o: Outside) -> str {
-    let variable = loom.shown(o.variable)
-    let file = loom.shown(o.file)
-    "The value of $variable is not UTF-8, so $file cannot refer to it. Set $variable to a UTF-8 value, or remove the reference from $file."
+priv fn not_text(o: Outside) -> loom.Phrase {
+    REFERENCE_NOT_UTF8.say().with("variable", loom.shown(o.variable)).with("file", loom.shown(o.file))
 }
 
-/// The line `-v` or `-vv` shows.
+/// The line `-v` or `-vv` shows, in English.
 pub fn Note.text(n: Note) -> str {
     match n {
-        .Imported { count, file } => "Imported $count ${if count == 1 { "variable" } else { "variables" }} from ${loom.shown(file)}."
+        .Imported { count, file } => sentence_of(n).say().with("count", "$count").with("file", loom.shown(file)).text()
         .Skipped { name, file, why } => {
-            let reason = match why {
-                .Except => "on the except list"
-                .NotOnly => "not on the only list"
-                .Set => "already set"
-                .Specific { file: from } => "already set from ${loom.shown(from)}"
-            }
-            "Skipped ${loom.shown(name)} from ${loom.shown(file)}: $reason."
+            let p = sentence_of(n).say().with("name", loom.shown(name)).with("file", loom.shown(file))
+            (if why is .Specific { file: from } { p.with("specific", loom.shown(from)) } else { p }).text()
         }
+    }
+}
+
+priv fn sentence_of(n: Note) -> loom.Sentence {
+    match n {
+        .Imported { count, .. } => if count == 1 { IMPORTED_ONE } else { IMPORTED }
+        .Skipped { why, .. } => match why { .Except => SKIPPED_EXCEPTED, .NotOnly => SKIPPED_NOT_ONLY, .Set => SKIPPED_SET, .Specific { .. } => SKIPPED_SPECIFIC }
     }
 }

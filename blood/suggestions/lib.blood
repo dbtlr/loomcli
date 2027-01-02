@@ -4,7 +4,7 @@ namespace loom.suggestions
 /// Install it beside any other plugin: it changes a sentence and adds nothing to the graph.
 pub layer Plugin: loom.App needs { loom.App } {
     fn explain(f: loom.Failure, inv: loom.Invocation) -> Option<str> {
-        if suggest(f, inv) is .Some(text) { return .Some(text.clone()) }
+        if suggest(f, inv) is .Some(lines) { return .Some(std.text.join([inv.say(l) for l in lines], "\n")) }
         loom.App.explain(f, inv)
     }
     ..
@@ -14,45 +14,47 @@ pub layer Plugin: loom.App needs { loom.App } {
 priv const SHORTEST: u64 = 2
 priv const MOST: u64 = 3
 
-priv fn suggest(f: loom.Failure, inv: loom.Invocation) -> Option<str> {
+priv fn suggest(f: loom.Failure, inv: loom.Invocation) -> Option<Vec<loom.Phrase>> {
     if f.issues.len() > 0 { return suggest_values(f.issues) }
     let .Some(fault) = f.fault else { return .None }
     let .Some(command) = inv.graph.at(inv.path) else { return .None }
     match fault {
         .UnknownCommand { word, .. } => {
             let names: Vec<Vec<str>> = [[c.name.clone()] for c in command.children if !c.hidden && c.deprecated.is_empty()]
-            sentence("command", word, nearest(word, names, false))
+            one_line(offer(nearest(word, names, false), UNKNOWN_COMMAND, UNKNOWN_COMMAND_SEVERAL), word)
         }
         .UnknownOption { spelling, .. } => {
             let names: Vec<Vec<str>> = []
             for o in inv.graph.globals { push_spellings(mut names, o) }
             for o in command.options { push_spellings(mut names, o) }
-            sentence("option", spelling, nearest(spelling, names, true))
+            one_line(offer(nearest(spelling, names, true), UNKNOWN_OPTION, UNKNOWN_OPTION_SEVERAL), spelling)
         }
         _ => .None
     }
 }
 
 /// The same lines, with a rejected value's reason replaced by the values nearest to it.
-priv fn suggest_values(issues: Vec<loom.Issue>) -> Option<str> {
-    let lines: Vec<str> = []
+priv fn suggest_values(issues: Vec<loom.Issue>) -> Option<Vec<loom.Phrase>> {
+    let lines: Vec<loom.Phrase> = []
     let changed = false
     for i in issues {
         let word = i.received.clone() ?? ""
         let near = if i.accepted.contains(word) { [] } else { nearest(word, [[a.clone()] for a in i.accepted], false) }
-        if near.len() == 0 {
-            lines.push(i.line())
+        let .Some(fix) = offer(near, VALUE_SUGGESTION, VALUE_SUGGESTIONS) else {
+            lines.push(i.said())
             continue
         }
         changed = true
-        lines.push("${i.subject}: ${offer(near)}")
+        lines.push(loom.Issue { message: fix.text(), phrase: fix, ..i.clone() }.said())
     }
-    if changed { .Some(std.text.join(lines, "\n")) } else { .None }
+    if changed { .Some(lines) } else { .None }
 }
 
-priv fn offer(names: Vec<str>) -> str {
-    if names.len() == 1 { return "Did you mean ${loom.quoted(names[0])}?" }
-    "Did you mean one of these: ${std.text.join([loom.escape_controls(n) for n in names], ", ")}?"
+/// The sentence that offers one name or several, or `.None` when there is none to offer.
+priv fn offer(names: Vec<str>, one: loom.Sentence, several: loom.Sentence) -> Option<loom.Phrase> {
+    if names.len() == 0 { return .None }
+    if names.len() == 1 { return .Some(one.say().with("name", loom.escape_controls(names[0]))) }
+    .Some(several.say().with("names", std.text.join([loom.escape_controls(n) for n in names], ", ")))
 }
 
 /// The long spelling, and a two-way Boolean's negative one after it.
@@ -67,9 +69,8 @@ priv fn push_spellings(mut out: Vec<Vec<str>>, o: loom.OptionNode) {
     out.push(own)
 }
 
-priv fn sentence(kind: str, typed: str, names: Vec<str>) -> Option<str> {
-    if names.len() == 0 { return .None }
-    .Some("Unknown $kind ${loom.quoted(typed)}. ${offer(names)}")
+priv fn one_line(found: Option<loom.Phrase>, typed: str) -> Option<Vec<loom.Phrase>> {
+    if found is .Some(p) { .Some([p.clone().with("typed", loom.escape_controls(typed))]) } else { .None }
 }
 
 priv struct Scored { distance: u64, name: str }

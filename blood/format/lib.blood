@@ -129,7 +129,7 @@ priv fn check_options(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
         let word = h.text() ?? ""
         if view_named(word, names).is_none() {
             let all = std.text.join([loom.escape_controls(n) for n in names], ", ")
-            issues.push(loom.Issue { message: "Supply one of $all.", subject: subject(inv, "format"), received: .Some(word), accepted: names })
+            issues.push(loom.Issue { received: .Some(word), accepted: names, ..loom.Issue.of(FORMAT_ISSUE.say().with("names", all)).on(subject(inv, "format")) })
         }
     }
     if inv.held(IDENTITY, "fields") is .Some(h) {
@@ -137,15 +137,20 @@ priv fn check_options(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
             let empty = false
             for name in list.split(",") { if name.is_empty() { empty = true } }
             if empty {
-                issues.push(loom.Issue { message: "Supply field names separated by commas, such as name,size.", subject: subject(inv, "fields") })
+                issues.push(loom.Issue.of(FIELDS_ISSUE.say()).on(subject(inv, "fields")))
             }
         }
     }
 }
 
-priv fn subject(inv: loom.Invocation, declared: str) -> str {
+priv fn subject(inv: loom.Invocation, declared: str) -> loom.Phrase {
     let o = inv.option(IDENTITY, declared)
-    "Option ${loom.quoted(if o is .Some(x) { x.spelling() } else { "--$declared" })}"
+    loom.OPTION_SUBJECT.say().with("spelling", loom.escape_controls(if o is .Some(x) { x.spelling() } else { "--$declared" }))
+}
+
+/// `a` or `a or b`. The formatter provides two views at most.
+priv fn either(names: Vec<str>) -> loom.Phrase {
+    if names.len() == 2 { EITHER.say().with("first", names[0]).with("last", names[1]) } else { loom.verbatim(std.text.join(names, "")) }
 }
 
 /// `--fields` reads the formatter's own encodings. An author's view decides its own fields.
@@ -158,12 +163,12 @@ priv fn refuse_fields(inv: loom.Invocation, s: loom.Selection) -> () fails { loo
     }
     if provided.contains(inv.view) { return }
     let names = [loom.escape_controls(n) for n in provided]
-    let lead = "Option ${loom.quoted(s.spelling)} applies only to the ${std.text.join(names, " and ")} output the formatter provides. Remove the option"
-    let message = match inv.option(IDENTITY, "format") {
-        .Some(o) => if o.cli { "$lead, or select ${std.text.join(names, " or ")} with ${loom.quoted("--${o.name}")}." } else { "$lead." }
-        .None => "$lead."
+    let sentence = FIELDS_WITHOUT_SELECTOR.say()
+    if inv.option(IDENTITY, "format") is .Some(o) && o.cli {
+        sentence = FIELDS_NEED_ENCODING.say().holding("choices", either(names)).with("format", loom.escape_controls("--${o.name}"))
     }
-    fail loom.Failure { code: "invalid-input", message, exit: 2, usage: true }
+    let line = sentence.with("spelling", loom.escape_controls(s.spelling)).holding("views", loom.listed_phrases([loom.verbatim(n) for n in names]))
+    fail loom.Failure { exit: 2, usage: true, ..loom.Failure.saying("invalid-input", line) }
 }
 
 @derive(std.Json)

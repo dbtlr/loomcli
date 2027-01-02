@@ -20,9 +20,9 @@ test "a leading byte order mark reads in every format" {
 
 test "a broken file is told in each of the three ways" {
     let u = Unusable { clause: .InvalidToml, at: .Some(Position { line: 3, column: 5 }) }
-    assert u.named("a.toml", []) == "File \"a.toml\" is not valid TOML at line 3, column 5. Correct its syntax, or supply another file."
-    assert u.skipped(".app.toml", []) == "Skipped ${loom.shown_whole(".app.toml")}: the file is not valid TOML at line 3, column 5, so this run reads no configuration. Correct its syntax, or remove it."
-    assert u.strict_failure(".app.toml", []) == "Configuration file .app.toml is not valid TOML at line 3, column 5. Correct its syntax, or remove it."
+    assert u.named("a.toml", []).text() == "File \"a.toml\" is not valid TOML at line 3, column 5. Correct its syntax, or supply another file."
+    assert u.skipped(".app.toml", []).text() == "Skipped ${loom.shown_whole(".app.toml")}: the file is not valid TOML at line 3, column 5, so this run reads no configuration. Correct its syntax, or remove it."
+    assert u.strict_failure(".app.toml", []).text() == "Configuration file .app.toml is not valid TOML at line 3, column 5. Correct its syntax, or remove it."
 }
 
 test "every other reason has its own correction" {
@@ -33,9 +33,9 @@ test "every other reason has its own correction" {
         (.NotYamlMapping, "File \"x\" does not hold a YAML mapping. Write its settings as one YAML mapping.")
         (.Unread { format: .Yaml }, "File \"x\" is YAML, which this application does not read. Supply a json or toml file.")
     ]
-    for c in named { assert Unusable { clause: c.0 }.named("x", ["json", "toml"]) == c.1 }
-    assert Unusable { clause: .NotYamlMapping }.skipped("a\nb", []) == "Skipped ${loom.shown_whole("a\nb")}: the file does not hold a YAML mapping, so this run reads no configuration. Write its settings as one YAML mapping, or remove it."
-    assert Unusable { clause: .CouldNotBeRead }.strict_failure("x", []) == "Configuration file x could not be read. Make it readable, or remove it."
+    for c in named { assert Unusable { clause: c.0 }.named("x", ["json", "toml"]).text() == c.1 }
+    assert Unusable { clause: .NotYamlMapping }.skipped("a\nb", []).text() == "Skipped ${loom.shown_whole("a\nb")}: the file does not hold a YAML mapping, so this run reads no configuration. Write its settings as one YAML mapping, or remove it."
+    assert Unusable { clause: .CouldNotBeRead }.strict_failure("x", []).text() == "Configuration file x could not be read. Make it readable, or remove it."
 }
 
 test "a listed path covers what is at or under it" {

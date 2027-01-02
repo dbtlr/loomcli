@@ -15,8 +15,8 @@ priv struct Opened { path: std.path.OsPath, shown: str, document: loom.formats.D
 priv struct Look { folder: std.path.OsPath, names: Vec<str>, walked: bool }
 
 priv enum Line {
-    Warn { text: str }
-    Info { text: str }
+    Warn { phrase: loom.Phrase }
+    Info { phrase: loom.Phrase }
     Read { file: str }
     Missing { file: str }
     NoFile
@@ -149,7 +149,7 @@ priv fn discovered(s: Settings, p: Place, mut lines: Vec<Line>) -> Ended needs {
         .Err(u) => {
             if u.clause is .DoesNotExist { return .Nothing }
             if s.strict.enabled() { fail told([u.strict_failure(p.shown, readable(s))]) }
-            lines.push(.Warn { text: u.skipped(p.shown, readable(s)) })
+            lines.push(.Warn { phrase: u.skipped(p.shown, readable(s)) })
             .Unusable
         }
     }
@@ -170,7 +170,7 @@ priv fn look(s: Search, l: Look, mut lines: Vec<Line>) -> Ended needs { std.sys.
     }
     let .Some(p) = found else { return .Nothing }
     if skipped.len() > 0 {
-        lines.push(.Warn { text: "Skipped ${std.text.join(skipped, ", ")}: ${loom.shown_whole(p.shown)} matches the same pattern first. Keep one of the files, and remove the others." })
+        lines.push(.Warn { phrase: SKIPPED_CANDIDATES.say().with("skipped", std.text.join(skipped, ", ")).with("found", loom.shown_whole(p.shown)) })
     }
     discovered(s.settings, p, mut lines)?
 }
@@ -213,7 +213,7 @@ priv fn notice(s: Search, names: Vec<str>) -> Option<Line> {
     if looks.len() == 0 { return .None }
     let first = places(s, looks[0])
     if first.len() == 0 { return .None }
-    .Some(.Info { text: "Found no configuration file. Create ${loom.shown_whole(first[0].shown)} to configure ${loom.shown(s.app)}." })
+    .Some(.Info { phrase: NO_FILE_NOTICE.say().with("file", loom.shown_whole(first[0].shown)).with("app", loom.shown(s.app)) })
 }
 
 /// The file this run reads, or `.None` when it reads none.
@@ -221,14 +221,14 @@ priv fn find(s: Settings, inv: loom.Invocation, mut lines: Vec<Line>) -> Option<
     let named = word_of(inv, "config")
     if is_on(inv, "no-config") {
         if named.is_none() { return .None }
-        let both = loom.joined_names([loom.quoted(own_name(inv, "config")), loom.quoted(own_name(inv, "no-config"))])
-        fail told(["Options $both cannot be used together. Supply only one of them."])
+        let both = loom.listed_phrases([loom.quoted_phrase(own_name(inv, "config")), loom.quoted_phrase(own_name(inv, "no-config"))])
+        fail told([EXCLUSIVE_FILE_OPTIONS.say().holding("spellings", both)])
     }
     let q = search_of(s, inv)
     if named is .Some(word) {
         let p = Place { path: q.cwd.join(word).normalize(), shown: loom.display_word(word) }
         let file = open(s, p) catch {
-            u => fail loom.Failure.invalid([loom.Issue { subject: "Option ${loom.quoted(own_name(inv, "config"))}", message: u.named(p.shown, readable(s)) }])
+            u => fail loom.Failure.invalid([loom.Issue.of(u.named(p.shown, readable(s))).on(loom.OPTION_SUBJECT.say().with("spelling", loom.escape_controls(own_name(inv, "config"))))])
         }
         lines.push(.Read { file: file.shown.clone() })
         return .Some(file)
@@ -274,4 +274,4 @@ priv fn own_name(inv: loom.Invocation, declared: str) -> str {
 priv fn name_of(inv: loom.Invocation, o: loom.OptionNode) -> str { if inv.by_name { o.name.clone() } else { o.spelling() } }
 
 /// A failure whose lines are already whole sentences.
-priv fn told(lines: Vec<str>) -> loom.Failure { loom.Failure.invalid([loom.Issue { message: l.clone() } for l in lines]) }
+priv fn told(lines: Vec<loom.Phrase>) -> loom.Failure { loom.Failure.invalid([loom.Issue.of(l) for l in lines]) }

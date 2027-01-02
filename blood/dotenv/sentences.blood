@@ -1,0 +1,20 @@
+/// The sentences of this package, each with its id and its placeholders in one place.
+namespace loom.dotenv
+
+priv const FILE_UNREADABLE: loom.Sentence = loom.Sentence { id: "dotenv.fileUnreadable", english: "Skipped {file}: the file could not be read. Make it readable, or remove it." }
+priv const LINE_MALFORMED: loom.Sentence = loom.Sentence { id: "dotenv.lineMalformed", english: "Skipped {name} on line {line} of {file}: the line is not a valid assignment. Correct the line, or remove it." }
+priv const REFERENCE_NOT_UTF8: loom.Sentence = loom.Sentence { id: "dotenv.referenceNotUtf8", english: "The value of {variable} is not UTF-8, so {file} cannot refer to it. Set {variable} to a UTF-8 value, or remove the reference from {file}." }
+priv const IMPORTED_ONE: loom.Sentence = loom.Sentence { id: "dotenv.importedVariable", english: "Imported {count} variable from {file}." }
+priv const IMPORTED: loom.Sentence = loom.Sentence { id: "dotenv.importedVariables", english: "Imported {count} variables from {file}." }
+priv const SKIPPED_EXCEPTED: loom.Sentence = loom.Sentence { id: "dotenv.skippedExcepted", english: "Skipped {name} from {file}: on the except list." }
+priv const SKIPPED_NOT_ONLY: loom.Sentence = loom.Sentence { id: "dotenv.skippedNotOnly", english: "Skipped {name} from {file}: not on the only list." }
+priv const SKIPPED_SET: loom.Sentence = loom.Sentence { id: "dotenv.skippedAlreadySet", english: "Skipped {name} from {file}: already set." }
+priv const SKIPPED_SPECIFIC: loom.Sentence = loom.Sentence { id: "dotenv.skippedSetFrom", english: "Skipped {name} from {file}: already set from {specific}." }
+
+/// Every sentence this package says, which a phrasebook for it is checked against.
+pub fn sentences() -> Vec<loom.Sentence> {
+    [
+        FILE_UNREADABLE, LINE_MALFORMED, REFERENCE_NOT_UTF8, IMPORTED_ONE, IMPORTED, SKIPPED_EXCEPTED,
+        SKIPPED_NOT_ONLY, SKIPPED_SET, SKIPPED_SPECIFIC
+    ]
+}
