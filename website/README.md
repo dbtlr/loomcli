@@ -49,7 +49,7 @@ Auto follows the system theme, and an open page changes when the system does.
 
 A browser can block storage. If a page can’t read the saved choice, it starts on Auto. If it can read the choice but can’t save a new one, the saved choice still applies on each load. Either way, the control changes the current page, and the new choice lasts until the reader leaves or reloads it. Choosing Auto there still follows the system.
 
-Without JavaScript the homepage is light and the documentation pages are dark.
+Changing the theme requires JavaScript. Without it, the homepage is light and the documentation pages are dark.
 
 ## Project language
 
@@ -57,7 +57,7 @@ Each documentation URL starts with `/typescript/` or `/rust/`. Both languages ha
 
 The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
-On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons, changing the theme and saving a preference require JavaScript.
+On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons and saving a preference require JavaScript.
 
 ## Where things are
 
