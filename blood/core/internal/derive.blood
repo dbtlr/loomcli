@@ -2,7 +2,7 @@
 namespace loom.internal
 
 @derive(Copy)
-priv enum Shape { Flag, Count, Required, Optional, Many, Set, Commands, Content, MaybeContent, Contents }
+priv enum Shape { Flag, Count, Required, Optional, Many, Set, Commands, Content, MaybeContent, Contents, Tail, Group, MaybeGroup, Groups, Piped, MaybePiped }
 
 priv fn refuse(field: str, move reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason } }
 
@@ -54,6 +54,18 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
     let stdin = std.meta.attr_bool(attrs, "stdin")?
     let least = std.meta.attr_int(attrs, "min", -1)?
     let most = std.meta.attr_int(attrs, "max", -1)?
+    let implied = std.meta.attr_str(attrs, "implied", "")?
+    let last_wins = std.meta.attr_bool(attrs, "last_wins")?
+    let delimiter = std.meta.attr_str(attrs, "delimiter", "")?
+    let allow_empty = std.meta.attr_bool(attrs, "allow_empty")?
+    let short_only = std.meta.attr_bool(attrs, "short_only")?
+    let host_only = std.meta.attr_bool(attrs, "host_only")?
+    let asked = std.meta.attr_bool(attrs, "asked")?
+    if positional && (last_wins || short_only || host_only || !implied.is_empty() || !env.is_empty()) {
+        fail refuse(name, "an argument takes no `implied`, `last_wins`, `env`, `short_only` or `host_only`, which belong to an option")
+    }
+    if env.is_empty() && (allow_empty || !delimiter.is_empty()) { fail refuse(name, "`allow_empty` and `delimiter` say how a variable reads, and this names none in `env`") }
+    if short_only && (short.is_empty() || polarity == "both") { fail refuse(name, "`short_only` needs a `short`, and cannot express both polarities") }
     let min = std.meta.push_expr(mut b, .LitI64 { value: least })
     let max = std.meta.push_expr(mut b, .LitI64 { value: most })
     quote {
@@ -61,6 +73,8 @@ priv fn facts(mut b: std.meta.Builder, name: str, doc: str, attrs: Vec<std.meta.
             short: $short, alias: $alias, visible_alias: $visible, positional: $positional
             hidden: $hidden, deprecated: $deprecated, env: $env, default: $default, polarity: $polarity
             required: $needed, stdin: $stdin, min: $min, max: $max
+            implied: $implied, last_wins: $last_wins, delimiter: $delimiter, allow_empty: $allow_empty
+            short_only: $short_only, host_only: $host_only, asked: $asked
         } }
     }
 }
@@ -73,19 +87,51 @@ priv fn shape_of(s: std.meta.Schema, f: std.meta.Field) -> (Shape, std.meta.Ty) 
         }
         return (if several { .Commands } else { .Set }, f.ty)
     }
+    if std.meta.attr_bool(f.attrs, "passthrough")? {
+        let .Some(t) = std.meta.instance_item(s, f.ty, "std.Vec") else { fail refuse(f.name, "`passthrough` reads into a `Vec`") }
+        return (.Tail, t)
+    }
+    if std.meta.attr_bool(f.attrs, "piped")? {
+        if is_content(s, f.ty) { return (.Piped, f.ty) }
+        if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) && is_content(s, t) { return (.MaybePiped, t) }
+        fail refuse(f.name, "`piped` reads into a `loom.Content`, or an `Option` of one")
+    }
     if is_content(s, f.ty) { return (.Content, f.ty) }
+    if is_group(s, f.ty) { return (.Group, f.ty) }
     if std.meta.ty_node(s, f.ty) is .Bool { return (.Flag, f.ty) }
     if std.meta.attr_bool(f.attrs, "count")? {
         if !std.meta.is_u64(s, f.ty) { fail refuse(f.name, "`count` reads into a `u64`") }
         return (.Count, f.ty)
     }
-    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) { return (if is_content(s, t) { .MaybeContent } else { .Optional }, t) }
-    if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) { return (if is_content(s, t) { .Contents } else { .Many }, t) }
+    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(t) {
+        return (if is_content(s, t) { .MaybeContent } else if is_group(s, t) { .MaybeGroup } else { .Optional }, t)
+    }
+    if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(t) {
+        return (if is_content(s, t) { .Contents } else if is_group(s, t) { .Groups } else { .Many }, t)
+    }
     (.Required, f.ty)
 }
 
 priv fn is_content(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     match std.meta.ty_node(s, ty) { .Named { def, .. } => std.meta.def_info(s, def).path == "loom.Content", _ => false }
+}
+
+priv fn is_group(s: std.meta.Schema, ty: std.meta.Ty) -> bool { std.meta.ty_node(s, ty) is .Tuple { .. } }
+
+/// Refuses an attribute that says nothing about a field of this shape.
+priv fn judge(f: std.meta.Field, shape: Shape) fails { std.meta.Refused } {
+    let scalar = shape is .Required | .Optional | .Group | .MaybeGroup
+    let several = shape is .Many | .Contents | .Group | .MaybeGroup
+    if std.meta.attr_bool(f.attrs, "last_wins")? && !scalar { fail refuse(f.name, "`last_wins` is for an option with one value") }
+    if !std.meta.attr_str(f.attrs, "implied", "")?.is_empty() && !(shape is .Required | .Optional) { fail refuse(f.name, "`implied` is for an option with one value of one word") }
+    if !std.meta.attr_str(f.attrs, "delimiter", "")?.is_empty() && !several { fail refuse(f.name, "`delimiter` is for a field that takes several words") }
+    if several && !std.meta.attr_str(f.attrs, "env", "")?.is_empty() && std.meta.attr_str(f.attrs, "delimiter", "")?.is_empty() {
+        fail refuse(f.name, "one variable holds all of its words, so `env` needs a `delimiter`")
+    }
+    if shape is .Groups && !std.meta.attr_str(f.attrs, "env", "")?.is_empty() { fail refuse(f.name, "a variable cannot hold several groups of words") }
+    if std.meta.attr_bool(f.attrs, "allow_empty")? && !(shape is .Required | .Optional) { fail refuse(f.name, "`allow_empty` is for an option with one value of one word") }
+    if std.meta.attr_bool(f.attrs, "asked")? && !(shape is .Optional) { fail refuse(f.name, "`asked` is for an `Option`, which the action fills by asking") }
+    if (shape is .Group | .MaybeGroup | .Groups) && std.meta.attr_bool(f.attrs, "positional")? { fail refuse(f.name, "an argument takes one word; use one field for each") }
 }
 
 priv const RULES: [str; 4] = ["exclusive", "one_required", "together", "require"]
@@ -151,6 +197,7 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
             stmts.push(own(mut b, s, "declare", ty, [std.meta.inout_arg(c)]))
             continue
         }
+        judge(f, shape)?
         let what = facts(mut b, f.name, f.doc, f.attrs)?
         let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(c), std.meta.read_arg(what)]
         stmts.push(match shape {
@@ -161,6 +208,17 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
                 args.push(std.meta.read_arg(amount))
                 call(mut b, s, "content", .None, args)?
             }
+            .Tail => call(mut b, s, "tail", .Some(ty), args)?
+            .Piped | .MaybePiped => {
+                let needed = std.meta.bool_lit(mut b, shape is .Piped)
+                args.push(std.meta.read_arg(needed))
+                call(mut b, s, "stdin", .None, args)?
+            }
+            .Group | .MaybeGroup | .Groups => {
+                let amount = std.meta.str_lit(mut b, match shape { .Groups => "many", .Group => "one", _ => "maybe" })
+                args.push(std.meta.read_arg(amount))
+                call(mut b, s, "group", .Some(ty), args)?
+            }
             .Optional => call(mut b, s, "optional", .Some(ty), args)?
             .Many => call(mut b, s, "many", .Some(ty), args)?
             _ => call(mut b, s, "required", .Some(ty), args)?
@@ -168,12 +226,17 @@ priv fn struct_declare(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<
     }
     if group {
         for f in fields {
-            if shape_of(s, f)?.0 is .Required | .Content {
+            if shape_of(s, f)?.0 is .Required | .Content | .Group | .Piped | .MaybePiped | .Tail {
                 fail refuse(f.name, "a group's own input is optional, because the Command below may not take it; use `Option`")
             }
         }
     }
     rules(mut b, s, fields, mut stmts)?
+    if std.meta.attr_bool(std.meta.def_attrs(s, s.target), "needs_terminal")? {
+        if group { fail refuse("", "a group runs nothing that needs a terminal") }
+        let here = std.meta.param(mut b, 0)
+        stmts.push(call(mut b, s, "at_terminal", .None, [std.meta.inout_arg(here)])?)
+    }
     let c = std.meta.param(mut b, 0)
     stmts.push(call(mut b, s, if group { "holds" } else { "runs" }, .None, [std.meta.inout_arg(c)])?)
     stmts.push(std.meta.unit(mut b))
@@ -206,6 +269,12 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
             .MaybeContent => (call(mut b, s, "read_content", .None, args)?, f.ty)
             .Contents => (call(mut b, s, "read_contents", .None, args)?, f.ty)
             .Content => (call(mut b, s, "need_content", .None, args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
+            .Tail => (call(mut b, s, "read_tail", .Some(ty), args)?, f.ty)
+            .Piped => (call(mut b, s, "need_stdin", .None, [std.meta.read_arg(inv), std.meta.inout_arg(issues)])?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
+            .MaybePiped => (call(mut b, s, "read_stdin", .None, [std.meta.read_arg(inv)])?, f.ty)
+            .Group => (call(mut b, s, "need_group", .Some(ty), args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
+            .MaybeGroup => (call(mut b, s, "read_group", .Some(ty), args)?, f.ty)
+            .Groups => (call(mut b, s, "read_groups", .Some(ty), args)?, f.ty)
             .Optional => (call(mut b, s, "read_optional", .Some(ty), args)?, f.ty)
             .Many => (call(mut b, s, "read_many", .Some(ty), args)?, f.ty)
             _ => (call(mut b, s, "read_required", .Some(ty), args)?, std.meta.push_ty(mut b, .Named { def: option_d, args: [ty] }))
@@ -219,7 +288,7 @@ priv fn struct_read(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std
         let f = fields[i]
         let (shape, ty) = shape_of(s, f)?
         let value = std.meta.local(mut b, std.meta.numbered("l_f", i))
-        if shape is .Required | .Content {
+        if shape is .Required | .Content | .Group | .Piped {
             let name = std.meta.numbered("l_v", i)
             let got = call(mut b, s, "take", .Some(ty), [moved(value)])?
             steps.push(.Let { name: name.clone(), ty: f.ty, value: propagate(mut b, got) })
@@ -252,8 +321,9 @@ priv fn enum_declare(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<
         let c = if root { std.meta.param(mut b, 0) } else { std.meta.local(mut b, "l_c") }
         let fill = match held {
             .Some(f) => own(mut b, s, "declare", f.ty, [std.meta.inout_arg(c)])
-            .None => call(mut b, s, "runs", .None, [std.meta.inout_arg(c)])?
+            .None => call(mut b, s, if std.meta.attr_bool(v.attrs, "needs_terminal")? { "at_terminal" } else { "runs" }, .None, [std.meta.inout_arg(c)])?
         }
+        if held.is_some() && std.meta.attr_bool(v.attrs, "needs_terminal")? { fail refuse(v.name, "write `needs_terminal` on the type with its inputs") }
         if root {
             roots += 1
             if roots > 1 { fail refuse(v.name, "one variant at most is `root`") }

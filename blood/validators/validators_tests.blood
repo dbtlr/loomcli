@@ -277,13 +277,14 @@ test "a size rejects with the sentence of its bounds" {
 
 test "a path is read without the file system" {
     let p: Path = loom.Value.read<Path>("a/../b/./c")?
-    assert p.text == "a/../b/./c" && p.resolve("/loom/work") == "/loom/work/b/c"
-    assert loom.Value.read<Path>("/etc//hosts")?.resolve("/loom/work") == "/etc/hosts"
+    assert p.text() == "a/../b/./c" && p.resolve("/loom/work").to_str()? == "/loom/work/b/c"
+    assert loom.Value.read<Path>("/etc//hosts")?.resolve("/loom/work").to_str()? == "/etc/hosts"
     rejects<Path>("Expected a nonempty path with no NUL character.", ["", "a\0b"])
     rejects<ReadableFile>("Expected a readable file that exists.", ["", "a\0b"])
     rejects<ReadableFolder>("Expected a readable directory that exists.", ["", "a\0b"])
     rejects<WritableFile>("Expected a writable file, or a new file in a writable directory.", ["", "a\0b"])
-    assert loom.Value.path_check<Path>() == .None
+    assert loom.Value.path_check<Path>() == .Any
+    assert loom.Value.read_native<Path>([0x61, 0xff])?.text() == "a\\xFF"
     assert loom.Value.path_check<ReadableFile>() == .Readable { kind: .File }
     assert loom.Value.path_check<ReadableFolder>() == .Readable { kind: .Folder }
     assert loom.Value.path_check<WritableFile>() == .Writable { kind: .File }

@@ -4,7 +4,7 @@ namespace loom.completion
 
 /// In the order `uninstall` with no shell takes them. `Pwsh` is PowerShell 7, whose script is the one
 /// `completion powershell` prints.
-@derive(Copy, std.Eq, std.Show)
+@derive(loom.Value, Copy, std.Eq, std.Show)
 pub enum Shell { Bash, Zsh, Fish, Pwsh, Nu }
 
 priv const SHELLS: [Shell; 5] = [.Bash, .Zsh, .Fish, .Pwsh, .Nu]
@@ -16,11 +16,6 @@ pub fn Shell.name(s: Shell) -> str {
 priv fn shell_named(name: str) -> Option<Shell> {
     for s in SHELLS { if s.name() == name { return .Some(s) } }
     .None
-}
-
-impl loom.Value for Shell {
-    fn read(word: str) -> Shell fails { loom.Issues } { shell_named(word) ?? fail loom.Issues.one("Expected one of: bash, zsh, fish, pwsh, nu.") }
-    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"string","enum":["bash","zsh","fish","pwsh","nu"]}"#) }
 }
 
 /// The application, and the system whose folders it follows, which a test may state.

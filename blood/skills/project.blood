@@ -8,7 +8,7 @@ priv struct Directory { text: str }
 impl loom.Value for Directory {
     fn read(word: str) -> Directory fails { loom.Issues } {
         if word.is_empty() { return Directory { text: "." } }
-        Directory { text: loom.Value.read<loom.validators.Path>(word)?.text.clone() }
+        Directory { text: loom.Value.read<loom.validators.Path>(word)?.text() }
     }
     fn schema() -> Option<std.json.Value> { .None }
 }

@@ -1,0 +1,81 @@
+/// An option that takes several words each time it is given, such as `--resize 800 600`.
+///
+/// A field whose type is a tuple declares one: `resize: Option<(u64, u64)>` takes two words, and
+/// `point: Vec<(f64, f64)>` takes two each time. Each word is read by the type at its place.
+namespace loom
+
+/// A word of an occurrence that did not read, and its place from 0.
+pub struct Misread { pub at: u64, pub issue: Issue }
+
+/// What a tuple of values reads.
+pub trait Words {
+    fn count() -> u64
+    /// Reads one occurrence, which holds `count` words, and reports every word that does not read.
+    fn read(words: [Vec<u8>], mut wrong: Vec<Misread>) -> Option<Self> from {}
+    /// The schema of one word, when every place takes the same.
+    fn schema() -> Option<std.json.Value>
+    fn path_checks() -> Vec<PathCheck>
+}
+
+/// Reads the word at `at`, for an implementation of [[Words]].
+pub fn read_place<T: Value>(words: [Vec<u8>], at: u64, mut wrong: Vec<Misread>) -> Option<T> {
+    match move (try Value.read_native<T>(words[at])) {
+        .Ok(v) => .Some(move v)
+        .Err(found) => {
+            let accepted = closed_set(Value.schema<T>())
+            for i in found.all { wrong.push(Misread { at, issue: Issue { received: .Some(display_word(words[at])), accepted: accepted.clone(), ..i.clone() } }) }
+            .None
+        }
+    }
+}
+
+priv fn shared(all: Vec<Option<std.json.Value>>) -> Option<std.json.Value> {
+    let .Some(first) = all[0] else { return .None }
+    for other in all { if !(other is .Some(s)) || s.encode() != first.encode() { return .None } }
+    .Some(first.clone())
+}
+
+impl<A: Value, B: Value> Words for (A, B) {
+    fn count() -> u64 { 2 }
+    fn read(words: [Vec<u8>], mut wrong: Vec<Misread>) -> Option<(A, B)> {
+        let a = read_place<A>(words, 0, mut wrong)
+        let b = read_place<B>(words, 1, mut wrong)
+        let .Some(x) = move a else { return .None }
+        let .Some(y) = move b else { return .None }
+        .Some((move x, move y))
+    }
+    fn schema() -> Option<std.json.Value> { shared([Value.schema<A>(), Value.schema<B>()]) }
+    fn path_checks() -> Vec<PathCheck> { [Value.path_check<A>(), Value.path_check<B>()] }
+}
+
+impl<A: Value, B: Value, C: Value> Words for (A, B, C) {
+    fn count() -> u64 { 3 }
+    fn read(words: [Vec<u8>], mut wrong: Vec<Misread>) -> Option<(A, B, C)> {
+        let a = read_place<A>(words, 0, mut wrong)
+        let b = read_place<B>(words, 1, mut wrong)
+        let c = read_place<C>(words, 2, mut wrong)
+        let .Some(x) = move a else { return .None }
+        let .Some(y) = move b else { return .None }
+        let .Some(z) = move c else { return .None }
+        .Some((move x, move y, move z))
+    }
+    fn schema() -> Option<std.json.Value> { shared([Value.schema<A>(), Value.schema<B>(), Value.schema<C>()]) }
+    fn path_checks() -> Vec<PathCheck> { [Value.path_check<A>(), Value.path_check<B>(), Value.path_check<C>()] }
+}
+
+impl<A: Value, B: Value, C: Value, D: Value> Words for (A, B, C, D) {
+    fn count() -> u64 { 4 }
+    fn read(words: [Vec<u8>], mut wrong: Vec<Misread>) -> Option<(A, B, C, D)> {
+        let a = read_place<A>(words, 0, mut wrong)
+        let b = read_place<B>(words, 1, mut wrong)
+        let c = read_place<C>(words, 2, mut wrong)
+        let d = read_place<D>(words, 3, mut wrong)
+        let .Some(w) = move a else { return .None }
+        let .Some(x) = move b else { return .None }
+        let .Some(y) = move c else { return .None }
+        let .Some(z) = move d else { return .None }
+        .Some((move w, move x, move y, move z))
+    }
+    fn schema() -> Option<std.json.Value> { shared([Value.schema<A>(), Value.schema<B>(), Value.schema<C>(), Value.schema<D>()]) }
+    fn path_checks() -> Vec<PathCheck> { [Value.path_check<A>(), Value.path_check<B>(), Value.path_check<C>(), Value.path_check<D>()] }
+}

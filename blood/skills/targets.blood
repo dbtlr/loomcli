@@ -2,22 +2,13 @@
 namespace loom.skills
 
 /// An agent target, `claude` first in every list. `Agents` is the folder Codex and others read.
-@derive(Copy, std.Eq, std.Show, std.Json)
+@derive(loom.Value, Copy, std.Eq, std.Show, std.Json)
 @std.Json(rename_all: "lowercase")
 pub enum Target { Claude, Agents }
 
 pub fn Target.text(t: Target) -> str { match t { .Claude => "claude", .Agents => "agents" } }
 
 fn Target.other(t: Target) -> Target { match t { .Claude => .Agents, .Agents => .Claude } }
-
-priv const TARGETS: [str; 2] = ["claude", "agents"]
-
-impl loom.Value for Target {
-    fn read(word: str) -> Target fails { loom.Issues } {
-        if loom.validators.one_of(word, TARGETS)? == "claude" { .Claude } else { .Agents }
-    }
-    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(TARGETS) }
-}
 
 priv fn selected_targets(agent: Option<Target>) -> Vec<Target> { if agent is .Some(t) { [t] } else { [.Claude, .Agents] } }
 

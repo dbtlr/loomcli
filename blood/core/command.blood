@@ -38,6 +38,26 @@ pub struct CommandAttrs {
     pub count: bool = false
     /// On a `bool` field: `both` adds `--no-name`, and `negative` takes that spelling alone.
     pub polarity: str = ""
+    /// What the spelling alone supplies, so a value is then attached: `--backup=numbered`.
+    pub implied: str = ""
+    /// The last value given replaces the ones before it, rather than being a repeat.
+    pub last_wins: bool = false
+    /// The text between the values of one variable, for a field that takes several.
+    pub delimiter: str = ""
+    /// An empty variable supplies an empty value, rather than none.
+    pub allow_empty: bool = false
+    /// The option answers to its letter alone.
+    pub short_only: bool = false
+    /// No command line can spell the option. Its variables and a configuration file supply it.
+    pub host_only: bool = false
+    /// On an `Option` field the action asks for when it is missing: a run that may not ask needs it.
+    pub asked: bool = false
+    /// On a `Vec` field: the words after a bare `--`, as they are.
+    pub passthrough: bool = false
+    /// On a `loom.Content` field: piped input alone, which no word names.
+    pub piped: bool = false
+    /// On a type or a variant: the action runs only at a terminal.
+    pub needs_terminal: bool = false
     /// On a struct, rules over its options by field name. `;` separates several rules of one kind.
     pub exclusive: str = ""
     pub one_required: str = ""
@@ -54,6 +74,9 @@ pub struct CommandAttrs {
         loom.internal.child, loom.internal.runs, loom.internal.holds, loom.internal.adopt
         loom.internal.count, loom.internal.read_count, loom.internal.content
         loom.internal.read_content, loom.internal.read_contents, loom.internal.need_content, loom.internal.rule
+        loom.internal.group, loom.internal.read_group, loom.internal.need_group, loom.internal.read_groups
+        loom.internal.tail, loom.internal.read_tail, loom.internal.stdin, loom.internal.read_stdin, loom.internal.need_stdin
+        loom.internal.at_terminal
         loom.internal.read_flag, loom.internal.read_required, loom.internal.read_optional, loom.internal.read_many
         loom.internal.settle, loom.internal.take, loom.internal.routes, loom.internal.lost, loom.internal.next
         loom.Issues, loom.CommandNode, std.Option

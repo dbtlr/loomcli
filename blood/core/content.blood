@@ -7,14 +7,14 @@ namespace loom
 
 /// A source an action may read. `name` is what an operator called it, or `stdin`.
 @derive(std.Eq, std.Show)
-pub struct Content { pub name: str, pub path: Option<str> = .None }
+pub struct Content { pub name: str, pub path: Option<std.path.OsPath> = .None }
 
 pub fn Content.is_stdin(c: Content) -> bool { c.path.is_none() }
 
 /// The whole source. A file opens afresh at each call; stdin reads on from where it stands.
 pub fn Content.bytes(c: Content) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     if c.path is .Some(path) {
-        return std.sys.Fs.read(path) catch {
+        return std.sys.Fs.read_os(path) catch {
             std.sys.IoError { .. } => fail Failure.fatal("Cannot read ${shown(c.name)}. Check that the file still exists and can be read.")
         }
     }
@@ -37,11 +37,11 @@ priv struct Wanted { stdin: bool, piped: bool, named: bool, several: bool, min: 
 
 /// Prepares every content input of the routed Command. What is wrong with one is kept beside its
 /// words, to be reported with the other inputs in their declared order.
-priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn prepare_contents(mut inv: Invocation) needs { std.sys.Fs } {
     let .Some(c) = inv.graph.at(inv.path) else { return }
     let node = c.clone()
     // A call by name has an empty stdin, because the host's own may carry what made the call.
-    let piped = !inv.by_name && !std.sys.Stdio.is_tty(0)
+    let piped = inv.piped
     for a in node.arguments {
         if !a.content { continue }
         let words: Vec<Vec<u8>> = []
@@ -108,7 +108,7 @@ pub fn too_few_sources(least: u64) -> str { "Expected at least $least readable $
 /// Whether a path, such as `/dev/stdin`, leads to the process's own stdin. A call by name may not read
 /// that, because it can be what carries the calls.
 priv fn is_own_stdin(word: [u8]) -> bool needs { std.sys.Fs } {
-    let named = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(display_word(word))) catch { std.sys.IoError { .. } => return false }
+    let named = std.sys.Fs.stat_follow_os(std.path.OsPath.from_bytes(word)) catch { std.sys.IoError { .. } => return false }
     let own = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/dev/stdin")) catch { std.sys.IoError { .. } => return false }
     // A file opens afresh, so reading it takes nothing from stdin.
     named.kind is .Other && named.file_id() is .Some(a) && own.file_id() is .Some(b) && a == b
@@ -119,21 +119,8 @@ priv fn is_stdin_word(word: [u8]) -> bool { word.len == 1 && word[0] == DASH }
 /// Whether a path names something an action can read. A pipe or a device is taken at its word,
 /// because opening one could wait for a writer or consume what it holds.
 priv fn readable(word: [u8]) -> bool needs { std.sys.Fs } {
-    if word.len == 0 { return false }
-    for b in word { if b == 0 { return false } }
-    let text: Option<str> = try std.text.from_utf8_slice(word)
-    let .Some(path) = text else { return false }
-    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
-    let .Ok(st) = found else { return false }
-    match st.kind {
-        .File => {
-            let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return false }
-            std.sys.Fs.close_quiet(move fd)
-            true
-        }
-        .Other => true
-        _ => false
-    }
+    if !is_path(word) { return false }
+    allows(.Readable { kind: .File }, std.path.OsPath.from_bytes(word))
 }
 
 priv fn path_from(from: str, word: [u8]) -> Vec<u8> {
@@ -144,5 +131,5 @@ priv fn path_from(from: str, word: [u8]) -> Vec<u8> {
 /// The source a prepared word names, whose relative path starts from `from` when that is not empty.
 pub fn Content.of_word(word: [u8], from: str = "") -> Content {
     if is_stdin_word(word) { return Content { name: "stdin" } }
-    Content { path: .Some(display_word(path_from(from, word))), name: display_word(word) }
+    Content { path: .Some(std.path.OsPath.from_bytes(path_from(from, word))), name: display_word(word) }
 }

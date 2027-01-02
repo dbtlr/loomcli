@@ -12,8 +12,14 @@ priv fn option(f: Facts, kind: loom.OptionKind) -> loom.OptionNode {
         short: a.short.clone(), aliases: split(a.alias), visible_aliases: split(a.visible_alias)
         env: split(a.env), hidden: a.hidden, deprecated: a.deprecated.clone()
         default: if a.default.is_empty() { .None } else { .Some(.Str(a.default.clone())) }
+        implied: if a.implied.is_empty() { .None } else { .Some(a.implied.clone()) }
+        last_wins: a.last_wins, env_delimiter: a.delimiter.clone(), env_allow_empty: a.allow_empty
+        short_only: a.short_only, cli: !a.host_only
     }
 }
+
+/// The path checks of an input whose words all have the same type.
+priv fn checks_of(all: Vec<loom.PathCheck>) -> Vec<loom.PathCheck> { if all.any({ c => c != .None }) { all.clone() } else { [] } }
 
 priv fn split(words: str) -> Vec<str> { [w.clone() for w in words.split(" ") if !w.is_empty()] }
 
@@ -34,14 +40,39 @@ pub fn rule(mut c: loom.CommandNode, kind: str, names: str) {
 
 priv fn input<T: loom.Value>(mut c: loom.CommandNode, f: Facts, need: loom.Need, several: bool) {
     let schema = loom.with_dialect(loom.Value.schema<T>())
+    let path_checks = checks_of([loom.Value.path_check<T>()])
     if f.attrs.positional {
         c.arguments.push(loom.ArgumentNode {
-            name: f.name.clone(), description: f.doc.clone(), need, variadic: several, schema
+            name: f.name.clone(), description: f.doc.clone(), need, variadic: several, schema, path_checks
             default: if f.attrs.default.is_empty() { .None } else { .Some(.Str(f.attrs.default.clone())) }
         })
     } else {
-        c.options.push(loom.OptionNode { need, multiple: several, schema, ..option(f, .Text { words: 1 }) })
+        c.options.push(loom.OptionNode { need, multiple: several, schema, path_checks, ..option(f, .Text { words: 1 }) })
     }
+}
+
+/// Several words each time. `amount` is `one`, `maybe` or `many`, as the field's type says.
+pub fn group<T: loom.Words>(mut c: loom.CommandNode, f: Facts, amount: str) {
+    let needed: loom.Need = if f.attrs.default.is_empty() && (amount == "one" || f.attrs.required) { .Required } else { .Optional }
+    c.options.push(loom.OptionNode {
+        need: needed, multiple: amount == "many", schema: loom.with_dialect(loom.Words.schema<T>()), path_checks: checks_of(loom.Words.path_checks<T>())
+        ..option(f, .Text { words: loom.Words.count<T>() })
+    })
+}
+
+/// The words after a bare `--`. Only a type that holds native text takes one that is not UTF-8.
+pub fn tail<T: loom.Value>(mut c: loom.CommandNode, f: Facts) {
+    c.passthrough = true
+    c.passthrough_description = f.doc.clone()
+    c.native = loom.Value.path_check<T>() != .None
+}
+
+pub fn stdin(mut c: loom.CommandNode, f: Facts, needed: bool) { c.stdin = .Some(loom.StdinNode { description: f.doc.clone(), required: needed }) }
+
+/// A Command that runs, and only at a terminal.
+pub fn at_terminal(mut c: loom.CommandNode) {
+    c.needs_terminal = true
+    runs(mut c)
 }
 
 /// Files or piped input. `amount` is `one`, `maybe` or `many`, as the field's type says.
@@ -68,7 +99,7 @@ priv fn source_schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"
 pub fn required<T: loom.Value>(mut c: loom.CommandNode, f: Facts) {
     input<T>(mut c, f, if f.attrs.default.is_empty() { .Required } else { .Optional }, false)
 }
-pub fn optional<T: loom.Value>(mut c: loom.CommandNode, f: Facts) { input<T>(mut c, f, .Optional, false) }
+pub fn optional<T: loom.Value>(mut c: loom.CommandNode, f: Facts) { input<T>(mut c, f, if f.attrs.asked { .RequiredWhenNonInteractive } else { .Optional }, false) }
 pub fn many<T: loom.Value>(mut c: loom.CommandNode, f: Facts) { input<T>(mut c, f, if f.attrs.required { .Required } else { .Optional }, true) }
 
 /// A Command under construction, before its own type adds to it.
@@ -109,9 +140,7 @@ priv fn words_of(inv: loom.Invocation, f: Facts) -> Vec<Vec<u8>> {
     if f.attrs.positional {
         for a in inv.parsed.arguments { if a.name == f.name { out = a.words.clone() } }
     } else if held(inv, f.name) is .Some(i) {
-        for v in inv.parsed.options[i].values {
-            match v { .Word { bytes } => out.push(bytes.clone()), .Words { all } => { for w in all { out.push(w.clone()) } }, _ => () }
-        }
+        out = inv.parsed.options[i].all_words()
     }
     if out.len() == 0 && !f.attrs.default.is_empty() { out.push(std.bytes.of_str(f.attrs.default)) }
     out
@@ -133,20 +162,98 @@ priv fn spelling_of(inv: loom.Invocation, f: Facts) -> str {
     "--${f.name}"
 }
 
-priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], mut issues: loom.Issues, place: str = "") -> Option<T> {
-    let text = std.text.from_utf8_slice(word) catch {
-        std.Malformed { .. } => { issues.all.push(loom.Issue { message: "Supply valid UTF-8 text.", subject: "${called(inv, f)}$place" }); return .None }
-    }
-    match move (try loom.Value.read<T>(text)) {
-        .Ok(v) => .Some(move v)
+/// Reads the word at `at` of an input.
+priv fn one<T: loom.Value>(inv: loom.Invocation, f: Facts, word: [u8], at: u64, mut issues: loom.Issues, place: str = "") -> Option<T> {
+    let subject = "${called(inv, f)}$place"
+    match move (try loom.Value.read_native<T>(word)) {
+        .Ok(v) => {
+            if refused_path(inv, f, at) is .Some(message) {
+                issues.all.push(loom.Issue { message, subject, received: .Some(loom.display_word(word)) })
+                return .None
+            }
+            .Some(move v)
+        }
         .Err(found) => {
             let accepted = loom.closed_set(loom.Value.schema<T>())
             for i in found.all {
-                issues.all.push(loom.Issue { message: i.message.clone(), subject: "${called(inv, f)}$place", received: .Some(text.clone()), accepted: accepted.clone() })
+                issues.all.push(loom.Issue { subject: subject.clone(), received: .Some(loom.display_word(word)), accepted: accepted.clone(), ..i.clone() })
             }
             .None
         }
     }
+}
+
+/// What the file system said of the word at `at`, when it is a path that does not allow what it has to.
+priv fn refused_path(inv: loom.Invocation, f: Facts, at: u64) -> Option<str> {
+    let name = f.name.clone()
+    if !f.attrs.positional && inv.option(inv.reader, f.name) is .Some(o) { name = o.name.clone() }
+    for p in inv.refused_paths { if p.name == name && p.argument == f.attrs.positional && p.at == at { return .Some(p.message.clone()) } }
+    .None
+}
+
+/// Reads the occurrence whose first word is at `from`.
+priv fn occurrence<T: loom.Words>(inv: loom.Invocation, f: Facts, words: Vec<Vec<u8>>, from: u64, mut issues: loom.Issues, place: str) -> Option<T> {
+    let wrong: Vec<loom.Misread> = []
+    let n = loom.Words.count<T>()
+    let out = loom.Words.read<T>([words[from + i].clone() for i in 0..n], mut wrong)
+    for i in 0..n {
+        for w in wrong { if w.at == i { issues.all.push(loom.Issue { subject: "${called(inv, f)}$place$i", ..w.issue.clone() }) } }
+        if !wrong.any({ w => w.at == i }) && refused_path(inv, f, from + i) is .Some(message) {
+            issues.all.push(loom.Issue { message, subject: "${called(inv, f)}$place$i", received: .Some(loom.display_word(words[from + i])) })
+        }
+    }
+    move out
+}
+
+/// The words of an option that takes several. A default parts them with spaces.
+priv fn grouped_words<T: loom.Words>(inv: loom.Invocation, f: Facts) -> Vec<Vec<u8>> {
+    let out = words_of(inv, f)
+    let n = loom.Words.count<T>()
+    if out.len() == 1 && n > 1 { out = [std.bytes.of_str(w) for w in f.attrs.default.split(" ") if !w.is_empty()] }
+    // A declaration whose default has another count of words is the author's mistake.
+    if out.len() % n == 0 { out } else { [] }
+}
+
+pub fn read_group<T: loom.Words>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
+    let words = grouped_words<T>(inv, f)
+    if words.len() == 0 { .None } else { occurrence<T>(inv, f, words, 0, mut issues, " at ") }
+}
+
+pub fn need_group<T: loom.Words>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
+    if grouped_words<T>(inv, f).len() > 0 { return read_group<T>(inv, f, mut issues) }
+    if is_refused(inv, f) { return .None }
+    missing(inv, f, mut issues, "Supply ${loom.Words.count<T>()} values.")
+    .None
+}
+
+pub fn read_groups<T: loom.Words>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<T> {
+    let out: Vec<T> = []
+    let words = grouped_words<T>(inv, f)
+    let n = loom.Words.count<T>()
+    if words.len() == 0 && f.attrs.required { missing(inv, f, mut issues, "Supply at least one set of $n values.") }
+    for i in 0..words.len() / n {
+        match move occurrence<T>(inv, f, words, i * n, mut issues, " at $i.") { .Some(v) => out.push(move v), .None => () }
+    }
+    out
+}
+
+pub fn read_tail<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<T> {
+    let out: Vec<T> = []
+    for i in 0..inv.parsed.passthrough.len() {
+        match move (try loom.Value.read_native<T>(inv.parsed.passthrough[i])) {
+            .Ok(v) => out.push(move v)
+            .Err(found) => for x in found.all { issues.all.push(loom.Issue { subject: "Argument ${loom.quoted(f.name)} at $i", ..x.clone() }) }
+        }
+    }
+    out
+}
+
+/// The piped input of a Command that takes nothing else for it, or `.None` at a terminal.
+pub fn read_stdin(inv: loom.Invocation) -> Option<loom.Content> { if inv.piped { .Some(loom.Content { name: "stdin" }) } else { .None } }
+
+pub fn need_stdin(inv: loom.Invocation, mut issues: loom.Issues) -> Option<loom.Content> {
+    if !inv.piped { issues.all.push(loom.Issue { message: "Expected piped or redirected stdin.", subject: "Stdin" }) }
+    read_stdin(inv)
 }
 
 pub fn read_count(inv: loom.Invocation, f: Facts) -> u64 {
@@ -208,27 +315,35 @@ pub fn need_content(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> 
 
 pub fn read_required<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
     let words = words_of(inv, f)
-    if words.len() > 0 { return one<T>(inv, f, words[0], mut issues) }
-    // A variable that held an unreadable value is already reported.
-    if held(inv, f.name) is .Some(i) && !f.attrs.positional && !inv.parsed.options[i].refused.is_empty() { return .None }
+    if words.len() > 0 { return one<T>(inv, f, words[0], 0, mut issues) }
+    if is_refused(inv, f) { return .None }
     missing(inv, f, mut issues)
     .None
 }
 
-priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) {
+/// Whether a variable held something the option cannot read, which is already reported.
+priv fn is_refused(inv: loom.Invocation, f: Facts) -> bool {
+    !f.attrs.positional && held(inv, f.name) is .Some(i) && !inv.parsed.options[i].refused.is_empty()
+}
+
+priv fn missing(inv: loom.Invocation, f: Facts, mut issues: loom.Issues, supply: str = "") {
     let name = loom.quoted(f.name)
     let amount = if f.attrs.required { "at least one value" } else { "a value" }
+    let when = if f.attrs.asked { " when input is not interactive" } else { "" }
     issues.all.push(loom.Issue { message: if f.attrs.positional {
-        "Argument $name requires $amount. Supply a value for $name."
+        "Argument $name requires $amount$when. Supply a value for $name."
     } else {
-        let fix = if inv.option(inv.reader, f.name) is .Some(o) && !o.cli { o.host_fix() } else { "Supply $amount." }
-        "Option ${loom.quoted(spelling_of(inv, f))} is required. $fix"
+        let by_host = inv.option(inv.reader, f.name) is .Some(o) && !o.cli
+        let fix = if inv.option(inv.reader, f.name) is .Some(o) && by_host { o.host_fix() } else if supply.is_empty() { "Supply $amount." } else { supply.clone() }
+        "Option ${loom.quoted(spelling_of(inv, f))} is required${if by_host { "" } else { when }}. $fix"
     } })
 }
 
 pub fn read_optional<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Option<T> {
     let words = words_of(inv, f)
-    if words.len() > 0 { one<T>(inv, f, words[0], mut issues) } else { .None }
+    if words.len() > 0 { return one<T>(inv, f, words[0], 0, mut issues) }
+    if f.attrs.asked && !inv.interactive && !is_refused(inv, f) { missing(inv, f, mut issues) }
+    .None
 }
 
 pub fn read_many<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom.Issues) -> Vec<T> {
@@ -236,7 +351,7 @@ pub fn read_many<T: loom.Value>(inv: loom.Invocation, f: Facts, mut issues: loom
     let words = words_of(inv, f)
     if words.len() == 0 && f.attrs.required { missing(inv, f, mut issues) }
     for i in 0..words.len() {
-        match move one<T>(inv, f, words[i], mut issues, " at $i") { .Some(v) => out.push(move v), .None => () }
+        match move one<T>(inv, f, words[i], i, mut issues, " at $i") { .Some(v) => out.push(move v), .None => () }
     }
     out
 }

@@ -20,6 +20,15 @@ pub struct Invocation {
     pub reader: str = ""
     /// Whether a host called the Command by name, so a hint about typing one does not apply.
     pub by_name: bool = false
+    /// Whether stdin and stderr are a terminal and the run is not under CI.
+    pub at_terminal: bool = false
+    /// Whether the run may ask its operator for what is missing: it is at a terminal, and no option with
+    /// the mark `Interaction` turned questions off.
+    pub interactive: bool = false
+    /// Whether stdin is piped or redirected. It never is for a call by name.
+    pub piped: bool = false
+    /// The paths that do not allow what their inputs need.
+    pub refused_paths: Vec<RefusedPath> = []
     /// Why the configuration could not be read, held like any other fault.
     pub unconfigured: Option<Failure> = .None
     /// Whether a signal cancels this run's scope, rather than ending the process where it stands.
@@ -224,11 +233,43 @@ priv fn settle(mut inv: Invocation, terminal: bool) -> Vec<str> needs { App, Sys
     let configured = try fill_from_configuration(mut inv)
     if configured is .Err(f) { inv.unconfigured = .Some(f.clone()) }
     let withdrawn = withdraw(mut inv)
+    settle_terminal(mut inv)
     prepare_contents(mut inv)
+    check_paths(mut inv)
     App.prepare(mut inv)
     // A failure keeps the encoding an operator asked for, and not one a pipe merely implied.
     if inv.encoding.is_empty() && inv.view != first { inv.encoding = inv.media_type() }
     withdrawn
+}
+
+/// Whether this run has an operator at a terminal, and whether it may ask them anything.
+priv fn settle_terminal(mut inv: Invocation) needs { std.sys.Stdio } {
+    let ci = inv.env.text("CI") ?? ""
+    inv.piped = !inv.by_name && !std.sys.Stdio.is_tty(0)
+    inv.at_terminal = !inv.by_name && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) && (ci.is_empty() || ci == "false")
+    inv.interactive = inv.at_terminal && inv.marked(.Interaction) != .Some(false)
+}
+
+/// What a run-wide flag with this mark ended up as, and `.None` where nothing declares one.
+pub fn Invocation.marked(inv: Invocation, mark: Mark) -> Option<bool> {
+    for o in inv.graph.globals {
+        if o.mark != mark { continue }
+        for h in inv.parsed.options {
+            if h.name != o.name || !h.global || !h.refused.is_empty() { continue }
+            for v in h.values { if v is .Flag { value } { return .Some(value) } }
+        }
+        return .Some(o.kind == .Boolean { polarity: .Negative })
+    }
+    .None
+}
+
+priv fn needs_terminal(inv: Invocation) -> bool { if inv.graph.at(inv.path) is .Some(c) { c.needs_terminal } else { false } }
+
+/// The failure of a Command that only works at a terminal and was run without one.
+priv fn Failure.no_terminal(inv: Invocation) -> Failure {
+    let words: Vec<str> = [inv.graph.name.clone()]
+    for w in inv.path { words.push(w.clone()) }
+    Failure.new("terminal-unavailable", "${subject(inv.path)} needs a terminal. Run ${quoted(std.text.join(words, " "))} with stdin and stderr at a terminal, outside CI.")
 }
 
 /// How both destinations show text: the application's policy, what the terminal can do, and the
@@ -289,7 +330,7 @@ priv fn marked_count(g: Graph, p: Parsed, mark: Mark, most: i64) -> i64 {
     0
 }
 
-priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, std.Log } fails { Failure } {
+priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> Outcome needs { App, std.Log, std.sys.Fs } fails { Failure } {
     if App.answer(inv)? is .Some(out) { return out }
     if inv.parsed.fault is .Some(f) { fail Failure.usage(f.clone()) }
     let c = grammar.commands[inv.parsed.command]
@@ -297,9 +338,14 @@ priv fn execute(grammar: Grammar, mut inv: Invocation, withdrawn: Vec<str>) -> O
         fail Failure.usage(.MissingSubcommand { path: inv.path.clone(), candidates: grammar.candidates(inv.parsed.command), escapable: inv.parsed.escapable.clone() })
     }
     if inv.unconfigured is .Some(f) { fail f.clone() }
+    if needs_terminal(inv) && !inv.at_terminal { fail Failure.no_terminal(inv) }
     let issues = input_issues(inv)
     // An option that lost a value is read again, because it may be required.
-    if fall_back(mut inv, issues) { issues = input_issues(inv) }
+    if fall_back(mut inv, issues) {
+        inv.refused_paths = []
+        check_paths(mut inv)
+        issues = input_issues(inv)
+    }
     check_groups(inv, withdrawn, mut issues)
     if issues.len() > 0 { fail Failure.invalid(issues) }
     // Nothing new starts once the run is over.

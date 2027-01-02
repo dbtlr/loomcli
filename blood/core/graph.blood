@@ -60,6 +60,8 @@ pub struct OptionNode {
     /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
     pub validated: bool = false
     pub schema: Option<std.json.Value> = .None
+    /// What each word of an occurrence has to allow as a path; empty when none is one.
+    pub path_checks: Vec<PathCheck> = []
     pub hidden: bool = false
     /// The message a deprecated option carries; empty when it is not deprecated.
     pub deprecated: str = ""
@@ -90,6 +92,8 @@ pub struct ArgumentNode {
     /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
     pub validated: bool = false
     pub schema: Option<std.json.Value> = .None
+    /// What its word has to allow as a path; empty when it is none.
+    pub path_checks: Vec<PathCheck> = []
     pub extensions: Vec<Extension> = []
 }
 

@@ -34,7 +34,10 @@ pub enum PathKind { Any, File, Folder }
 /// reading a value is pure.
 @derive(Copy, std.Eq, std.Show)
 pub enum PathCheck {
+    /// The word is no path.
     None
+    /// It is a path, and nothing is asked about it.
+    Any
     /// It exists, and the process can read it.
     Readable { kind: PathKind }
     /// The process can write it, or can create it in a folder it can write.
@@ -44,7 +47,7 @@ pub enum PathCheck {
 /// What an operator reads when a path does not allow it.
 pub fn PathCheck.message(c: PathCheck) -> str {
     match c {
-        .None => "Expected a nonempty path with no NUL character."
+        .None | .Any => "Expected a nonempty path with no NUL character."
         .Readable { kind } => {
             let noun = match kind { .File => "file", .Folder => "directory", .Any => "file or directory" }
             "Expected a readable $noun that exists."
@@ -56,13 +59,48 @@ pub fn PathCheck.message(c: PathCheck) -> str {
     }
 }
 
+/// What `@loom.Value(..)` accepts on a variant.
+pub struct ValueAttrs {
+    /// Replaces the word made from the variant's name.
+    pub name: str = ""
+}
+
 /// A type an argument or a string option can hold.
+///
+/// An enum derives it: `@derive(loom.Value) enum Level { Quiet, Loud }` takes `quiet` or `loud` and
+/// nothing else, and every projection lists the two.
+@deriver(loom.internal.derive_value, attrs: loom.ValueAttrs, uses: [loom.internal.is_word, loom.internal.listed, loom.internal.not_listed, std.Option])
 pub trait Value {
     /// Reads one word, or says what would have been accepted.
     fn read(word: str) -> Self from {} fails { Issues }
+    /// Reads the bytes an operator typed. Only a type that holds native text, such as a path, states
+    /// it. Every other one reads text, and a word that is not valid UTF-8 is refused.
+    fn read_native(word: [u8]) -> Self from {} fails { Issues } { Value.read<Self>(text_of(word)?)? }
     /// The JSON Schema of the words `read` accepts, or `.None` when it cannot be stated.
     fn schema() -> Option<std.json.Value>
     fn path_check() -> PathCheck { .None }
+}
+
+priv fn text_of(word: [u8]) -> str fails { Issues } {
+    let text: Option<str> = try std.text.from_utf8_slice(word)
+    text ?? fail Issues.one("Supply valid UTF-8 text.")
+}
+
+/// Whether a word could name a file at all.
+pub fn is_path(word: [u8]) -> bool {
+    for b in word { if b == 0 { return false } }
+    word.len > 0
+}
+
+/// A path as the operator typed it, whether or not it is valid UTF-8.
+impl Value for std.path.OsPath {
+    fn read(word: str) -> std.path.OsPath fails { Issues } { Value.read_native<std.path.OsPath>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> std.path.OsPath fails { Issues } {
+        if !is_path(word) { fail Issues.one(PathCheck.message(.Any)) }
+        std.path.OsPath.from_bytes(word)
+    }
+    fn schema() -> Option<std.json.Value> { try std.json.Value.parse(r#"{"type":"string","minLength":1}"#) }
+    fn path_check() -> PathCheck { .Any }
 }
 
 impl Value for str {

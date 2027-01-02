@@ -3,20 +3,11 @@
 namespace loom.agent_hooks
 
 /// An agent, `claude` first in every list.
-@derive(Copy, std.Eq, std.Show, std.Json)
+@derive(loom.Value, Copy, std.Eq, std.Show, std.Json)
 @std.Json(rename_all: "lowercase")
 pub enum AgentName { Claude, Codex }
 
 pub fn AgentName.text(a: AgentName) -> str { match a { .Claude => "claude", .Codex => "codex" } }
-
-priv const NAMES: [str; 2] = ["claude", "codex"]
-
-impl loom.Value for AgentName {
-    fn read(word: str) -> AgentName fails { loom.Issues } {
-        if loom.validators.one_of(word, NAMES)? == "claude" { .Claude } else { .Codex }
-    }
-    fn schema() -> Option<std.json.Value> { loom.validators.one_of_schema(NAMES) }
-}
 
 /// One agent as a run finds it. `found` is whether its folder exists, and `file` holds its hooks.
 priv struct Agent { name: AgentName, folder: str, file: str, found: bool }

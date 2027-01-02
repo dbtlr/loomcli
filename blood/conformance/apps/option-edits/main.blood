@@ -1,0 +1,91 @@
+/// An application that takes the names of a plugin's options for its own, and gives the plugin's
+/// global options and the options of its Commands other names, letters and aliases.
+namespace option_edits
+
+@derive(loom.Command)
+enum App {
+    /// Show the selected profile.
+    Connect(ConnectArgs)
+    /// Pack a kit.
+    Pack(PackArgs)
+}
+
+@derive(loom.Command)
+@loom.Command(require: "remote area")
+struct ConnectArgs {
+    /// Choose a connection profile.
+    @loom.Command(host_only: true, env: "KIT_PROFILE") profile: str
+    /// Use the remote service.
+    remote: bool
+    /// Select the remote region.
+    @loom.Command(host_only: true, env: "KIT_REGION", name: "region") area: Option<str>
+}
+
+@derive(loom.Command)
+struct PackArgs {
+    /// Name the host.
+    @loom.Command(short: "h") host: Option<str>
+}
+
+@derive(loom.Command)
+struct Globals {
+    /// Name the auditor.
+    audit: Option<str>
+    /// Choose a build profile.
+    @loom.Command(short: "a", env: "KIT_CONFIG") config: Option<str>
+}
+
+layer Live: loom.App needs { loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "kit"
+        g.version = "1.0.0"
+        g.root.description = "Pack and send kits."
+        loom.Command.declare<App>(mut g.root)
+        g.add_global_options<Globals>("")
+        let _ = g.command_mut(["pack"]) { mut c =>
+            c.extensions.push(loom.help.CommandFacts { details: "Packs every tool.", examples: [loom.help.Example { command: "pack -h attic" }] }.extension())
+        }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Connect(a) => loom.print(if a.remote && a.area is .Some(area) { "${a.profile} in $area" } else { a.profile.clone() })?
+            .Pack(a) => pack(inv, a)?
+        }
+        .Done
+    }
+}
+
+/// Prints every global option: the application's own, and the plugin's beside them.
+fn pack(inv: loom.Invocation, a: PackArgs) -> () needs { loom.Out } fails { loom.Failure } {
+    let own = loom.own_options<Globals>(inv, "")?
+    let audit = loom.own_options<AuditOptions>(inv, AUDIT)?
+    loom.print("pack: audit=${own.audit ?? "none"} config=${own.config ?? "none"} trace=${audit.audit} detail=${audit.level.text()}")?
+    let tags = if audit.tag.len() == 0 { "none" } else { std.text.join(audit.tag, ",") }
+    loom.print("pack: tally=${audit.tally} tag=$tags mode=${audit.mode ?? "none"} sign=${audit.sign}")?
+    if a.host is .Some(host) { loom.print("pack: host=$host")? }
+}
+
+pub fn main() -> u8 {
+    provide {
+        loom.Host, loom.completion.Completer.Nothing, Live, Audit
+        loom.format.Plugin(loom.format.Settings {}), loom.suggestions.Plugin, loom.completion.Plugin
+        loom.manifest.Plugin(loom.manifest.Settings {}), loom.help.Plugin(loom.help.Settings {})
+        loom.Edits([
+            // The application takes `-h` for its own `--host`, so help takes other spellings.
+            loom.edit(loom.help.IDENTITY, "help").renamed("usage").with_short("u")
+            loom.edit(loom.format.IDENTITY, "format").renamed("output")
+            loom.edit(loom.format.IDENTITY, "fields").renamed("select")
+            loom.edit(AUDIT, "audit").renamed("trace").with_short("r")
+            loom.edit(AUDIT, "tally").with_short("y").with_aliases([]).with_visible_aliases(["passes"])
+            loom.edit(AUDIT, "tag").with_short("").with_aliases(["label"])
+            loom.edit(AUDIT, "mode").renamed("style").with_short("t")
+            loom.edit(AUDIT, "sign").with_visible_aliases([]).with_aliases(["approve"])
+            loom.edit(AUDIT, "level").renamed("detail")
+            loom.edit(AUDIT, "config").on(["report"]).renamed("layout")
+            loom.edit(AUDIT, "config").on(["report", "send"]).renamed("layout")
+        ])
+    } {
+        loom.main_with_args()
+    }
+}

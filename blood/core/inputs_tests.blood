@@ -1,0 +1,157 @@
+/// Every form of input the derive can state, from the field's type to what its action reads.
+namespace loom.inputs_tests
+
+@derive(loom.Value, Copy, std.Eq, std.Show)
+enum Level { Quiet, VeryLoud, @loom.Value(name: "off") None }
+
+@derive(loom.Command)
+enum App { Draw(DrawArgs), Pack(PackArgs), Run(RunArgs), Feed(FeedArgs), Look(LookArgs), Ask(AskArgs), @loom.Command(needs_terminal: true) Watch }
+
+@derive(loom.Command)
+struct DrawArgs {
+    /// The new size.
+    @loom.Command(env: "DRAW_SIZE", delimiter: "x") resize: Option<(u64, u64)>
+    /// Points to draw.
+    @loom.Command(short: "p") point: Vec<(i64, str)>
+    /// Where to start.
+    @loom.Command(default: "0 7") origin: (u64, u64)
+}
+
+@derive(loom.Command)
+struct PackArgs {
+    /// Back up first.
+    @loom.Command(implied: "simple", short: "b") backup: Option<str>
+    /// How loud to be.
+    @loom.Command(last_wins: true, default: "quiet") level: Level
+    /// Tags to add.
+    @loom.Command(env: "PACK_TAGS", delimiter: ",") tag: Vec<str>
+    /// A note.
+    @loom.Command(env: "PACK_NOTE", allow_empty: true) note: Option<str>
+    /// Only its letter.
+    @loom.Command(short: "q", short_only: true) quick: bool
+    /// Only the environment.
+    @loom.Command(env: "PACK_KEY", host_only: true) key: Option<str>
+}
+
+@derive(loom.Command)
+struct RunArgs {
+    /// What to pass on.
+    @loom.Command(passthrough: true) words: Vec<std.path.OsPath>
+}
+
+@derive(loom.Command)
+struct FeedArgs {
+    /// The stream.
+    @loom.Command(piped: true) input: loom.Content
+}
+
+/// A file that has to be there.
+struct Existing { path: std.path.OsPath }
+
+impl loom.Value for Existing {
+    fn read(word: str) -> Existing fails { loom.Issues } { loom.Value.read_native<Existing>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> Existing fails { loom.Issues } { Existing { path: loom.Value.read_native<std.path.OsPath>(word)? } }
+    fn schema() -> Option<std.json.Value> { .None }
+    fn path_check() -> loom.PathCheck { .Readable { kind: .File } }
+}
+
+@derive(loom.Command)
+struct LookArgs {
+    @loom.Command(positional: true) files: Vec<Existing>
+    /// Where the rules are.
+    @loom.Command(default: "rules.txt") rules: Existing
+}
+
+@derive(loom.Command)
+struct AskArgs {
+    /// Who it is.
+    @loom.Command(asked: true) name: Option<str>
+}
+
+layer Live: loom.App needs { loom.Out, std.sys.Fs, std.sys.Stdio } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "kit"
+        loom.Command.declare<App>(mut g.root)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () { loom.check<App>(inv, mut issues) }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        match loom.read<App>(inv)? {
+            .Draw(a) => {
+                let size = if a.resize is .Some(r) { "${r.0}x${r.1}" } else { "none" }
+                loom.print("$size ${std.text.join(["${p.0}:${p.1}" for p in a.point], ",")} ${a.origin.0},${a.origin.1}")?
+            }
+            .Pack(a) => loom.print("${a.backup ?? "none"} ${a.level} ${std.text.join(a.tag, "+")} [${a.note ?? "none"}] ${a.quick} ${a.key ?? "none"}")?
+            .Run(a) => loom.print(std.text.join([loom.display_word(w.view_of()) for w in a.words], "|"))?
+            .Feed(a) => loom.print(a.input.text()?)?
+            .Look(a) => loom.print("${a.files.len()} ${loom.display_word(a.rules.path.view_of())}")?
+            .Ask(a) => loom.print(a.name ?? "asked")?
+            .Watch => loom.print("watching")?
+        }
+        .Done
+    }
+}
+
+layer World = { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, loom.NoTerminal, std.Log.Null, loom.Out.Live, loom.LogLines, Live }
+
+fn told(words: Vec<Vec<u8>>) -> str needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let exit = loom.run(words)
+    if exit == 0 { std.sys.Stdio.Capture.stdout_text() ?? "" } else { std.sys.Stdio.Capture.stderr_text() ?? "" }
+}
+
+fn run(line: str) -> str needs { loom.App, loom.System, std.sys.Stdio.CaptureControl } { told([std.bytes.of_str(w) for w in line.split(" ")]) }
+
+test "a tuple takes its words each time, and every one that does not read is named by its place" {
+    provide { World } {
+        assert run("draw --resize 800 600 -p -5 a --point 2 b") == "800x600 -5:a,2:b 0,7\n"
+        assert run("draw") == "none  0,7\n"
+        assert run("draw --resize 800 wide") == "kit: Option \"--resize\" at 1: Expected a whole number of at least 0.\n"
+        assert run("draw -p 1 a -p x b") == "kit: Option \"--point\" at 1.0: Expected a whole number.\n"
+        assert run("draw --resize 800") == "kit: Option \"--resize\" requires 2 values and received 1. Supply 2 values after \"--resize\".\n"
+        std.sys.Env.Test.set("DRAW_SIZE", "3x4")
+        assert run("draw") == "3x4  0,7\n"
+        std.sys.Env.Test.set("DRAW_SIZE", "3")
+        assert run("draw") == "kit: Option \"--resize\" (from DRAW_SIZE): Use 2 values separated by \"x\".\n"
+    }
+}
+
+test "the forms of one value: implied, last wins, a closed set, a letter alone" {
+    provide { World } {
+        assert run("pack") == "none Level.Quiet  [none] false none\n"
+        assert run("pack --backup -q --level very-loud --level off") == "simple Level.None  [none] true none\n"
+        assert run("pack -bnumbered --tag a --tag b") == "numbered Level.Quiet a+b [none] false none\n"
+        assert run("pack --level loud") == "kit: Option \"--level\": Expected one of: quiet, very-loud, off.\n"
+        assert run("pack --quick").starts_with("kit: Unknown option \"--quick\".")
+        assert run("pack --key x").starts_with("kit: Unknown option \"--key\".")
+        for (name, value) in [("PACK_TAGS", "x,y"), ("PACK_NOTE", ""), ("PACK_KEY", "k")] { std.sys.Env.Test.set(name, value) }
+        assert run("pack") == "none Level.Quiet x+y [] false k\n"
+    }
+}
+
+test "the words after a bare -- keep their bytes" {
+    provide { World } {
+        assert told([std.bytes.of_str("run"), std.bytes.of_str("--"), std.bytes.of_str("-x"), [0x61, 0xff]]) == "-x|a\\xFF\n"
+        assert run("run") == "\n"
+        assert run("run x").starts_with("kit: Command \"run\"")
+    }
+}
+
+test "a path is asked about before the action runs, whatever named it" {
+    provide { World } {
+        assert run("look") == "kit: Option \"--rules\": Expected a readable file that exists.\n"
+        std.sys.write_text("rules.txt", "r")?
+        std.sys.write_text("a", "a")?
+        std.sys.Fs.make_dir_all("folder")?
+        assert run("look a") == "1 rules.txt\n"
+        assert run("look a gone folder") == "kit: Argument \"files\" at 1: Expected a readable file that exists.\nkit: Argument \"files\" at 2: Expected a readable file that exists.\n"
+    }
+}
+
+test "a run without a terminal says what it lacks" {
+    provide { World } {
+        assert run("watch") == "Command \"watch\" needs a terminal. Run \"kit watch\" with stdin and stderr at a terminal, outside CI.\n"
+        assert run("ask") == "kit: Option \"--name\" is required when input is not interactive. Supply a value.\n"
+        assert run("ask --name Ada") == "Ada\n"
+    }
+}

@@ -1,109 +1,131 @@
-/// Paths. Reading one never touches the file system: [[loom.PathCheck]] names what core asks it.
+/// Paths, in the bytes an operator typed. Reading one never touches the file system:
+/// [[loom.PathCheck]] names what core asks it before the action runs.
 namespace loom.validators
 
 /// Any path that is not empty and holds no NUL.
 @derive(std.Eq, std.Show)
-pub struct Path { pub text: str }
+pub struct Path { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn Path.resolve(p: Path, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn Path.resolve(p: Path, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn Path.text(p: Path) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for Path {
-    fn read(word: str) -> Path fails { loom.Issues } { Path { text: read_path(word, .None)? } }
+    fn read(word: str) -> Path fails { loom.Issues } { loom.Value.read_native<Path>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> Path fails { loom.Issues } { Path { path: read_path(word, .Any)? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
-    fn path_check() -> loom.PathCheck { .None }
+    fn path_check() -> loom.PathCheck { .Any }
 }
 
 /// A file or folder that exists and the process can read.
 @derive(std.Eq, std.Show)
-pub struct ReadablePath { pub text: str }
+pub struct ReadablePath { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn ReadablePath.resolve(p: ReadablePath, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn ReadablePath.resolve(p: ReadablePath, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn ReadablePath.text(p: ReadablePath) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for ReadablePath {
-    fn read(word: str) -> ReadablePath fails { loom.Issues } { ReadablePath { text: read_path(word, .Readable { kind: .Any })? } }
+    fn read(word: str) -> ReadablePath fails { loom.Issues } { loom.Value.read_native<ReadablePath>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> ReadablePath fails { loom.Issues } { ReadablePath { path: read_path(word, .Readable { kind: .Any })? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
     fn path_check() -> loom.PathCheck { .Readable { kind: .Any } }
 }
 
 /// A file that exists and the process can read.
 @derive(std.Eq, std.Show)
-pub struct ReadableFile { pub text: str }
+pub struct ReadableFile { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn ReadableFile.resolve(p: ReadableFile, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn ReadableFile.resolve(p: ReadableFile, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn ReadableFile.text(p: ReadableFile) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for ReadableFile {
-    fn read(word: str) -> ReadableFile fails { loom.Issues } { ReadableFile { text: read_path(word, .Readable { kind: .File })? } }
+    fn read(word: str) -> ReadableFile fails { loom.Issues } { loom.Value.read_native<ReadableFile>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> ReadableFile fails { loom.Issues } { ReadableFile { path: read_path(word, .Readable { kind: .File })? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
     fn path_check() -> loom.PathCheck { .Readable { kind: .File } }
 }
 
 /// A folder that exists and the process can read.
 @derive(std.Eq, std.Show)
-pub struct ReadableFolder { pub text: str }
+pub struct ReadableFolder { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn ReadableFolder.resolve(p: ReadableFolder, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn ReadableFolder.resolve(p: ReadableFolder, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn ReadableFolder.text(p: ReadableFolder) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for ReadableFolder {
-    fn read(word: str) -> ReadableFolder fails { loom.Issues } { ReadableFolder { text: read_path(word, .Readable { kind: .Folder })? } }
+    fn read(word: str) -> ReadableFolder fails { loom.Issues } { loom.Value.read_native<ReadableFolder>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> ReadableFolder fails { loom.Issues } { ReadableFolder { path: read_path(word, .Readable { kind: .Folder })? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
     fn path_check() -> loom.PathCheck { .Readable { kind: .Folder } }
 }
 
 /// A path the process can write, or a new one in a folder it can write.
 @derive(std.Eq, std.Show)
-pub struct WritablePath { pub text: str }
+pub struct WritablePath { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn WritablePath.resolve(p: WritablePath, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn WritablePath.resolve(p: WritablePath, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn WritablePath.text(p: WritablePath) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for WritablePath {
-    fn read(word: str) -> WritablePath fails { loom.Issues } { WritablePath { text: read_path(word, .Writable { kind: .Any })? } }
+    fn read(word: str) -> WritablePath fails { loom.Issues } { loom.Value.read_native<WritablePath>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> WritablePath fails { loom.Issues } { WritablePath { path: read_path(word, .Writable { kind: .Any })? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
     fn path_check() -> loom.PathCheck { .Writable { kind: .Any } }
 }
 
 /// A file the process can write, or a new one in a folder it can write.
 @derive(std.Eq, std.Show)
-pub struct WritableFile { pub text: str }
+pub struct WritableFile { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn WritableFile.resolve(p: WritableFile, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn WritableFile.resolve(p: WritableFile, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn WritableFile.text(p: WritableFile) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for WritableFile {
-    fn read(word: str) -> WritableFile fails { loom.Issues } { WritableFile { text: read_path(word, .Writable { kind: .File })? } }
+    fn read(word: str) -> WritableFile fails { loom.Issues } { loom.Value.read_native<WritableFile>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> WritableFile fails { loom.Issues } { WritableFile { path: read_path(word, .Writable { kind: .File })? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
     fn path_check() -> loom.PathCheck { .Writable { kind: .File } }
 }
 
 /// A folder the process can write, or a new one in a folder it can write.
 @derive(std.Eq, std.Show)
-pub struct WritableFolder { pub text: str }
+pub struct WritableFolder { pub path: std.path.OsPath }
 
 /// The path against the run's working folder, with `.`, `..` and empty segments resolved by their
 /// spelling alone.
-pub fn WritableFolder.resolve(p: WritableFolder, cwd: str) -> str { resolve_path(p.text, cwd) }
+pub fn WritableFolder.resolve(p: WritableFolder, cwd: str) -> std.path.OsPath { resolve_path(p.path, cwd) }
+/// The path for a sentence, with a byte that is not text as `\xNN`.
+pub fn WritableFolder.text(p: WritableFolder) -> str { loom.display_word(p.path.view_of()) }
 
 impl loom.Value for WritableFolder {
-    fn read(word: str) -> WritableFolder fails { loom.Issues } { WritableFolder { text: read_path(word, .Writable { kind: .Folder })? } }
+    fn read(word: str) -> WritableFolder fails { loom.Issues } { loom.Value.read_native<WritableFolder>(std.bytes.of_str(word))? }
+    fn read_native(word: [u8]) -> WritableFolder fails { loom.Issues } { WritableFolder { path: read_path(word, .Writable { kind: .Folder })? } }
     fn schema() -> Option<std.json.Value> { path_schema() }
     fn path_check() -> loom.PathCheck { .Writable { kind: .Folder } }
 }
 
-priv fn read_path(word: str, check: loom.PathCheck) -> str fails { loom.Issues } {
-    if word.is_empty() || word.contains("\0") { fail loom.Issues.one(check.message()) }
-    word.clone()
+priv fn read_path(word: [u8], check: loom.PathCheck) -> std.path.OsPath fails { loom.Issues } {
+    if !loom.is_path(word) { fail loom.Issues.one(check.message()) }
+    std.path.OsPath.from_bytes(word)
 }
 
 priv fn path_schema() -> Option<std.json.Value> { string_schema(r#""minLength":1"#) }
 
-priv fn resolve_path(text: str, cwd: str) -> str { std.path.normalize(std.path.join(cwd, text)) }
+priv fn resolve_path(p: std.path.OsPath, cwd: str) -> std.path.OsPath { std.path.OsPath.from_str(cwd).join(p.view_of()).normalize() }

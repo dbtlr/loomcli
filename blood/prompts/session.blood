@@ -18,19 +18,6 @@ priv struct Run {
     surface: Surface
 }
 
-/// The value a run-wide flag with `mark` ends up with, and `.None` where no plugin declares one.
-priv fn marked_flag(inv: loom.Invocation, mark: loom.Mark) -> Option<bool> {
-    for o in inv.graph.globals {
-        if o.mark != mark { continue }
-        for h in inv.parsed.options {
-            if h.name != o.name || !h.global || !h.refused.is_empty() { continue }
-            for v in h.values { if v is .Flag { value } { return .Some(value) } }
-        }
-        return .Some(o.kind == .Boolean { polarity: .Negative })
-    }
-    .None
-}
-
 priv fn variable(inv: loom.Invocation, name: str) -> str { inv.env.text(name) ?? "" }
 
 /// Decides how the run may ask, from its terminals, its environment and the options it was given.
@@ -45,12 +32,12 @@ priv fn look(inv: loom.Invocation) -> Run needs { Keyboard, Stage, loom.Out } {
     let size = if terminal { Keyboard.size() } else { Size {} }
     let ci = variable(inv, "CI")
     let under_ci = !ci.is_empty() && ci != "false"
-    let moves = marked_flag(inv, .Plain) != .Some(true) && variable(inv, "ACCESSIBLE").is_empty() && variable(inv, "TERM") != "dumb"
+    let moves = inv.marked(.Plain) != .Some(true) && variable(inv, "ACCESSIBLE").is_empty() && variable(inv, "TERM") != "dumb"
     let env: Map<str, str> = Map.new()
     env.insert("COLUMNS", variable(inv, "COLUMNS"))
     let context = loom.views.Context { renderer: screens.err.renderer.clone(), columns: loom.style.columns(env, terminal, size.columns) }
     Run {
-        interactive: terminal && Keyboard.is_terminal(0) && !under_ci && marked_flag(inv, .Interaction) != .Some(false)
+        interactive: terminal && Keyboard.is_terminal(0) && !under_ci && inv.marked(.Interaction) != .Some(false)
         redraws: moves
         unwinds: inv.unwinds
         surface: Surface { context, columns: size.columns, rows: size.rows, redraws: terminal && moves && !under_ci && screens.verbosity >= 0 }

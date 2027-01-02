@@ -1,0 +1,103 @@
+/// A plugin that knows nothing of edits.
+namespace option_edits
+
+const AUDIT: str = "@acme/audit"
+
+@derive(loom.Value, Copy, std.Eq)
+enum Level { Info, Debug }
+
+fn Level.text(l: Level) -> str { match l { .Info => "info", .Debug => "debug" } }
+
+@derive(loom.Command)
+struct AuditOptions {
+    /// Record what the run did.
+    @loom.Command(short: "a", env: "KIT_AUDIT") audit: bool
+    /// Choose how much to record.
+    @loom.Command(default: "info") level: Level
+    /// Choose how to write the record.
+    @loom.Command(short: "m", last_wins: true) mode: Option<str>
+    /// Sign the record.
+    @loom.Command(polarity: "both", visible_alias: "seal") sign: bool
+    /// Tag the record.
+    @loom.Command(short: "g") tag: Vec<str>
+    /// Count the passes.
+    @loom.Command(count: true, short: "t", alias: "count") tally: u64
+}
+
+/// The name of a JSON file.
+struct JsonFile { name: str }
+
+impl loom.Value for JsonFile {
+    fn read(word: str) -> JsonFile fails { loom.Issues } {
+        if !word.ends_with(".json") { fail loom.Issues.one("Name a .json file.") }
+        JsonFile { name: word.clone() }
+    }
+    fn schema() -> Option<std.json.Value> { .None }
+}
+
+@derive(loom.Command)
+enum AuditCommands {
+    /// Print the audit report.
+    Report(Report)
+}
+
+@derive(loom.Command)
+enum Report {
+    @loom.Command(root: true) Print(ReportArgs)
+    /// Send the audit report.
+    Send(SendArgs)
+    /// List the audit entries.
+    List
+}
+
+@derive(loom.Command)
+struct ReportArgs {
+    /// Read the report's layout from this file.
+    config: Option<str>
+    /// Print even when nothing changed.
+    @loom.Command(short: "f") force: bool
+}
+
+@derive(loom.Command)
+struct SendArgs {
+    /// Read the address from this file.
+    config: Option<JsonFile>
+}
+
+@derive(std.Json)
+struct Entry { entry: str, pass: u64 }
+
+impl loom.Row for Entry { fn text(row: Entry, view: str, c: loom.views.Context) -> str { "${row.entry}\n" } }
+
+layer Audit: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_plugin_commands<AuditCommands>(AUDIT)
+        let _ = g.command_mut(["report", "list"]) { mut c =>
+            c.result = .Some(loom.ResultNode { kind: .Rows, default: "list", piped: "list", views: [loom.ViewNode { name: "list" }] })
+        }
+        g.add_global_options<AuditOptions>(AUDIT)
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        loom.check_options<AuditOptions>(inv, AUDIT, mut issues)
+        if inv.is_command_of(AUDIT) { loom.check_options<AuditCommands>(inv, AUDIT, mut issues) }
+    }
+    /// The record covers a run whose command line is wrong as well, so it opens here.
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        if inv.parsed.unknown.is_none() && (try loom.own_options<AuditOptions>(inv, AUDIT)) is .Ok(own) && own.audit {
+            loom.info("audit: level=${own.level.text()}")?
+        }
+        loom.App.answer(inv)?
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        if !inv.is_command_of(AUDIT) { return loom.App.dispatch(inv)? }
+        match loom.own_options<AuditCommands>(inv, AUDIT)? {
+            .Report(.Print(a)) => loom.print("report: config=${a.config ?? "none"} force=${a.force}")?
+            .Report(.Send(a)) => loom.print("send: config=${if a.config is .Some(f) { f.name.clone() } else { "none" }}")?
+            .Report(.List) => loom.rows<Entry>(inv) { mut out => out.push(Entry { entry: "sealed", pass: 1 })? }?
+        }
+        .Done
+    }
+    ..
+}
