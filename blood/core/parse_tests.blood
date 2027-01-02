@@ -106,6 +106,12 @@ test "an unknown command keeps the words after it" {
     assert f.message() == "Unknown command \"nope\". Use one of: list, status, check."
 }
 
+test "an unknown command knows how many words came before it" {
+    assert parse(groups(), words("nope --vault x")).unknown_at == 0
+    assert parse(groups(), words("vault nope")).unknown_at == 1
+    assert parse(groups(), words("vault --vault x nope")).unknown_at == 3
+}
+
 test "a word that is not text is shown by its bytes" {
     assert display_word([97, 0xff, 0xc3, 0xa9]) == "a\\xFF\u{e9}"
     assert escape_controls("a\nb") == "a\\u000ab"

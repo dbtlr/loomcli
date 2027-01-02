@@ -55,6 +55,8 @@ pub struct Parsed {
     pub escapable: Option<str> = .None
     /// The words after an unknown command, in their original form.
     pub unknown: Option<Vec<Vec<u8>>> = .None
+    /// How many words come before the unknown command, options and their values included.
+    pub unknown_at: u64 = 0
     /// Options a call by name leaves out, which no source fills.
     pub excluded: Vec<str> = []
     /// Values a call by name gave that no word could spell.
@@ -245,6 +247,7 @@ priv fn route(g: Grammar, mut s: State, words: [Vec<u8>]) -> Option<u64> {
             continue
         }
         if g.commands[here].slots.len() > 0 { break }
+        s.out.unknown_at = i
         unknown_command(g, mut s, word, words[i + 1..words.len])
         return .None
     }

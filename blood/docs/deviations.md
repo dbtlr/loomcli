@@ -55,6 +55,10 @@ binds: blood
 | MCP | When stdin ends, the calls already received get 200 ms and then stop unanswered. | Rust runs each call up to its first wait, which a Blood task cannot see. |
 | MCP | Blood's own `mcp` package is not used. | It matched none of the 13 shared cases it was tried on: it orders the fields of a reply in its own way and has its own error sentences. |
 | Plugins | `Graph.order_commands` puts the root's Commands in an order of the application's own. | The order plugins are listed in says which one wraps which, and that is not always the order a page should show. |
+| External commands | A program is found by its mode bits, and the search moves on from one the system then refuses to start for this user. | Asking ahead, with `access(2)`, needs native code in Blood. |
+| External commands | On Windows the plugin runs nothing and the unknown command is reported. | Nothing here has run on Windows. |
+| Inputs | An option that takes several words is a field whose type is a tuple, such as `Option<(u64, u64)>`, so each word can have its own type. | A tuple is how Blood says "exactly these". The reference takes a count and one validator. |
+| Inputs | An enum with `@derive(loom.Value)` is a closed set of words. | An exhaustive `match` then covers each one. The reference lists the words for `oneOf`. |
 | Signals | Ctrl-C ends the process at once unless `main` calls `loom.main_on_signals`, which gives the work 500 ms to unwind. The reference always does. | Blood's own HTTP server offers the same pair, `serve` and `serve_on_signals`. Listening costs a thread, half a millisecond at each start, and the right to send signals, and most Commands have nothing to put back. |
 | Signals | There is no `onShutdown`. `defer` restores what a run changed, and work that is cut off after its 500 ms restores nothing. | `defer` is how Blood code cleans up, and a stored handler would be a stored function. |
 | Signals | Work that is cut off exits with 129, 130, 131 or 143 rather than by the signal itself, so a shell loop around it goes on. Work that unwound ends by the signal. | The thread that runs the work still holds the signal back, and only that thread can let it through. |
@@ -66,11 +70,10 @@ binds: blood
 
 Known differences that are not intended. Each leaves this list when it is fixed.
 
-- A path that is not valid UTF-8 is refused. Rust keeps the original bytes, as [its principles](../../rust/docs/principles.md#2-preserve-the-operators-input) require. `loom.Value` reads text, so it needs a second way in for native words.
 - An issue carries its sentence, its input and the values that were accepted, and no code, so a program cannot tell one kind of rejection from another.
 - A declaration mistake found while the layers declare prints one sentence. The reference prints a Developer Diagnostic with the declaration, the finding and a correction.
 - There is no time zone validator.
-- Installation refuses a state folder whose path is not valid UTF-8, for the same reason.
+- Installation refuses a state folder whose path is not valid UTF-8. Rust keeps the original bytes.
 - A power cut while a line is added to a startup file can leave part of that line. The next install adds the whole one, and nothing else in the file changes.
 - Keys typed after one question closes and before the next one opens are lost, because changing the terminal's mode drops them.
 - While an external editor is open, a signal sent to the application waits until the editor exits.
@@ -80,7 +83,6 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - Reading piped input does not end when the run is cancelled, so Ctrl-C there waits out the 500 ms.
 - A log that a first run under `sudo` creates belongs to root, and the operator's later runs cannot append to it. Logging has no `user` and `group` settings. `std` can neither read nor change a file's owner.
 - A log file variable that names a file in a folder nobody may write to is found out at the first record, not at the start.
-- A relative path in a configuration file starts from that file's folder only for an input that reads the file's content, not for the path validators.
 - An empty list in a configuration file does not replace an option's default.
 - Dotenv and self-update log without a target, so their records name no plugin.
 - A `ZDOTDIR` that is not valid UTF-8 is refused, where the reference prints the line to add.
@@ -92,3 +94,5 @@ Known differences that are not intended. Each leaves this list when it is fixed.
 - The service plugin has never run on macOS or with a real service manager.
 - A layer that decides `loom.mcp.Authorize` runs on the task that serves every connection, so a slow one delays every client.
 - A time zone given to the MCP server is refused, because nothing here knows zones by name.
+- A folder that has a write bit for anyone passes as writable, because `std` cannot ask whether it is writable for this user. The write itself then fails.
+- A variable that is not valid UTF-8 does not reach an external command when a plugin added a variable to the run.
