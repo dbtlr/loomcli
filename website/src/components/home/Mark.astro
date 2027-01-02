@@ -19,6 +19,17 @@ import AppIcon from '../../../../brand/app.svg';
     }
   }
 
+  /* Without the tile, the icon needs paler colors on a dark page. */
+  @media screen and (forced-colors: none) {
+    [data-theme='dark'] .mark [fill='#222039'] {
+      fill: var(--artwork);
+    }
+
+    [data-theme='dark'] .mark [fill='#d94129'] {
+      fill: #ff7758;
+    }
+  }
+
   @media (width <= 51.875em) {
     .mark {
       width: 36px;

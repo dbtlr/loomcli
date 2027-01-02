@@ -1,5 +1,6 @@
 @import '@fontsource-variable/onest';
 @import '@fontsource-variable/jetbrains-mono';
+@import './docs-ink.css';
 
 /* Loom's fonts and colors on Starlight's own layout. */
 :root {
@@ -22,6 +23,7 @@
 :root {
   --code-text: #ffda95;
   --code-chip: #362c1c;
+  --request-surface: #242043;
   --request-border: #7166b5;
 }
 

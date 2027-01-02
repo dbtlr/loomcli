@@ -5,6 +5,7 @@ import Questions from '../components/home/Questions.astro';
 import SiteFooter from '../components/home/SiteFooter.astro';
 import SiteHeader from '../components/home/SiteHeader.astro';
 import WhyLoom from '../components/home/WhyLoom.astro';
+import ThemeProvider from '../components/ThemeProvider.astro';
 ---
 
 <!doctype html>
@@ -23,6 +24,7 @@ import WhyLoom from '../components/home/WhyLoom.astro';
     <script is:inline>
       document.documentElement.classList.add('js');
     </script>
+    <ThemeProvider />
   </head>
   <body>
     <SiteHeader />

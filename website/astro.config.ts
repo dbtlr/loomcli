@@ -22,6 +22,8 @@ export default defineConfig({
         Search: './src/components/DocsSearch.astro',
         Sidebar: './src/components/DocsSidebar.astro',
         MobileTableOfContents: './src/components/DocsOutline.astro',
+        ThemeProvider: './src/components/ThemeProvider.astro',
+        ThemeSelect: './src/components/ThemeSelect.astro',
       },
       favicon: '/favicon.svg',
       logo: { alt: '', src: '../brand/app.svg' },

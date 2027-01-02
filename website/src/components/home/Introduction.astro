@@ -52,6 +52,12 @@ import Wordmark from './Wordmark.astro';
     line-height: 1.57;
   }
 
+  @media screen {
+    :global([data-theme='dark']) p {
+      color: var(--muted);
+    }
+  }
+
   @media (width <= 51.875em) {
     .columns {
       gap: 26px;

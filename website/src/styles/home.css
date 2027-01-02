@@ -1,5 +1,6 @@
 @import '@fontsource-variable/onest';
 @import '@fontsource-variable/jetbrains-mono';
+@import './ink.css';
 
 /*
  * The homepage's shared rules. They sit in a layer, so a component's own styles always win.
@@ -19,10 +20,35 @@
     --amber: #ffbc56;
     --panel-text: #fffef9;
     --rule: #d8d6ce;
+    /* The dark part of the wordmark, the ribbon and the icon. */
+    --artwork: #242047;
     --mono: 'JetBrains Mono Variable', monospace;
 
+    color-scheme: light;
     scroll-padding-top: 22px;
     text-size-adjust: 100%;
+  }
+
+  @media screen {
+    :root[data-theme='dark'] {
+      --paper: var(--ink-page);
+      --sand: var(--ink-side);
+      --ink: var(--ink-title);
+      --muted: var(--ink-body);
+      --teal: var(--ink-link);
+      --violet: #bdadff;
+      --rule: var(--ink-rule);
+      --artwork: #dedbff;
+
+      color-scheme: dark;
+    }
+  }
+
+  /* The artwork keeps its own colors here, so its dark part follows the system's background. */
+  @media (forced-colors: active) {
+    :root:root {
+      --artwork: CanvasText;
+    }
   }
 
   body {

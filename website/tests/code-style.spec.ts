@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
 
 import { loomVersion } from '../src/loom-release.ts';
 import { docsPages } from './pages.ts';
+import { lowestContrast, useTheme } from './theme.ts';
 
 const requestPages = {
   '/typescript/getting-started/': 1,
@@ -13,37 +13,6 @@ const requestPages = {
   '/rust/guides/build-with-an-agent/': 4,
 };
 const codeInText = '.sl-markdown-content code:not(:where(pre *, .not-content *))';
-
-function useTheme(page: Page, theme: 'dark' | 'light') {
-  return page.addInitScript((name) => localStorage.setItem('starlight-theme', name), theme);
-}
-
-/** The lowest contrast between each element's text and the nearest background behind it. */
-function lowestContrast(page: Page, selector: string) {
-  return page.locator(selector).evaluateAll((elements) => {
-    // The browser runs this function on its own, so it can't use a helper from outside.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const channels = (color: string) => (color.match(/[\d.]+/gu) ?? []).map(Number);
-    const luminance = (color: string) => {
-      const [red = 0, green = 0, blue = 0] = channels(color).map((channel) => {
-        const value = channel / 255;
-        return value <= 0.040_45 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-    };
-    const background = (element: Element | null): string => {
-      const color =
-        element === null ? 'rgb(255, 255, 255)' : getComputedStyle(element).backgroundColor;
-      return channels(color)[3] === 0 ? background(element?.parentElement ?? null) : color;
-    };
-    return Math.min(
-      ...elements.map((element) => {
-        const pair = [getComputedStyle(element).color, background(element)].map(luminance);
-        return (Math.max(...pair) + 0.05) / (Math.min(...pair) + 0.05);
-      }),
-    );
-  });
-}
 
 for (const [path, count] of Object.entries(requestPages)) {
   test(`each request on ${path} copies as the plain text it shows`, async ({ context, page }) => {
