@@ -150,3 +150,14 @@ test "an action's failure keeps its own sentence and code" {
         assert r.err == "No note has that name. Run notes tag to list them.\nSee notes --version.\n"
     }
 }
+
+test "print closes a color an operator's word left open before it ends the line" {
+    provide { std.sys.Stdio.Capture, loom.Out.Live } {
+        let s = loom.Screens.plain()
+        s.out.renderer.capabilities.color = true
+        loom.Out.settle(s)
+        loom.print("a\u{1b}[31mb")?
+        loom.print("ended\n")?
+        assert std.sys.Stdio.Capture.stdout_text()? == "a\u{1b}[31mb\u{1b}[39m\nended\n"
+    }
+}

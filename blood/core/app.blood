@@ -128,7 +128,7 @@ pub service App {
     fn answer(inv: Invocation) -> Option<Outcome> fails { Failure } { .None }
     /// A better sentence for a failure, in place of its own.
     fn explain(f: Failure, inv: Invocation) -> Option<str> { .None }
-    /// Lines to print under a failure.
+    /// Lines to print under a failure. A plugin puts its own ahead of those of the layers inside it.
     fn hints(f: Failure, inv: Invocation) -> Vec<str> { [] }
     /// A failure in the encoding the run selected, as one line for stderr.
     fn encode(media_type: str, form: FailureForm) -> Option<str> { .None }
