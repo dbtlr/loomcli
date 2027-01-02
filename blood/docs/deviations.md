@@ -14,6 +14,7 @@ binds: blood
 | Validators | A wrong setting, such as a minimum above its maximum, traps with `assert` when the value is read. The reference raises a Developer Diagnostic at the declaration. | A plain function has no declaration to report on. The `_valid` and `_fault` functions let the derive check settings first. |
 | Validators | `DateTime` keeps the date, the time and the offset that were written, and `instant_in` applies a time zone. | Reading a value is pure, so it cannot ask the host for its zone. |
 | Validators | A `text` pattern takes no backreference and no lookaround. | Blood's `regex` package has neither, and matches in linear time. |
+| Styles | One padded frame adds at most 1,048,576 columns to a line. | A mistaken width would otherwise use all memory, and an allocation failure in Blood ends the process. |
 
 ## Gaps
 

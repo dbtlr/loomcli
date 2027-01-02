@@ -1,0 +1,133 @@
+/// The attributes a span of text carries, how operations change them, and the SGR bytes that move
+/// a terminal from one set to another.
+namespace loom.style
+
+/// The modifiers in effect, in the order they were first enabled, because that order decides the
+/// order of the parameters written. Each takes four bits, its catalog position plus one.
+@derive(Copy, std.Eq)
+priv struct ModifierSet { packed: u32 = 0 }
+
+priv fn slot(m: Modifier) -> u32 {
+    for i in 0..MODIFIERS.len() { if MODIFIERS[i] == m { return i.to_u32() + 1 } }
+    0
+}
+
+/// The modifiers of a set, in order.
+priv fn listed(set: ModifierSet) -> Vec<Modifier> {
+    let out: Vec<Modifier> = []
+    let rest = set.packed
+    while rest != 0 {
+        out.push(MODIFIERS[((rest & 15) - 1).to_u64()])
+        rest >>= 4
+    }
+    out
+}
+
+priv fn has(set: ModifierSet, m: Modifier) -> bool { listed(set).contains(m) }
+
+priv fn with_modifier(set: ModifierSet, m: Modifier) -> ModifierSet {
+    let shift: u32 = 0
+    let rest = set.packed
+    while rest != 0 {
+        if rest & 15 == slot(m) { return set }
+        rest >>= 4
+        shift += 4
+    }
+    // Eight distinct modifiers fill the word exactly, so a ninth slot is never reached.
+    ModifierSet { packed: set.packed | slot(m) << shift }
+}
+
+priv fn without_modifier(set: ModifierSet, m: Modifier) -> ModifierSet {
+    let out = ModifierSet {}
+    for present in listed(set) { if present != m { out = with_modifier(out, present) } }
+    out
+}
+
+@derive(Copy, std.Eq)
+priv struct Attributes {
+    foreground: Option<Color> = .None
+    background: Option<Color> = .None
+    modifiers: ModifierSet = ModifierSet {}
+}
+
+/// `operations` with each token replaced by what the palette maps it to.
+priv fn expanded(operations: [Operation], palette: Palette) -> Vec<Operation> {
+    let out: Vec<Operation> = []
+    for operation in operations {
+        if operation is .Token { name } {
+            if palette.get(name) is .Some(mapped) { for m in mapped { out.push(m.clone()) } }
+        } else {
+            out.push(operation.clone())
+        }
+    }
+    out
+}
+
+/// `base` after concrete operations.
+priv fn applied(base: Attributes, operations: [Operation]) -> Attributes {
+    let next = base
+    for operation in operations {
+        match operation {
+            .Foreground { color } => { next.foreground = .Some(color) }
+            .Background { color } => { next.background = .Some(color) }
+            .Modifier { modifier } => { next.modifiers = with_modifier(next.modifiers, modifier) }
+            .Reset => { next = Attributes {} }
+            .ResetForeground => { next.foreground = .None }
+            .ResetBackground => { next.background = .None }
+            .Token { .. } => {}
+        }
+    }
+    next
+}
+
+/// The SGR parameter that turns a modifier on.
+priv fn on_code(m: Modifier) -> u64 {
+    match m {
+        .Bold => 1
+        .Faint => 2
+        .Italic => 3
+        .Underline => 4
+        .Inverse => 7
+        .Hidden => 8
+        .Strikethrough => 9
+        .Overline => 53
+    }
+}
+
+/// The SGR parameter that turns a modifier off. Bold and faint share theirs.
+priv fn off_code(m: Modifier) -> u64 {
+    match m {
+        .Bold | .Faint => 22
+        .Italic => 23
+        .Underline => 24
+        .Inverse => 27
+        .Hidden => 28
+        .Strikethrough => 29
+        .Overline => 55
+    }
+}
+
+/// The SGR sequence that moves a terminal from `before` to `after` under `caps`, or the empty text
+/// when nothing it writes changes.
+priv fn transition(before: Attributes, after: Attributes, caps: Capabilities) -> str {
+    if before == after { return "" }
+    let codes: Vec<str> = []
+    if caps.color {
+        let foreground = color_code(after.foreground, false, caps.depth)
+        if foreground != color_code(before.foreground, false, caps.depth) { codes.push(move foreground) }
+        let background = color_code(after.background, true, caps.depth)
+        if background != color_code(before.background, true, caps.depth) { codes.push(move background) }
+    }
+    if caps.modifiers {
+        let removed: Vec<u64> = []
+        for m in listed(before.modifiers) {
+            if !has(after.modifiers, m) && !removed.contains(off_code(m)) { removed.push(off_code(m)) }
+        }
+        for code in removed { codes.push("$code") }
+        for m in listed(after.modifiers) {
+            // Removing bold removes faint too, and the reverse, so the one that stays is set again.
+            if !has(before.modifiers, m) || removed.contains(off_code(m)) { codes.push("${on_code(m)}") }
+        }
+    }
+    if codes.is_empty() { "" } else { "\u{1b}[${std.text.join(codes, ";")}m" }
+}

@@ -1,0 +1,297 @@
+/// Splitting marked text into lines that each stand alone, and the state a streamed message
+/// carries from one finished line to the next.
+namespace loom.style
+
+/// One frame open at a point of the text, with the SGR commands set inside it.
+priv struct Level { header: str = "", scoped: bool = true, sgr: Vec<str> = [] }
+
+/// What a line carries in from those above it. The first level is the text outside every frame.
+priv struct Carried {
+    levels: Vec<Level>
+    link: Option<str> = .None
+    /// Whether the line so far sets or inherits an SGR attribute.
+    sgr: bool = false
+}
+
+priv fn nothing_carried() -> Carried { Carried { levels: [Level {}] } }
+
+/// Records a command of the decoded text.
+priv fn carry_command(mut c: Carried, text: [u32], at: u64, found: Command) {
+    if found.kind == .Sgr {
+        let last = c.levels.len() - 1
+        c.levels[last].sgr.push(text_of(text[at..found.end]))
+        c.sgr = true
+    } else if opens_link(text, found) is .Some(opens) {
+        c.link = if opens { .Some(text_of(text[at..found.end])) } else { .None }
+    }
+}
+
+priv fn mark_at(m: Mark) -> u64 { match m { .Open { at, .. } => at, .Close { at } => at } }
+
+/// Applies the marks from `next` through the character at `through`, and answers the next one.
+priv fn carry_marks(mut c: Carried, input: [u32], marks: [Mark], next: u64, through: u64) -> u64 {
+    let i = next
+    while i < marks.len() && mark_at(marks[i]) <= through {
+        match marks[i] {
+            .Open { from, to, scoped, .. } => c.levels.push(Level { header: text_of(input[from..to]), scoped })
+            .Close { .. } => if c.levels.len() > 1 { close_level(mut c) }
+        }
+        i += 1
+    }
+    i
+}
+
+/// Ends the innermost level. A style frame takes its SGR commands with it, because its scope
+/// restores the style around it. A padding or no-wrap frame is no scope, so its commands stay set.
+priv fn close_level(mut c: Carried) {
+    let .Ok(ended) = try c.levels.pop() else { return }
+    if ended.scoped || c.levels.is_empty() { return }
+    let last = c.levels.len() - 1
+    for sgr in ended.sgr { c.levels[last].sgr.push(sgr.clone()) }
+}
+
+/// The marked text that sets a line up as the open levels and hyperlink leave it.
+priv fn reopening(c: Carried) -> str {
+    let out = ""
+    for level in c.levels {
+        out.push(level.header)
+        for sgr in level.sgr { out.push(escape(sgr)) }
+    }
+    if c.link is .Some(link) { out.push(escape(link)) }
+    out
+}
+
+/// One finished line: what it carries in, its own input, and a close for the open hyperlink and
+/// each open frame. One that sets an SGR attribute sits in an empty style frame, whose scope ends
+/// every attribute without a byte of its own.
+priv fn finished(c: Carried, opening: str, body: [u32]) -> str {
+    let line = opening.clone()
+    line.push(text_of(body))
+    if c.link.is_some() { line.push(LINK_END) }
+    for _ in 1..c.levels.len() { line.push("\u{e002}") }
+    if c.sgr { frame("[\"style\",[]]", line) } else { line }
+}
+
+/// Marked text split at LF and CRLF into lines that each stand alone: a frame, an SGR attribute or
+/// a hyperlink open at a line's end closes there and opens again on the next line. A trailing line
+/// break adds no empty line, and one inside a control string is no break.
+pub fn split_lines(text: str) -> Vec<str> {
+    let input = characters(text)
+    let parsed = parse(input, Palette.new(), .Any, true)
+    let decoded = parsed.text.view_of()
+    let out: Vec<str> = []
+    let c = nothing_carried()
+    let next: u64 = 0
+    let from: u64 = 0
+    let opening = ""
+    let at: u64 = 0
+    while at < decoded.len() {
+        next = carry_marks(mut c, input, parsed.marks, next, at)
+        if command(decoded, at) is .Some(found) {
+            next = carry_marks(mut c, input, parsed.marks, next, found.end - 1)
+            carry_command(mut c, decoded, at, found)
+            at = found.end
+            continue
+        }
+        let feed = if decoded[at] == '\r' { at + 1 } else { at }
+        at = feed + 1
+        if decoded[feed] != '\n' { continue }
+        let end = if feed > 0 && decoded[feed - 1] == '\r' { feed - 1 } else { feed }
+        out.push(finished(c, opening, input[from..parsed.origins[end]]))
+        next = carry_marks(mut c, input, parsed.marks, next, feed)
+        opening = reopening(c)
+        c.sgr = false
+        for level in c.levels { if !level.sgr.is_empty() { c.sgr = true } }
+        from = parsed.origins[feed] + 1
+    }
+    let _ = carry_marks(mut c, input, parsed.marks, next, decoded.len())
+    if out.is_empty() || last_line_has_text(parsed) {
+        out.push(finished(c, opening, input[from..input.len()]))
+    }
+    out
+}
+
+/// Whether the last line resolves to any character, as padding counts lines.
+priv fn last_line_has_text(parsed: Parsed) -> bool {
+    let lines = lines_of(parsed.text, laid_out(parsed, Capabilities {}).laid)
+    lines[lines.len() - 1].text
+}
+
+/// What a streamed message carries across a split at a finished line.
+pub struct LineCarry {
+    priv carried: Carried
+    /// The first SGR command the destination keeps as written, which marks the whole message.
+    priv preserved: Option<str> = .None
+}
+
+pub fn LineCarry.new() -> LineCarry { LineCarry { carried: nothing_carried() } }
+
+/// Whether a message can split after the lines read so far.
+pub enum LineSplit {
+    /// It can, and carries this on.
+    Ready(LineCarry)
+    /// A later line can still finish the current frame header or control string.
+    Wait
+    /// The palette rejects a frame the line walker would open, so the message cannot split.
+    Stop
+}
+
+/// The marked text that reopens this state at the start of a line.
+pub fn LineCarry.opening(c: LineCarry) -> str {
+    let raw = if c.preserved is .Some(sgr) { frame("[\"style\",[]]", escape(sgr)) } else { "" }
+    "$raw${reopening(c.carried)}"
+}
+
+/// Moves this state past finished lines.
+pub fn LineCarry.through(c: LineCarry, lines: str, renderer: Renderer) -> LineSplit {
+    // Text with no delimiter and no control cannot change the state before it.
+    if is_unmarked(lines) { return .Ready(c.clone()) }
+    let before = characters(c.opening())
+    let offset = before.len()
+    let input = move before
+    input.append_copy(characters(lines))
+    let parsed = parse(input, renderer.palette, .Known, true)
+    if parsed.marks != parse(input, Palette.new(), .Any, true).marks { return .Stop }
+    if header_is_open(input) { return .Wait }
+
+    let decoded = parsed.text.view_of()
+    let carried = nothing_carried()
+    let preserved = c.preserved.clone()
+    let next: u64 = 0
+    let changed = false
+    let at: u64 = 0
+    while at < decoded.len() {
+        next = carry_marks(mut carried, input, parsed.marks, next, at)
+        let .Some(found) = command(decoded, at) else {
+            at += 1
+            continue
+        }
+        if found.kind == .Incomplete && found.end == decoded.len() { return .Wait }
+        next = carry_marks(mut carried, input, parsed.marks, next, found.end - 1)
+        if found.kind == .Sgr && parsed.origins[at] >= offset {
+            changed = true
+            let raw = text_of(decoded[at..found.end])
+            if preserved.is_none() && !renderer.resolve(escape(raw)).is_empty() { preserved = .Some(move raw) }
+        }
+        carry_command(mut carried, decoded, at, found)
+        at = found.end
+    }
+    let _ = carry_marks(mut carried, input, parsed.marks, next, decoded.len())
+    if carried.link is .Some(link) && (link.contains("\n") || link.contains("\r")) { return .Wait }
+    if changed { compact(mut carried.levels, renderer) }
+    .Ready(LineCarry { carried: move carried, preserved: move preserved })
+}
+
+/// Whether the last frame header of the input has no end.
+priv fn header_is_open(input: [u32]) -> bool {
+    let open = false
+    for c in input { if c == OPEN { open = true } else if c == HEADER_END { open = false } }
+    open
+}
+
+/// The bytes one visible character at each level resolves to, which tell two sets of commands that
+/// look alike from two that do not.
+priv fn appearance(levels: [Level], renderer: Renderer) -> str {
+    let marked = ""
+    for level in levels {
+        marked.push(level.header)
+        for sgr in level.sgr { marked.push(escape(sgr)) }
+        marked.push("x")
+    }
+    renderer.resolve(marked)
+}
+
+/// Drops the SGR commands later ones made pointless, so a long message's state stays small.
+priv fn compact(mut levels: Vec<Level>, renderer: Renderer) {
+    for i in 0..levels.len() {
+        if levels[i].sgr.is_empty() { continue }
+        let expected = appearance(levels, renderer)
+        let commands = std.mem.replace(mut levels[i].sgr, [])
+        if appearance(levels, renderer) == expected { continue }
+        levels[i].sgr = [commands[commands.len() - 1].clone()]
+        if appearance(levels, renderer) == expected { continue }
+        levels[i].sgr = move commands
+        let at: u64 = 0
+        while at < levels[i].sgr.len() {
+            let raw = std.mem.replace(mut levels[i].sgr[at], "")
+            if !renderer.resolve(escape(raw)).is_empty() || appearance(levels, renderer) != expected {
+                levels[i].sgr[at] = move raw
+            }
+            at += 1
+        }
+        levels[i].sgr.retain { sgr => !sgr.is_empty() }
+    }
+}
+
+/// The byte where an ANSI command still unfinished at the end of marked text starts.
+pub fn unfinished_sequence(text: str) -> Option<u64> {
+    let input = characters(text)
+    let parsed = parse(input, Palette.new(), .Any, true)
+    let at: u64 = 0
+    while at < parsed.text.len() {
+        let .Some(found) = command(parsed.text, at) else {
+            at += 1
+            continue
+        }
+        if found.kind == .Incomplete && found.end == parsed.text.len() {
+            return .Some(text_of(input[0..parsed.origins[at]]).len())
+        }
+        at = found.end
+    }
+    .None
+}
+
+/// The terminal controls after the last line ending of resolved text, when nothing else follows
+/// it, so they add no row of their own.
+pub fn controls_after_last_line(resolved: str) -> str {
+    let input = characters(resolved)
+    let only_controls = false
+    let out = ""
+    let at: u64 = 0
+    while at < input.len() {
+        if command(input, at) is .Some(found) {
+            if only_controls && found.kind != .Sgr && opens_link(input, found).is_none() {
+                out.push(text_of(input[at..found.end]))
+            }
+            at = found.end
+        } else {
+            only_controls = input[at] == '\n'
+            if only_controls { out = "" }
+            at += 1
+        }
+    }
+    if only_controls { out } else { "" }
+}
+
+/// What a growing row still has to write.
+@derive(std.Eq, std.Show)
+pub struct RowSuffix {
+    pub text: str
+    /// How many visible characters the row has shown once `text` is written.
+    pub shown: u64
+}
+
+/// The resolved bytes of `row` after the `from` visible characters already written. Controls after
+/// the last visible character wait while the row is still growing.
+pub fn resolved_row_suffix(row: str, from: u64, growing: bool) -> RowSuffix {
+    let input = characters(row)
+    let out: Vec<u32> = []
+    let shown: u64 = 0
+    let visible_end: u64 = 0
+    let at: u64 = 0
+    while at < input.len() {
+        if command(input, at) is .Some(found) {
+            if shown >= from { out.append_copy(input[at..found.end].to_vec()) }
+            at = found.end
+        } else {
+            if shown >= from {
+                out.push(input[at])
+                visible_end = out.len()
+            }
+            shown += 1
+            at += 1
+        }
+    }
+    if growing { out.truncate(visible_end) }
+    RowSuffix { text: text_of(out), shown: std.num.max(shown, from) }
+}

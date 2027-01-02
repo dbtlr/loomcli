@@ -1,0 +1,189 @@
+/// Grapheme clusters and the terminal columns each occupies, ported from the grapheme width
+/// iterator of `@rockorager/uucode` 2.2.1 (`src/width.ts`), which the reference pins.
+///
+/// Copyright (c) 2026 Tim Culverhouse, under the MIT License in `licenses/uucode-LICENSE.md`.
+//
+// `std.text.str_width` and `next_grapheme` cannot stand in for it. They carry Unicode 18 tables,
+// and they take a cluster's width from its first character where uucode sums the characters that
+// advance: a Devanagari conjunct is 2 here and 1 there, and a lone regional indicator 1 here and 2
+// there. Padding has to agree with the reference to the column.
+namespace loom.style
+
+priv const PROPERTIES: u64 = 20
+
+/// The row an empty text starts from: the Other break property at width one.
+priv const OTHER_ROW: u16 = 32
+
+/// The break state after a regional indicator, which pairs with the next one into a flag.
+priv const REGIONAL_STATE: u8 = 1
+
+/// The break state inside an extended pictographic sequence, which a ZWJ continues.
+priv const PICTOGRAPHIC_STATE: u8 = 2
+
+priv fn row_of(character: u32) -> u16 {
+    let block = (character >> 8).to_u64()
+    if block >= BLOCKS.len() { return OTHER_ROW }
+    let at = BLOCKS[block].to_u64() * 256 + (character & 255).to_u64()
+    PACKED[(ROWS[at] - '0').to_u64()]
+}
+
+priv fn row_width(row: u16) -> u64 { ((row >> 5) & 3).to_u64() }
+priv fn adds_nothing(row: u16) -> bool { row & 128 != 0 }
+priv fn takes_selector(row: u16) -> bool { row & 256 != 0 }
+
+/// The next break state shifted left once, with whether a cluster boundary falls between.
+priv fn break_between(before: u16, after: u16, state: u8) -> u8 {
+    let from = (state.to_u64() * PROPERTIES + (before & 31).to_u64()) * PROPERTIES
+    BREAKS[from + (after & 31).to_u64()] - '0'
+}
+
+/// One grapheme cluster: where it starts and ends, in characters, and its columns.
+@derive(Copy, std.Eq, std.Show)
+priv struct Cluster { from: u64, to: u64, width: u64 }
+
+/// The current character, and the one read ahead of it.
+@derive(Copy)
+priv struct Cursor {
+    state: u8 = 0
+    index: u64
+    character: u32 = 0
+    row: u16 = OTHER_ROW
+    is_break: bool = false
+    has_next: bool = true
+    next: u32
+    next_row: u16
+}
+
+/// A cursor before the character at `from`, which has to exist.
+priv fn cursor_at(text: [u32], from: u64) -> Cursor {
+    Cursor { index: from, next: text[from], next_row: row_of(text[from]) }
+}
+
+/// Moves to the next character and reads whether a cluster boundary follows it.
+priv fn step(mut c: Cursor, text: [u32]) -> bool {
+    if !c.has_next { return false }
+    c.character = c.next
+    c.row = c.next_row
+    c.index += 1
+    if c.index >= text.len() {
+        c.has_next = false
+        c.is_break = true
+        return true
+    }
+    c.next = text[c.index]
+    c.next_row = row_of(c.next)
+    let packed = break_between(c.row, c.next_row, c.state)
+    c.state = packed >> 1
+    c.is_break = packed & 1 != 0
+    true
+}
+
+/// The columns of the next cluster, leaving the cursor at its end.
+priv fn cluster_width(mut c: Cursor, text: [u32]) -> u64 {
+    if !step(mut c, text) { return 0 }
+    if c.is_break { return row_width(c.row) }
+    let width: u64 = if adds_nothing(c.row) { 0 } else { row_width(c.row) }
+    let previous = c.row
+    let state = c.state
+    while step(mut c, text) {
+        if c.character == 0xfe0f {
+            if takes_selector(previous) { width = 2 }
+        } else if c.character == 0xfe0e {
+            if takes_selector(previous) { width = 1 }
+        } else if c.character == 0x200d {
+            if state == PICTOGRAPHIC_STATE && !c.is_break {
+                // The pictograph the joiner continues into adds no width of its own.
+                if !step(mut c, text) || c.is_break { return width }
+            }
+        } else if c.character >= 0x1f3fb && c.character <= 0x1f3ff {
+            width = 2
+        } else if state == REGIONAL_STATE {
+            width = 2
+        } else if !adds_nothing(c.row) {
+            width += row_width(c.row)
+        }
+        if c.is_break { break }
+        previous = c.row
+        state = c.state
+    }
+    width
+}
+
+/// Whether the character at `at` is printable ASCII that no other kind of character follows, and
+/// so a cluster of one column.
+priv fn stands_alone(text: [u32], at: u64) -> bool {
+    text[at] >= ' ' && text[at] < 0x7f && (at + 1 >= text.len() || text[at + 1] < 0x80)
+}
+
+/// Each cluster of a text, in order. One cursor reads a run of clusters, because it carries the
+/// break state from each to the next.
+priv fn clusters(text: [u32]) -> Vec<Cluster> {
+    let out: Vec<Cluster> = []
+    let from: u64 = 0
+    while from < text.len() {
+        if stands_alone(text, from) {
+            out.push(Cluster { from, to: from + 1, width: 1 })
+            from += 1
+            continue
+        }
+        let c = cursor_at(text, from)
+        loop {
+            let width = cluster_width(mut c, text)
+            out.push(Cluster { from, to: c.index, width })
+            from = c.index
+            if from >= text.len() || stands_alone(text, from) { break }
+        }
+    }
+    out
+}
+
+/// The running columns of a text's clusters.
+priv struct Columns {
+    /// At each offset, and one past the last, the columns of the clusters that start before it.
+    /// An offset inside a cluster counts that cluster.
+    before: Vec<u64>
+    /// Whether a cluster starts, or the text ends, at each of those offsets.
+    boundary: Vec<bool>
+}
+
+priv fn columns_of(text: [u32]) -> Columns {
+    let before: Vec<u64> = Vec.with_capacity(text.len() + 1)
+    let boundary: Vec<bool> = Vec.with_capacity(text.len() + 1)
+    let total: u64 = 0
+    for cluster in clusters(text) {
+        before.push(total)
+        boundary.push(true)
+        total += cluster.width
+        for _ in cluster.from + 1..cluster.to {
+            before.push(total)
+            boundary.push(false)
+        }
+    }
+    before.push(total)
+    boundary.push(true)
+    Columns { before, boundary }
+}
+
+/// The characters of `text`.
+priv fn characters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len())
+    for c in text.chars() {
+        let scalar: u32 = c
+        out.push(scalar)
+    }
+    out
+}
+
+/// `characters` as text.
+priv fn text_of(characters: [u32]) -> str {
+    let out = std.text.Builder.with_capacity(characters.len())
+    for c in characters { let _ = out.push_scalar(c) }
+    out.finish()
+}
+
+/// The extended grapheme clusters of `text`, in order: what a terminal draws as one unit, so an
+/// editor moves and deletes each whole and a view never splits one. Joined, they are `text`.
+pub fn graphemes(text: str) -> Vec<str> {
+    let all = characters(text)
+    [text_of(all[c.from..c.to]) for c in clusters(all)]
+}

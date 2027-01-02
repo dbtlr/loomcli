@@ -1,0 +1,36 @@
+namespace loom.style
+
+/// The facts one render resolves under. The default is a pipe with no variable, policy or theme.
+struct Facts {
+    env: Vec<(str, str)> = []
+    tty: bool = false
+    policy: Policy = Policy {}
+    theme: Theme = Theme.new()
+}
+
+fn variables(pairs: [(str, str)]) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for pair in pairs { out.insert(pair.0.clone(), pair.1.clone()) }
+    out
+}
+
+fn Facts.renderer(f: Facts) -> Renderer {
+    Renderer { capabilities: capabilities(variables(f.env), f.tty, f.policy), palette: f.theme.palette(.None) }
+}
+
+fn Facts.resolve(f: Facts, text: str) -> str { f.renderer().resolve(text) }
+
+fn piped(text: str) -> str { Facts {}.resolve(text) }
+fn measured(text: str) -> u64 { Facts {}.renderer().width(text) }
+
+fn colored() -> Facts { Facts { policy: Policy { color: .Some(.Always) } } }
+fn styled() -> Facts { Facts { policy: Policy { color: .Some(.Always), modifiers: .Some(.Always) } } }
+fn preserving() -> Facts { Facts { policy: Policy { terminal_controls: .Some(.Preserve) } } }
+fn linked() -> Facts { Facts { policy: Policy { hyperlinks: .Some(.Always) } } }
+
+fn red(text: str) -> str { new().red().apply(text) }
+
+/// A frame as the wire spells it, written out so a test does not trust the helper it checks.
+fn wire(header: str, body: str) -> str { "\u{e000}$header\u{e001}$body\u{e002}" }
+
+const LINK: str = "\u{1b}]8;;https://example.com\u{1b}\\"

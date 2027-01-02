@@ -37,4 +37,6 @@ blood check && blood lint && blood test                        # from blood/
 ./scripts/conformance.sh --only group-options-                 # one application by its case prefix, or no argument for all
 ```
 
+Other agents work on this machine at the same time. Keep scripts and scratch files in this checkout's `.scratch/` or a folder from `mktemp -d`, never at a fixed path in `/tmp`.
+
 Put tests in a sibling `*_tests.blood`. Test behavior through public functions: the main path, the likely failures, and exact bytes for output.

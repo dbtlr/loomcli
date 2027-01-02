@@ -1,0 +1,193 @@
+/// The renderer: one destination's capabilities and palette, and every operation a view context
+/// performs with them.
+namespace loom.style
+
+/// Marked text resolved and measured for one destination. Each call is its own state boundary: no
+/// style, hyperlink or partial command crosses from one into the next.
+pub struct Renderer {
+    pub capabilities: Capabilities
+    /// What semantic tokens resolve through.
+    pub palette: Palette
+}
+
+/// Whether every resolution leaves `text` as it is: it holds no delimiter, and no control but LF
+/// and CRLF. It reads bytes, so it may answer false for some text that qualifies.
+priv fn is_unmarked(text: str) -> bool {
+    let bytes: [u8] = text
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        let next: u8 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 }
+        if b == '\n' || b == '\r' && next == '\n' { continue }
+        if b < 0x20 || b == 0x7f || b == 0xee { return false }
+        // A C1 control is 0xC2 and then 0x80 through 0x9F.
+        if b == 0xc2 && next < 0xa0 { return false }
+    }
+    true
+}
+
+/// The bytes the destination receives for marked text: glyphs chosen, padding applied, styles and
+/// embedded ANSI written as the capabilities allow, and every style and hyperlink closed at the
+/// end.
+pub fn Renderer.resolve(r: Renderer, text: str) -> str {
+    resolve(text, r.palette, r.capabilities)
+}
+
+/// Marked text with no color, modifier, hyperlink or terminal control, keeping the destination's
+/// glyphs and padding.
+pub fn Renderer.plain(r: Renderer, text: str) -> str {
+    resolve(text, r.palette, Capabilities { main_glyphs: r.capabilities.main_glyphs })
+}
+
+/// The columns of marked text on this destination: its widest line, with tabs at stops of eight.
+pub fn Renderer.width(r: Renderer, text: str) -> u64 {
+    let parsed = parse(characters(text), r.palette, .Known, r.capabilities.main_glyphs)
+    widest(lines_of(parsed.text, laid_out(parsed, r.capabilities).laid))
+}
+
+/// Marked text with line breaks inserted so each line fits `columns`, as [[Renderer.width]]
+/// measures. Breaks fall at U+0020 alone and drop the spaces there. A wider word keeps a line of
+/// its own, a padding or no-wrap frame is one unit, and an inserted break matches its line's
+/// ending. `.None` returns the text unchanged.
+pub fn Renderer.wrap(r: Renderer, text: str, columns: Option<u64>) -> str fails { Error } {
+    let .Some(limit) = columns else { return text.clone() }
+    check_wrap_width(limit)?
+    let input = characters(text)
+    let parsed = parse(input, r.palette, .Known, r.capabilities.main_glyphs)
+    edited(input, breaks(parsed, r.capabilities, limit))
+}
+
+/// Marked text with each tab replaced by spaces to the next stop of eight from its line's start. A
+/// tab inside a padding frame is left to the frame, and one inside a control string is no tab.
+pub fn Renderer.expand_tabs(r: Renderer, text: str) -> str {
+    if !text.contains("\t") { return text.clone() }
+    let input = characters(text)
+    let parsed = parse(input, r.palette, .Known, r.capabilities.main_glyphs)
+    edited(input, tab_edits(parsed, r.capabilities))
+}
+
+/// The rows a drawn frame of marked text moves the cursor down on a terminal `columns` wide, a
+/// final partial line staying on its row. With no width, each line break is one row.
+pub fn Renderer.drawn_rows(r: Renderer, text: str, columns: Option<u64>) -> u64 {
+    let parsed = parse(characters(text), r.palette, .Known, r.capabilities.main_glyphs)
+    let visible: Vec<u32> = []
+    let rows: u64 = 0
+    for u in laid_out(parsed, r.capabilities).laid.units {
+        match u.what {
+            .Text { from, to } => visible.append_copy(parsed.text[from..to].to_vec())
+            .Tab => visible.push('\t')
+            .Spaces { count } => for _ in 0..count { visible.push(' ') }
+            .Feed { .. } => {
+                visible.push('\n')
+                rows += 1
+            }
+            // A lone carriage return is the one control that moves where the next character lands.
+            .Control { from, to } => if to == from + 1 && parsed.text[from] == '\r' { visible.push('\r') }
+            _ => {}
+        }
+    }
+    let limit = columns ?? 0
+    if limit == 0 { rows } else { walk(visible, limit, 0).rows }
+}
+
+/// Parsed text laid out for a destination, and the SGR parameters its units keep as written.
+priv struct Output { laid: Laid, kept: Vec<u32> }
+
+priv fn laid_out(parsed: Parsed, caps: Capabilities) -> Output {
+    let Scanned { units, kept } = scan(parsed.text, parsed.scopes, parsed.arena, parsed.boundaries, caps)
+    if parsed.boundaries.is_empty() { return Output { laid: Laid { units: move units }, kept: move kept } }
+    Output { laid: lay_out(parsed.text, units), kept: move kept }
+}
+
+priv fn push_characters(mut out: std.text.Builder, from: [u32]) {
+    for c in from { let _ = out.push_scalar(c) }
+}
+
+priv fn resolve(text: str, palette: Palette, caps: Capabilities) -> str {
+    if is_unmarked(text) { return text.clone() }
+    let parsed = parse(characters(text), palette, .Known, caps.main_glyphs)
+    let output = laid_out(parsed, caps)
+    let out = std.text.Builder.with_capacity(text.len())
+    let current = Attributes {}
+    let kept = false
+    for u in output.laid.units {
+        out.push_str(transition(current, u.attributes, caps))
+        current = u.attributes
+        match u.what {
+            .Text { from, to } | .Link { from, to } | .Control { from, to } => push_characters(mut out, parsed.text[from..to])
+            .Kept { from, to } => {
+                kept = true
+                push_characters(mut out, output.kept[from..to])
+            }
+            .Tab => out.push_str("\t")
+            .Feed { crlf } => out.push_str(if crlf { "\r\n" } else { "\n" })
+            .Spaces { count } => for _ in 0..count { out.push_byte(' ') }
+            .LinkEnd => out.push_str(LINK_END)
+            .Open { .. } | .Close => {}
+        }
+    }
+    out.push_str(transition(current, Attributes {}, caps))
+    if kept { out.push_str("\u{1b}[0m") }
+    out.finish()
+}
+
+priv const LINK_END: str = "\u{1b}]8;;\u{1b}\\"
+
+/// Plain characters as the parser would decode them, with no frame read.
+priv fn literal(text: str) -> Parsed {
+    let all = characters(text)
+    let count = all.len()
+    Parsed {
+        text: move all,
+        scopes: Vec.filled(count, 0),
+        origins: [i for i in 0..count],
+        whole: Vec.filled(count, false),
+        arena: [Scope {}],
+    }
+}
+
+/// The columns of text a stream already received: its widest line, every terminal command skipped
+/// and none emulated, with no frame read and tabs at stops of eight.
+pub fn width(text: str) -> u64 {
+    let parsed = literal(text)
+    widest(lines_of(parsed.text, laid_out(parsed, Capabilities {}).laid))
+}
+
+@derive(Copy)
+priv struct Landed { column: u64, rows: u64 }
+
+/// Where the cursor ends after visible text written from `column` on a terminal `columns` wide. A
+/// row the text fills exactly leaves the column at `columns`, because a terminal wraps only when
+/// the next character arrives.
+priv fn walk(visible: [u32], columns: u64, column: u64) -> Landed {
+    let at = Landed { column, rows: 0 }
+    for cluster in clusters(visible) {
+        let last = visible[cluster.to - 1]
+        if last == '\n' {
+            at.rows += 1
+            at.column = 0
+        } else if last == '\r' {
+            at.column = 0
+        } else if last == '\t' {
+            // A tab stops at the last column and never wraps.
+            at.column = std.num.min(at.column + 8 - at.column % 8, columns)
+        } else {
+            let cells = std.num.min(cluster.width, columns)
+            if cells > columns - std.num.min(at.column, columns) {
+                at.rows += 1
+                at.column = 0
+            }
+            at.column += cells
+        }
+    }
+    at
+}
+
+/// The column the next character lands on after visible text written from `column` on a terminal
+/// `columns` wide. A row the text fills exactly answers 0, because the next character starts the
+/// row below. With no width, no row wraps.
+pub fn next_column(visible: str, columns: Option<u64>, column: u64) -> u64 {
+    let limit = columns ?? 0
+    let wide = if limit == 0 || limit > MAX_SAFE { MAX_SAFE } else { limit }
+    let landed = walk(characters(visible), wide, std.num.min(column, MAX_SAFE)).column
+    if landed == limit { 0 } else { landed }
+}
