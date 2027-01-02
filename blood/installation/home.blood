@@ -33,7 +33,12 @@ pub fn required_home(name: str) -> str needs { std.sys.Env } fails { loom.Failur
 
 /// The folder that holds the application's installation record, normalized.
 pub fn record_directory(name: str) -> str needs { std.sys.Env } fails { loom.Failure } {
-    let mac = std.os.target() is .MacOs
+    record_directory_on(name, std.os.target() is .MacOs)?
+}
+
+/// [[record_directory]] by the convention of macOS or of every other platform, for a plugin that
+/// settles its platform at run time.
+pub fn record_directory_on(name: str, mac: bool) -> str needs { std.sys.Env } fails { loom.Failure } {
     let state: Option<str> = if mac { .None } else { absolute_variable(name, "XDG_STATE_HOME")? }
     // A home the folder does not need is not read, so one that is not text refuses nothing.
     let home: Option<str> = if state is .Some(_) { .None } else { absolute_variable(name, "HOME")? }
