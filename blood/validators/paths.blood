@@ -100,7 +100,7 @@ impl loom.Value for WritableFolder {
 }
 
 priv fn read_path(word: str, check: loom.PathCheck) -> str fails { loom.Issues } {
-    if word.is_empty() || word.contains("\0") { fail loom.Issues.one(check.message()) }
+    if word.is_empty() || word.contains("\0") { fail loom.Issues.of(check.phrase()) }
     word.clone()
 }
 

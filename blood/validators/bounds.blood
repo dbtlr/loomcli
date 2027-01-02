@@ -17,13 +17,12 @@ priv fn within<T: std.Ord>(b: Bounds<T>, x: T) -> bool {
     true
 }
 
-/// The sentence for a word outside `bounds`, each bound already printed. `plain` is the whole
-/// sentence with no bounds, and `noun` is what the bounded ones expect.
-priv fn bounded_sentence(plain: str, noun: str, min: Option<str>, max: Option<str>) -> str {
-    if min is .Some(lo) {
-        if max is .Some(hi) { return "Expected $noun from $lo through $hi." }
-        return "Expected $noun of at least $lo."
-    }
-    if max is .Some(hi) { return "Expected $noun of at most $hi." }
-    plain.clone()
+/// The sentences of a kind that takes bounds: with neither, and with one or both.
+priv struct Bounded { plain: loom.Sentence, min: loom.Sentence, max: loom.Sentence, range: loom.Sentence }
+
+/// The issue of a word outside its bounds, each bound already printed.
+priv fn outside(s: Bounded, min: Option<str>, max: Option<str>) -> loom.Issues {
+    loom.Issues.of(if min is .Some(lo) {
+        if max is .Some(hi) { s.range.say().with("min", lo).with("max", hi) } else { s.min.say().with("min", lo) }
+    } else if max is .Some(hi) { s.max.say().with("max", hi) } else { s.plain.say() })
 }
