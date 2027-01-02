@@ -1,6 +1,6 @@
 /// Loom CLI for Blood. Each folder that holds a `package.blood` is one package, split where the
 /// host access it needs differs, so an application grants only what the plugins it installs use.
 Workspace {
-    members: ["core", "style", "format", "formats", "dotenv", "display", "suggestions", "validators", "conformance/apps/*"]
+    members: ["core", "style", "format", "formats", "dotenv", "display", "manifest", "version", "suggestions", "validators", "conformance/apps/*"]
     toolchain: "0.0.30"
 }

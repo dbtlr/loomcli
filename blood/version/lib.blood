@@ -1,0 +1,167 @@
+/// Prints which version is running and, when an application asks for it, how that copy was built.
+namespace loom.version
+
+pub const IDENTITY: str = "@loomcli/plugins/version"
+
+pub struct Settings {
+    /// The option's long name, without its dashes.
+    pub name: str = "version"
+    /// The option's letter, without its dash; empty for none.
+    pub short: str = "V"
+    /// One line printed after the version, such as `(Report schema v1)`.
+    pub postfix: str = ""
+    /// Facts to print below the line, or as one JSON object when the run asks for JSON.
+    pub extended: Option<Facts> = .None
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Build { Source, Development, Distributed }
+
+/// What is known about the running copy. An absent fact prints as an empty value, and as `null` in
+/// JSON.
+pub struct Facts {
+    pub channel: Option<str> = .None
+    pub build: Build = .Source
+    pub asset: Option<str> = .None
+    pub installation_method: Option<str> = .None
+    pub runtime: Option<str> = .None
+    /// The operating system and architecture, as [[host_platform]] names them.
+    pub platform: str
+}
+
+/// The operating system and architecture this process runs on, such as `linux-x64`.
+pub fn host_platform() -> str {
+    let system = match std.os.target() { .Linux => "linux", .MacOs => "darwin", .Windows => "win32", .Wasm => "wasm" }
+    let cpu = match std.os.host_cpu() { .X86_64 => "x64", .Aarch64 => "arm64" }
+    "$system-$cpu"
+}
+
+/// Adds `--version`. It answers any command line that routes, even one with a fault.
+pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.globals.push(loom.OptionNode {
+            name: settings.name.clone(), declared: "version", plugin: IDENTITY.clone()
+            kind: .Boolean { polarity: .Positive }, short: settings.short.clone(), control: true
+            description: "Print the version."
+        })
+    }
+    fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
+        if !asked(inv) { return loom.App.answer(inv)? }
+        loom.Out.write(.Out, output(inv, settings, loom.Out.screens().out)?)?
+        .Some(.Answered { exit: 0 })
+    }
+    ..
+}
+
+priv fn asked(inv: loom.Invocation) -> bool {
+    if inv.parsed.unknown.is_some() { return false }
+    match inv.held(IDENTITY, "version") { .Some(h) => h.values.len() > 0, .None => false }
+}
+
+priv fn output(inv: loom.Invocation, s: Settings, c: loom.Context) -> str fails { loom.Failure } {
+    let .Some(facts) = s.extended else { return line(inv.graph, s.postfix)? }
+    // A group has no view, so `--format` leaves its choice in the failure's encoding.
+    let media = if inv.view.is_empty() { inv.encoding.clone() } else { inv.media_type() }
+    if media == loom.JSON || media == loom.JSON_LINES { return json(inv.graph, facts, media == loom.JSON) }
+    "${line(inv.graph, s.postfix)?}${block(facts, c)}"
+}
+
+/// An application that declares no version is 0.0.0, which means unversioned.
+priv fn declared(g: loom.Graph) -> str { if g.version.is_empty() { "0.0.0" } else { g.version.clone() } }
+
+/// The application's name and version as marked text. A declared `v` is not doubled.
+priv fn line(g: loom.Graph, postfix: str) -> str fails { loom.Failure } {
+    let s = loom.style.new()
+    let version = declared(g)
+    if !version.starts_with("v") { version = "v$version" }
+    let out = "${s.clone().highlight().bold().apply(loom.style.escape(g.name))} ${s.clone().primary().apply(loom.style.escape(version))}"
+    if postfix.is_empty() { return "$out\n" }
+    if !is_prose_line(postfix) {
+        fail loom.Failure.new("internal", "Plugin \"$IDENTITY\" postfix must be a string that holds a character other than whitespace and no line terminator. Supply one line, such as \"(Report schema v1)\", or omit the postfix.")
+    }
+    "$out ${s.dim().apply(loom.style.escape(postfix))}\n"
+}
+
+priv fn is_prose_line(text: str) -> bool {
+    let content = false
+    for c in text.chars() {
+        let u: u32 = c
+        if (u >= 10 && u <= 13) || u == 0x85 || u == 0x2028 || u == 0x2029 { return false }
+        let space = u == 9 || u == 32 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a) || u == 0x202f || u == 0x205f || u == 0x3000
+        if !space { content = true }
+    }
+    content
+}
+
+priv fn build_name(b: Build) -> str {
+    match b { .Source => "source", .Development => "development", .Distributed => "distributed" }
+}
+
+/// Six labelled rows. On a terminal a value wraps under itself and an absent one ends its line at
+/// the label; elsewhere every row keeps its column.
+priv fn block(f: Facts, c: loom.Context) -> str {
+    let s = loom.style.new()
+    let rows = [
+        ("channel", f.channel.clone() ?? "")
+        ("build", build_name(f.build))
+        ("asset", f.asset.clone() ?? "")
+        ("installation method", f.installation_method.clone() ?? "")
+        ("runtime", f.runtime.clone() ?? "")
+        ("platform", f.platform.clone())
+    ]
+    let column: u64 = 0
+    for (label, _) in rows { column = std.num.max(column, label.len()) }
+    let out = ""
+    for (label, value) in rows {
+        let shown = loom.style.escape(value)
+        if c.columns is .Some(columns) {
+            if c.renderer.plain(shown).is_empty() {
+                out.push("${s.clone().dim().apply(label)}\n")
+                continue
+            }
+            shown = c.renderer.expand_tabs(shown)
+            let used = column + 2
+            if columns > used { shown = c.renderer.wrap(shown, .Some(columns - used)) ?? shown }
+        }
+        let start = "${s.clone().dim().apply("$label${spaces(column - label.len())}")}  "
+        if c.columns.is_none() {
+            out.push("$start${s.clone().primary().apply(shown)}\n")
+            continue
+        }
+        for part in shown.split("\n") {
+            out.push("$start${s.clone().primary().apply(part)}\n")
+            start = spaces(column + 2)
+        }
+    }
+    out
+}
+
+priv fn spaces(n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push(" ") }
+    out
+}
+
+/// The same facts as data. The order of the keys is part of the contract.
+@derive(std.Json)
+priv struct Document {
+    name: str
+    version: str
+    channel: Option<str>
+    build: str
+    asset: Option<str>
+    installationMethod: Option<str>
+    runtime: Option<str>
+    platform: str
+}
+
+priv fn json(g: loom.Graph, f: Facts, indent: bool) -> str {
+    let compact = std.json.encode<Document>(Document {
+        name: g.name.clone(), version: declared(g), channel: f.channel.clone(), build: build_name(f.build)
+        asset: f.asset.clone(), installationMethod: f.installation_method.clone(), runtime: f.runtime.clone()
+        platform: f.platform.clone()
+    })
+    if !indent { return loom.json_line(compact) }
+    loom.json_line(std.json.format_pretty_with(compact, std.json.PrettyOptions { indent: 2 }) ?? compact)
+}

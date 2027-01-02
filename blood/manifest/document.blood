@@ -1,0 +1,353 @@
+/// The document `--manifest` prints.
+///
+/// Every field of an entry is always there: an absent value reads `null` and an empty list `[]`.
+/// The order of the keys is part of the contract.
+namespace loom.manifest
+
+priv const TOKENS: str = "Every input is a string token. An input's schema describes the value one token must satisfy, and each token of a multiple option or a variadic argument, and each word of an arity option, satisfies it alone. The configuration schema describes the configuration the application reads, not a token. A null schema means the accepted shape is unknown, not that every token is accepted. An example's command holds the tokens after the application name."
+
+priv const JSON_ENCODING: str = "The output is one JSON document. Unless the Command's view reshapes it, a value result is the value and a rows result is the array of its rows."
+
+priv const JSONL_ENCODING: str = "Each line is one JSON document: one line per element when the printed value is an array, nothing for an empty array, and one line otherwise. Unless the view reshapes it, a rows result prints one line per row."
+
+/// The exit codes core resolves itself, in ascending order.
+priv const CORE_EXITS: [(u64, str); 8] = [
+    (0, "Successful execution and core output")
+    (1, "Expected action failure, internal failure, or invalid declarations")
+    (2, "Invalid invocation inputs")
+    (129, "Cancelled by SIGHUP")
+    (130, "Cancelled by SIGINT, a caller-supplied abort, or the action's cancel()")
+    (131, "Cancelled by SIGQUIT")
+    (141, "Stopped because the reader of stdout closed the pipe")
+    (143, "Cancelled by SIGTERM")
+]
+
+/// The manifest of the Command at `path`, as marked text ready for [[loom.Out.write]].
+pub fn document(g: loom.Graph, path: Vec<str>) -> str fails { loom.Failure } {
+    let .Some(c) = g.at(path) else { fail defect("The manifest was asked for a Command the graph does not hold.") }
+    let encodings = std.json.object()
+    encodings.push("json", text(JSON_ENCODING))
+    encodings.push("jsonl", text(JSONL_ENCODING))
+    let configuration: std.json.Value = .Null
+    if g.configuration is .Some(found) {
+        let o = std.json.object()
+        o.push("schema", data(found.schema))
+        configuration = std.json.ObjectBuilder.finish(move o)
+    }
+    let out = std.json.object()
+    out.push("name", text(g.name))
+    // An application that declares no version is 0.0.0, which means unversioned.
+    out.push("version", text(if g.version.is_empty() { "0.0.0" } else { g.version }))
+    out.push("description", line(g.root.description))
+    out.push("tokens", text(TOKENS))
+    out.push("exitCodes", exit_codes(g.root)?)
+    out.push("encodings", std.json.ObjectBuilder.finish(move encodings))
+    out.push("globals", list([option_entry(o) for o in g.globals if is_listed(o)]))
+    out.push("configuration", configuration)
+    out.push("command", command_entry(c, path)?)
+    let compact = std.json.encode<std.json.Value>(std.json.ObjectBuilder.finish(move out))
+    loom.json_line(std.json.format_pretty_with(compact, std.json.PrettyOptions { indent: 2 }) ?? compact)
+}
+
+// ── Values ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn text(value: str) -> std.json.Value { .Str(value.clone()) }
+priv fn flag(value: bool) -> std.json.Value { .Bool { value } }
+priv fn text_or_null(value: str) -> std.json.Value { if value.is_empty() { .Null } else { text(value) } }
+priv fn line(value: str) -> std.json.Value { text_or_null(single_line(value)) }
+priv fn count(value: Option<u64>) -> std.json.Value {
+    match value { .Some(n) => std.json.Value.from_u64(n), .None => .Null }
+}
+/// A lower bound of 0 is how the graph states none.
+priv fn least(value: u64) -> std.json.Value { if value == 0 { .Null } else { std.json.Value.from_u64(value) } }
+priv fn texts(values: Vec<str>) -> std.json.Value { list([text(v) for v in values]) }
+
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for v in items { std.buf.push(mut out, v.clone()) }
+    .List(out)
+}
+
+/// An author's JSON value as it is, except that its numbers take the reference's form.
+priv fn data(value: Option<std.json.Value>) -> std.json.Value {
+    match value { .Some(v) => with_numbers(v), .None => .Null }
+}
+
+priv fn with_numbers(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Number { .. } => {
+            if v.as_u64().is_some() || (v.as_i64() ?? 0) != 0 { return v.clone() }
+            let .Some(n) = v.as_f64() else { return v.clone() }
+            .Number { value: std.json.Number { text: loom.formats.js_number_text(n) } }
+        }
+        .List { items } => list([with_numbers(std.buf.get(items, i)) for i in 0..std.buf.len(items)])
+        .Object { keys, values } => {
+            let out = std.json.object()
+            for i in 0..std.buf.len(keys) { out.push(std.buf.get(keys, i), with_numbers(std.buf.get(values, i))) }
+            std.json.ObjectBuilder.finish(move out)
+        }
+        _ => v.clone()
+    }
+}
+
+priv fn default_entry(value: Option<std.json.Value>) -> std.json.Value {
+    if value.is_none() { return .Null }
+    let out = std.json.object()
+    out.push("value", data(value))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+// ── Inputs ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn is_listed(o: loom.OptionNode) -> bool { o.cli && !o.hidden }
+
+priv fn required_when(need: loom.Need) -> std.json.Value {
+    if need is .RequiredWhenNonInteractive { text("non-interactive") } else { .Null }
+}
+
+/// What every kind of option opens with.
+priv fn push_identity(mut out: std.json.ObjectBuilder, o: loom.OptionNode, positive: bool) {
+    out.push("name", text(o.name))
+    out.push("description", line(o.description))
+    out.push("deprecated", line(o.deprecated))
+    out.push("control", flag(o.control))
+    out.push("long", if o.short_only || !positive { .Null } else { text("--${o.name}") })
+    out.push("short", if o.short.is_empty() { .Null } else { text("-${o.short}") })
+}
+
+priv fn option_entry(o: loom.OptionNode) -> std.json.Value {
+    let out = std.json.object()
+    match o.kind {
+        .Boolean { polarity } => {
+            out.push("type", text("boolean"))
+            push_identity(mut out, o, !(polarity is .Negative))
+            out.push("negative", if o.short_only || polarity is .Positive { .Null } else { text("--no-${o.name}") })
+            out.push("aliases", texts(o.visible_aliases))
+            out.push("polarity", text(match polarity { .Positive => "positive", .Negative => "negative", .Both => "both" }))
+            out.push("interaction", flag(o.mark is .Interaction))
+            out.push("color", flag(o.mark is .Color))
+            out.push("plain", flag(o.mark is .Plain))
+            out.push("schema", .Null)
+            out.push("env", texts(o.env))
+        }
+        .Count => {
+            out.push("type", text("count"))
+            push_identity(mut out, o, true)
+            out.push("aliases", texts(o.visible_aliases))
+            out.push("verbose", flag(o.mark is .Verbose))
+            out.push("quiet", flag(o.mark is .Quiet))
+            out.push("schema", .Null)
+            out.push("env", texts(o.env))
+        }
+        .Content { stdin } => {
+            out.push("type", text("content"))
+            out.push("stdin", flag(stdin))
+            out.push("min", least(o.min))
+            out.push("max", count(o.max))
+            push_identity(mut out, o, true)
+            out.push("aliases", texts(o.visible_aliases))
+            out.push("required", flag(o.need is .Required || o.min > 0))
+            out.push("requiredWhen", required_when(o.need))
+            out.push("multiple", flag(o.multiple))
+            out.push("schema", data(o.schema))
+            out.push("env", texts(o.env))
+            out.push("envDelimiter", text_or_null(o.env_delimiter))
+            out.push("default", default_entry(o.default))
+            out.push("implied", implied(o))
+        }
+        .Text { words } => {
+            out.push("type", text("string"))
+            push_identity(mut out, o, true)
+            out.push("aliases", texts(o.visible_aliases))
+            out.push("required", flag(o.need is .Required))
+            out.push("requiredWhen", required_when(o.need))
+            out.push("multiple", flag(o.multiple))
+            out.push("arity", if words > 1 { std.json.Value.from_u64(words) } else { .Null })
+            out.push("lastWins", flag(o.last_wins))
+            out.push("schema", data(o.schema))
+            out.push("env", texts(o.env))
+            out.push("envDelimiter", text_or_null(o.env_delimiter))
+            out.push("envAllowEmpty", flag(o.env_allow_empty))
+            out.push("default", default_entry(o.default))
+            out.push("implied", implied(o))
+            out.push("background", flag(o.mark is .Background))
+        }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// An option may stand for an empty value, so only an absent one is `null`.
+priv fn implied(o: loom.OptionNode) -> std.json.Value {
+    match o.implied { .Some(word) => text(word), .None => .Null }
+}
+
+priv fn argument_entry(a: loom.ArgumentNode) -> std.json.Value {
+    let out = std.json.object()
+    if a.content {
+        out.push("type", text("content"))
+        out.push("stdin", flag(a.stdin))
+        out.push("min", least(a.min))
+        out.push("max", count(a.max))
+    }
+    out.push("name", text(a.name))
+    out.push("description", line(a.description))
+    out.push("required", flag(a.need is .Required || (a.content && a.min > 0)))
+    out.push("requiredWhen", required_when(a.need))
+    out.push("variadic", flag(a.variadic))
+    out.push("schema", data(a.schema))
+    out.push("default", default_entry(a.default))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// A rule is listed only when every option it names is, so it never reveals a hidden one.
+priv fn groups_entry(c: loom.CommandNode) -> std.json.Value {
+    let listed = [o.name.clone() for o in c.options if is_listed(o)]
+    let out: Vec<std.json.Value> = []
+    for g in c.groups {
+        let whole = g.members.len() > 0
+        for m in g.members { if !listed.contains(m) { whole = false } }
+        if !whole { continue }
+        let entry = std.json.object()
+        match g.kind {
+            .Requires => {
+                entry.push("kind", text("requires"))
+                entry.push("option", text(g.members[0]))
+                entry.push("requires", texts(g.members.slice(1, g.members.len())))
+            }
+            .Exclusive | .OneRequired | .RequiredTogether => {
+                let kind = match g.kind { .Exclusive => "exclusive", .OneRequired => "oneRequired", _ => "requiredTogether" }
+                entry.push("kind", text(kind))
+                entry.push("options", texts(g.members))
+            }
+        }
+        out.push(std.json.ObjectBuilder.finish(move entry))
+    }
+    list(out)
+}
+
+// ── Commands ────────────────────────────────────────────────────────────────────────────────
+
+priv fn result_entry(result: Option<loom.ResultNode>) -> std.json.Value {
+    let .Some(r) = result else { return .Null }
+    let media = std.json.object()
+    for v in r.views { media.push(v.name, text_or_null(v.media_type)) }
+    let out = std.json.object()
+    out.push("kind", text(match r.kind { .Value => "value", .Rows => "rows" }))
+    out.push("views", list([text(v.name) for v in r.views]))
+    out.push("default", text(r.default))
+    out.push("piped", text(r.piped))
+    out.push("mediaTypes", std.json.ObjectBuilder.finish(move media))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn described(description: str) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("description", line(description))
+    out
+}
+
+priv fn command_entry(c: loom.CommandNode, path: Vec<str>) -> std.json.Value fails { loom.Failure } {
+    let details: Vec<std.json.Value> = []
+    let examples: Vec<std.json.Value> = []
+    for f in facts_of(c)? {
+        if f.details is .Some(markdown) { details.push(text(markdown)) }
+        for e in f.examples {
+            let o = std.json.object()
+            o.push("command", text(e.command))
+            o.push("note", match e.note { .Some(note) => text(note), .None => .Null })
+            examples.push(std.json.ObjectBuilder.finish(move o))
+        }
+    }
+    let failures: Vec<std.json.Value> = []
+    for d in failures_of(c)? {
+        let o = std.json.object()
+        o.push("code", text(d.code))
+        o.push("exitCode", std.json.Value.from_u64(d.exitCode))
+        o.push("meaning", text(d.meaning))
+        failures.push(std.json.ObjectBuilder.finish(move o))
+    }
+    let children: Vec<std.json.Value> = []
+    for child in c.children {
+        if child.hidden { continue }
+        let below = path.clone()
+        below.push(child.name.clone())
+        children.push(command_entry(child, below)?)
+    }
+    let stdin: std.json.Value = .Null
+    if c.stdin is .Some(s) {
+        let o = described(s.description)
+        o.push("required", flag(s.required))
+        stdin = std.json.ObjectBuilder.finish(move o)
+    }
+    let out = std.json.object()
+    out.push("stdin", stdin)
+    out.push("passthrough", if c.passthrough { std.json.ObjectBuilder.finish(described(c.passthrough_description)) } else { .Null })
+    out.push("name", text_or_null(c.name))
+    out.push("aliases", texts(c.visible_aliases))
+    out.push("path", texts(path))
+    out.push("description", line(c.description))
+    out.push("details", list(details))
+    out.push("examples", list(examples))
+    out.push("deprecated", line(c.deprecated))
+    out.push("hasAction", flag(c.action))
+    out.push("needsTerminal", flag(c.needs_terminal))
+    out.push("result", result_entry(c.result))
+    out.push("failures", list(failures))
+    out.push("arguments", list([argument_entry(a) for a in c.arguments]))
+    out.push("optionGroups", groups_entry(c))
+    out.push("options", list([option_entry(o) for o in c.options if is_listed(o)]))
+    out.push("children", list(children))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+// ── Failures ────────────────────────────────────────────────────────────────────────────────
+
+/// What one Command declares, each once, in the order it was attached.
+priv fn failures_of(c: loom.CommandNode) -> Vec<DeclaredFailure> fails { loom.Failure } {
+    let out: Vec<DeclaredFailure> = []
+    for f in facts_of(c)? { for d in f.failures { if !out.contains(d) { out.push(d.clone()) } } }
+    out
+}
+
+priv struct Declaration { command: str, failure: DeclaredFailure }
+
+/// Adds the failures of a Command and of every one below it, hidden ones included. A code with two
+/// exit codes or two meanings has no single entry to list, so it fails.
+priv fn collect(c: loom.CommandNode, mut all: Vec<Declaration>) -> () fails { loom.Failure } {
+    for d in failures_of(c)? {
+        let known = false
+        for first in all {
+            if first.failure.code != d.code { continue }
+            if first.failure != d { fail conflict(first, Declaration { command: subject(c), failure: d.clone() }) }
+            known = true
+        }
+        if !known { all.push(Declaration { command: subject(c), failure: d.clone() }) }
+    }
+    for child in c.children { collect(child, mut all)? }
+}
+
+priv fn conflict(a: Declaration, b: Declaration) -> loom.Failure {
+    let same = a.failure.exitCode == b.failure.exitCode
+    defect("Failure \"${a.failure.code}\" is declared with ${clause(a, same)} on ${a.command} and ${clause(b, same)} on ${b.command}. Declare one exit code and one meaning for each failure code.")
+}
+
+priv fn clause(d: Declaration, same: bool) -> str {
+    if same { "meaning \"${loom.escape_controls(d.failure.meaning)}\"" } else { "exit code ${d.failure.exitCode}" }
+}
+
+/// Core's rows, and one for each other exit code a declared failure carries, in ascending order.
+priv fn exit_codes(root: loom.CommandNode) -> std.json.Value fails { loom.Failure } {
+    let all: Vec<Declaration> = []
+    collect(root, mut all)?
+    let out = std.json.object()
+    let next: u64 = 0
+    for (exit, meaning) in CORE_EXITS {
+        for between in next..exit {
+            let codes = [d.failure.code.clone() for d in all if d.failure.exitCode == between]
+            if codes.len() > 0 { out.push("$between", text("Declared failures: ${std.text.join(codes, ", ")}")) }
+        }
+        out.push("$exit", text(meaning))
+        next = exit + 1
+    }
+    std.json.ObjectBuilder.finish(move out)
+}

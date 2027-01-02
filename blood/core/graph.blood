@@ -49,6 +49,9 @@ pub struct OptionNode {
     pub last_wins: bool = false
     pub default: Option<std.json.Value> = .None
     pub implied: Option<str> = .None
+    /// How many content inputs a repeatable content option takes; 0 states no minimum.
+    pub min: u64 = 0
+    pub max: Option<u64> = .None
     /// Whether its words have to satisfy a type, and what that type accepts when it can say so.
     pub validated: bool = false
     pub schema: Option<std.json.Value> = .None
@@ -106,6 +109,9 @@ pub struct ResultNode {
     pub piped: str
 }
 
+/// What a Command reads from stdin, apart from any input that can name it.
+pub struct StdinNode { pub description: str = "", pub required: bool = false }
+
 pub struct CommandNode {
     /// Its canonical name; empty for the root.
     pub name: str
@@ -121,11 +127,16 @@ pub struct CommandNode {
     /// Whether it runs. A Command without an action only holds its children.
     pub action: bool = false
     pub passthrough: bool = false
+    pub passthrough_description: str = ""
+    pub stdin: Option<StdinNode> = .None
     pub needs_terminal: bool = false
     pub extensions: Vec<Extension> = []
     pub plugin: str = ""
     pub children: Vec<CommandNode> = []
 }
+
+/// The configuration file an application reads, and its JSON Schema when that is known.
+pub struct ConfigurationNode { pub schema: Option<std.json.Value> = .None }
 
 pub struct Graph {
     pub name: str
@@ -133,6 +144,8 @@ pub struct Graph {
     pub root: CommandNode
     /// The options every Command accepts, the application's own first.
     pub globals: Vec<OptionNode> = []
+    /// Set by the plugin that reads a configuration file.
+    pub configuration: Option<ConfigurationNode> = .None
     /// What the semantic tokens of marked text show as. One theme applies; a later one adds to it.
     pub theme: loom.style.Theme = loom.style.Theme.new()
     pub rendering: loom.style.Policy = .{}
