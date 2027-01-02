@@ -1,0 +1,341 @@
+/// `install` and `uninstall` of a user service on both platforms: the files, the record, the managers'
+/// calls in order, what is refused, and an install that stopped partway.
+namespace loom.service
+
+priv const INSTALL: str = "service install"
+
+priv fn mac(line: str) -> Scene { Scene { line: line.clone(), platform: "darwin" } }
+
+/// The calls of an install on launchd after the domain's read, when the service was not loaded.
+priv fn loading() -> Vec<str> {
+    [DOMAIN.clone(), agent_call("enable"), agent_call("bootout"), PRINT.clone(), "launchctl bootstrap gui/1000 $PLIST", PRINT.clone(), PRINT.clone()]
+}
+
+test "a first install on Linux writes, records and starts the unit, and a second finds it unchanged" {
+    provide { Theatre } {
+        let first = provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }
+        assert first.exit == 0 && first.out == started_text(UNIT, "written")
+        assert first.lines == ["Wrote $UNIT."]
+        assert text_at(UNIT) == unit_in("/home/me")
+        assert text_at(RECORD) == committed(["/home/me/.config", "/home/me/.config/systemd", "/home/me/.config/systemd/user"], UNIT, unit_in("/home/me"))
+        assert first.calls == ["systemctl --user daemon-reload", unit_verb("enable"), unit_verb("restart"), SHOW, SHOW, LINGER]
+        assert first.took == 3000 && first.helpers == []
+        let second = provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }
+        assert second.exit == 0 && second.out == started_text(UNIT, "unchanged")
+        assert second.lines == ["$UNIT is unchanged."]
+        assert second.calls == [unit_verb("enable"), unit_verb("restart"), SHOW, SHOW, LINGER]
+    }
+}
+
+test "an install on macOS enables and loads the agent, and a second unloads it, waits and loads it again" {
+    provide { Theatre } {
+        let first = provide { Plugin(stage(mac(INSTALL))) } { play()? }
+        assert first.exit == 0 && first.out == started_text(PLIST, "written")
+        assert text_at(PLIST) == plist_in("/home/me")
+        assert text_at(MAC_RECORD).contains(loom.installation.digest_of(plist_in("/home/me")))
+        assert first.calls == loading()
+        let again = provide { Plugin(stage(Scene { rules: [on(PRINT, [Reply { takes: 6000 }, code(0), code(113), says("\tstate = running\n")])], ..mac(INSTALL) })) } { play()? }
+        assert again.exit == 0 && again.out == started_text(PLIST, "unchanged").replace(" (pid 4120)", "")
+        assert again.calls == [DOMAIN, agent_call("enable"), agent_call("bootout"), PRINT, PRINT, PRINT, "launchctl bootstrap gui/1000 $PLIST", PRINT, PRINT]
+        // The wait has no limit: one slow read, two polls and the start window.
+        assert again.took == 6000 + 2 * 250 + 3000
+    }
+}
+
+test "systemd's unit escapes every value, and uninstall leaves the output" {
+    let zed = "space \"quote\" & < > % $$HOME \\tail\nnext\rreturn\ttab"
+    let s = Scene {
+        line: INSTALL.clone(), variables: [("ZED", zed), ("EMPTY", "")]
+        settings: Settings { copy_env: ["PATH", "UNSET"], output: "logs/nested/notes \"%$$.log", stop_timeout: .Some(180001), ..settings() }
+    }
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(s)) } { play()? }
+        assert seen.exit == 0 && seen.heard == ["environment for the user", "installed com.acme.notes true"]
+        let more = """
+            Environment="EMPTY="
+            Environment="PATH=/opt/tools"
+            Environment="ZED=space \"quote\" & < > %% $$HOME \\\\tail\\nnext\\rreturn\\ttab"
+            StandardOutput=append:/home/me/logs/nested/notes "%%$$.log
+            StandardError=append:/home/me/logs/nested/notes "%%$$.log
+            TimeoutStopSec=180001ms
+            """
+        let wanted = more.replace("ZED=space \"quote\"", "ZED=space \\\"quote\\\"")
+        assert text_at(UNIT) == unit_in("/home/me").replace("\n\n[Install]", "\n$wanted\n\n[Install]")
+        let output = "/home/me/logs/nested/notes \"%$$.log"
+        assert is_there("/home/me/logs/nested") && !is_there(output)
+        put(output, "kept")?
+        let moved = Scene { settings: Settings { output: "logs/unused/../nested/./notes \"%$$.log", ..s.settings.clone() }, ..s.clone() }
+        let again = provide { Plugin(stage(moved)) } { play()? }
+        assert again.lines == ["$UNIT is unchanged."]
+        let gone = provide { Plugin(stage(Scene { line: "service uninstall", ..s.clone() })) } { play()? }
+        assert gone.exit == 0 && text_at(output) == "kept"
+    }
+}
+
+test "launchd's property list escapes every value, names included, and rounds the timeout up" {
+    let s = Scene {
+        variables: [("ZED", "\"q\" & < > % $$HOME \\t\nnext\rreturn\ttab"), ("A&B<C", "value")]
+        settings: Settings { output: "/home/me/logs/notes & < > \" ' %.log", stop_timeout: .Some(180001), ..settings() }
+        ..mac(INSTALL)
+    }
+    provide { Theatre } {
+        let seen = provide { Plugin(stage(s)) } { play()? }
+        assert seen.exit == 0
+        let path = "  <string>/home/me/logs/notes &amp; &lt; &gt; &quot; &apos; %.log</string>"
+        let more = std.text.join([
+            "  <key>EnvironmentVariables</key>"
+            "  <dict>"
+            "    <key>A&amp;B&lt;C</key>"
+            "    <string>value</string>"
+            "    <key>ZED</key>"
+            "    <string>&quot;q&quot; &amp; &lt; &gt; % $$HOME \\t\nnext&#13;return\ttab</string>"
+            "  </dict>"
+            "  <key>StandardOutPath</key>"
+            path.clone()
+            "  <key>StandardErrorPath</key>"
+            path
+            "  <key>ExitTimeOut</key>"
+            "  <integer>181</integer>"
+        ], "\n")
+        assert text_at(PLIST) == plist_in("/home/me").replace("\n</dict>\n</plist>", "\n$more\n</dict>\n</plist>")
+    }
+}
+
+test "the program's words, the run words and the description render with the pinned quoting" {
+    let s = Scene {
+        line: INSTALL.clone(), description: "Notes & <more> at 100%\r\nin sync.", program: ["/usr/bin/node", "/srv/my notes/main.js"]
+        settings: Settings { run: ["serve", "--port", "a b\"c$$d%e"], ..settings() }
+    }
+    provide { Theatre } {
+        assert provide { Plugin(stage(s)) } { play()? }.exit == 0
+        assert text_at(UNIT).contains("\nDescription=Notes & <more> at 100%% in sync.\n")
+        assert text_at(UNIT).contains("\nExecStart=\"/usr/bin/node\" \"/srv/my notes/main.js\" \"serve\" \"--port\" \"a b\\\"c$$$$d%%e\"\n")
+        assert provide { Plugin(stage(Scene { platform: "darwin", ..s.clone() })) } { play()? }.exit == 0
+        assert text_at(PLIST).contains("    <string>/srv/my notes/main.js</string>\n    <string>serve</string>\n    <string>--port</string>\n    <string>a b&quot;c$$d%e</string>\n")
+        assert provide { Plugin(stage(Scene { description: "", ..s.clone() })) } { play()? }.exit == 0
+        assert text_at(UNIT).contains("\nDescription=notes\n")
+    }
+}
+
+test "a value that would start a line of its own is refused before anything is written" {
+    let said = "notes cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run notes service install again."
+    let bad = "a\nExecStartPre=/bin/evil"
+    for platform in ["linux", "darwin"] {
+        let s = Scene { line: INSTALL.clone(), platform: platform.clone() }
+        for odd in [
+            Scene { description: "a\u{1b}b", ..s.clone() }
+            Scene { program: [bad.clone()], ..s.clone() }
+            Scene { settings: Settings { output: bad.clone(), ..settings() }, ..s.clone() }
+            Scene { settings: Settings { run: ["serve", "--port", bad.clone()], ..settings() }, ..s.clone() }
+            Scene { variables: [("A", "a\u{7}b")], ..s.clone() }
+            Scene { variables: [("A\u{85}", "b")], ..s.clone() }
+            Scene { env: [("HOME", "/home/me/$bad")], ..s.clone() }
+        ] {
+            provide { Theatre } {
+                let seen = provide { Plugin(stage(odd)) } { play()? }
+                assert seen.exit == 1 && seen.out == "" && seen.lines == [said.clone()] && seen.calls == []
+                assert !is_there(UNIT) && !is_there(PLIST) && !is_there(RECORD) && !is_there(MAC_RECORD)
+            }
+        }
+    }
+}
+
+test "a copied variable that is not text is refused by name, and the author's own value wins over it" {
+    let copying = Settings { copy_env: ["DATA"], ..settings() }
+    provide { Theatre } {
+        std.sys.Env.TestControl.set_bytes("DATA", b"/srv/\xff")?
+        let seen = provide { Plugin(stage(Scene { line: INSTALL.clone(), settings: copying.clone() })) } { play()? }
+        assert seen.lines == ["notes cannot write the value of DATA into its service unit, because the value is not UTF-8. Set DATA to a UTF-8 value, then run notes service install again."]
+        assert seen.exit == 1 && seen.calls == [] && !is_there(UNIT)
+        let own = provide { Plugin(stage(Scene { line: INSTALL.clone(), settings: copying.clone(), variables: [("DATA", "/srv/data")] })) } { play()? }
+        assert own.exit == 0 && text_at(UNIT).contains("\nEnvironment=\"DATA=/srv/data\"\n")
+    }
+}
+
+// ── What is refused ─────────────────────────────────────────────────────────────────────────
+
+test "a build that is not distributed, another platform and a relative home are refused with nothing called" {
+    provide { Theatre } {
+        for (build, kind) in [(loom.version.Build.Source, "a source build"), (loom.version.Build.Development, "a development build")] {
+            let seen = provide { Plugin(stage(Scene { line: INSTALL.clone(), settings: Settings { build, ..settings() } })) } { play()? }
+            assert seen == refused("notes is $kind, so it cannot install a service that would outlive it. Build it with loom build, then run the built notes service install.")
+        }
+        for child in CHILDREN {
+            let line = "service ${child.word()}"
+            assert provide { Plugin(stage(Scene { line: line.clone(), platform: "win32" })) } { play()? } == refused("notes cannot run a service on win32. Run it on Linux with systemd or macOS with launchd.")
+            assert provide { Plugin(stage(Scene { line, env: [("HOME", "me")] })) } { play()? } == refused("notes cannot find its service unit because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.")
+        }
+        assert !is_there(UNIT) && !is_there(RECORD)
+    }
+}
+
+test "a unit the record does not list, one that changed and one that is no file are left alone" {
+    for (platform, unit, record) in [("linux", UNIT.clone(), RECORD.clone()), ("darwin", PLIST.clone(), MAC_RECORD.clone())] {
+        provide { Theatre } {
+            let s = Scene { line: INSTALL.clone(), platform: platform.clone() }
+            put(unit, "mine")?
+            let unknown = provide { Plugin(stage(s)) } { play()? }
+            assert unknown == Seen { heard: ["environment for the user"], ..refused("$unit was not written by notes service install, so install leaves it alone. Remove it, or uninstall it with whatever installed it, then run notes service install again.") }
+            let kept = provide { Plugin(stage(Scene { line: "service uninstall", ..s.clone() })) } { play()? }
+            assert kept == refused("$unit was not written by notes service install, so uninstall leaves it alone. Remove it with whatever installed it.")
+            assert text_at(unit) == "mine"
+            std.sys.Fs.remove(unit)?
+            assert provide { Plugin(stage(s)) } { play()? }.exit == 0
+            put(unit, "edited")?
+            let changed = provide { Plugin(stage(s)) } { play()? }
+            assert changed.calls == [] && changed.lines == ["$unit changed since notes service install wrote it, so install leaves it alone. Remove it, then run notes service install again."]
+            std.sys.Fs.remove(unit)?
+            std.sys.Fs.make_dir_all(unit)?
+            let folder = provide { Plugin(stage(s)) } { play()? }
+            assert folder.calls == [] && folder.lines == ["$unit is not a regular file, so install leaves it alone. Remove it, then run notes service install again."]
+            put(record, "no")?
+            for child in ["install", "uninstall"] {
+                let damaged = provide { Plugin(stage(Scene { line: "service $child", ..s.clone() })) } { play()? }
+                assert damaged.exit == 1 && damaged.calls == []
+                assert damaged.lines == ["$record cannot be read, so notes will not change the files it lists. Remove it and the files it lists, then run notes service $child again."]
+            }
+        }
+    }
+}
+
+test "a record that names a file the plugin cannot have written passes no word of it to a manager" {
+    for name in ["--force.service", "evil;reboot.service", "a.b.conf", ".service", "a b.c.service"] {
+        provide { Theatre } {
+            put(RECORD, committed([], "/home/me/.config/systemd/user/$name", "x"))?
+            for child in ["install", "uninstall"] {
+                let seen = provide { Plugin(stage(Scene { line: "service $child" })) } { play()? }
+                assert seen.exit == 1 && seen.calls == [] && seen.lines[0].contains("$RECORD cannot be read")
+            }
+        }
+    }
+}
+
+test "root installs no user service in another user's home unless the author allows it" {
+    for platform in ["linux", "darwin"] {
+        provide { Theatre } {
+            let s = Scene { line: INSTALL.clone(), platform: platform.clone(), user: 0 }
+            let no = provide { Plugin(stage(s)) } { play()? }
+            assert no.exit == 1 && no.calls == [] && !is_there(UNIT) && !is_there(PLIST) && !is_there(RECORD) && !is_there(MAC_RECORD)
+            assert no.lines == ["notes cannot install a user service as root in /home/me. Run the command again without sudo."]
+            let offer = provide { Plugin(stage(Scene { settings: allowed(), ..s.clone() })) } { play()? }
+            assert offer.lines == ["notes cannot install a user service as root in /home/me. Run the command again without sudo, or run sudo notes service install --system --account <account> for a system service."]
+            assert provide { Plugin(stage(Scene { settings: Settings { allow_root_install: true, ..settings() }, ..s.clone() })) } { play()? }.exit == 0
+        }
+    }
+    // Root's own home is its own.
+    provide { Theatre } { assert provide { Plugin(stage(Scene { line: INSTALL.clone(), user: 0, owners: [("/home/me", 0)] })) } { play()? }.exit == 0 }
+}
+
+test "as root on macOS every Command acts on the domain of the home's owner" {
+    provide { Theatre } {
+        assert provide { Plugin(stage(mac(INSTALL))) } { play()? }.exit == 0
+        for child in ["start", "restart", "status", "stop", "uninstall"] {
+            let rules: Vec<Rule> = if child == "stop" || child == "uninstall" { [on(PRINT, [code(113)])] } else { [] }
+            let seen = provide { Plugin(stage(Scene { user: 0, rules, ..mac("service $child") })) } { play()? }
+            assert seen.exit == 0 && seen.helpers.contains("stat -L -f %u -- /home/me")
+            for call in seen.calls { assert call.contains("gui/1000") }
+        }
+    }
+}
+
+test "an output folder below a file names the step" {
+    provide { Theatre } {
+        put("/home/me/logs", "")?
+        let seen = provide { Plugin(stage(Scene { line: INSTALL.clone(), settings: Settings { output: "logs/console.log", ..settings() } })) } { play()? }
+        assert seen.exit == 1 && seen.calls == [] && !is_there(UNIT)
+        assert seen.lines == ["Cannot create the service output folder /home/me/logs because a file sits where a folder is needed. Remove or rename the file, then run notes service install again."]
+    }
+}
+
+// ── An install that stopped partway, and one over an earlier unit ───────────────────────────
+
+test "an install that stopped before its commit is finished by the next one, which reloads the manager" {
+    provide { Theatre } {
+        assert provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }.exit == 0
+        let whole = text_at(RECORD)
+        put(RECORD, stopped_record(whole))?
+        let next = provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }
+        assert next.exit == 0 && next.out == started_text(UNIT, "written") && next.lines == ["Wrote $UNIT."]
+        assert next.calls[0] == "systemctl --user daemon-reload" && text_at(RECORD) == whole
+        // The unit itself was never written.
+        put(RECORD, stopped_record(whole))?
+        std.sys.Fs.remove(UNIT)?
+        let first = provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }
+        assert first.exit == 0 && text_at(UNIT) == unit_in("/home/me") && text_at(RECORD) == whole
+        put(RECORD, stopped_record(whole))?
+        let gone = provide { Plugin(stage(Scene { line: "service uninstall" })) } { play()? }
+        assert gone.exit == 0 && gone.lines == ["Removed $UNIT."] && !is_there(UNIT) && !is_there(RECORD)
+    }
+}
+
+test "an install whose manager refused leaves the unit recorded, and the next one loads what is on disk" {
+    provide { Theatre } {
+        assert provide { Plugin(stage(mac(INSTALL))) } { play()? }.exit == 0
+        let other = Settings { run: ["serve"], ..settings() }
+        let failed = provide { Plugin(stage(Scene { settings: other.clone(), rules: [on(agent_call("enable"), [code(1)])], ..mac(INSTALL) })) } { play()? }
+        assert failed.exit == 1 && failed.out == ""
+        assert failed.lines == ["Wrote $PLIST.", "${agent_call("enable")} exited with 1. Run $PRINT to see why."]
+        assert failed.calls == [DOMAIN, agent_call("enable")]
+        let next = provide { Plugin(stage(Scene { settings: other.clone(), ..mac(INSTALL) })) } { play()? }
+        assert next.exit == 0 && next.lines == ["$PLIST is unchanged."] && next.calls == loading()
+    }
+}
+
+test "an install after the label changed retires the earlier unit and removes its file" {
+    for (platform, old, unit, retired) in [
+        ("linux", UNIT.replace(LABEL, "com.acme.old"), UNIT.clone(), ["systemctl --user stop com.acme.old.service", "systemctl --user disable com.acme.old.service", "systemctl --user daemon-reload"].to_vec())
+        ("darwin", PLIST.replace(LABEL, "com.acme.old"), PLIST.clone(), ["launchctl bootout gui/1000/com.acme.old", "launchctl print gui/1000/com.acme.old", DOMAIN.clone()].to_vec())
+    ] {
+        provide { Theatre } {
+            let earlier = Scene {
+                line: INSTALL.clone(), platform: platform.clone(), settings: Settings { label: "com.acme.old", ..settings() }
+                rules: [on(SHOW.replace(LABEL, "com.acme.old"), [says("ActiveState=active\nMainPID=1\n")]), on("launchctl print gui/1000/com.acme.old", [code(113), says("\tstate = running\n")])]
+            }
+            assert provide { Plugin(stage(earlier)) } { play()? }.exit == 0
+            let seen = provide { Plugin(stage(Scene { line: INSTALL.clone(), platform: platform.clone(), rules: [on("launchctl print gui/1000/com.acme.old", [code(113)])] })) } { play()? }
+            assert seen.exit == 0 && seen.lines == ["Wrote $unit.", "Removed $old."]
+            assert seen.calls[..3].to_vec() == retired && !is_there(old) && is_there(unit)
+        }
+    }
+}
+
+test "uninstall stops the unit, removes what nobody edited and says what it kept" {
+    provide { Theatre } {
+        let empty = provide { Plugin(stage(Scene { line: "service uninstall" })) } { play()? }
+        assert empty.exit == 0 && empty.calls == [] && empty.lines == ["com.acme.notes is not installed, so there is nothing to remove."]
+        assert provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }.exit == 0
+        // A unit that is not loaded is no failure.
+        let gone = provide { Plugin(stage(Scene { line: "service uninstall", rules: [on(unit_verb("stop"), [code(5)])] })) } { play()? }
+        assert gone.exit == 0 && gone.out == "" && gone.lines == ["Removed $UNIT."]
+        assert gone.calls == [unit_verb("stop"), unit_verb("disable"), "systemctl --user daemon-reload"]
+        assert !is_there(UNIT) && !is_there(RECORD) && !is_there("/home/me/.config")
+        assert provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }.exit == 0
+        put(UNIT, "edited")?
+        let kept = provide { Plugin(stage(Scene { line: "service uninstall" })) } { play()? }
+        assert kept.exit == 0 && text_at(UNIT) == "edited"
+        assert kept.lines == ["Kept $UNIT because it changed since notes service install wrote it. Remove it yourself when it is no longer needed."]
+        std.sys.Fs.remove(UNIT)?
+        assert provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }.exit == 0
+        std.sys.Fs.remove(UNIT)?
+        let missing = provide { Plugin(stage(Scene { line: "service uninstall" })) } { play()? }
+        assert missing.lines == ["$UNIT was already gone."] && missing.calls == [unit_verb("stop"), "systemctl --user daemon-reload"]
+        // A stop that fails leaves everything for the next try.
+        assert provide { Plugin(stage(Scene { line: INSTALL.clone() })) } { play()? }.exit == 0
+        let failed = provide { Plugin(stage(Scene { line: "service uninstall", rules: [on(unit_verb("stop"), [code(1)])] })) } { play()? }
+        assert failed.exit == 1 && is_there(UNIT) && is_there(RECORD)
+        assert failed.lines == ["${unit_verb("stop")} exited with 1. Run systemctl --user status com.acme.notes.service to see why."]
+    }
+}
+
+test "the unit and the managers' environment follow the run's own variables" {
+    provide { Theatre } {
+        let s = Scene { line: INSTALL.clone(), env: [("XDG_CONFIG_HOME", "/home/me/cfg"), ("XDG_STATE_HOME", "/home/me/state"), ("TOKEN", "t")] }
+        assert provide { Plugin(stage(s)) } { play()? }.exit == 0
+        assert is_there("/home/me/cfg/systemd/user/com.acme.notes.service") && is_there("/home/me/state/notes/installation/service.json")
+        for c in Stage.played().calls {
+            assert value_of(c.env, "XDG_RUNTIME_DIR") == .Some("/run/user/1000") && value_of(c.env, "PATH") == .Some("/opt/tools") && value_of(c.env, "TOKEN") == .Some("t")
+        }
+        assert provide { Plugin(stage(Scene { env: [("XDG_RUNTIME_DIR", "/run/given")], ..s.clone() })) } { play()? }.exit == 0
+        for c in Stage.played().calls { assert value_of(c.env, "XDG_RUNTIME_DIR") == .Some("/run/given") }
+    }
+}

@@ -1,0 +1,65 @@
+/// Waiting for a service to start: a start the manager accepted counts once the process is there three
+/// seconds later and is still the same one. `status --check` judges a running service the same way.
+namespace loom.service
+
+priv const START_WINDOW: u64 = 3000
+
+priv fn differs(a: Option<u64>, b: Option<u64>) -> bool { a is .Some(x) && b is .Some(y) && x != y }
+
+/// Reads the state again after the window, and answers whether another process took the first one's
+/// place.
+priv fn compare(t: Target, installed: bool, first: Reading) -> (Reading, bool) needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    pause(START_WINDOW)?
+    let last = read_state(t, installed)?
+    let replaced = last.running && if first.running { differs(first.pid, last.pid) || differs(first.restarts, last.restarts) } else {
+        (last.restarts ?? 0) > 0 || last.last_exit.is_some()
+    }
+    (last, replaced)
+}
+
+/// The note about a state that could not be read.
+priv fn unreadable_state_note(t: Target, u: Unreadable) -> str {
+    match u.ended {
+        .Missing => manager_missing_note(t.name, u.asked.program)
+        .TimedOut => timed_out_note(u, "status")
+        .Exited { code, .. } => unreadable_note(u.manager, u.target, u.asked.explained(), code)
+    }
+}
+
+/// The same as the failure of a Command that starts the service.
+priv fn start_read_failure(t: Target, u: Unreadable, child: Child) -> loom.Failure {
+    fatal(match u.ended {
+        .Missing => loom.style.escape(manager_missing_note(t.name, u.asked.program))
+        .TimedOut => loom.style.escape(timed_out_note(u, child.word()))
+        .Exited { code, .. } => exited(u.asked.text(), code, u.asked.explained())
+    })
+}
+
+priv fn start_failure(t: Target, r: Reading, child: Child) -> loom.Failure {
+    if r.unreadable is .Some(u) { return start_read_failure(t, u, child) }
+    let report = report_of(t)
+    fatal(if r.state == "restarting" { keeps_restarting(t.label, t.manager.name(), report, r.last_exit, t.command(.Stop)) } else {
+        not_running(t.label, r.state, report, r.last_exit)
+    })
+}
+
+/// Waits until an accepted start has held, and answers the last reading, which is running.
+priv fn confirm_start(t: Target, child: Child, method: StartMethod) -> Reading needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    let first = read_state(t, true)?
+    if !first.running && !(method == .Bootstrap && first.first_launch_pending) { fail start_failure(t, first, child) }
+    let (last, replaced) = compare(t, true, first)?
+    if !last.running { fail start_failure(t, last, child) }
+    if replaced { fail fatal(replaced_during_check(t.label, report_of(t), last.last_exit)) }
+    last
+}
+
+/// Why `status --check` fails, after its report.
+priv fn check_failure(t: Target, r: Reading, replaced: bool, session: Option<Session>) -> loom.Failure {
+    let report = report_of(t)
+    if replaced { return fatal(replaced_during_check(t.label, report, r.last_exit)) }
+    if r.state == "not installed" { return fatal(not_installed(t.label, t.system, t.command(.Install))) }
+    if r.state == "not loaded" && session is .Some(s) && !s.logged_in { return fatal(check_no_session(t.label)) }
+    if r.state == "inactive" || r.state == "not loaded" { return fatal(check_stopped(t.label, r.state, t.command(.Start))) }
+    if r.unreadable is .Some(u) && u.ended == .Missing { return fatal(loom.style.escape(unreadable_state_note(t, u))) }
+    fatal(check_state(t.label, r.state, report))
+}

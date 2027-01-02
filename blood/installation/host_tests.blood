@@ -293,6 +293,11 @@ test "the record folder follows an absolute state home and else the home" {
         std.sys.Env.TestControl.set("HOME", "me")
         std.sys.Env.TestControl.set("XDG_STATE_HOME", "state")
         assert (try record_directory("notes")) is .Err(f) && f.message == "notes cannot find its installation record because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
+        std.sys.Env.TestControl.set("HOME", "/home/me")
+        std.sys.Env.TestControl.set("XDG_STATE_HOME", "/state")
+        assert (record_directory_on("notes", false) ?? "") == "/state/notes/installation"
+        assert (record_directory_on("notes", true) ?? "") == "/home/me/Library/Application Support/notes/installation"
+        std.sys.Env.TestControl.set("HOME", "me")
         assert (try required_home("notes")) is .Err(f) && f.message == "notes cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again."
         std.sys.Env.TestControl.set_bytes("HOME", b"/h\xff")?
         assert (try required_home("notes")) is .Err(f) && f.message == "notes cannot use /h\\xFF, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again."

@@ -1,0 +1,86 @@
+/// The readers of what a manager, a user database or an installed unit says, given anything at all.
+namespace loom.service
+
+test "a property list and a unit name their account and their output, however they are laid out" {
+    let v = UnitValues {
+        label: LABEL.clone(), words: ["/bin/notes"], working_directory: "/", account: .Some("100% & \"svc\""), description: "d"
+        environment: [("UserName", "other"), ("StandardOutPath", "/srv/other.log"), ("X", "</dict>")], output: .Some("/var/log/a % <b>.log"), stop_timeout: .None
+    }
+    let named = UnitNames { account: v.account.clone(), output: v.output.clone() }
+    let (unit, plist) = (systemd_unit(v), launchd_plist(v))
+    assert named_in_unit(unit) == named && named_in_plist(plist) == named
+    let loose = std.text.join([if l.contains("=") { "  ${l.replace("=", " = ")} " } else { l.clone() } for l in unit.lines() if !l.starts_with("Exec")], "\n")
+    assert named_in_unit(loose) == named && named_in_unit(unit.replace("\n", "\r\n")) == named
+    assert named_in_plist(plist.replace("\n  ", "\n\t\t")) == named && named_in_plist(plist.replace("</key>\n  ", "</key>")) == named
+}
+
+test "the last assignment in a Service section counts, and one in another section does not" {
+    assert named_in_unit("[Service]\nUser=svc\nUser=other\nStandardOutput=append:/a.log\nStandardOutput=journal\n") == UnitNames { account: .Some("other") }
+    assert named_in_unit("[Service]\nUser=svc\nUser=\n") == UnitNames {}
+    assert named_in_unit("[Service]\nUser=svc\nStandardOutput=append:/a.log\n [Install] \nUser=root\nStandardOutput=append:/b.log\n") == UnitNames { account: .Some("svc"), output: .Some("/a.log") }
+}
+
+priv fn entry(name: str, home: str, user: u32, group: u32) -> Option<Entry> { .Some(Entry { name: name.clone(), home: std.bytes.of_str(home), user, group }) }
+
+test "an account is read from either database, with the ids as they are stored" {
+    assert entry_in_passwd("svc:x:999:986:Notes:/var/lib/svc:/bin/sh\n") == entry("svc", "/var/lib/svc", 999, 986)
+    assert entry_in_directory("NFSHomeDirectory:\n /Users/Notes Service\nPrimaryGroupID: 20\nRecordName: notes.svc svc\nUniqueID: 501\n") == entry("notes.svc", "/Users/Notes Service", 501, 20)
+    assert entry_in_directory("NFSHomeDirectory: /var/root /private/var/root\nPrimaryGroupID: 0\nRecordName:\n root\n BUILTIN\\Local System\nUniqueID: 0\n") == entry("root", "/var/root", 0, 0)
+    assert entry_in_directory("NFSHomeDirectory: /var/empty\nPrimaryGroupID: -2\nRecordName: nobody\nUniqueID: -2\n") == entry("nobody", "/var/empty", 4294967294, 4294967294)
+    for line in ["", ":", "svc", "svc:x:999:986::home:/bin/sh", "svc:x:999:986:::/bin/sh", "svc:x:a:986::/h:", "svc:x::986::/h:", "svc:x:4294967296:986::/h:", "svc:x:-2147483649:1::/h:", "svc:x:99999999999999999999:1::/h:"] {
+        assert entry_in_passwd(line) is .None
+    }
+    for text in ["", "RecordName", "RecordName:", "RecordName:\n", "RecordName: \nUniqueID: 1\nPrimaryGroupID: 1\nNFSHomeDirectory: /h", "RecordName: a\nUniqueID: 1\nPrimaryGroupID: 1\nNFSHomeDirectory:"] { assert entry_in_directory(text) is .None }
+}
+
+/// Text built to sit on every edge of the readers.
+priv fn hostile() -> Vec<str> {
+    let out: Vec<str> = [
+        "", "\n", "=", "==", "\t", "\t=", "\t = ", "\t  = x", "\t = \n\t =", "state", "\tstate", "\tstate = ", "\tstate =", "\tstate = \u{e9}"
+        "\tstate = running\n\tpid = 18446744073709551616\n\truns = 99999999999999999999999\n\tlast exit code = 18446744073709551616x"
+        "\tstate = running\n\tpid = 18446744073709551615\n\truns = 18446744073709551615\n\tlast exit code = 18446744073709551615"
+        "\tstate = spawn scheduled\n\tlast terminating signal = 18446744073709551615", "\tstate = spawn scheduled\n\tlast terminating signal = \u{e9}9\u{e9}"
+        "ActiveState=", "ActiveState=\u{1b}[2J", "ActiveState=active\nMainPID=-1\nNRestarts=+1\nExecMainStatus= 1\nExecMainCode=1"
+        "ActiveState=active\nMainPID=18446744073709551616\nNRestarts=18446744073709551616\nExecMainCode=2\nExecMainStatus=18446744073709551615"
+        "ActiveState=activating\nSubState=\u{e9}", "[Service]", "[Service]\n=", "[Service]\nUser", "[", "]", "[]\nUser=a", "<key>UserName</key>", "<key>UserName</key><string>"
+        "<key>EnvironmentVariables</key><dict>", "<key>EnvironmentVariables</key>", "<key>UserName</key>\u{e9}<string>a</string>"
+    ]
+    let all = std.text.join(out, "\n")
+    for s in out.clone() { out.push("\u{e9}$s\u{1f600}") }
+    for i in 0..all.len() { if i % 7 == 0 && all.is_char_boundary(i) { out.push(all[i..].clone()) } }
+    out
+}
+
+test "nothing a manager prints traps" {
+    for text in hostile() {
+        for installed in [true, false] { assert read_shown(text, installed).state.len() < 4096 }
+        let r = read_printed(text)
+        assert !(r.running && r.first_launch_pending)
+        let _ = (named_in_unit(text), named_in_plist(text), entry_in_passwd(text), entry_in_directory(text))
+    }
+    assert read_printed("\tstate = running\n\truns = 18446744073709551615\n").restarts == .Some(18446744073709551614)
+    assert read_printed("\tstate = spawn scheduled\n\tlast terminating signal = 18446744073709551615").last_exit is .None
+    let odd = Status { label: LABEL.clone(), unit: "/units/a\nb.service", installed: false, running: false, state: "odd\u{1b}word\u{202e}" }
+    assert loom.Screens.plain().out.renderer.plain(status_rows(odd, [])) == "com.acme.notes: odd\\u001bword\\u202e\n  unit  /units/a\\u000ab.service\n"
+}
+
+test "hostile output runs through a whole status, install and lookup without a trap" {
+    provide { Theatre } {
+        put(UNIT, "x")?
+        put(PLIST, "x")?
+        for text in hostile() {
+            for platform in ["linux", "darwin"] {
+                let rules = [on(SHOW, [says(text)]), on(PRINT, [says(text)]), on(LINGER, [says(text)]), on("getent passwd svc", [says(text)]), on("stat -c %u -- /", [says(text)])]
+                let seen = provide { Plugin(stage(Scene { line: "service status", platform: platform.clone(), rules: rules.to_vec() })) } { play()? }
+                assert seen.exit == 0 && !seen.out.contains("\u{1b}")
+                let asked = provide { Plugin(stage(Scene { line: "service install --system --account svc", user: 0, settings: allowed(), platform: platform.clone(), rules: rules.to_vec() })) } { play()? }
+                assert asked.exit <= 1
+            }
+        }
+    }
+}
+
+test "an account name is one the database could hold and no lookup reads as an option or a path" {
+    for name in ["svc", "_notes", "a-b", "user.name", "\u{e9}t\u{e9}", "a$$b", "a;b"] { assert is_account_name(name) }
+    for name in ["", "-svc", "a/b", "a b", "a\tb", "a\u{7}b", "a\u{a0}b", "a\u{feff}b", "a\u{85}b", "a\nb"] { assert !is_account_name(name) }
+}

@@ -1,0 +1,204 @@
+/// Who owns a path, who can change it, and what the account of a system service can do with it.
+///
+/// Blood's standard library tells neither the process's user nor a file's owner without native code, so
+/// `id`, `stat` and `chown` do, through the same [[Machine]] as every other program.
+namespace loom.service
+
+/// The user this process runs as. Every decision about root rests on it, so an answer that is no number
+/// fails the run.
+priv fn current_user(name: str) -> u32 needs { Machine, std.Log, std.sys.Env } fails { loom.Failure } {
+    let asked = Asked { program: "id", args: ["-u"] }
+    let (code, stdout) = expect(name, asked, system_environment(), [0])?
+    id_of(std.text.from_utf8_lossy(stdout).trim()) ?? fail fatal(program_exited(asked.text(), code))
+}
+
+/// The user who owns each path, or `.None` for one that `stat` gave no number for. `followed` reads
+/// what a link leads to.
+priv fn owners_of(name: str, paths: Vec<str>, followed: bool = false) -> Vec<Option<u32>> needs { Machine, std.Log, std.sys.Env } fails { loom.Failure } {
+    if paths.len() == 0 { return [] }
+    let format = if Machine.platform() == "darwin" { "-f" } else { "-c" }
+    let args: Vec<str> = joined(if followed { ["-L", format, "%u", "--"] } else { [format, "%u", "--"] }, paths)
+    let (code, stdout) = expect(name, Asked { program: "stat", args }, system_environment(), if followed { [0, 1] } else { [0] })?
+    let lines = if code == 0 { std.text.from_utf8_lossy(stdout).lines() } else { [] }
+    [if i < lines.len() { id_of(lines[i]) } else { .None } for i in 0..paths.len()]
+}
+
+/// Who owns the folder a home leads to, and root when that cannot be read.
+priv fn home_owner(name: str, home: str) -> u32 needs { Machine, std.Log, std.sys.Env } fails { loom.Failure } {
+    owners_of(name, [home.clone()], true)?[0] ?? ROOT
+}
+
+/// An id as the 32 bits it is stored in. macOS counts down from zero for nobody, which wraps.
+priv fn id_of(text: str) -> Option<u32> {
+    let n = std.num.parse_i64(text) ?? return .None
+    if n >= 0 && n <= 0xffff_ffff { .Some(n.to_u32()) } else if n < 0 && n >= -0x8000_0000 { .Some((n + 0x1_0000_0000).to_u32()) } else { .None }
+}
+
+// ── The way to a path ───────────────────────────────────────────────────────────────────────
+
+/// A real folder or file on the way to a path, never a link. `open` is whether someone other than root
+/// can change it.
+priv struct Step { path: str, folder: bool, open: bool }
+
+/// How many links a path may lead through, as Linux counts them, so links in a circle end.
+priv const MOST_LINKS: u64 = 40
+
+priv fn push_parts(mut left: Vec<str>, path: str) {
+    let parts = [p.clone() for p in path.split("/") if !p.is_empty() && p != "."]
+    parts.reverse()
+    for p in parts { left.push(p.clone()) }
+}
+
+priv fn is_within(path: str, folder: str) -> bool { folder == "/" || path == folder || path.starts_with("$folder/") }
+
+/// Every real folder and file on the way to an absolute path, from the root, itself last. It ends early
+/// at a part that is not there, and at a file where a folder is needed.
+priv fn walk(t: Target, path: str) -> Vec<Step> needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let found: Vec<(str, std.sys.Stat)> = []
+    let left: Vec<str> = []
+    push_parts(mut left, path)
+    let links: u64 = 0
+    let folder = "/"
+    if lstat("/")? is .Some(st) { found.push(("/", st)) }
+    while (try left.pop()) is .Ok(part) {
+        let next = if part == ".." { folder_of(folder) } else { std.path.join(folder, part) }
+        let .Some(st) = lstat(next)? else { break }
+        if st.kind is .Symlink {
+            links += 1
+            if links > MOST_LINKS { break }
+            let to = std.sys.Fs.read_link(next) catch { e => fail loom.installation.read_failure(next, e).failure() }
+            if is_absolute(to) { folder = "/" }
+            push_parts(mut left, to)
+            continue
+        }
+        found.push((next.clone(), st))
+        if !(st.kind is .Dir) { break }
+        folder = next
+    }
+    let judged = [p.clone() for (p, _) in found if is_within(p, t.places.start)]
+    let owners = owners_of(t.name, judged)?
+    let out: Vec<Step> = []
+    for (p, st) in found {
+        let open = false
+        for i in 0..judged.len() { if judged[i] == p { open = owners[i] != .Some(ROOT) || st.mode & 0o022 != 0 } }
+        out.push(Step { path: p.clone(), folder: st.kind is .Dir, open })
+    }
+    out
+}
+
+priv fn lstat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { loom.Failure } {
+    loom.installation.lstat(path) catch { e => fail e.failure() }
+}
+
+/// The files of a program: its first word, and each later one that is an absolute path, such as a
+/// script.
+priv fn files_of(program: Vec<str>) -> Vec<str> { [program[i].clone() for i in 0..program.len() if i == 0 || is_absolute(program[i])] }
+
+/// The first path an account other than root can change on the way to a file of the program.
+priv fn first_changeable(t: Target, program: Vec<str>) -> Option<str> needs { Machine, std.Log, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    for file in files_of(program) { for step in walk(t, file)? { if step.open { return .Some(step.path.clone()) } } }
+    .None
+}
+
+// ── The account ─────────────────────────────────────────────────────────────────────────────
+
+/// An account of the user database, with the ids its files belong to.
+@derive(std.Eq, std.Show)
+priv struct Found { account: Account, user: u32, group: u32 }
+
+/// An entry of the user database, whose home may not be text.
+@derive(std.Eq, std.Show)
+priv struct Entry { name: str, home: Vec<u8>, user: u32, group: u32 }
+
+priv fn split_bytes(bytes: [u8], at: u8) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == at {
+            out.push(bytes[start..i].to_vec())
+            start = i + 1
+        }
+    }
+    out.push(bytes[start..].to_vec())
+    out
+}
+
+priv fn entry_of(name: Option<Vec<u8>>, user: Option<Vec<u8>>, group: Option<Vec<u8>>, home: Option<Vec<u8>>) -> Option<Entry> {
+    let .Some(folder) = home else { return .None }
+    if folder.len() == 0 || folder[0] != '/' { return .None }
+    let .Some(own) = text_in(name) else { return .None }
+    let .Some(u) = id_of(text_in(user) ?? "") else { return .None }
+    let .Some(g) = id_of(text_in(group) ?? "") else { return .None }
+    .Some(Entry { name: own, home: folder.clone(), user: u, group: g })
+}
+
+priv fn text_in(bytes: Option<Vec<u8>>) -> Option<str> {
+    let .Some(own) = bytes else { return .None }
+    try std.text.from_utf8_slice(own)
+}
+
+/// The account in `getent passwd`'s line, `name:password:uid:gid:comment:home:shell`.
+priv fn entry_in_passwd(stdout: [u8]) -> Option<Entry> {
+    let fields = split_bytes(split_bytes(stdout, '\n')[0], ':')
+    entry_of(fields.get_cloned(0), fields.get_cloned(2), fields.get_cloned(3), fields.get_cloned(5))
+}
+
+/// The first value of an attribute `dscl . -read` prints: the word after `Name:`, or the whole line
+/// below it, where `dscl` puts a value that holds a space.
+priv fn attribute(lines: Vec<Vec<u8>>, name: str) -> Option<Vec<u8>> {
+    let head = std.bytes.of_str("$name:")
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.len() < head.len() || line[..head.len()] != head { continue }
+        let rest = line[head.len()..]
+        if rest.len() == 0 {
+            if i + 1 < lines.len() && lines[i + 1].len() > 0 && lines[i + 1][0] == ' ' { return .Some(lines[i + 1][1..].to_vec()) }
+            return .None
+        }
+        if rest[0] != ' ' { continue }
+        let word = split_bytes(rest[1..], ' ')[0].clone()
+        return if word.len() > 0 { .Some(word) } else { .None }
+    }
+    .None
+}
+
+priv fn entry_in_directory(stdout: [u8]) -> Option<Entry> {
+    let lines = split_bytes(stdout, '\n')
+    entry_of(attribute(lines, "RecordName"), attribute(lines, "UniqueID"), attribute(lines, "PrimaryGroupID"), attribute(lines, "NFSHomeDirectory"))
+}
+
+/// The account the user database holds under `named`, or the refusal of one that can run nothing.
+priv fn look_up(t: Target, named: str) -> Found needs { Machine, std.Log } fails { loom.Failure } {
+    let systemd = t.manager == .Systemd
+    let asked = if systemd { Asked { program: "getent", args: ["passwd", named.clone()] } } else {
+        Asked { program: "dscl", args: [".", "-read", "/Users/$named", "RecordName", "UniqueID", "PrimaryGroupID", "NFSHomeDirectory"] }
+    }
+    // The code each gives a name the database does not hold.
+    let (code, stdout) = expect(t.name, asked, t.env, [0, if systemd { 2 } else { 56 }])?
+    let entry: Option<Entry> = if code != 0 { .None } else if systemd { entry_in_passwd(stdout) } else { entry_in_directory(stdout) }
+    let .Some(e) = entry else { fail fatal(account_missing(named, t.spelled.account)) }
+    Found { account: Account { name: e.name.clone(), home: loom.installation.required_text(t.name, e.home)? }, user: e.user, group: e.group }
+}
+
+/// Whether the account can use a path, as `test` answers when the account runs it: `-x` to run a file or
+/// open a folder, `-r` to read. The account can read its own processes' environment, so this one gets
+/// `PATH` and nothing else of root's.
+priv fn can_use(t: Target, account: str, flag: str, path: str) -> bool needs { Machine, std.Log } fails { loom.Failure } {
+    let asked = if t.manager == .Systemd { Asked { program: "runuser", args: ["-u", account.clone(), "--", "/usr/bin/test", flag.clone(), path.clone()] } } else {
+        Asked { program: "sudo", args: ["-n", "-u", account.clone(), "--", "/bin/test", flag.clone(), path.clone()] }
+    }
+    expect(t.name, asked, [("PATH", value_of(t.env, "PATH") ?? SYSTEM_PATH.clone())], [0, 1])?.0 == 0
+}
+
+/// Whether the database could hold a name, and no lookup would read it as an option or a path.
+priv fn is_account_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") { return false }
+    for c in name.chars() {
+        let u: u32 = c
+        let space = u == 0x20 || u == 0xa0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a) || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+        if u == '/' || space || is_control(u) { return false }
+    }
+    true
+}
+
+priv fn is_control(u: u32) -> bool { u < 0x20 || (u >= 0x7f && u <= 0x9f) }

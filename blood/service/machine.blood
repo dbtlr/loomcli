@@ -1,0 +1,128 @@
+/// The system as this package sees it: which platform it is, and the one way a program is started.
+namespace loom.service
+
+/// One program to run. Its words reach the system as they are, and no shell reads them.
+pub struct Call {
+    pub program: str
+    pub args: Vec<str>
+    /// The whole environment, in which `PATH` also says where `program` is looked for.
+    pub env: Vec<(str, str)>
+    /// How long it may run, in milliseconds; `.None` for as long as it takes.
+    pub limit: Option<u64> = .None
+}
+
+/// How a call ended.
+@derive(std.Eq, std.Show)
+pub enum Ended {
+    /// `code` is 128 and the signal's number for a program a signal ended.
+    Exited { code: u64, stdout: Vec<u8> }
+    /// It outlived its limit and was killed.
+    TimedOut
+    /// It never started.
+    Missing
+}
+
+/// What the plugin asks of the system. A test provides its own, so it reaches no service manager.
+pub shareable service Machine {
+    /// `linux`, `darwin`, or the name of a platform the plugin runs no service on.
+    fn platform() -> str
+    /// What the system's own folders are under, which is nothing but in a test.
+    fn root() -> str { "" }
+    /// The words that start this application again.
+    fn program() -> Vec<Vec<u8>> fails { std.sys.IoError }
+    /// Whether the run was cancelled, which the scope it runs in says.
+    fn cancelled() -> bool { std.tasks.scope_cancelled() }
+    /// Runs a program to its end, with no stdin and its stderr discarded. A cancelled run ends it.
+    fn run(call: Call) -> Ended
+}
+
+/// The system itself.
+pub layer Machine.Live: Machine needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    fn platform() -> str {
+        match std.os.target() { .Linux => "linux", .MacOs => "darwin", .Windows => "win32", .Wasm => "wasm" }
+    }
+    fn program() -> Vec<Vec<u8>> fails { std.sys.IoError } { [std.bytes.of_str(std.sys.Process.self_path()?)] }
+    fn run(call: Call) -> Ended { run_program(call) }
+}
+
+/// The most a program's output is kept of. What follows is read and dropped.
+priv const MOST_OUTPUT: u64 = 1_048_576
+
+/// How long each wait for a program lasts before the limit and the run are looked at again.
+priv const SLICE_NS: u64 = 20_000_000
+
+/// How long a cancelled program has to end after `SIGTERM`.
+priv const GRACE_NS: u64 = 500_000_000
+
+priv const SIGTERM: i32 = 15
+
+/// The program's file, looked for in the call's own `PATH`, because the system would look in this
+/// process's. A folder that is not absolute is skipped.
+priv fn file_of(call: Call) -> Option<str> needs { std.sys.Fs } {
+    for (name, value) in call.env {
+        if name != "PATH" { continue }
+        for folder in value.split(":") {
+            if !is_absolute(folder) { continue }
+            let path = std.path.join(folder, call.program)
+            let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? continue
+            if st.kind is .File && st.mode & 0o111 != 0 { return .Some(path) }
+        }
+    }
+    .None
+}
+
+priv fn run_program(call: Call) -> Ended needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let .Some(program) = file_of(call) else { return .Missing }
+    let command = std.sys.command(program)
+    command.args = call.args.clone()
+    command.env = .Some(["$k=$v" for (k, v) in call.env])
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(command, options) ?? return .Missing
+    let began = std.sys.Clock.now()
+    let kept = std.bytes.Bytes.new()
+    let exit: Option<std.sys.Exit> = .None
+    let open = true
+    while exit.is_none() {
+        if std.tasks.scope_cancelled() {
+            stop_program(move child)
+            return .Exited { code: 128 + SIGTERM.to_u64(), stdout: [] }
+        }
+        if call.limit is .Some(ms) && std.sys.Clock.now() - began >= ms * 1_000_000 {
+            std.sys.IoChild.abort(move child)
+            return .TimedOut
+        }
+        if open { open = read_slice(mut child, mut kept, SLICE_NS) } else {
+            std.sys.Clock.sleep(std.time.nanos(SLICE_NS / 4))
+        }
+        exit = child.try_wait() ?? .Some(.Unknown)
+    }
+    // What the program wrote just before it ended is still in the pipe. A program it left running can
+    // hold the pipe open, so this never waits.
+    while open { open = read_slice(mut child, mut kept, 0) }
+    std.sys.IoChild.abort(move child)
+    let code: u64 = match exit ?? .Unknown { .Code { code } => code.to_u64(), .Signal { number } => 128 + number.to_u64(), .Unknown => 1 }
+    .Exited { code, stdout: std.bytes.Bytes.into_vec(move kept) }
+}
+
+/// Reads what the program wrote within `wait`, and answers whether there can be more. With no wait,
+/// nothing there means there is no more.
+priv fn read_slice(mut child: std.sys.IoChild, mut kept: std.bytes.Bytes, wait: u64) -> bool {
+    let part = std.bytes.Bytes.new()
+    let count = child.read_stdout_within(mut part, wait) catch { e => return e.kind is .TimedOut && wait > 0 }
+    let room = MOST_OUTPUT - std.num.min(MOST_OUTPUT, kept.len())
+    let bytes = part.view_of()
+    kept.push_bytes(bytes[..std.num.min(room, bytes.len())])
+    count > 0
+}
+
+/// Ends the program with `SIGTERM`, and with `SIGKILL` when it does not go.
+priv fn stop_program(move child: std.sys.IoChild) needs { std.sys.Clock, std.sys.Process } {
+    let pid = child.pid()
+    if pid > 0 { std.sys.Process.kill(pid.to_u64(), SIGTERM) ?? () }
+    let began = std.sys.Clock.now()
+    while std.sys.Clock.now() - began < GRACE_NS {
+        if (child.try_wait() ?? .Some(.Unknown)).is_some() { break }
+        std.sys.Clock.sleep(std.time.nanos(SLICE_NS / 4))
+    }
+    std.sys.IoChild.abort(move child)
+}

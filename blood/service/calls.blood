@@ -1,0 +1,401 @@
+/// The calls of the managers and of the programs that answer for an account, and what their answers
+/// mean. Nothing they print reaches the operator, and nothing they print is trusted to have a shape.
+namespace loom.service
+
+/// How long a read of a state may take, in milliseconds.
+priv const READ_LIMIT: u64 = 5000
+
+/// A program and its words. `report` is the command that explains a failure, which a program that is no
+/// service manager has none of.
+priv struct Asked { program: str, args: Vec<str>, report: Option<str> = .None }
+
+/// One list after another.
+priv fn joined(first: Vec<str>, second: Vec<str>) -> Vec<str> {
+    let out = first.clone()
+    for s in second { out.push(s.clone()) }
+    out
+}
+
+fn Asked.text(a: Asked) -> str { std.text.join(joined([a.program.clone()], a.args), " ") }
+
+fn Asked.explained(a: Asked) -> str { a.report.clone() ?? "" }
+
+priv fn cancelled() -> loom.Failure { loom.Failure { code: "cancelled", message: "", exit: 130 } }
+
+priv fn stop_if_cancelled() needs { Machine } fails { loom.Failure } { if Machine.cancelled() { fail cancelled() } }
+
+/// Waits, and fails as soon as the run is cancelled.
+priv fn pause(ms: u64) needs { Machine, std.sys.Clock } fails { loom.Failure } {
+    loop (left: u64 = ms) {
+        stop_if_cancelled()?
+        if left == 0 { return }
+        let step = std.num.min(left, 50)
+        std.sys.Clock.sleep(std.time.millis(step.to_i64()))
+        continue(left - step)
+    }
+}
+
+/// Runs one call in `env`.
+priv fn run_call(a: Asked, env: Vec<(str, str)>, limit: Option<u64>) -> Ended needs { Machine } fails { loom.Failure } {
+    stop_if_cancelled()?
+    let ended = Machine.run(Call { program: a.program.clone(), args: a.args.clone(), env: env.clone(), limit })
+    stop_if_cancelled()?
+    ended
+}
+
+priv fn note_call(a: Asked) needs { std.Log } { std.Log.debug("Ran {call}.", [.Str("call", a.text())]) }
+
+/// Reads a state, which an answer of any kind may leave unknown.
+priv fn read_call(t: Target, a: Asked) -> Ended needs { Machine, std.Log } fails { loom.Failure } {
+    let ended = run_call(a, t.env, .Some(READ_LIMIT))?
+    if ended != .Missing { note_call(a) }
+    ended
+}
+
+/// Runs a call to its end and answers its code and its output, or fails for a code that is not one of
+/// `accepted`. `changes` tells a change of the system, which the log records, from a read.
+priv fn expect(name: str, a: Asked, env: Vec<(str, str)>, accepted: Vec<u64>, changes: bool = false) -> (u64, Vec<u8>) needs { Machine, std.Log } fails { loom.Failure } {
+    let .Exited { code, stdout } = run_call(a, env, .None)? else {
+        fail fatal(if a.report.is_some() { loom.style.escape(manager_missing_note(name, a.program)) } else { program_missing(name, a.program) })
+    }
+    if !changes || !accepted.contains(code) { note_call(a) } else {
+        std.Log.info("Program run.", [.Str("arguments", std.text.join(a.args, " ")), .Uint("code", code), .Str("program", a.program)])
+    }
+    if !accepted.contains(code) { fail fatal(if a.report is .Some(r) { exited(a.text(), code, r) } else { program_exited(a.text(), code) }) }
+    (code, stdout.clone())
+}
+
+priv fn change(t: Target, a: Asked, accepted: Vec<u64>) needs { Machine, std.Log } fails { loom.Failure } {
+    let _ = expect(t.name, a, t.env, accepted, true)?
+}
+
+/// A decimal number a manager printed.
+priv fn decimal(text: str) -> Option<u64> {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return .None } }
+    try std.num.parse_u64(text)
+}
+
+/// The exit code a shell gives a process a signal ended.
+priv fn of_signal(number: u64) -> Option<u64> { if number > std.u64.MAX - 128 { .None } else { .Some(number + 128) } }
+
+/// What a manager says of the unit.
+priv struct Reading {
+    state: str
+    running: bool = false
+    pid: Option<u64> = .None
+    restarts: Option<u64> = .None
+    last_exit: Option<u64> = .None
+    /// Whether launchd has loaded the unit and not started it yet.
+    first_launch_pending: bool = false
+    unreadable: Option<Unreadable> = .None
+}
+
+/// A read that gave no state.
+priv struct Unreadable { asked: Asked, manager: str, target: str, ended: Ended }
+
+/// Whether the user has a login session, and whether their services outlive it.
+@derive(Copy, std.Eq, std.Show)
+pub struct Session {
+    pub logged_in: bool
+    /// On systemd, when it says.
+    pub lingering: Option<bool> = .None
+}
+
+priv struct SessionReading { session: Option<Session> = .None, notes: Vec<str> = [] }
+
+fn SessionReading.is_out(s: SessionReading) -> bool { s.session is .Some(own) && !own.logged_in }
+
+/// Whether a start loaded the unit, after which launchd may take a moment to launch it.
+@derive(Copy, std.Eq)
+priv enum StartMethod { Bootstrap, Start }
+
+priv enum InstallStart {
+    Now { method: StartMethod, session: Option<SessionReading> }
+    /// launchd has no session to load the unit in, and does so at the next login.
+    AtLogin { session: SessionReading }
+}
+
+priv fn install_unit(t: Target, written: bool) -> InstallStart needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    match t.manager {
+        .Systemd => {
+            if written { reload_systemd(t)? }
+            unit_call(t, "enable")?
+            unit_call(t, "restart")?
+            .Now { method: .Start, session: .None }
+        }
+        .Launchd => install_agent(t)?
+    }
+}
+
+/// Stops a recorded unit, and disables it where the manager does, before its file goes.
+priv fn retire(t: Target, path: str) needs { Machine, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    match t.manager { .Systemd => retire_systemd(t, path)?, .Launchd => unload(t, label_in(path))? }
+}
+
+priv fn start_unit(t: Target, again: bool) -> StartMethod needs { Machine, std.Log } fails { loom.Failure } {
+    match t.manager {
+        .Systemd => {
+            unit_call(t, if again { "restart" } else { "start" })?
+            .Start
+        }
+        .Launchd => start_agent(t, again)?
+    }
+}
+
+priv fn stop_unit(t: Target) needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    match t.manager { .Systemd => unit_call(t, "stop")?, .Launchd => unload(t, t.label)? }
+}
+
+/// The read of the unit's state, and the manager and the unit as a sentence names them.
+priv fn state_call(t: Target) -> (Asked, str, str) {
+    match t.manager {
+        .Systemd => {
+            let unit = t.manager.unit_file(t.label)
+            (systemctl(t, unit, ["show", unit.clone(), "--property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus"]), systemctl_name(t), unit)
+        }
+        .Launchd => {
+            let service = service_target(t, t.label)
+            (launchctl(t, t.label, ["print", service.clone()]), "launchctl", service)
+        }
+    }
+}
+
+/// The manager's own report on the unit.
+priv fn report_of(t: Target) -> str { state_call(t).0.explained() }
+
+priv fn read_state(t: Target, installed: bool) -> Reading needs { Machine, std.Log } fails { loom.Failure } {
+    let (asked, manager, target) = state_call(t)
+    let ended = read_call(t, asked)?
+    if ended is .Exited { code, stdout } {
+        let text = std.text.from_utf8_lossy(stdout)
+        if code == 0 { return if t.manager == .Systemd { read_shown(text, installed) } else { read_printed(text) } }
+        if t.manager == .Launchd && NOT_LOADED.contains(code) { return Reading { state: if installed { "not loaded" } else { "not installed" } } }
+    }
+    Reading { state: "unknown", unreadable: .Some(Unreadable { asked, manager, target, ended: ended.clone() }) }
+}
+
+/// The user's session and its note. A system service needs none, and a read that fails says nothing.
+priv fn read_session(t: Target) -> SessionReading needs { Machine, std.Log } fails { loom.Failure } {
+    if t.system { return SessionReading {} }
+    match t.manager { .Systemd => read_linger(t)?, .Launchd => read_domain(t)? }
+}
+
+// ── systemd ─────────────────────────────────────────────────────────────────────────────────
+
+/// The manager as a sentence names it.
+priv fn systemctl_name(t: Target) -> str { if t.system { "systemctl" } else { "systemctl --user" } }
+
+/// A call to the service's manager, which points at the status of `unit` when it fails.
+priv fn systemctl(t: Target, unit: str, args: Vec<str>) -> Asked {
+    Asked { program: "systemctl", args: if t.system { args.clone() } else { joined(["--user"], args) }, report: .Some("${systemctl_name(t)} status $unit") }
+}
+
+priv fn reload_systemd(t: Target) needs { Machine, std.Log } fails { loom.Failure } {
+    change(t, systemctl(t, t.manager.unit_file(t.label), ["daemon-reload"]), [0])?
+}
+
+priv fn unit_call(t: Target, verb: str) needs { Machine, std.Log } fails { loom.Failure } {
+    let unit = t.manager.unit_file(t.label)
+    change(t, systemctl(t, unit, [verb.clone(), unit.clone()]), [0])?
+}
+
+/// `systemctl stop`'s code for a unit that is not loaded.
+priv const UNIT_NOT_LOADED: u64 = 5
+
+priv fn retire_systemd(t: Target, path: str) needs { Machine, std.Log, std.sys.Fs } fails { loom.Failure } {
+    let unit = file_name(path)
+    change(t, systemctl(t, unit, ["stop", unit.clone()]), [0, UNIT_NOT_LOADED])?
+    if there(path)? { change(t, systemctl(t, unit, ["disable", unit.clone()]), [0])? }
+}
+
+/// The `name=value` lines of `systemctl show` and `loginctl show-user`. The last of a name wins.
+priv fn shown_properties(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for line in text.split("\n") {
+        let at = line.find("=") ?? continue
+        if at > 0 { out.insert(line[..at].clone(), line[at + 1..].trim()) }
+    }
+    out
+}
+
+/// The main process's exit code, where `Result` can report success for a process that is restarted.
+priv fn last_exit_of(p: Map<str, str>) -> Option<u64> {
+    let .Some(status) = p.lookup("ExecMainStatus") else { return .None }
+    let .Some(number) = decimal(status) else { return .None }
+    match p.lookup("ExecMainCode") ?? "" {
+        "1" | "exited" => .Some(number)
+        "2" | "3" | "killed" | "dumped" => of_signal(number)
+        _ => .None
+    }
+}
+
+priv fn positive(text: Option<str>) -> Option<u64> {
+    let .Some(own) = text else { return .None }
+    if decimal(own) is .Some(n) && n > 0 { .Some(n) } else { .None }
+}
+
+priv fn number(text: Option<str>) -> Option<u64> { if text is .Some(own) { decimal(own) } else { .None } }
+
+priv fn read_shown(text: str, installed: bool) -> Reading {
+    let p = shown_properties(text)
+    let active = p.lookup("ActiveState") ?? "unknown"
+    if !installed && active == "inactive" { return Reading { state: "not installed" } }
+    if active == "unknown" { return Reading { state: active } }
+    let pid = positive(p.lookup("MainPID"))
+    let restarting = active == "activating" && (p.lookup("SubState") ?? "").starts_with("auto-restart")
+    Reading {
+        running: active == "active" && pid.is_some(), pid, restarts: number(p.lookup("NRestarts")), last_exit: last_exit_of(p)
+        state: if restarting { "restarting" } else { active }
+    }
+}
+
+priv fn read_linger(t: Target) -> SessionReading needs { Machine, std.Log } fails { loom.Failure } {
+    // `loginctl` takes a comma as part of a property's name, prints nothing and exits 0.
+    let asked = Asked { program: "loginctl", args: ["show-user", "${t.user}", "--property=State", "--property=Linger"], report: .Some("") }
+    let .Exited { code: 0, stdout } = read_call(t, asked)? else { return SessionReading {} }
+    let p = shown_properties(std.text.from_utf8_lossy(stdout))
+    let lingering: Option<bool> = match p.lookup("Linger") ?? "" { "yes" => .Some(true), "no" => .Some(false), _ => .None }
+    SessionReading {
+        session: if p.lookup("State") is .Some(state) { .Some(Session { logged_in: state == "active" || state == "online", lingering }) } else { .None }
+        notes: if lingering == .Some(false) { [linger_note(t.label)] } else { [] }
+    }
+}
+
+// ── launchd ─────────────────────────────────────────────────────────────────────────────────
+
+/// `launchctl print`'s codes when nothing is loaded: 113 for a service that is not, and 112, or 125 on
+/// macOS 15, for a `gui` domain of a user with no login session.
+priv const NOT_LOADED: Vec<u64> = [113, 112, 125]
+
+priv const LOADED_OR_NOT: Vec<u64> = [0, 113, 112, 125]
+
+/// Beside those, `bootout` answers 3 for no such process and 36 for an unload under way.
+priv const UNLOADED: Vec<u64> = [0, 3, 36, 113, 112, 125]
+
+/// How long the wait for an unload pauses between two looks, in milliseconds.
+priv const POLL: u64 = 250
+
+priv fn domain(t: Target) -> str { if t.system { "system" } else { "gui/${t.user}" } }
+
+priv fn service_target(t: Target, label: str) -> str { "${domain(t)}/$label" }
+
+priv fn launchctl(t: Target, label: str, args: Vec<str>) -> Asked {
+    Asked { program: "launchctl", args: args.clone(), report: .Some("launchctl print ${service_target(t, label)}") }
+}
+
+/// The label of a recorded property list.
+priv fn label_in(path: str) -> str {
+    let file = file_name(path)
+    std.text.strip_suffix(file, ".plist") ?? file
+}
+
+priv fn is_loaded(t: Target, label: str) -> bool needs { Machine, std.Log } fails { loom.Failure } {
+    expect(t.name, launchctl(t, label, ["print", service_target(t, label)]), t.env, LOADED_OR_NOT)?.0 == 0
+}
+
+/// Unloads a service and waits, for as long as it takes, until launchd no longer has it.
+priv fn unload(t: Target, label: str) needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    change(t, launchctl(t, label, ["bootout", service_target(t, label)]), UNLOADED)?
+    while is_loaded(t, label)? { pause(POLL)? }
+}
+
+/// launchd refuses to load a service that is disabled.
+priv fn enable_agent(t: Target) needs { Machine, std.Log } fails { loom.Failure } {
+    change(t, launchctl(t, t.label, ["enable", service_target(t, t.label)]), [0])?
+}
+
+priv fn bootstrap(t: Target) -> StartMethod needs { Machine, std.Log } fails { loom.Failure } {
+    change(t, launchctl(t, t.label, ["bootstrap", domain(t), t.path.clone()]), [0])?
+    .Bootstrap
+}
+
+priv fn domain_call(t: Target) -> Asked {
+    Asked { program: "launchctl", args: ["print", domain(t)], report: .Some("launchctl print ${domain(t)}") }
+}
+
+priv fn session_in(t: Target, ended: Ended) -> Option<SessionReading> {
+    let .Exited { code, .. } = ended else { return .None }
+    if code == 0 { return .Some(SessionReading { session: .Some(Session { logged_in: true }) }) }
+    if !NOT_LOADED.contains(code) { return .None }
+    .Some(SessionReading { session: .Some(Session { logged_in: false }), notes: [no_session_note(t.label)] })
+}
+
+priv fn read_domain(t: Target) -> SessionReading needs { Machine, std.Log } fails { loom.Failure } {
+    session_in(t, read_call(t, domain_call(t))?) ?? SessionReading {}
+}
+
+/// The session before a start, which has to be known.
+priv fn require_session_read(t: Target, child: Child) -> SessionReading needs { Machine, std.Log } fails { loom.Failure } {
+    let asked = domain_call(t)
+    let ended = read_call(t, asked)?
+    session_in(t, ended) ?? fail start_read_failure(t, Unreadable { asked, manager: "launchctl", target: domain(t), ended: ended.clone() }, child)
+}
+
+/// Enables, unloads and loads the service, changed or not, so launchd runs the file on disk. An install
+/// that stopped after its write is finished by this.
+priv fn reload_agent(t: Target) -> StartMethod needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    enable_agent(t)?
+    unload(t, t.label)?
+    bootstrap(t)?
+}
+
+priv fn install_agent(t: Target) -> InstallStart needs { Machine, std.Log, std.sys.Clock } fails { loom.Failure } {
+    if t.system { return .Now { method: reload_agent(t)?, session: .None } }
+    let session = require_session_read(t, .Install)?
+    if session.is_out() { return .AtLogin { session } }
+    .Now { method: reload_agent(t)?, session: .Some(session) }
+}
+
+/// Kicks a loaded service, which `again` kills first, and loads one that is not.
+priv fn start_agent(t: Target, again: bool) -> StartMethod needs { Machine, std.Log } fails { loom.Failure } {
+    let child: Child = if again { .Restart } else { .Start }
+    if !t.system && require_session_read(t, child)?.is_out() { fail fatal(no_session_to_start(t.label, child.word())) }
+    if !is_loaded(t, t.label)? {
+        if t.system { enable_agent(t)? }
+        return bootstrap(t)?
+    }
+    let service = service_target(t, t.label)
+    change(t, launchctl(t, t.label, if again { ["kickstart", "-k", service] } else { ["kickstart", service] }), [0])?
+    .Start
+}
+
+/// The members of `launchctl print`'s top level, one tab in. The first of a name wins.
+priv fn top_level(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for line in text.split("\n") {
+        if !line.starts_with("\t") { continue }
+        let at = line.find(" = ") ?? continue
+        let name = line[1..std.num.max(at, 1)].clone()
+        if name.is_empty() || name.contains("\t") || name.contains("=") || out.contains(name) { continue }
+        out.insert(name, line[at + 3..].trim())
+    }
+    out
+}
+
+/// The digits a text opens with, and those it ends with.
+priv fn leading_number(text: str) -> Option<u64> { decimal(text[..std.text.skip_bytes(text, 0, { b => std.text.is_ascii_digit(b) })]) }
+
+priv fn trailing_number(text: str) -> Option<u64> {
+    let start = text.len()
+    while start > 0 && std.text.is_ascii_digit(text.byte(start - 1)) { start -= 1 }
+    decimal(text[start..])
+}
+
+priv fn read_printed(text: str) -> Reading {
+    let m = top_level(text)
+    let state = m.lookup("state") ?? "unknown"
+    if state == "unknown" { return Reading { state } }
+    let pid = positive(m.lookup("pid"))
+    let runs = number(m.lookup("runs"))
+    let last_exit = leading_number(m.lookup("last exit code") ?? "")
+    if last_exit.is_none() && trailing_number(m.lookup("last terminating signal") ?? "") is .Some(s) { last_exit = of_signal(s) }
+    if state == "spawn scheduled" { state = if (runs ?? 0) > 0 || last_exit.is_some() { "restarting" } else { "activating" } }
+    let waits = state == "activating" || state == "restarting"
+    let running = !waits && (state == "running" || pid.is_some())
+    Reading {
+        running, pid, last_exit
+        restarts: if runs is .Some(n) { .Some(n - std.num.min(n, 1)) } else { .None }
+        first_launch_pending: !running && state != "restarting" && state != "failed" && runs == .Some(0) && last_exit.is_none()
+        state
+    }
+}

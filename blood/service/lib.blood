@@ -1,0 +1,195 @@
+/// Runs one of an application's own Commands as a service that systemd or launchd supervises.
+///
+/// The `service` Commands install, start, stop, restart, report on and remove it. Without `--system`
+/// they act on the user's own service. An application that allows a system service also gets `--system`
+/// and, for `install`, `--account`.
+namespace loom.service
+
+pub const IDENTITY: str = "@loomcli/plugins/service"
+
+/// What the plugin needs beside the system's own services, for an application with no work of its own.
+/// One that has some lists its own layer of [[Author]] and [[Machine.Live]] in place of this.
+pub layer Host = { Author.Nothing, Machine.Live }
+
+priv const GROUP: str = "service"
+priv const SYSTEM: str = "system"
+priv const ACCOUNT: str = "account"
+priv const CHECK: str = "check"
+
+/// Adds the `service` Commands.
+pub layer Plugin(settings: Settings): loom.App
+    needs { loom.App, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, Author, Machine } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_commands([commands(settings.system)])
+        for f in setting_faults(settings) { g.faults.push(f.clone()) }
+    }
+    fn check(inv: loom.Invocation, mut issues: Vec<loom.Issue>) -> () {
+        loom.App.check(inv, mut issues)
+        if child_of(inv) == .Some(.Install) { check_account(inv, mut issues) }
+    }
+    fn dispatch(inv: loom.Invocation) -> loom.Outcome fails { loom.Failure } {
+        // The graph is whole only once the run has begun, so the words are judged here.
+        if !routes(inv.graph, settings.run) { fail loom.Failure.new("internal", unrouted(settings.run)) }
+        let .Some(child) = child_of(inv) else { return loom.App.dispatch(inv)? }
+        let t = prepare(inv, settings, child)?
+        match child {
+            .Install => run_install(mut t, inv, settings)?
+            .Uninstall => uninstall(t)?
+            .Start | .Stop | .Restart => control(t, child)?
+            .Status => run_status(t, inv, settings)?
+        }
+        .Done
+    }
+    ..
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────────────────────
+
+/// The longest label, so that `<label>.service` fits systemd's 255 characters.
+priv const LONGEST_LABEL: u64 = 247
+
+/// Two or more segments joined by `.`, each a letter or digit followed by letters, digits and `-`. It can
+/// be a file's name and a word of any call.
+priv fn is_label(label: str) -> bool {
+    let parts = label.split(".")
+    if label.len() > LONGEST_LABEL || parts.len() < 2 { return false }
+    for p in parts {
+        for i in 0..p.len() { if !(std.text.is_ascii_alnum(p.byte(i)) || (i > 0 && p.byte(i) == '-')) { return false } }
+        if p.is_empty() { return false }
+    }
+    true
+}
+
+priv fn setting_faults(s: Settings) -> Vec<str> {
+    let out: Vec<str> = []
+    if !is_label(s.label) { out.push("Plugin \"$IDENTITY\" setting \"label\" is not a reverse-DNS name. Supply a label such as com.acme.notes.") }
+    if s.stop_timeout == .Some(0) {
+        out.push("Plugin \"$IDENTITY\" setting \"stop_timeout\" is not a positive whole number. Supply a positive whole number of milliseconds or omit stop_timeout.")
+    }
+    out
+}
+
+/// Whether every run word reads and reaches a Command that runs. No value is validated here, so one its
+/// type refuses fails when the unit runs.
+priv fn routes(g: loom.Graph, run: Vec<str>) -> bool {
+    // After a delimiter, the last word must itself be an argument or passed through.
+    let words = run.clone()
+    if !words.contains("--") { words.push("--") }
+    let last = words.len() - 1
+    let found = loom.locate(g, [std.bytes.of_str(w) for w in words[..last]], words[last])
+    if !(found.place is .Option | .Argument { .. } | .Passthrough) { return false }
+    g.at(found.path) is .Some(c) && c.action
+}
+
+priv fn unrouted(run: Vec<str>) -> str {
+    let words = std.text.join([loom.shown(w) for w in run], " ")
+    "Plugin \"$IDENTITY\" setting \"run\" does not route to a Command with an action: $words. Name the words of a Command that has an action, as the application's command line takes them."
+}
+
+// ── The Commands ────────────────────────────────────────────────────────────────────────────
+
+priv fn option(name: str, kind: loom.OptionKind, description: str) -> loom.OptionNode {
+    loom.OptionNode { name: name.clone(), declared: name.clone(), kind, description: description.clone(), plugin: IDENTITY.clone() }
+}
+
+priv fn described(c: Child) -> str {
+    match c {
+        .Install => "Install the service and start it."
+        .Uninstall => "Stop the service and remove it."
+        .Start => "Start the service."
+        .Stop => "Stop the service."
+        .Restart => "Restart the service."
+        .Status => "Report whether the service is running."
+    }
+}
+
+priv fn commands(system: bool) -> loom.CommandNode {
+    let flag: loom.OptionKind = .Boolean { polarity: .Positive }
+    let children: Vec<loom.CommandNode> = []
+    for child in CHILDREN {
+        let c = loom.CommandNode { name: child.word(), plugin: IDENTITY.clone(), action: true, description: described(child) }
+        if child == .Status { c.options.push(option(CHECK, flag, "Exit with 1 unless the service stays running for three seconds.")) }
+        if system { c.options.push(option(SYSTEM, flag, "Act on the system service, which starts at boot and runs as a named account.")) }
+        if system && child == .Install {
+            c.options.push(loom.OptionNode {
+                validated: true, schema: loom.with_dialect(try std.json.Value.parse("{\"type\":\"string\"}"))
+                ..option(ACCOUNT, .Text { words: 1 }, "The account the system service runs as.")
+            })
+            c.groups.push(loom.OptionGroup { kind: .RequiredTogether, members: [SYSTEM.clone(), ACCOUNT.clone()] })
+        }
+        if child == .Install || child == .Status {
+            c.result = .Some(loom.ResultNode { kind: .Value, views: [loom.ViewNode { name: "text" }, loom.ViewNode { name: "json", layout: .Json }], default: "text", piped: "text" })
+        }
+        children.push(move c)
+    }
+    loom.CommandNode { name: GROUP.clone(), plugin: IDENTITY.clone(), description: "Run this application as a background service.", children }
+}
+
+/// Which of the plugin's Commands the run routed to.
+priv fn child_of(inv: loom.Invocation) -> Option<Child> {
+    if inv.path.len() != 2 || inv.path[0] != GROUP || !inv.is_command_of(IDENTITY) { return .None }
+    for c in CHILDREN { if c.word() == inv.path[1] { return .Some(c) } }
+    .None
+}
+
+priv fn is_on(inv: loom.Invocation, declared: str) -> bool {
+    let .Some(h) = inv.held(IDENTITY, declared) else { return false }
+    h.values.len() > 0 && h.values[h.values.len() - 1] is .Flag { value } && value
+}
+
+priv fn text_of(inv: loom.Invocation, declared: str) -> Option<str> { if inv.held(IDENTITY, declared) is .Some(h) { h.text() } else { .None } }
+
+priv fn check_account(inv: loom.Invocation, mut issues: Vec<loom.Issue>) {
+    let .Some(h) = inv.held(IDENTITY, ACCOUNT) else { return }
+    if h.values.len() == 0 { return }
+    let .Some(name) = h.text() else {
+        issues.push(loom.Issue { message: "Supply valid UTF-8 text.", subject: h.subject() })
+        return
+    }
+    if !is_account_name(name) { issues.push(loom.Issue { message: ACCOUNT_ISSUE.clone(), subject: h.subject(), received: .Some(name) }) }
+}
+
+priv fn run_install(mut t: Target, inv: loom.Invocation, s: Settings)
+    needs { Author, Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { loom.Failure } {
+    let result = install(mut t, inv, s)?
+    let members = own_members(Author.installed(inv, result)?, INSTALLED_NAMES)
+    let text = Author.install_text(result, members, loom.Out.screens().out) ?? installed_rows(result, members)
+    send(inv, text, installed_value(result, members))?
+}
+
+/// Reports on the service. With `--check` the report comes first, and then why the check failed.
+priv fn run_status(t: Target, inv: loom.Invocation, s: Settings)
+    needs { Author, Machine, loom.Out, std.Log, std.sys.Clock, std.sys.Fs } fails { loom.Failure } {
+    let names = t.installed_names() ?? UnitNames {}
+    let path = if t.system { names.output.clone() } else { chosen_output(t, s) }
+    let output: Option<OutputFile> = if path is .Some(p) { .Some(output_at(p)) } else { .None }
+    let elsewhere: Option<str> = .None
+    if t.is_system_instead()? {
+        elsewhere = .Some(if t.spelled.system_of(.Status).is_some() { installed_as_system_note(t.label, t.system_command(.Status)) } else { system_service_only_note(t.label) })
+    }
+    let installed = t.is_installed()?
+    let check = is_on(inv, CHECK)
+    let reading = read_state(t, installed)?
+    let replaced = false
+    if check && reading.running {
+        let (last, other) = compare(t, installed, reading)?
+        reading = last
+        replaced = other
+    }
+    let session = if installed { read_session(t)? } else { SessionReading {} }
+    let notes: Vec<str> = []
+    if reading.unreadable is .Some(u) { notes.push(unreadable_state_note(t, u)) }
+    for n in session.notes { notes.push(n.clone()) }
+    if elsewhere is .Some(n) { notes.push(n.clone()) }
+    let result = Status {
+        label: t.label.clone(), unit: t.path.clone(), account: names.account.clone(), installed, running: reading.running
+        state: reading.state.clone(), pid: reading.pid, restarts: reading.restarts, last_exit_code: reading.last_exit
+        session: session.session, notes, output
+    }
+    let members = own_members(if installed { Author.status(inv, result)? } else { [] }, STATUS_NAMES)
+    send(inv, Author.status_text(result, members, loom.Out.screens().out) ?? status_rows(result, members), status_value(result, members))?
+    if !check { return }
+    if elsewhere is .Some(n) { fail fatal(loom.style.escape(n)) }
+    if !reading.running || replaced { fail check_failure(t, reading, replaced, session.session) }
+}
