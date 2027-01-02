@@ -39,6 +39,18 @@ pnpm check:packed   # serve packed/ with Wrangler and check every file
 
 The first time, install the test browser with `pnpm exec playwright install chromium`. The tests serve the site on `127.0.0.1:4327`. Set `LOOM_WEBSITE_TEST_PORT` to use another port.
 
+## Theme
+
+The homepage and the documentation pages share one choice of Light, Dark or Auto. [The design guide](DESIGN.md#decided) gives the colors and says where the control sits.
+
+The choice is saved in `localStorage` under Starlight’s own key, `starlight-theme`, as `light`, `dark` or an empty value for Auto. With nothing saved, the site uses Auto. Each page applies the saved choice before it first paints.
+
+Auto follows the system theme, and an open page changes when the system does.
+
+A browser can block storage. If a page can’t read the saved choice, it starts on Auto. If it can read the choice but can’t save a new one, the saved choice still applies on each load. Either way, the control changes the current page, and the new choice lasts until the reader leaves or reloads it. Choosing Auto there still follows the system.
+
+Without JavaScript the homepage is light and the documentation pages are dark.
+
 ## Project language
 
 Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started and Build with an agent. The other two Guides, both Cookbook recipes and Formatter are currently available in TypeScript. The [Formatter Markdown links](#read-the-formatter-answer-as-markdown) use the same language prefix.
