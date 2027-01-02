@@ -1,0 +1,12 @@
+Package {
+    name: "projections_flat"
+    entry: "projections_flat.main"
+    deps: [
+        Dep { name: "loom", caps: [] }
+        Dep { name: "loom.config", caps: [] }
+        Dep { name: "loom.help", caps: [] }
+        Dep { name: "loom.manifest", caps: [] }
+        Dep { name: "loom.validators", caps: [] }
+        Dep { name: "loom.version", caps: [] }
+    ]
+}
