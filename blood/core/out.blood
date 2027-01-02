@@ -23,7 +23,12 @@ pub struct Screens {
 }
 
 /// How verbose log lines are, and how the stderr that shows them looks.
-pub struct LogScreen { pub context: loom.views.Context, pub verbosity: i64 }
+pub struct LogScreen {
+    pub context: loom.views.Context
+    pub verbosity: i64
+    /// An embedding host receives verbose lines in its reply and has no process console.
+    pub captured: bool = false
+}
 
 pub fn Screens.log_screen(s: Screens) -> LogScreen {
     if s.logs is .Some(l) { l.clone() } else { LogScreen { context: s.err.clone(), verbosity: s.verbosity } }
@@ -59,14 +64,14 @@ pub shareable service Out {
     fn log(text: str) -> () fails { Failure } { () }
     /// Says how far the action is. It is dropped unless a host watches.
     fn progress(p: Progress) -> () { () }
-    /// Starts or stops keeping what `progress` says. Only one call at a time can be watched.
+    /// Watch the next call, excluding any calls it makes. Only one watch can be active.
     fn watch(on: bool) -> () { () }
     /// Waits for the next thing `progress` said, or answers `.None` once watching stopped.
     fn next_progress() -> Option<Progress> { .None }
 }
 
 /// `held` has one text for the run and one for each capture inside it, so a call says only its own.
-priv struct Writing { screens: Screens, captured: Vec<Captured>, held: Vec<str>, watched: bool }
+priv struct Writing { screens: Screens, captured: Vec<Captured>, held: Vec<str>, watch_depth: Option<u64> }
 
 /// A destination that shows no color and is no terminal, which is what a run starts from.
 pub fn Screens.plain() -> Screens { Screens { out: plain_context(), err: plain_context() } }
@@ -77,7 +82,7 @@ priv fn plain_context() -> loom.views.Context {
 
 pub layer Out.Live: Out needs { std.sys.Stdio } {
     let state: std.sync.Shared<std.sync.Mutex<Writing>> =
-        std.sync.Shared.new_mutex<Writing>(Writing { screens: Screens.plain(), captured: [], held: [""], watched: false })
+        std.sync.Shared.new_mutex<Writing>(Writing { screens: Screens.plain(), captured: [], held: [""], watch_depth: .None })
     // `.None` ends one watched call, and the channel serves the next.
     let said: std.sync.Channel<Option<Progress>> = std.sync.Channel.unbounded<Option<Progress>>()
     defer drop_said(move said)
@@ -100,18 +105,27 @@ pub layer Out.Live: Out needs { std.sys.Stdio } {
     fn take_held() -> str { std.sync.Shared.with_mutex(state) { mut w => std.mem.take(mut w.held[w.held.len() - 1]) } }
     fn log(text: str) -> () fails { Failure } {
         let line: Option<str> = std.sync.Shared.with_mutex(state) { mut w =>
-            if w.screens.logs is .Some(l) { .Some(l.context.renderer.resolve(text)) } else { shown_by(mut w, .Err, text) }
+            let .Some(l) = w.screens.logs else { return shown_by(mut w, .Err, text) }
+            if l.captured {
+                if w.captured.len() > 0 { w.captured[0].err.push(l.context.renderer.plain(text)) }
+                return .None
+            }
+            .Some(l.context.renderer.resolve(text))
         }
         let .Some(ready) = line else { return }
         if ready.is_empty() { return }
         std.sys.Stdio.write_err_bytes_no_sigpipe(ready) catch { std.sys.IoError { .. } => fail broken() }
     }
     fn progress(p: Progress) -> () {
-        let watched = std.sync.Shared.with_mutex(state) { mut w => w.watched }
+        let watched = std.sync.Shared.with_mutex(state) { mut w =>
+            w.watch_depth is .Some(depth) && w.captured.len() <= depth
+        }
         if watched { let _ = said.try_send(.Some(p.clone())) }
     }
     fn watch(on: bool) -> () {
-        std.sync.Shared.with_mutex(state) { mut w => w.watched = on }
+        std.sync.Shared.with_mutex(state) { mut w =>
+            w.watch_depth = if on { .Some(w.captured.len() + 1) } else { .None }
+        }
         if !on { let _ = said.try_send(.None); return }
         // What a cancelled call left unread belongs to nobody.
         let left: Vec<Option<Progress>> = []

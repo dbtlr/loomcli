@@ -50,9 +50,10 @@ priv fn call_in(g: Graph, env: Environment, c: Call, nested: bool) -> Reply need
     let quiet = Screens.plain()
     quiet.book = g.book.clone()
     quiet.verbosity = marked_count(g, inv.parsed, .Verbose, 2) - marked_count(g, inv.parsed, .Quiet, 1)
-    // An embedded call has no process log destination by default. Its children inherit that
-    // decision even when the caller selected verbose output for the Command itself.
-    quiet.logs = .Some(if nested || c.outer_logs { before.log_screen() } else { Screens.plain().log_screen() })
+    // A nested call inherits both the destination and verbosity of the outermost run.
+    quiet.logs = .Some(if nested || c.outer_logs { before.log_screen() } else {
+        LogScreen { captured: true, ..quiet.log_screen() }
+    })
     Out.settle(quiet)
     Out.capture()
     App.begin_call()

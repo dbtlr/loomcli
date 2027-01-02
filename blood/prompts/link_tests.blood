@@ -81,3 +81,27 @@ test "a question its author wrote wrong fails where it is asked" {
         assert recorded(try text<str>(inv, Text { message: "two\nlines" })).ends_with("A question message must be one nonempty line. Supply a one-line message.\n")
     }
 }
+
+layer Linking: loom.App needs { loom.Out, Terminal } {
+    fn declare(mut g: loom.Graph) -> () {
+        g.name = "desk"
+        g.root.children = [
+            loom.CommandNode { name: "open", action: true, options: [loom.OptionNode { name: "connection", declared: "connection", kind: .Text { words: 1 }, env: ["DESK_CONNECTION"] }] }
+            loom.CommandNode { name: "move", action: true, options: [loom.OptionNode { name: "workspace", declared: "workspace", kind: .Text { words: 1 }, cli: false }] }
+        ]
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        let name = if inv.path == ["open"] { "connection" } else { "workspace" }
+        loom.print(text<str>(inv, Text { message: "Value", link: Link { option: name } })?)?
+        .Done
+    }
+}
+
+test "a linked question says who can supply its option in this call" {
+    provide { Bench, loom.NoTerminal, Linking } {
+        let denied = loom.call(loom.Call { path: ["open"], caller_input: [("connection", false)] })
+        assert denied.failure is .Some(f) && f.message == "Option \"connection\" is required. Set \"DESK_CONNECTION\" in the environment."
+        let allowed = loom.call(loom.Call { path: ["move"], caller_input: [("workspace", true)] })
+        assert allowed.failure is .Some(f) && f.message.ends_with("Supply a value.")
+    }
+}

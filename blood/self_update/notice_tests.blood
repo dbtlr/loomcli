@@ -267,3 +267,26 @@ test "a run whose stderr is no terminal shows nothing, and -q hides the line but
         assert quiet.exit == 0 && quiet.err == "" && one_refresh(quiet)
     }
 }
+
+layer Again: loom.App needs { loom.App, loom.Out } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        g.add_commands([loom.CommandNode { name: "again", action: true }])
+    }
+    fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
+        if inv.path != ["again"] { return loom.App.dispatch(inv, invoke)? }
+        loom.print(invoke(loom.Call { path: ["add"] }).err)?
+        .Done
+    }
+    ..
+}
+
+test "a nested call shows no update notice of its own" {
+    provide { Theatre, http.Client.Stub(http.ClientStubConfig.empty()), Again } {
+        let s = provide { Plugin(stage(Scene { line: "again", ..added(cached(1, "\"1.5.1\"")) })) } { play()? }
+        assert s.exit == 0 && s.out.contains(ADDED)
+        // The run the operator typed still shows it once.
+        assert s.lines == [NOTICE.clone()]
+        assert !s.out.contains("1.5.1 is available")
+    }
+}

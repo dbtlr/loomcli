@@ -168,7 +168,7 @@ priv fn deliver_to(settings: Settings, state: view std.sync.Shared<std.sync.Mute
     for r in mut plan.routes {
         if e.level is .Some(l) && l < r.level { continue }
         let .Some(f) = r.file else {
-            std.sys.Stdio.write_err_bytes_no_sigpipe(record) ?? ()
+            if !loom.Out.screens().log_screen().captured { std.sys.Stdio.write_err_bytes_no_sigpipe(record) ?? () }
             continue
         }
         let out = written(f, record)

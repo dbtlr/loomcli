@@ -22,8 +22,11 @@ pub layer Plugin(settings: Settings): loom.App needs { loom.App, loom.Out } {
     fn declare(mut g: loom.Graph) -> () {
         loom.App.declare(mut g)
         if settings.option { g.add_globals([help_option(settings)]) }
-        if settings.command { attach(mut g) }
+        if settings.command { add_help_command(mut g) }
+    }
+    fn attach(mut g: loom.Graph) -> () {
         g.each_command { mut c => share_with_manifest(mut c) }
+        loom.App.attach(mut g)
     }
     fn answer(inv: loom.Invocation) -> Option<loom.Outcome> fails { loom.Failure } {
         let .Some(variant) = asked(inv) else { return loom.App.answer(inv)? }
@@ -61,7 +64,7 @@ priv fn help_option(s: Settings) -> loom.OptionNode {
 }
 
 /// Adds the `help` Command.
-priv fn attach(mut g: loom.Graph) {
+priv fn add_help_command(mut g: loom.Graph) {
     let argument = loom.ArgumentNode {
         name: "command", need: .Optional, variadic: true
         description: "The command to show help for, as you would type it. The application itself when left out."

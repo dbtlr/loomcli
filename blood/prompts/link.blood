@@ -140,7 +140,7 @@ priv fn option_of(inv: loom.Invocation, c: loom.CommandNode, run: Run, kind: Kin
 
 /// What core says of a missing option.
 priv fn missing_option(inv: loom.Invocation, o: loom.OptionNode, interactive: bool) -> str {
-    if !o.cli {
+    if !inv.caller_can_supply(o) {
         let fix = if o.env.len() > 0 { "Set ${loom.quoted(o.env[0])} in the environment." } else { "Supply it through the application." }
         return "Option ${loom.quoted(o.name)} is required. $fix"
     }

@@ -161,3 +161,21 @@ test "middleware outside MCP sees every tool call" {
         assert Wire.notes() == ["observed", "said first", "observed", "said second"]
     }
 }
+
+test "only the calling tool reports progress under its token" {
+    provide { Served, Plugin(Settings {}) } {
+        scope {
+            let client = fork {
+                Wire.send(calls(1, "bundle", "subtask", ",\"progressToken\":\"p\""))
+                let _ = lines(2)
+                Wire.hang_up()
+            }
+            assert loom.run(words("mcp")) == 0
+            client.join_ok()
+        }
+        let got = lines(2)
+        assert got.len() == 2
+        assert got[0].contains(r#""progressToken":"p","progress":1,"message":"bundled (updated)""#)
+        assert said(got[1]) == "fetched\n"
+    }
+}

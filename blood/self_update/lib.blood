@@ -38,7 +38,7 @@ pub layer Plugin(settings: Settings): loom.App
     fn dispatch(inv: loom.Invocation, invoke: loom.Call -> loom.Reply) -> loom.Outcome fails { loom.Failure } {
         if !is_variable(settings.notice_env) { fail loom.Failure.new("internal", NOTICE_ENV.clone()) }
         let done = if is_own_command(inv) { run(inv, settings)? } else { loom.App.dispatch(inv, invoke)? }
-        if settings.notices && done is .Done && !std.tasks.scope_cancelled() { notify(inv, settings) }
+        if !inv.by_name && settings.notices && done is .Done && !std.tasks.scope_cancelled() { notify(inv, settings) }
         done
     }
     ..

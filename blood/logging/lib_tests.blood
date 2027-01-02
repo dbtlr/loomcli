@@ -257,3 +257,24 @@ test "an embedded parent keeps its log after a successful and a failed child" {
         assert seen == ["01 Before.", "02 Three {n}.", "02 Four.", "02 Five.", "03 The run failed.", "01 After."]
     }
 }
+
+test "an embedded call captures the log lines its named inputs request" {
+    provide { loom.testing.World, loom.logging.Live(loom.logging.Settings {}), Installed } {
+        std.sys.Env.Test.set("HOME", "/h")
+        let r = loom.call(loom.Call { path: ["log"], options: std.json.Value.parse(r#"{"verbose":1}"#)? })
+        assert r.exit == 0
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert r.err.contains("Two.")
+    }
+}
+
+test "an embedded call writes its file records but leaves process stderr alone" {
+    let settings = loom.logging.Settings { destinations: [.Console { level: .Warn }, .File(loom.logging.LogFile { level: .Warn })] }
+    provide { loom.testing.World, loom.logging.Live(settings), Installed } {
+        std.sys.Env.Test.set("HOME", "/h")
+        let r = loom.call(loom.Call { path: ["log"] })
+        assert levels(FILE) == "warn error"
+        assert r.exit == 0 && r.err == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}

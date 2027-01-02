@@ -65,3 +65,21 @@ test "a word that is not text is refused, and an unknown command has no page" {
         assert std.sys.Stdio.Capture.stderr_text()?.ends_with("\nRun \"removed --help\" to see the usage.\n")
     }
 }
+
+layer LateFacts: loom.App needs { loom.App } {
+    fn declare(mut g: loom.Graph) -> () {
+        loom.App.declare(mut g)
+        let facts = loom.help.CommandFacts { details: "D.", examples: [example("late")] }
+        g.add_commands([loom.CommandNode { name: "late", action: true, plugin: "test", extensions: [facts.extension()] }])
+    }
+    ..
+}
+
+test "help shares details and examples of an outer plugin with the manifest" {
+    let root = loom.CommandNode { name: "", action: true }
+    let g = provide { Live(loom.Graph { name: "app", root }), loom.help.Plugin(loom.help.Settings {}), LateFacts, loom.Out.Live, std.sys.Stdio.Capture } { loom.graph() }
+    assert g.faults == []
+    let .Some(late) = g.at(["late"]) else { assert false; return }
+    let shared = [e.value.encode() for e in late.extensions if e.identity == "@loomcli/plugins/manifest/command"]
+    assert shared == [r#"{"details":"D.","examples":[{"command":"late"}]}"#]
+}

@@ -81,6 +81,8 @@ priv enum Desktop {
     Wait(SayArgs)
     /// Report how far it is, then wait for the client.
     Fetch(SayArgs)
+    /// Fetch in another Command and then report our own progress.
+    Bundle(SayArgs)
 }
 
 @derive(loom.Command)
@@ -111,6 +113,13 @@ layer DeskApp: loom.App needs { loom.Out, Wire, std.sys.Clock } {
                 // Too late for its client, who must not see it.
                 loom.Out.progress(loom.Progress { label: "late" })
                 loom.print("late")?
+            }
+            .Bundle(a) => {
+                let args = std.json.object()
+                args.push("word", .Str(a.word.clone()))
+                let child = invoke(loom.Call { path: ["fetch"], arguments: args.finish() })
+                loom.Out.progress(loom.Progress { label: "bundled" })
+                loom.print(child.out.trim())?
             }
             .Fetch(a) => {
                 loom.Out.progress(loom.Progress { label: a.word.clone(), state: .Started })

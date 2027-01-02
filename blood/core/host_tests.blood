@@ -137,10 +137,10 @@ layer Delegate: loom.App needs { loom.App, loom.Out } {
     ..
 }
 
-test "a verbose embedded parent never sends a nested log to process stderr" {
+test "a verbose embedded parent captures a nested log instead of sending it to process stderr" {
     provide { World, Delegate } {
         let r = loom.call(loom.Call { path: ["delegate"], options: std.json.Value.parse(r#"{"verbose":1}"#)? })
-        assert r.exit == 0 && r.out == "a\n" && r.err == ""
+        assert r.exit == 0 && r.out == "a\n" && r.err.ends_with(" Asking a.\n")
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         assert loom.run([std.bytes.of_str("--verbose"), std.bytes.of_str("delegate")]) == 0
         assert std.sys.Stdio.Capture.stderr_text()?.ends_with(" Asking a.\n")
