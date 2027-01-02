@@ -57,7 +57,7 @@ Each documentation URL starts with `/typescript/` or `/rust/`. Both languages ha
 
 The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
-On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons and saving a preference require JavaScript.
+On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons, changing the theme and saving a preference require JavaScript.
 
 ## Where things are
 

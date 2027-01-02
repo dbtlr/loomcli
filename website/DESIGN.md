@@ -33,6 +33,7 @@ Ink uses these colors on both the homepage and the documentation pages, except w
 | Current page and current language | `#abf1de` on `#203d41` |
 | Code block | `#11121e`, border `#595a80`, title bar `#272840` |
 | Dividing lines | `#393950` |
+| Wordmark base, dark ribbon thread and mark on the homepage | `#dedbff`, with `#ff7758` for the red in the mark |
 | Copy setup request on the homepage | `#212039` on `#a8ecd8` |
 | Focus outline on the homepage, outside the setup panel | `#bdadff` |
 
