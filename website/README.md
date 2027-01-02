@@ -54,7 +54,7 @@ Changing the theme requires JavaScript. Without it, the homepage is light and th
 
 ## Project language
 
-Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started, Build with an agent and the Cookbook. The Move one command to Loom and Add JSON output Guides are available in TypeScript. Keep the links from those Guides to their matching TypeScript recipes. In both languages, link the JSON request in Build with an agent to Keep a script working in the same language.
+Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started, all three Guides and the Cookbook. Link Move one command to Loom and Add JSON output to the matching recipes in the project language. Only the TypeScript migration example includes a comparison script. In both languages, link the JSON request in Build with an agent to Keep a script working in the same language.
 
 The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
@@ -90,7 +90,7 @@ Check the examples against the published packages and crates. Compare terminal a
 | `src/setup-requests.ts` | Setup requests shared by the homepage and each language’s Getting started page |
 | `src/pages/index.astro`, `src/components/home/` | The homepage |
 | `src/content/docs/` | Language-specific documentation on Starlight’s layout |
-| `src/components/BuildWithAgent.mdx`, `src/pages/[language]/guides/build-with-an-agent.astro` | One shared guide rendered at both language URLs |
+| `src/components/*.mdx`, `src/pages/[language]/guides/`, `src/pages/[language]/reference/` | The shared Guides and Command routing answer, rendered in both languages |
 | `src/project-language.ts`, `src/docs-navigation.ts` | Browser preference and language-specific navigation |
 | `src/cookbook/` | Task groups, steps and transcripts shared between the recipe pages and Markdown, plus navigation between editions and references |
 | `src/pages/[language]/cookbook/` | The directory, recipes, Markdown downloads, previews and generated examples. The two longer TypeScript examples live in `src/content/docs/typescript/cookbook/`. |
@@ -251,7 +251,7 @@ The [CLI, TypeScript libraries and Rust crates release independently](../docs/ma
 
 1. For a CLI release, wait for the npm package, Cargo launcher and GitHub release. Change `loomVersion` in `src/loom-release.ts`.
 2. Follow both updated setup requests in empty projects. Check `loom --version`, the pin and the installed skills, and restore each project from a fresh clone.
-3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. TypeScript recipes, Formatter and the two TypeScript-only Guides read `libraryVersion` from the exact `@loomcli/core` pin. For a Rust library release, change `rustVersion`, the exact crate pins in `examples/rust/Cargo.toml` and the lockfile together. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude` when updating TypeScript.
+3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. The exact `@loomcli/core` pin supplies `libraryVersion`. For a Rust library release, change `rustVersion`, the exact crate pins in `examples/rust/Cargo.toml` and the lockfile together. The recipes, Formatter, Move one command to Loom and Add JSON output use `libraryVersion` for TypeScript and `rustVersion` for Rust. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude` when updating TypeScript.
 4. Correct any claim that the release changed. Check the setup instructions and prerequisites against [install](../docs/toolchain/install.md), [init](../docs/toolchain/init.md) and [build](../docs/toolchain/build.md). Compare the output examples with [Formatter](../docs/plugins/format.md) and [results](../docs/core/results.md).
 5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/typescript/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command/example.mdx`. Compare the Rust examples against the same calls in their recipes.
 

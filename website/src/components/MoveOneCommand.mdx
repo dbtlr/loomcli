@@ -1,0 +1,21 @@
+import RequestBox from './RequestBox.astro';
+import { recipeVersions } from '../loom-release.ts';
+import { languages } from '../project-language.ts';
+
+You can move a single command to Loom while the rest of your CLI continues to use its existing code.
+
+## Move a command
+
+Before the move, save the output, standard error and exit status of a few calls you can safely repeat. Include a successful call, one with bad input and a call to a command you’re leaving alone. If callers rely on repeated options or a particular spelling, include those calls too.
+
+Once you <a href={`/${props.language}/getting-started/`}>set up Loom</a>, give your agent the command name and the calls your scripts rely on.
+
+<RequestBox text="Move [command name] to Loom. Keep existing calls working and show me what changed." />
+
+## Compare existing calls
+
+Run the same calls with the same data after the move. Check what your scripts receive through a pipe as well as what appears in the terminal. A command can print the same table on screen and still send different output to a script.
+
+The <a href={`/${props.language}/cookbook/migrate-one-command/`}>Migrate one command</a> recipe shows what to check.{props.language === 'typescript' && <> Its example includes a <a href="/typescript/cookbook/migrate-one-command/example/#save-what-callers-get-today">comparison script</a> that records the calls.</>}
+
+<small>Loom {languages[props.language]} {recipeVersions[props.language]}</small>

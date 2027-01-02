@@ -7,6 +7,8 @@ import { lowestContrast, useTheme } from './theme.ts';
 const requestPages = {
   '/typescript/getting-started/': 1,
   '/rust/getting-started/': 1,
+  '/rust/guides/add-json-output/': 1,
+  '/rust/guides/move-one-command/': 1,
   '/typescript/guides/add-json-output/': 1,
   '/typescript/guides/move-one-command/': 1,
   '/typescript/guides/build-with-an-agent/': 4,

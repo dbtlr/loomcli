@@ -1,0 +1,20 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+import { Content, getHeadings } from '../../../components/AddJsonOutput.mdx';
+import { languageIds } from '../../../project-language.ts';
+
+export function getStaticPaths() {
+  return languageIds.map((language) => ({ params: { language } }));
+}
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Add JSON output',
+    description: 'Offer JSON on request and preserve the output existing scripts read.',
+  }}
+  headings={getHeadings()}
+>
+  <Content language={Astro.params.language} />
+</StarlightPage>

@@ -15,7 +15,7 @@ const choices = await Promise.all(
     const target = `${id}/${topic}`;
     if (
       current === id ||
-      topic === 'guides/build-with-an-agent' ||
+      topic.startsWith('guides/') ||
       topic === 'reference/command-routing' ||
       topic === 'cookbook' ||
       topic.startsWith('cookbook/')
